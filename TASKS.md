@@ -60,6 +60,12 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 14. **In-app dialogs instead of browser alerts** (user, 2026-12-15: "that needs a nicer in-app
    modal than a javascript alert"). Replace every `window.confirm`, `alert` and `prompt` (16
    places) with a shared confirm dialog in the app's style; destructive actions in red.
+15. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+   "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
+   Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
+   Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
+   connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
+   replacing the team page layout. Sections for unbuilt features appear when they are built.
 
 ## Later
 
