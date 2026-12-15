@@ -53,7 +53,8 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Reverse proxy and TLS settings | Planned |
 | Trello importer (board JSON export or a whole account via the Trello API, with member mapping) | Done |
 | API tokens and an OpenAPI description of the JSON API (`/api/openapi.json`) | Done |
-| Bot accounts and an MCP server for agents | Planned |
+| MCP server for agents (API tokens, `lanes mcp`, `/mcp`) | Done |
+| Bot accounts | Planned |
 | CI: tests on every push, releases with binaries and ghcr images on `v*` tags | Done |
 | Calendar and table views, templates, automation rules | Later |
 
