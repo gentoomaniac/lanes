@@ -49,7 +49,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 
 ```
 users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avatar_updated_at NULL,
-      theme, is_admin, created_at, must_change_password, deactivated, last_login_at)
+      theme, color_theme, is_admin, created_at, must_change_password, deactivated, last_login_at)
 sessions(token_hash pk, user_id, created_at, expires_at, sudo_until NULL)
 api_tokens(id, user_id, name, token_hash unique, prefix, created_at, expires_at NULL, last_used_at NULL,
            revoked_at NULL)
@@ -136,7 +136,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/register` | `{email, name, password, invite_token?}` → user, sets cookie |
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
-| `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, avatar_color, password?, current_password?}` |
+| `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, color_theme, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?}` (the secret is in this one response only) / revoke |
 | `PUT /api/me/avatar` / `DELETE /api/me/avatar` | upload (multipart `file`) or remove my avatar → user; see "Avatars" |
@@ -1885,7 +1885,7 @@ and then runs it standalone, without the browser's address bar. **Installing nee
 `localhost`): browsers only offer service workers and installation on secure origins, so a LAN
 setup needs a TLS-terminating reverse proxy in front of nginx.
 
-- `web/public/manifest.webmanifest` names the app and gives its colours (brand blue as theme,
+- `web/public/manifest.webmanifest` names the app and gives its colours (the brand colour as theme,
   the page background as splash), the icons and a "Boards" shortcut. The icons in `web/public/`
   are rendered from the logo by `make icons` ([brand.md](brand.md)); the maskable one keeps the
   mark inside the safe zone. `index.html` has `viewport-fit=cover` and a `theme-color` per colour
@@ -1986,6 +1986,36 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   dragging, adding, editing, comments and uploads disappear like for a reader, the chat composer
   is disabled ("Offline") and Create is hidden. `api.ts` refuses writes offline with one error
   message ("You're offline. ..."), for what still gets through.
+
+## Colour themes
+
+Everybody can pick a colour theme in the profile dialog; it is separate from the light, dark or
+system mode (`users.theme`), so every theme has both. Board backgrounds stay per board and are
+never changed by a theme.
+
+- **A theme is a string** (`users.color_theme`, empty means "the default"): the id of a preset
+  (`lanes`, `violet`, `olleet`, `ocean`, `forest`, `ember`, `contrast`) or two or three
+  comma-separated `#rrggbb` colours: primary, top bar and optionally the page background (the Slack
+  sidebar theme idea). The server only stores it and validates strictly (`pkg/api/theme.go`: known
+  id or the exact colour pattern, lower-cased, at most 40 bytes, else `400`); a test keeps its list
+  of preset ids equal to `web/src/theme/presets.ts`.
+- **Engine** (`web/src/theme/`): `presets.ts` holds the presets as small palettes (primary,
+  hover, top bar and its text, page, surface, text, muted text, border, focus) for light and dark;
+  a custom theme gets its dark values derived from its colours. `engine.ts` derives everything else
+  (lists, cards, hover and disabled colours, button text by luminance), runs the **contrast
+  guard** and applies the result as CSS variables on `<html>` with no reload. The guard keeps text,
+  muted text, links and buttons at WCAG AA (4.5:1) in both modes: text and top bar text switch to
+  black or white by luminance, the primary and muted colours move toward black or white until they
+  pass, and the editor lists what was changed. Contrast is checked against every surface a colour sits on (page, dialog, list, card, sunken and hover areas, disabled controls); if text is unreadable on tinted lists they are tinted the other way, and status colours (danger, success) follow too. A theme whose colours cannot be made readable is refused in the editor and never applied (`themeProblem`). `npm test` sweeps greys and hues and asserts 4.5:1 for text and 3:1 for the focus ring in both modes; it runs in `make check` and in CI. A theme can therefore not make text unreadable. The
+  built-in `lanes` theme is the CSS in `styles.css`; applying it only removes the overrides.
+- **No flash:** the app keeps the resolved variables and the mode in `localStorage`
+  (`lanes.paint`); `web/public/theme-paint.js`, a blocking script in `index.html`, applies them
+  before the first paint, and the app replaces them once `/api/me` answered. The server copy
+  (synced across devices) wins. The `theme-color` metas of `index.html` follow the theme's top bar
+  (in the app's light or dark mode, not the system's), so the browser and the installed app are
+  painted in it.
+- **Top bar tokens:** the bar has its own `--topbar-*` variables (background, text, accent for the
+  logo, action button), so a theme can paint it in a colour; they default to the page's.
 
 ## Repository layout
 

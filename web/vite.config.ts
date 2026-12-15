@@ -7,7 +7,7 @@ import { defineConfig, type Plugin } from "vite";
 const apiProxy = { "/api": process.env.LANES_API ?? "http://127.0.0.1:8000" };
 
 /** Files outside the bundle that the service worker keeps for the app shell (all of web/public that the page needs). */
-const PUBLIC_SHELL_FILES = ["/favicon.svg", "/fonts/inter-latin-wght-normal.woff2", "/lanes-motif.svg", "/manifest.webmanifest", "/offline.html", "/icon-192.png", "/icon-512.png"];
+const PUBLIC_SHELL_FILES = ["/favicon.svg", "/fonts/inter-latin-wght-normal.woff2", "/lanes-motif.svg", "/theme-paint.js", "/manifest.webmanifest", "/offline.html", "/icon-192.png", "/icon-512.png"];
 
 /**
  * Emits sw.js from sw.template.js with the list of files of this build. The version in the cache

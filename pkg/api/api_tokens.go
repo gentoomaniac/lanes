@@ -108,7 +108,7 @@ func (s *Server) authenticate(r *http.Request) (authResult, error) {
 		       WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())) t
 		 JOIN users ON users.id = t.user_id AND NOT users.deactivated`,
 		hashToken(secret)).Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt,
-		&u.MustChangePassword, &tokenID)
+		&u.MustChangePassword, &u.ColorTheme, &tokenID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return authResult{}, errUnauthorized
 	}

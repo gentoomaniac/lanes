@@ -27,14 +27,16 @@ const (
 )
 
 type user struct {
-	ID          string    `json:"id"`
-	Email       string    `json:"email"`
-	Name        string    `json:"name"`
-	AvatarColor string    `json:"avatar_color"`
-	AvatarURL   *string   `json:"avatar_url"`
-	Theme       string    `json:"theme" enum:"system,light,dark"`
-	IsAdmin     bool      `json:"is_admin"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string  `json:"id"`
+	Email       string  `json:"email"`
+	Name        string  `json:"name"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
+	Theme       string  `json:"theme" enum:"system,light,dark"`
+	// ColorTheme is the user's own colour theme (see theme.go); empty follows the instance default.
+	ColorTheme string    `json:"color_theme"`
+	IsAdmin    bool      `json:"is_admin"`
+	CreatedAt  time.Time `json:"created_at"`
 	// MustChangePassword is set for accounts with a password an admin chose; until the user
 	// replaces it, serve only allows the calls in allowedWhilePasswordChangeIsDue.
 	MustChangePassword bool `json:"must_change_password"`
@@ -44,11 +46,11 @@ type user struct {
 const registrationLockID = 7_368_201
 
 // userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn.
-var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, created_at, must_change_password`
+var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, created_at, must_change_password, color_theme`
 
 func scanUser(row pgx.Row) (*user, error) {
 	var u user
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
 	return &u, err
 }
 
@@ -179,7 +181,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		err := tx.QueryRow(r.Context(),
 			`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 FOR NO KEY UPDATE`,
 			normalizeEmail(body.Email)).Scan(&passwordHash, &isDeactivated, &u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL,
-			&u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword)
+			&u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return invalid
 		}
@@ -222,6 +224,7 @@ func (s *Server) getMe(w http.ResponseWriter, _ *http.Request, me *user) error {
 type patchMeRequest struct {
 	Name            *string `json:"name"`
 	Theme           *string `json:"theme" enum:"system,light,dark"`
+	ColorTheme      *string `json:"color_theme" doc:"A colour theme string (a preset id or 2 or 3 #rrggbb colours); empty goes back to the instance default."`
 	AvatarColor     *string `json:"avatar_color"`
 	Password        *string `json:"password"`
 	CurrentPassword string  `json:"current_password"`
@@ -240,6 +243,13 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	}
 	if body.Theme != nil && *body.Theme != "system" && *body.Theme != "light" && *body.Theme != "dark" {
 		return badRequest("theme must be system, light or dark")
+	}
+	if body.ColorTheme != nil {
+		colorTheme, err := normalizeColorTheme(*body.ColorTheme)
+		if err != nil {
+			return err
+		}
+		body.ColorTheme = &colorTheme
 	}
 
 	var newHash *string
@@ -269,9 +279,10 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		updated, err = scanUser(tx.QueryRow(r.Context(),
 			`UPDATE users SET name = coalesce($2, name), theme = coalesce($3, theme),
 			        avatar_color = coalesce($4, avatar_color), password_hash = coalesce($5, password_hash),
-			        must_change_password = must_change_password AND $5::text IS NULL
+			        must_change_password = must_change_password AND $5::text IS NULL,
+			        color_theme = coalesce($6, color_theme)
 			 WHERE id = $1 RETURNING `+userColumns,
-			me.ID, body.Name, body.Theme, body.AvatarColor, newHash))
+			me.ID, body.Name, body.Theme, body.AvatarColor, newHash, body.ColorTheme))
 		if err != nil || newHash == nil {
 			return err
 		}

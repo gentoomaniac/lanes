@@ -3,6 +3,7 @@ import { api, errorMessage, setUnauthorizedHandler } from "./api";
 import { syncWorker } from "./offlineSaving";
 import { useOnline } from "./online";
 import { isLogoutPending, LOGGING_OUT_ERROR, onLogoutPendingChange, setLogoutPending } from "./pendingLogout";
+import { DEFAULT_THEME, applyResolvedTheme, parseTheme, resolveTheme, themeString, usableTheme, type ThemeSpec } from "./theme/engine";
 import type { Theme, User } from "./types";
 
 interface Session {
@@ -37,18 +38,24 @@ export function useSession(): Session {
   return session;
 }
 
-/** Sets data-theme on <html>; "system" follows prefers-color-scheme live. */
-function useAppliedTheme(theme: Theme) {
+/** The theme in use: the user's own, else the built-in one. */
+export function effectiveTheme(user: User | null): ThemeSpec {
+  return usableTheme(parseTheme(user?.color_theme ?? "")) ?? DEFAULT_THEME;
+}
+
+/** Sets data-theme and the theme variables on <html>; "system" follows prefers-color-scheme live. */
+function useAppliedTheme(mode: Theme, theme: ThemeSpec, isReady: boolean) {
+  const key = themeString(theme);
+  const resolved = useMemo(() => resolveTheme(parseTheme(key) ?? DEFAULT_THEME), [key]);
   useEffect(() => {
+    // Until the user is known the first paint, from the stored copy of the theme, stays.
+    if (!isReady) return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const isDark = theme === "dark" || (theme === "system" && media.matches);
-      document.documentElement.dataset.theme = isDark ? "dark" : "light";
-    };
+    const apply = () => applyResolvedTheme(resolved, mode === "dark" || (mode === "system" && media.matches), mode);
     apply();
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [theme]);
+  }, [mode, resolved, isReady]);
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -56,7 +63,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [logoutNotice, setLogoutNotice] = useState("");
 
-  useAppliedTheme(user?.theme ?? "system");
+  useAppliedTheme(user?.theme ?? "system", effectiveTheme(user), !isLoading);
 
   useEffect(() => {
     // Any 401, of a read or a change, ends the login and what the device saved of it.

@@ -2,6 +2,8 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { isOfflineSavingOn, setOfflineSaving, syncWorker } from "../offlineSaving";
 import { useSession } from "../session";
+import { DEFAULT_THEME } from "../theme/engine";
+import { ThemeSection } from "../theme/ThemeSection";
 import type { Theme, User } from "../types";
 import { NotificationSettingsSection } from "../notifications/NotificationSettingsSection";
 import { ApiTokensSection } from "./ApiTokensSection";
@@ -134,7 +136,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
         </fieldset>
 
         <fieldset>
-          <legend>Theme</legend>
+          <legend>Appearance</legend>
           <div className="segmented">
             {THEMES.map(({ value, label }) => (
               <button key={value} className={user.theme === value ? "selected" : ""} onClick={() => patchProfile({ theme: value })}>
@@ -143,6 +145,8 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         </fieldset>
+
+        <ThemeSection user={user} instanceTheme={DEFAULT_THEME} save={(colorTheme) => patchProfile({ color_theme: colorTheme })} />
 
         <fieldset>
           <legend>Offline reading</legend>

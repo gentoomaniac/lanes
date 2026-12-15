@@ -16,6 +16,8 @@ export interface User {
   avatar_color: string;
   avatar_url: string | null;
   theme: Theme;
+  /** The user's own colour theme string; empty follows the instance default. */
+  color_theme: string;
   is_admin: boolean;
   created_at: string;
   /** Set until the user replaces a password an admin chose; the server blocks everything else. */

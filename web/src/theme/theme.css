@@ -1,0 +1,120 @@
+/* Colour themes: the picker in the profile dialog, the miniature of a theme and the link banner. */
+
+/* The miniature takes its colours from the theme variables set on it inline. */
+.theme-preview {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+  pointer-events: none;
+}
+
+.theme-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 14px;
+  padding: 0 6px;
+  background: var(--topbar-bg);
+}
+
+.theme-preview-logo {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--topbar-accent);
+}
+
+.theme-preview-link {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--topbar-text);
+  opacity: 0.7;
+}
+
+.theme-preview-action {
+  margin-left: auto;
+  width: 12px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--topbar-action-bg);
+}
+
+.theme-preview-page {
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+}
+
+.theme-preview-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 4px;
+  background: var(--list-bg);
+}
+
+.theme-preview-title {
+  width: 50%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.theme-preview-card {
+  height: 10px;
+  border-radius: 2px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 0 var(--border);
+}
+
+.theme-preview-card.short {
+  height: 6px;
+}
+
+.theme-preview-button {
+  width: 60%;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+
+.theme-section h3 {
+  margin: 14px 0 6px;
+}
+
+.theme-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: center;
+}
+
+.theme-tile:hover {
+  background: var(--surface-hover);
+}
+
+.theme-tile.selected {
+  border-color: var(--primary);
+}
+
+.theme-tile-name {
+  font-size: 13px;
+  font-weight: 600;
+}

@@ -70,6 +70,25 @@ orchid `#a1447f`, amber `#a85d12`, ocean `#2b6a99`, steel `#596273` and graphite
 gradients. The board header darkens whatever is behind it by half, so its white text stays
 readable on photos (3.9:1 on a pure white photo, far more on anything else).
 
+## Themes
+
+The slate violet on cool gray is the **default theme**, `lanes`. People can pick another in their
+profile (docs/design.md, "Colour themes"); each theme is a light and a dark palette, and the app
+keeps the text and buttons at AA whatever is chosen. The artwork always keeps the brand colours.
+
+| Theme | Idea |
+|-------|------|
+| Lanes | The default: slate violet on cool gray. |
+| Violet | The first Lanes look: saturated violet on warm paper. |
+| Olleet | Classic kanban blue, for people coming from older boards. |
+| Ocean | Deep teal with a cool sea-glass page. |
+| Forest | Moss green and soft stone. |
+| Ember | Burnt orange on warm sand. |
+| High contrast | Black and white with strong colours, for the clearest reading. |
+
+Olleet is a colour scheme only (a saturated blue top bar and primary, light gray-blue page, white
+cards); it is opt-in and carries no marks of any other product.
+
 ## Typography
 
 **Inter** (variable, weights 100 to 900) by the Inter Project Authors, under the SIL Open Font

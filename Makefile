@@ -36,8 +36,10 @@ web/node_modules: web/package-lock.json
 	cd web && npm ci --no-audit --no-fund --silent
 	touch web/node_modules
 
-# Type check and production build of the frontend (the build script runs tsc first).
+# Unit tests (the theme contrast guard), type check and production build of the frontend (the
+# build script runs tsc first).
 web-check: web/node_modules
+	cd web && npm test --silent
 	cd web && npm run --silent build
 
 # Renders the PWA icons in web/public from docs/assets/logo.svg (needs Chrome); the PNGs are committed.

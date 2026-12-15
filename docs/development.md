@@ -1,7 +1,7 @@
 # Development
 
 ```
-make check   # gofumpt, go vet, tests against a throwaway Postgres, frontend type check and build
+make check   # gofumpt, go vet, tests against a throwaway Postgres, frontend unit tests, type check and build
 make fmt     # format the Go code with gofumpt (the version CI uses)
 make e2e     # browser smoke test with screenshots (needs Chrome)
 make readme-shots  # retake the README screenshots in docs/assets/screenshots from a seeded demo (needs Chrome)
