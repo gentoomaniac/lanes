@@ -423,7 +423,7 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   board explicitly (recorded) to read members-only content.
 - **Migration:** `team_id` boards get the team as owner and keep their explicit members;
   personal boards keep their account owner; `public` becomes `world`; `team` and `private`
-  become `members`; every board_members role becomes plain membership; `owner_id` becomes
+  become `members`; `owner_id` becomes
   `created_by`; roles `admin` and `member` become `editor`, `observer` becomes `viewer`.
   Everything built on board roles follows: permissions, chat channel access,
   watching, card links (hidden cards), attachments, search, SSE rechecks, Trello import
