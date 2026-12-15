@@ -642,7 +642,9 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
   then attachment files after the commit, then `board.deleted`.
 - **Locks.** Every request (the two GETs too) runs `requireActiveAdminTx` in its transaction. A
   change that names an owner first locks the admin and the owner user rows together in id order
-  (`lockUsersInOrder`, matching `patchUser`), then team, then board.
+  (`lockUsersInOrder`), then team, then board. Rule for every transaction that locks several user
+  rows: take all of them in one statement ordered by id (`patchUser` locks the active admins and
+  its target that way), so that no two transactions wait for each other's row.
   `lockTeam` and `lockBoard` answer 404 when the row is gone.
 - **Frontend.** `web/src/pages/BoardsTab.tsx`: a table with search, team, visibility and
   archived filters, "Load more" paging and a row menu (open, join, archive/restore, visibility,

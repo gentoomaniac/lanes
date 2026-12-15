@@ -312,14 +312,13 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		}
 		if body.OwnerID != nil {
 			var isActive bool
-			err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1 FOR SHARE`, *body.OwnerID).Scan(&isActive)
+			err := tx.QueryRow(r.Context(), `SELECT id, NOT deactivated FROM users WHERE id = $1 FOR SHARE`, *body.OwnerID).Scan(&ownerID, &isActive)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isActive) {
 				return badRequest("the owner must be an active user")
 			}
 			if err != nil {
 				return err
 			}
-			ownerID = *body.OwnerID
 			if err := makeBoardAdmin(r.Context(), tx, boardID, ownerID); err != nil {
 				return err
 			}
@@ -334,7 +333,7 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 				}
 			}
 		}
-		if isTeamChanged := (wasTeamID == nil) != (teamID == nil) || (teamID != nil && *wasTeamID != *teamID); isTeamChanged {
+		if isTeamChanged := (wasTeamID == nil) != (teamID == nil) || (teamID != nil && !strings.EqualFold(*wasTeamID, *teamID)); isTeamChanged {
 			err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_moved", map[string]any{"from_team": wasTeamID, "to_team": teamID})
 			if err != nil {
 				return err

@@ -258,8 +258,8 @@ func TestEveryAccessGrantingChangeIsRecorded(t *testing.T) {
 	}
 	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"visibility": "public"})
 	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"team_id": team})
-	// Transferring the board to oneself is joining it: it gives the admin explicit access.
-	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": f.ada.id})
+	// Transferring the board to oneself is joining it: it gives the admin explicit access, however the id is spelled.
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": strings.ToUpper(f.ada.id)})
 	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": f.bob.id})
 
 	want := []string{"admin_visibility", "admin_moved", "admin_transferred", "admin_joined", "admin_transferred"}

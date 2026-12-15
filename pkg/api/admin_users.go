@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -154,14 +155,36 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 	var updated adminUser
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		// Locking every active admin makes concurrent demotions take turns, so the count of
-		// remaining admins below cannot be outdated.
-		rows, err := tx.Query(r.Context(), `SELECT id FROM users WHERE is_admin AND NOT deactivated ORDER BY id FOR UPDATE`)
+		// remaining admins below cannot be outdated. The target is locked in the same statement:
+		// user rows are always locked all at once in id order (see "Admin boards panel" in
+		// docs/design.md), or two transactions could each hold a row the other waits for.
+		rows, err := tx.Query(r.Context(),
+			`SELECT id, is_admin, deactivated FROM users WHERE (is_admin AND NOT deactivated) OR id = $1 ORDER BY id FOR UPDATE`,
+			targetID)
 		if err != nil {
 			return err
 		}
-		activeAdmins, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
+		var activeAdmins []string
+		var wasAdmin, wasDeactivated, isTargetFound bool
+		for rows.Next() {
+			var rowID string
+			var isAdminRow, isDeactivatedRow bool
+			if err := rows.Scan(&rowID, &isAdminRow, &isDeactivatedRow); err != nil {
+				return err
+			}
+			if isAdminRow && !isDeactivatedRow {
+				activeAdmins = append(activeAdmins, rowID)
+			}
+			// The id as the database spells it, so that the comparisons below do not depend on case.
+			if rowID == strings.ToLower(targetID) {
+				targetID, wasAdmin, wasDeactivated, isTargetFound = rowID, isAdminRow, isDeactivatedRow, true
+			}
+		}
+		if err := rows.Err(); err != nil {
 			return err
+		}
+		if !isTargetFound {
+			return pgx.ErrNoRows
 		}
 		// The admin check at the top ran before the body was read and may be outdated: an admin who
 		// was demoted or deactivated meanwhile (and so lost the session) must not go on.
@@ -171,12 +194,6 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		}
 		if !slices.Contains(activeAdmins, me.ID) || !hasLiveSession {
 			return errForbidden
-		}
-		var wasAdmin, wasDeactivated bool
-		err = tx.QueryRow(r.Context(), `SELECT is_admin, deactivated FROM users WHERE id = $1 FOR UPDATE`, targetID).
-			Scan(&wasAdmin, &wasDeactivated)
-		if err != nil {
-			return err
 		}
 		isAdmin, isDeactivated := wasAdmin, wasDeactivated
 		if body.IsAdmin != nil {
