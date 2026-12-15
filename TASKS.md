@@ -21,7 +21,8 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    visibility and transfers; visibility members | instance ("Public") | world (with link,
    without login), replacing public boards and board roles. Covers the earlier "external
    boards" and "team admins manage all team boards" tasks. See "Board ownership and access" in
-   docs/design.md. Board roles become editor | viewer (observer renamed, user 2026-12-15). After
+   docs/design.md. Board roles become editor | viewer (observer renamed, user 2026-12-15). Board settings show owner-only
+   options read-only to the other members (user 2026-12-15). After
    notifications and the admin boards panel merge (both build on the
    current roles and get adapted here).
 6. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
@@ -59,11 +60,15 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    pick boards and target per board, one member mapping, background import with progress,
    attachment files and cross-board card links. See "Account import from Trello" in
    docs/design.md. Can start any time (builds on the existing importer).
+15. **In-app dialogs instead of browser alerts** (user, 2026-12-15: "that needs a nicer in-app
+   modal than a javascript alert"). Replace every `window.confirm`, `alert` and `prompt` (16
+   places) with a shared confirm dialog in the app's style; destructive actions in red.
 
 ## Later
 
 - **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way
-  sync; see "Linked Trello boards" in docs/design.md. After the Trello account import.
+  sync; see "Linked Trello boards" in docs/design.md. Conflicts: user-chosen merge behaviour,
+  default an error naming the conflicting Trello change. After the Trello account import.
 - Calendar and table views, workspace-wide views
 - Board and card templates
 - Personal inbox, automation rules

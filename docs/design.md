@@ -427,6 +427,10 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   Non-members of an `instance` or `world` board read only (cards, comments, attachments); they
   cannot watch it, chat in it or see member e-mail addresses. Search gets the option "include
   public boards" (instance and world boards the user is not a member of).
+- **Board settings for everyone** (user, 2026-12-15: "board settings should allow visibility;
+  members can see owner only options but not change them"): the board settings panel shows
+  visibility, owner, activity visibility, transfer and delete to every member; for anyone but
+  the owner these are shown read-only (disabled, with "Only the board owner can change this").
 - **Defaults taken:** new boards are `members`; creating a team board needs team membership;
   a team member may add other people (guests) to a team board; instance admins still join a
   board explicitly (recorded) to read members-only content.
@@ -1143,7 +1147,10 @@ sync Trello on updates". Builds on the account import (same connection, same map
    the instance is reachable from the internet.
 2. **Two-way sync.** Lanes edits are written back to Trello (needs `scope=read,write`). Conflict
    rule needed (last writer wins per field, or Trello wins); moves and positions are the hard
-   part. Only after the mirror proves itself.
+   part. Only after the mirror proves itself. Conflicting edits follow a "merge behaviour" the
+   user picks per linked board (user, 2026-12-15); the default is an error: the change is not
+   applied and Lanes says that the linked Trello board changed the same thing, showing both
+   values to choose from. Other choices: Trello wins, Lanes wins, newest wins.
 3. **Unlink** turns a linked board into a normal Lanes board.
 ## Repository layout
 
