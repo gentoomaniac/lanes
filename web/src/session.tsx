@@ -4,6 +4,7 @@ import { syncWorker } from "./offlineSaving";
 import { useOnline } from "./online";
 import { isLogoutPending, LOGGING_OUT_ERROR, onLogoutPendingChange, setLogoutPending } from "./pendingLogout";
 import { DEFAULT_THEME, applyResolvedTheme, parseTheme, resolveTheme, themeString, usableTheme, type ThemeSpec } from "./theme/engine";
+import { forgetThemeInAddress, themeFromAddress } from "./theme/share";
 import type { Theme, User } from "./types";
 
 interface Session {
@@ -15,6 +16,9 @@ interface Session {
   logout: () => Promise<void>;
   /** Set when a logout could not be made durable; the login page shows it. */
   logoutNotice: string;
+  /** A theme shown for a look (a shared link) that is not saved; null when there is none. */
+  previewTheme: ThemeSpec | null;
+  setPreviewTheme: (theme: ThemeSpec | null) => void;
 }
 
 const LOGOUT_TIMEOUT_MS = 5000;
@@ -38,9 +42,9 @@ export function useSession(): Session {
   return session;
 }
 
-/** The theme in use: the user's own, else the built-in one. */
-export function effectiveTheme(user: User | null): ThemeSpec {
-  return usableTheme(parseTheme(user?.color_theme ?? "")) ?? DEFAULT_THEME;
+/** The theme in use: a preview, else the user's own, else the built-in one. */
+export function effectiveTheme(user: User | null, previewTheme: ThemeSpec | null): ThemeSpec {
+  return previewTheme ?? usableTheme(parseTheme(user?.color_theme ?? "")) ?? DEFAULT_THEME;
 }
 
 /** Sets data-theme and the theme variables on <html>; "system" follows prefers-color-scheme live. */
@@ -62,8 +66,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [logoutNotice, setLogoutNotice] = useState("");
+  const [previewTheme, setPreviewTheme] = useState<ThemeSpec | null>(themeFromAddress);
 
-  useAppliedTheme(user?.theme ?? "system", effectiveTheme(user), !isLoading);
+  useAppliedTheme(user?.theme ?? "system", effectiveTheme(user, previewTheme), !isLoading);
+
+  // The first render has read the link, before the router can redirect a logged-out visitor.
+  useEffect(forgetThemeInAddress, []);
 
   useEffect(() => {
     // Any 401, of a read or a change, ends the login and what the device saved of it.
@@ -114,6 +122,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     else if (!isStored) setLogoutNotice(LOGOUT_NOTICE);
   }, []);
 
-  const session = useMemo(() => ({ user, isLoading, setUser, logout, logoutNotice }), [user, isLoading, logout, logoutNotice]);
+  const session = useMemo(() => ({ user, isLoading, setUser, logout, logoutNotice, previewTheme, setPreviewTheme }), [user, isLoading, logout, logoutNotice, previewTheme]);
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }

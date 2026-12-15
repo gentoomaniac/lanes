@@ -118,3 +118,86 @@
   font-size: 13px;
   font-weight: 600;
 }
+
+.theme-custom {
+  display: grid;
+  grid-template-columns: 1fr minmax(120px, 160px);
+  gap: 12px;
+  align-items: start;
+}
+
+.theme-custom-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.theme-color-input {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.theme-color-input input[type="color"] {
+  width: 56px;
+  height: 32px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.theme-checks {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.theme-checks li::before {
+  display: inline-block;
+  width: 1.4em;
+  font-weight: 700;
+}
+
+.theme-checks .pass::before {
+  content: "\2713";
+  color: var(--success);
+}
+
+.theme-checks .fail::before {
+  content: "!";
+  color: var(--danger);
+}
+
+.theme-string {
+  flex: 1;
+  font-family: ui-monospace, monospace;
+}
+
+/* A shared theme waits for a decision at the bottom of the screen. */
+.theme-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 32px);
+  padding: 10px 14px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-raised);
+}
+
+@media (max-width: 520px) {
+  .theme-custom {
+    grid-template-columns: 1fr;
+  }
+}

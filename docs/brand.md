@@ -86,6 +86,9 @@ keeps the text and buttons at AA whatever is chosen. The artwork always keeps th
 | Ember | Burnt orange on warm sand. |
 | High contrast | Black and white with strong colours, for the clearest reading. |
 
+A custom theme is two or three colours (primary, top bar, optional page); the string, such as
+`#0e7490,#0f3d4c`, can be copied, pasted and shared as a link.
+
 Olleet is a colour scheme only (a saturated blue top bar and primary, light gray-blue page, white
 cards); it is opt-in and carries no marks of any other product.
 

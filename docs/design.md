@@ -2014,6 +2014,15 @@ never changed by a theme.
   (synced across devices) wins. The `theme-color` metas of `index.html` follow the theme's top bar
   (in the app's light or dark mode, not the system's), so the browser and the installed app are
   painted in it.
+- **Custom themes and sharing:** the profile dialog edits a custom theme with colour inputs
+  (primary, top bar, optional page), shows a miniature and the contrast of the result, and takes a
+  theme string, a preset name or a theme link as pasted text. "Copy theme" puts the string and a link
+  (`/?theme=<string>`) on the clipboard. Everyone sees and can share every preset and custom theme,
+  not only admins. Pasted text and the `theme` parameter are user input: both go through the same
+  strict `parseTheme` (exactly a known id or 2 or 3 six-digit hex colours, nothing else), and
+  junk is refused or ignored. Opening a link **never applies silently**: the app wears the theme
+  for a look, shows a banner with "Apply" and "Dismiss" and removes the parameter from the
+  address; only "Apply" stores it (logged-out visitors are offered the log in first).
 - **Top bar tokens:** the bar has its own `--topbar-*` variables (background, text, accent for the
   logo, action button), so a theme can paint it in a colour; they default to the page's.
 

@@ -655,6 +655,111 @@ try {
   if (await avatarImage(".topbar .avatar")) problems.push("avatar: the top bar still shows the picture after removing it");
   if (await avatarImage(".card-front .card-members .avatar")) problems.push("avatar: the card front still shows the picture after removing it");
 
+  step("themes: pick a preset, edit a custom theme, paste and share one, keep it after a reload");
+  const boardUrl = page.url();
+  const topbarColor = () => page.$eval(".topbar", (bar) => getComputedStyle(bar).backgroundColor);
+  const waitForTopbar = (rgb) => page.waitForFunction((rgb) => getComputedStyle(document.querySelector(".topbar")).backgroundColor === rgb, { timeout: 5000 }, rgb);
+  const openProfileDialog = async () => {
+    await page.click(".topbar .avatar-button");
+    await clickText(".popover .menu-item", "Profile");
+  };
+  const patchMe = (patch) =>
+    page.evaluate(
+      (patch) => fetch("/api/me", { method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "lanes" }, body: JSON.stringify(patch) }).then((response) => response.status),
+      patch,
+    );
+  const colorThemeOfMe = () => page.evaluate(() => fetch("/api/me").then((response) => response.json()).then((me) => me.color_theme));
+  /** Sets a colour input the way a person does: React only listens to the input event. */
+  const setColor = (label, value) =>
+    page.evaluate(
+      (label, value) => {
+        const input = [...document.querySelectorAll(".theme-color-input")].find((el) => el.textContent.includes(label)).querySelector('input[type="color"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      label,
+      value,
+    );
+
+  await openProfileDialog();
+  await clickText(".theme-tile", "Olleet");
+  await waitForTopbar("rgb(0, 121, 191)");
+  if ((await colorThemeOfMe()) !== "olleet") problems.push("themes: picking a preset is not stored on the server");
+
+  // A custom theme: the contrast list tells how it reads, and a pale primary is adjusted, not allowed to fail.
+  await setColor("Primary", "#7a1f5c");
+  await setColor("Top bar", "#7a1f5c");
+  await page.waitForSelector(".theme-checks .pass");
+  if (await page.$(".theme-checks .fail")) problems.push("themes: the contrast guard let a custom theme fall below AA");
+  await page.$eval(".theme-checks", (el) => el.scrollIntoView({ block: "center" }));
+  await shot("07a-theme-editor-light");
+  await clickText(".dialog button", "Use custom theme");
+  await waitForTopbar("rgb(122, 31, 92)");
+  if ((await colorThemeOfMe()) !== "#7a1f5c,#7a1f5c") problems.push("themes: the custom theme is not stored");
+  await setColor("Primary", "#ffff00");
+  await page.waitForFunction(() => [...document.querySelectorAll('.theme-section [role="status"]')].some((note) => note.textContent.includes("adjusted")));
+  await clickText(".dialog button", "Use custom theme");
+  const primaryAfterGuard = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--primary").trim());
+  if (primaryAfterGuard === "#ffff00") problems.push("themes: a yellow primary was applied unguarded (white text on it would be unreadable)");
+
+  // Pasting: junk is refused with a message, a theme string is used.
+  await page.type('input[aria-label="Paste a theme"]', "javascript:alert(1)");
+  await clickText(".dialog button", "Use pasted theme");
+  await page.waitForFunction(() => [...document.querySelectorAll('.theme-section [role="status"]')].some((note) => note.textContent.includes("not a theme")));
+  await page.$eval('input[aria-label="Paste a theme"]', (input) => (input.value = ""));
+  await page.type('input[aria-label="Paste a theme"]', "#0E7490,#0F3D4C");
+  await clickText(".dialog button", "Use pasted theme");
+  await waitForTopbar("rgb(15, 61, 76)");
+  if ((await colorThemeOfMe()) !== "#0e7490,#0f3d4c") problems.push("themes: a pasted theme string is not stored in its canonical form");
+  const shareString = await page.$eval('input[aria-label="Theme string"]', (input) => input.value);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".dialog", { hidden: true });
+
+  await page.reload();
+  await page.waitForSelector(".topbar");
+  if ((await topbarColor()) !== "rgb(15, 61, 76)") problems.push("themes: the theme is gone after a reload");
+  if (!(await page.evaluate(() => localStorage.getItem("lanes.paint")))) problems.push("themes: no stored copy for the first paint");
+
+  // A shared link only previews: nothing is saved until "Apply".
+  await patchMe({ color_theme: "ember" });
+  await page.goto(`${baseUrl}/?theme=${encodeURIComponent(shareString)}`);
+  await page.waitForSelector(".theme-banner");
+  await waitForTopbar("rgb(15, 61, 76)");
+  if ((await colorThemeOfMe()) !== "ember") problems.push("themes: opening a shared link changed the theme without asking");
+  if (new URL(page.url()).searchParams.has("theme")) problems.push("themes: the shared theme stays in the address");
+  await shot("07b-theme-link-preview");
+  await clickText(".theme-banner button", "Dismiss");
+  await waitForTopbar("rgb(58, 33, 24)");
+  await page.goto(`${baseUrl}/?theme=${encodeURIComponent("<script>alert(1)</script>")}`);
+  await page.waitForSelector(".topbar");
+  if (await page.$(".theme-banner")) problems.push("themes: a malformed shared theme was offered");
+  await page.goto(`${baseUrl}/?theme=olleet`);
+  await clickText(".theme-banner button", "Apply");
+  await page.waitForSelector(".theme-banner", { hidden: true });
+  if ((await colorThemeOfMe()) !== "olleet") problems.push("themes: Apply did not store the shared theme");
+  await page.goto(boardUrl);
+
+  // The gallery: a few themes in light, dark and on a phone.
+  for (const id of ["olleet", "violet", "ocean", "contrast"]) {
+    await patchMe({ color_theme: id });
+    await page.reload();
+    await page.waitForSelector(".card-front");
+    await shot(`07c-theme-${id}-light`);
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+    await sleep(300);
+    await shot(`07c-theme-${id}-dark`);
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  }
+  await patchMe({ color_theme: "olleet" });
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  await shot("07c-theme-olleet-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await patchMe({ color_theme: "" });
+  await page.reload();
+  await page.waitForSelector(".card-front");
+
   step("search finds a card and opens it");
   await page.keyboard.press("/");
   await page.keyboard.type("write the SPEC");

@@ -12,6 +12,7 @@ import { ImportTrelloPage } from "./pages/ImportTrelloPage";
 import { TeamPage } from "./pages/TeamPage";
 import { TrelloConnectPage } from "./pages/TrelloConnectPage";
 import { useSession } from "./session";
+import { ThemeBanner } from "./theme/ThemeBanner";
 
 /** Pages that need a login: logged-out visitors are sent to /login and back afterwards. */
 function RequireLogin() {
@@ -40,23 +41,26 @@ export function App() {
   const { user } = useSession();
   if (user?.must_change_password) return <ForcedPasswordChange />;
   return (
-    <Routes>
-      <Route path="/login" element={<AuthPage mode="login" />} />
-      <Route path="/register" element={<AuthPage mode="register" />} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
-      <Route element={<AppShell />}>
-        <Route path="/b/:boardId" element={<BoardPage />}>
-          <Route path="c/:cardId" element={<CardModal />} />
+    <>
+      <ThemeBanner />
+      <Routes>
+        <Route path="/login" element={<AuthPage mode="login" />} />
+        <Route path="/register" element={<AuthPage mode="register" />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route element={<AppShell />}>
+          <Route path="/b/:boardId" element={<BoardPage />}>
+            <Route path="c/:cardId" element={<CardModal />} />
+          </Route>
+          <Route element={<RequireLogin />}>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/t/:teamId" element={<TeamPage />} />
+            <Route path="/admin" element={<AdminPage />} />
+            <Route path="/import/trello" element={<ImportTrelloPage />} />
+            <Route path="/import/trello/connect" element={<TrelloConnectPage />} />
+          </Route>
         </Route>
-        <Route element={<RequireLogin />}>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/t/:teamId" element={<TeamPage />} />
-          <Route path="/admin" element={<AdminPage />} />
-          <Route path="/import/trello" element={<ImportTrelloPage />} />
-          <Route path="/import/trello/connect" element={<TrelloConnectPage />} />
-        </Route>
-      </Route>
-    </Routes>
+      </Routes>
+    </>
   );
 }
