@@ -85,3 +85,95 @@
 .user-actions {
   flex-wrap: wrap;
 }
+
+.admin-boards-section {
+  max-width: none;
+}
+
+.board-filters input[type="search"] {
+  min-width: 200px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.admin-boards {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.admin-boards th,
+.admin-boards td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.admin-boards th {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.admin-boards tr.archived .board-title-cell {
+  color: var(--text-muted);
+}
+
+.board-title-cell {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.board-title-cell .role-badge {
+  margin-left: 8px;
+}
+
+.board-actions-cell {
+  text-align: right;
+}
+
+/* Phone: each board becomes a card, the column names move in front of the values. */
+@media (max-width: 720px) {
+  .admin-boards,
+  .admin-boards tbody,
+  .admin-boards tr,
+  .admin-boards td {
+    display: block;
+  }
+
+  .admin-boards thead {
+    display: none;
+  }
+
+  .admin-boards tr {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .admin-boards td {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    border: 0;
+    padding: 4px 12px;
+  }
+
+  .admin-boards td[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-muted);
+  }
+
+  .board-actions-cell {
+    justify-content: flex-end;
+  }
+}

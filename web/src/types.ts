@@ -294,3 +294,29 @@ export interface CardLink {
   blocks_target: boolean;
   other: LinkedCard;
 }
+
+export interface NamedRef {
+  id: string;
+  name: string;
+}
+
+/** A board in the admin panel: metadata only, no content. */
+export interface AdminBoard {
+  id: string;
+  title: string;
+  team: NamedRef | null;
+  owner: NamedRef;
+  visibility: Visibility;
+  archived: boolean;
+  member_count: number;
+  card_count: number;
+  last_activity: string;
+  created_at: string;
+  /** The calling admin can already open the board. */
+  is_member: boolean;
+}
+
+export interface AdminBoardPage {
+  boards: AdminBoard[];
+  next_cursor: string | null;
+}

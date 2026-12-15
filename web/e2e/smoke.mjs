@@ -600,6 +600,7 @@ try {
   await invitedPage.waitForSelector(".topbar .avatar");
   const invitedTeams = await invitedPage.evaluate(async () => (await fetch("/api/teams")).json());
   if (!invitedTeams.some((team) => team.name === "Platform")) problems.push("the invited user did not join the team");
+  await apiSend("POST", "/boards", { title: "Ines private plans" }, invitedPage);
   await invited.close();
 
   step("admin creates a user who must change the password");
@@ -643,6 +644,34 @@ try {
   await forgotPage.waitForSelector(".form-error");
   await forgotPage.screenshot({ path: `${shotsDir}/05o-reset-password-invalid.png` });
   await forgotPage.close();
+
+  step("admin boards tab: find a board, archive and restore it, join it");
+  await page.goto(`${baseUrl}/admin`);
+  await page.waitForSelector(".admin-tabs");
+  await clickText(".admin-tabs button", "Boards");
+  await page.waitForSelector(".admin-boards tbody tr");
+  await page.type('.board-filters input[type="search"]', "Ines");
+  await page.waitForFunction(() => document.querySelectorAll(".admin-boards tbody tr").length === 1);
+  await shot("05p-admin-boards-light");
+  const rowAction = async (text) => {
+    await page.click(".admin-boards tbody tr .board-actions-cell button");
+    await clickText(".popover .menu-item", text);
+  };
+  await rowAction("Archive");
+  await page.waitForSelector(".admin-boards tr.archived");
+  await rowAction("Restore");
+  await page.waitForSelector(".admin-boards tr:not(.archived)");
+  if ((await api("/admin/boards?q=Ines")).boards[0].archived) problems.push("admin boards: restore did not stick");
+  await rowAction("Join as admin");
+  await page.waitForSelector(".dialog");
+  await shot("05q-admin-board-join-light");
+  await clickText(".dialog button", "Join board");
+  await page.waitForSelector(".dialog", { hidden: true });
+  await page.click(".admin-boards tbody tr .board-actions-cell button");
+  await page.waitForSelector(".popover a.menu-item");
+  await page.keyboard.press("Escape");
+  const joinedBoard = (await api("/admin/boards?q=Ines")).boards[0];
+  if (!joinedBoard.is_member || (await api(`/boards/${joinedBoard.id}`)).my_role !== "admin") problems.push("admin boards: join did not give access");
 
   step("phone width, light");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
@@ -733,6 +762,9 @@ try {
   await clickText(".admin-tabs button", "Users");
   await page.waitForSelector(".user-row");
   await shot("11-admin-users-phone");
+  await clickText(".admin-tabs button", "Boards");
+  await page.waitForSelector(".admin-boards tbody tr");
+  await shot("11b-admin-boards-phone");
   await page.setViewport({ width: 1280, height: 800 });
 
   step("server settings in dark");
@@ -742,6 +774,9 @@ try {
   await clickText(".admin-tabs button", "Users");
   await page.waitForSelector(".user-row");
   await shot("08d-admin-users-dark");
+  await clickText(".admin-tabs button", "Boards");
+  await page.waitForSelector(".admin-boards tbody tr");
+  await shot("08g-admin-boards-dark");
   await clickText(".admin-tabs button", "Invites");
   await page.waitForSelector(".member-row");
   await shot("08e-admin-invites-dark");
