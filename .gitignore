@@ -1,0 +1,4 @@
+dist/
+/bin/
+/web/node_modules/
+/web/dist/
