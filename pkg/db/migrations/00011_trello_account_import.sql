@@ -36,21 +36,32 @@ CREATE INDEX trello_objects_board_kind_idx ON trello_objects (trello_id) WHERE k
 
 -- One row per account import: the background job's progress. `boards` holds a JSON list with the
 -- state of every chosen board (pending, running, done or failed, the new board, warnings, errors).
--- A job that was running when the server stopped is marked failed at the next start.
+-- Jobs wait in `queued` until one of the server's few workers is free. `owner` names the server
+-- process that runs the job and `heartbeat_at` is refreshed by it every 30 seconds: a job whose
+-- heartbeat is older than two minutes is failed by any server (its process is gone).
+-- `staged_keys` are stored attachment files that no board has taken over yet; whoever fails the
+-- job deletes them. `bytes_downloaded` counts every byte read from Trello, for the download
+-- budgets.
 CREATE TABLE trello_imports (
-    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id     uuid NOT NULL REFERENCES users ON DELETE CASCADE,
-    status      text NOT NULL CHECK (status IN ('running', 'done', 'failed')),
-    boards      jsonb NOT NULL,
-    cards_done  integer NOT NULL DEFAULT 0,
-    files_done  integer NOT NULL DEFAULT 0,
-    error       text NOT NULL DEFAULT '',
-    started_at  timestamptz NOT NULL DEFAULT now(),
-    finished_at timestamptz
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    status           text NOT NULL CHECK (status IN ('queued', 'running', 'done', 'done_with_errors', 'failed', 'cancelled')),
+    boards           jsonb NOT NULL,
+    cards_done       integer NOT NULL DEFAULT 0,
+    files_done       integer NOT NULL DEFAULT 0,
+    bytes_downloaded bigint NOT NULL DEFAULT 0,
+    error            text NOT NULL DEFAULT '',
+    cancel_requested boolean NOT NULL DEFAULT false,
+    staged_keys      text[] NOT NULL DEFAULT '{}',
+    owner            text NOT NULL,
+    heartbeat_at     timestamptz NOT NULL DEFAULT now(),
+    started_at       timestamptz NOT NULL DEFAULT now(),
+    finished_at      timestamptz
 );
--- At most one running import per user.
-CREATE UNIQUE INDEX trello_imports_one_running_idx ON trello_imports (user_id) WHERE status = 'running';
+-- At most one waiting or running import per user.
+CREATE UNIQUE INDEX trello_imports_one_active_idx ON trello_imports (user_id) WHERE status IN ('queued', 'running');
 CREATE INDEX trello_imports_user_idx ON trello_imports (user_id, started_at DESC);
+CREATE INDEX trello_imports_started_idx ON trello_imports (started_at);
 
 -- +goose Down
 DROP TABLE trello_imports;

@@ -242,3 +242,12 @@
 .trello-board-row input[type="checkbox"] {
   flex-shrink: 0;
 }
+
+.import-page .home-section h3 {
+  margin: 16px 0 8px;
+  font-size: 15px;
+}
+
+.trello-progress > .button {
+  margin-top: 12px;
+}

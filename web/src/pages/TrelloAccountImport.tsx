@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api, ApiError, errorMessage } from "../api";
 import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
-import type { Team, TrelloAccount, TrelloBoard, TrelloImport, TrelloMember } from "../types";
+import type { Team, TrelloAccount, TrelloBoard, TrelloImport, TrelloImportBoard, TrelloMember } from "../types";
 import { trelloAuthorizeUrl } from "./TrelloConnectPage";
 
 const POLL_MS = 1500;
@@ -45,13 +45,14 @@ export function TrelloAccountImport() {
   }, []);
 
   const importId = importView?.id;
-  const isRunning = importView?.status === "running";
+  // A queued import counts as running: it starts when a worker is free.
+  const isRunning = importView?.status === "running" || importView?.status === "queued";
   useEffect(() => {
     if (!importId || !isRunning) return;
     const timer = setInterval(() => {
       api.get<TrelloImport>(`/import/trello/imports/${importId}`).then((view) => {
         setImportView(view);
-        if (view.status !== "running") void loadAccount(); // the token is gone now
+        if (view.status !== "running" && view.status !== "queued") void loadAccount(); // the token is gone now
       }, (e) => setError(errorMessage(e)));
     }, POLL_MS);
     return () => clearInterval(timer);
@@ -97,6 +98,11 @@ export function TrelloAccountImport() {
       window.location.assign(trelloAuthorizeUrl(apiKey, state));
     });
 
+  const cancelImport = (view: TrelloImport) =>
+    attempt(async () => {
+      setImportView(await api.post<TrelloImport>(`/import/trello/imports/${view.id}/cancel`));
+    });
+
   const disconnect = () =>
     attempt(async () => {
       await api.delete("/import/trello/connection");
@@ -117,7 +123,7 @@ export function TrelloAccountImport() {
   const startImport = () =>
     attempt(async () => {
       const started = await api.post<TrelloImport>("/import/trello/imports", {
-        boards: selectedBoards.map((board) => ({ trello_id: board.id, team_id: choices[board.id].teamId || null })),
+        boards: selectedBoards.map((board) => ({ trello_id: board.id, name: board.name, team_id: choices[board.id].teamId || null })),
         mapping: nullIfSkipped(mapping),
       });
       setMembers(null);
@@ -131,7 +137,7 @@ export function TrelloAccountImport() {
       <h2>Import your Trello account</h2>
       {error && <p className="form-error" role="alert">{error}</p>}
 
-      {importView && <ImportProgress view={importView} teams={teams} onDismiss={() => setImportView(null)} />}
+      {importView && <ImportProgress view={importView} teams={teams} isBusy={isBusy} onCancel={() => void cancelImport(importView)} onDismiss={() => setImportView(null)} />}
 
       {!importView && !isConnected && (
         <ConnectForm
@@ -315,22 +321,48 @@ function BoardPicker({ boards, teams, choices, onChange }: BoardPickerProps) {
   );
 }
 
-function ImportProgress({ view, teams, onDismiss }: { view: TrelloImport; teams: Team[]; onDismiss: () => void }) {
-  const isRunning = view.status === "running";
+interface ImportProgressProps {
+  view: TrelloImport;
+  teams: Team[];
+  isBusy: boolean;
+  onCancel: () => void;
+  onDismiss: () => void;
+}
+
+function ImportProgress({ view, teams, isBusy, onCancel, onDismiss }: ImportProgressProps) {
+  const isActive = view.status === "running" || view.status === "queued";
   const teamName = (teamId: string | null) => teams.find((team) => team.id === teamId)?.name;
+  const stateText = (board: TrelloImportBoard) => {
+    if (board.state === "done") return `${board.cards} cards, ${board.files} files`;
+    if (board.state === "failed") return "Failed";
+    if (board.state === "running") return "Importing…";
+    return isActive ? "Waiting" : "Skipped";
+  };
   return (
     <div className="trello-progress" aria-live="polite">
-      {isRunning ? (
+      {view.status === "queued" && (
+        <p>
+          Waiting for its turn: {view.queue_position === 1 ? "this import starts next" : `${view.queue_position} imports are ahead, this one is number ${view.queue_position}`}. Other imports are running on this server.
+        </p>
+      )}
+      {view.status === "running" && (
         <p>
           Importing board {Math.min(view.boards_done + 1, view.boards_total)} of {view.boards_total}: {view.cards_done} cards and {view.files_done} files so far.
         </p>
-      ) : view.status === "failed" ? (
-        <p className="form-error" role="alert">
-          The import stopped: {view.error}
-        </p>
-      ) : (
+      )}
+      {view.status === "done" && (
         <p>
           Import finished: {view.cards_done} cards and {view.files_done} files.
+        </p>
+      )}
+      {view.status === "done_with_errors" && (
+        <p className="form-error" role="alert">
+          Import finished with errors ({view.error}) {view.cards_done} cards and {view.files_done} files were imported.
+        </p>
+      )}
+      {(view.status === "failed" || view.status === "cancelled") && (
+        <p className="form-error" role="alert">
+          {view.status === "cancelled" ? "The import was cancelled." : `The import failed: ${view.error}`} {view.cards_done} cards and {view.files_done} files were imported before.
         </p>
       )}
       <progress aria-label="Import progress" max={view.boards_total} value={view.boards_done} />
@@ -341,9 +373,7 @@ function ImportProgress({ view, teams, onDismiss }: { view: TrelloImport; teams:
               {board.state === "done" && board.board_id ? <Link to={`/b/${board.board_id}`}>{board.name}</Link> : board.name || `Board ${index + 1}`}
               {teamName(board.team_id) && <span className="hint"> in {teamName(board.team_id)}</span>}
             </span>
-            <span className="trello-result-state">
-              {{ pending: "Waiting", running: "Importing…", done: `${board.cards} cards, ${board.files} files`, failed: "Failed" }[board.state]}
-            </span>
+            <span className="trello-result-state">{stateText(board)}</span>
             {board.error && <p className="form-error">{board.error}</p>}
             {board.warnings.length > 0 && (
               <details>
@@ -358,7 +388,11 @@ function ImportProgress({ view, teams, onDismiss }: { view: TrelloImport; teams:
           </li>
         ))}
       </ul>
-      {!isRunning && (
+      {isActive ? (
+        <button className="button" onClick={onCancel} disabled={isBusy}>
+          {view.status === "queued" ? "Cancel" : "Cancel after the current board"}
+        </button>
+      ) : (
         <button className="button" onClick={onDismiss}>
           Import more boards
         </button>

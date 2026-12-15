@@ -1,0 +1,202 @@
+package api_test
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gentoomaniac/lanes/pkg/api"
+)
+
+// blockingBoard makes the fake hold back the answer for the board until the returned function
+// is called.
+func blockingBoard(fake *fakeTrello, board obj) (release func()) {
+	gate := make(chan struct{})
+	fake.handle("/1/boards/"+board["id"].(string), func(w http.ResponseWriter, r *http.Request) {
+		<-gate
+		writeFakeJSON(w, board)
+	})
+	return func() { close(gate) }
+}
+
+// waitForStatus polls the latest import of the client until it has the status.
+func waitForStatus(t *testing.T, c *client, status string) obj {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		view := c.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)
+		if view["status"] == status {
+			return view
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the import never became %s: %v", status, view)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestImportsBeyondTheWorkerLimitWaitInOrderAndCanBeCancelled(t *testing.T) {
+	e, fake, ada := connectedFixture(t)
+	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "Slow board"))
+	request := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
+	users := []*client{ada, e.register("bob"), e.register("cy"), e.register("dan")}
+	for _, user := range users[1:] {
+		user.connectTrello()
+	}
+
+	// Two workers: the first two imports run, the others queue up.
+	users[0].expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
+	users[1].expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
+	waitForStatus(t, users[0], "running")
+	waitForStatus(t, users[1], "running")
+	cy := users[2].expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
+	dan := users[3].expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
+	if cy["status"] != "queued" || cy["queue_position"] != 1.0 || dan["queue_position"] != 2.0 {
+		t.Fatalf("queued imports: %v %v", cy, dan)
+	}
+
+	// A waiting import can be cancelled at once; its token goes with it.
+	cancelled := users[3].expect(http.StatusOK, "POST", "/api/import/trello/imports/"+id(dan)+"/cancel", nil)
+	if cancelled["status"] != "cancelled" {
+		t.Fatalf("cancelled while waiting: %v", cancelled)
+	}
+	if users[3].expect(http.StatusOK, "GET", "/api/import/trello/account", nil)["connected"] != false {
+		t.Error("the token of a cancelled import must be deleted")
+	}
+	users[3].expect(http.StatusConflict, "POST", "/api/import/trello/imports/"+id(dan)+"/cancel", nil)
+	users[0].expect(http.StatusNotFound, "POST", "/api/import/trello/imports/"+id(dan)+"/cancel", nil)
+
+	release()
+	for _, user := range users[:3] {
+		if view := waitForImport(t, user); view["status"] != "done" {
+			t.Errorf("import: %v", view)
+		}
+	}
+}
+
+func TestStartingImportsIsRateLimitedPerUser(t *testing.T) {
+	_, fake, ada := connectedFixture(t)
+	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
+	request := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
+
+	for i := range 5 {
+		if i > 0 {
+			ada.connectTrello()
+		}
+		ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
+		waitForImport(t, ada)
+	}
+	ada.connectTrello()
+	ada.expect(http.StatusTooManyRequests, "POST", "/api/import/trello/imports", request)
+}
+
+func TestRunningImportStopsAfterTheBoardWhenCancelled(t *testing.T) {
+	_, fake, ada := connectedFixture(t)
+	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "First"))
+	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Second"), "http://127.0.0.1:1")
+
+	started := ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{
+		"boards": []obj{{"trello_id": fakeBoardOne}, {"trello_id": fakeBoardTwo}},
+	})
+	waitForStatus(t, ada, "running")
+	ada.expect(http.StatusOK, "POST", "/api/import/trello/imports/"+id(started)+"/cancel", nil)
+	release()
+
+	view := waitForImport(t, ada)
+	boards := view["boards"].([]any)
+	if view["status"] != "cancelled" || boards[0].(obj)["state"] != "done" || boards[1].(obj)["state"] != "pending" {
+		t.Fatalf("cancelled import: %v", view)
+	}
+	if ada.expect(http.StatusOK, "GET", "/api/import/trello/account", nil)["connected"] != false {
+		t.Error("the token must be gone after a cancelled import")
+	}
+}
+
+func TestImportStopsWhenTheConnectionEnds(t *testing.T) {
+	_, fake, ada := connectedFixture(t)
+	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "First"))
+	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Second"), "http://127.0.0.1:1")
+
+	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{
+		"boards": []obj{{"trello_id": fakeBoardOne}, {"trello_id": fakeBoardTwo}},
+	})
+	waitForStatus(t, ada, "running")
+	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/import/trello/connection", nil)
+	release()
+
+	view := waitForImport(t, ada)
+	boards := view["boards"].([]any)
+	if view["status"] != "failed" || !strings.Contains(view["error"].(string), "connection ended") || boards[1].(obj)["state"] != "pending" {
+		t.Fatalf("import after a disconnect: %v", view)
+	}
+	if fake.served("/1/boards/"+fakeBoardTwo) != 0 {
+		t.Error("Trello was asked for another board after the disconnect")
+	}
+}
+
+func TestDownloadsStopAtTheImportBudgetAndCountPartialFiles(t *testing.T) {
+	e, fake, ada := connectedFixture(t)
+	api.LimitTrelloDownloads(t, 100, 1<<30)
+	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
+
+	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})
+	view := waitForImport(t, ada)
+	if view["files_done"] != 1.0 || storedFiles(e) != 1 {
+		t.Fatalf("only the 5 byte file fits the budget: %v, %d stored", view, storedFiles(e))
+	}
+	var bytesRead int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT bytes_downloaded FROM trello_imports`).Scan(&bytesRead); err != nil {
+		t.Fatal(err)
+	}
+	// 5 bytes of the small file, and the failed 2 MB download counts up to where it was cut.
+	if bytesRead < 5+95 || bytesRead > 5+96 {
+		t.Errorf("bytes counted: %d", bytesRead)
+	}
+}
+
+func TestDownloadsStopAtTheDailyBudgetOfTheInstance(t *testing.T) {
+	e, fake, ada := connectedFixture(t)
+	api.LimitTrelloDownloads(t, 1<<30, 0)
+	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
+
+	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})
+	view := waitForImport(t, ada)
+	if view["status"] != "done" || view["files_done"] != 0.0 || storedFiles(e) != 0 {
+		t.Fatalf("nothing may be downloaded once the day's budget is spent: %v", view)
+	}
+}
+
+func TestFilesOfABoardThatFailsAreDeleted(t *testing.T) {
+	e, fake, ada := connectedFixture(t)
+	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
+	bob := e.register("bob")
+	bobsTeam := id(bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Bobs"}))
+
+	// Ada is not in the team, so the board fails after its files were downloaded.
+	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne, "team_id": bobsTeam}}})
+	view := waitForImport(t, ada)
+	if view["status"] != "failed" || view["boards"].([]any)[0].(obj)["state"] != "failed" {
+		t.Fatalf("import: %v", view)
+	}
+	if storedFiles(e) != 0 {
+		t.Error("files of a board that was not written stay in the store")
+	}
+	var staged int
+	if err := e.pool.QueryRow(context.Background(), `SELECT cardinality(staged_keys) FROM trello_imports`).Scan(&staged); err != nil || staged != 0 {
+		t.Errorf("staged keys left: %d, %v", staged, err)
+	}
+}
+
+func TestFilesOfAWrittenBoardAreNotStagedAnyMore(t *testing.T) {
+	e, fake, ada := connectedFixture(t)
+	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
+	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})
+	waitForImport(t, ada)
+
+	var staged int
+	if err := e.pool.QueryRow(context.Background(), `SELECT cardinality(staged_keys) FROM trello_imports`).Scan(&staged); err != nil || staged != 0 || storedFiles(e) != 1 {
+		t.Errorf("staged keys %d, stored files %d, %v", staged, storedFiles(e), err)
+	}
+}

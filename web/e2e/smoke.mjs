@@ -134,23 +134,30 @@ const FAKE_TRELLO_BOARDS = [
   { id: "65a000000000000000000005", name: "Groceries", workspace_id: null, workspace_name: null, last_activity: null, closed: false, imported_board_id: null },
 ];
 
-const fakeImportView = (status) => ({
-  id: "00000000-0000-4000-8000-0000000000aa",
-  status,
-  started_at: new Date().toISOString(),
-  finished_at: status === "running" ? null : new Date().toISOString(),
-  cards_done: status === "running" ? 12 : 31,
-  files_done: status === "running" ? 3 : 7,
-  boards_total: 3,
-  boards_done: status === "running" ? 1 : 3,
-  boards: [
-    { trello_id: "65a000000000000000000001", team_id: null, name: "Website Relaunch", state: "done", board_id: "00000000-0000-4000-8000-000000000002", cards: 12, files: 3, warnings: ["The board has a photo background; it is replaced by a gradient."] },
-    { trello_id: "65a000000000000000000002", team_id: null, name: status === "running" ? "Content calendar" : "Content calendar", state: status === "running" ? "running" : "done", board_id: status === "running" ? null : "00000000-0000-4000-8000-000000000003", cards: 19, files: 4, warnings: ["2 files are larger than the upload limit (25 MB) or than what one import may download and stay links in the card descriptions."] },
-    status === "running"
-      ? { trello_id: "65a000000000000000000005", team_id: null, name: "", state: "pending", board_id: null, cards: 0, files: 0, warnings: [] }
-      : { trello_id: "65a000000000000000000005", team_id: null, name: "Groceries", state: "failed", board_id: null, cards: 0, files: 0, warnings: [], error: "Could not read the board from Trello." },
-  ],
-});
+/** An account import as the API shows it while it is queued or running, and when it ended with one failed board. */
+const fakeImportView = (phase) => {
+  const isEnded = phase === "done";
+  const isQueued = phase === "queued";
+  return {
+    id: "00000000-0000-4000-8000-0000000000aa",
+    status: isEnded ? "done_with_errors" : phase,
+    queue_position: isQueued ? 2 : undefined,
+    error: isEnded ? "1 of 3 boards could not be imported." : undefined,
+    started_at: new Date().toISOString(),
+    finished_at: isEnded ? new Date().toISOString() : null,
+    cards_done: isQueued ? 0 : isEnded ? 31 : 12,
+    files_done: isQueued ? 0 : isEnded ? 7 : 3,
+    boards_total: 3,
+    boards_done: isQueued ? 0 : isEnded ? 3 : 1,
+    boards: [
+      { trello_id: "65a000000000000000000001", team_id: null, name: "Website Relaunch", state: isQueued ? "pending" : "done", board_id: isQueued ? null : "00000000-0000-4000-8000-000000000002", cards: isQueued ? 0 : 12, files: isQueued ? 0 : 3, warnings: isQueued ? [] : ["The board has a photo background; it is replaced by a gradient."] },
+      { trello_id: "65a000000000000000000002", team_id: null, name: "Content calendar", state: isQueued ? "pending" : isEnded ? "done" : "running", board_id: isEnded ? "00000000-0000-4000-8000-000000000003" : null, cards: isEnded ? 19 : 0, files: isEnded ? 4 : 0, warnings: isEnded ? ["2 files are larger than the upload limit (25 MB) or than what this import or the server may still download, and stay links in the card descriptions."] : [] },
+      isEnded
+        ? { trello_id: "65a000000000000000000005", team_id: null, name: "Groceries", state: "failed", board_id: null, cards: 0, files: 0, warnings: [], error: "Could not read the board from Trello." }
+        : { trello_id: "65a000000000000000000005", team_id: null, name: "Groceries", state: "pending", board_id: null, cards: 0, files: 0, warnings: [] },
+    ],
+  };
+};
 
 /**
  * Walks through the account import on a second page with the Trello endpoints mocked: the real
@@ -187,6 +194,7 @@ async function trelloAccountScreens(label, viewport) {
       return respond(mock.latest, 202);
     }
     if (route === "GET /api/import/trello/imports/latest") return respond(mock.latest);
+    if (route.endsWith("/cancel")) return respond({ ...mock.latest, status: "cancelled" });
     if (route.startsWith("GET /api/import/trello/imports/")) return respond(mock.latest);
     return request.continue();
   });
@@ -221,6 +229,9 @@ async function trelloAccountScreens(label, viewport) {
   await clickText(".trello-account .button.primary", "Import", trelloPage);
   await trelloPage.waitForSelector(".trello-progress");
   await shotOf("06g-trello-progress");
+  mock.latest = fakeImportView("queued");
+  await trelloPage.waitForFunction(() => document.querySelector(".trello-progress")?.textContent.includes("Waiting for its turn"), { timeout: 10000 });
+  await shotOf("06g2-trello-queued");
   mock.latest = fakeImportView("done");
   await trelloPage.waitForFunction(() => document.querySelector(".trello-progress")?.textContent.includes("Import finished"), { timeout: 10000 });
   await shotOf("06h-trello-done");

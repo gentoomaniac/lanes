@@ -22,25 +22,69 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/trelloimport"
 )
 
-// maxDownloadBytesPerImport bounds all attachment files one account import downloads; files
-// beyond it stay links.
-const maxDownloadBytesPerImport = 2 << 30
+// Limits of the account import. They protect the instance, not just one user: every import reads
+// from Trello, fills the database and the file store.
+const (
+	// maxRunningTrelloImports is how many imports run at once on one server; more wait in the
+	// queue, first in first out.
+	maxRunningTrelloImports = 2
+	// maxQueuedTrelloImports is how many imports may wait on one server; beyond it starting one
+	// answers 503.
+	maxQueuedTrelloImports = 100
+	// trelloImportsPerUserPerHour limits how often one user can start an import.
+	trelloImportsPerUserPerHour = 5
+	// trelloImportDeadline ends an import that takes longer; the token lasts an hour anyway.
+	trelloImportDeadline = 2 * time.Hour
+
+	// trelloHeartbeatInterval is how often a server says that its jobs are alive, and how often
+	// it looks for jobs whose server is gone.
+	trelloHeartbeatInterval = 30 * time.Second
+	// trelloHeartbeatTimeout is how old a heartbeat may be before the job counts as abandoned.
+	trelloHeartbeatTimeout = 2 * time.Minute
+)
+
+// The download budgets are variables only so that tests can shrink them (export_test.go).
+var (
+	// maxDownloadBytesPerImport bounds everything one import reads from Trello's file downloads,
+	// failed and partial downloads included.
+	maxDownloadBytesPerImport int64 = 2 << 30
+	// maxDownloadBytesPerDay bounds the same for all imports of the instance started within 24
+	// hours. Files beyond a budget stay links.
+	maxDownloadBytesPerDay int64 = 20 << 30
+)
+
+var errTooManyTrelloImports = newError(http.StatusTooManyRequests, "too many imports started, try again later")
 
 // trelloIDPattern is the form of Trello's object ids.
 var trelloIDPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
-// States of a board in an import.
+// Statuses of an import, and states of a board in it.
 const (
-	boardPending = "pending"
-	boardRunning = "running"
-	boardDone    = "done"
-	boardFailed  = "failed"
+	importQueued          = "queued"
+	importRunning         = "running"
+	importDone            = "done"
+	importDoneWithErrors  = "done_with_errors"
+	importFailed          = "failed"
+	importCancelled       = "cancelled"
+	boardPending          = "pending"
+	boardRunning          = "running"
+	boardDone             = "done"
+	boardFailed           = "failed"
+	maxBoardNameRunes     = 200
+	connectionEndedReason = "The Trello connection ended (disconnected or expired) before all boards were imported."
+)
+
+var (
+	errImportCancelled = errors.New("the import was cancelled")
+	// errImportDeadline marks the end of an import that ran out of time.
+	errImportDeadline = errors.New("the import took too long")
 )
 
 func (s *Server) registerTrelloImportJobRoutes() {
 	s.routeAuthed("POST /api/import/trello/imports", s.startTrelloImport)
 	s.routeAuthed("GET /api/import/trello/imports/latest", s.getLatestTrelloImport)
 	s.routeAuthed("GET /api/import/trello/imports/{id}", s.getTrelloImport)
+	s.routeAuthed("POST /api/import/trello/imports/{id}/cancel", s.cancelTrelloImport)
 }
 
 // importBoardState is the progress and result of one chosen board; the list of them is the
@@ -60,20 +104,24 @@ type importBoardState struct {
 
 // trelloImportView is what the progress page shows.
 type trelloImportView struct {
-	ID          string             `json:"id"`
-	Status      string             `json:"status"`
-	Error       string             `json:"error,omitempty"`
-	StartedAt   time.Time          `json:"started_at"`
-	FinishedAt  *time.Time         `json:"finished_at"`
-	CardsDone   int                `json:"cards_done"`
-	FilesDone   int                `json:"files_done"`
-	BoardsTotal int                `json:"boards_total"`
-	BoardsDone  int                `json:"boards_done"`
-	Boards      []importBoardState `json:"boards"`
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	// QueuePosition is 1 for the import that starts next; only set while queued.
+	QueuePosition int                `json:"queue_position,omitempty"`
+	Error         string             `json:"error,omitempty"`
+	StartedAt     time.Time          `json:"started_at"`
+	FinishedAt    *time.Time         `json:"finished_at"`
+	CardsDone     int                `json:"cards_done"`
+	FilesDone     int                `json:"files_done"`
+	BoardsTotal   int                `json:"boards_total"`
+	BoardsDone    int                `json:"boards_done"`
+	Boards        []importBoardState `json:"boards"`
 }
 
 func (s *Server) loadTrelloImport(ctx context.Context, userID, importID string) (trelloImportView, error) {
-	query := `SELECT id, status, error, started_at, finished_at, cards_done, files_done, boards FROM trello_imports WHERE user_id = $1`
+	query := `SELECT id, status, error, started_at, finished_at, cards_done, files_done, boards,
+	                 CASE WHEN status = 'queued' THEN (SELECT count(*) FROM trello_imports q WHERE q.status = 'queued' AND q.started_at <= trello_imports.started_at) ELSE 0 END
+	          FROM trello_imports WHERE user_id = $1`
 	args := []any{userID}
 	if importID != "" {
 		query += ` AND id = $2`
@@ -82,7 +130,7 @@ func (s *Server) loadTrelloImport(ctx context.Context, userID, importID string) 
 	var view trelloImportView
 	var rawBoards []byte
 	err := s.db.QueryRow(ctx, query+` ORDER BY started_at DESC LIMIT 1`, args...).
-		Scan(&view.ID, &view.Status, &view.Error, &view.StartedAt, &view.FinishedAt, &view.CardsDone, &view.FilesDone, &rawBoards)
+		Scan(&view.ID, &view.Status, &view.Error, &view.StartedAt, &view.FinishedAt, &view.CardsDone, &view.FilesDone, &rawBoards, &view.QueuePosition)
 	if err != nil {
 		return view, err
 	}
@@ -126,13 +174,51 @@ func (s *Server) getLatestTrelloImport(w http.ResponseWriter, r *http.Request, m
 	return nil
 }
 
-// startTrelloImport records the import and starts its background job. Who may create boards in
-// which team is checked again for every board when it is written; the check here only answers
-// early.
+// cancelTrelloImport stops a waiting import at once and a running one after the board it is on.
+func (s *Server) cancelTrelloImport(w http.ResponseWriter, r *http.Request, me *user) error {
+	importID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(r.Context(),
+		`UPDATE trello_imports SET cancel_requested = true,
+		        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
+		        finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
+		 WHERE id = $1 AND user_id = $2 AND status IN ('queued', 'running')`, importID, me.ID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		if _, err := s.loadTrelloImport(r.Context(), me.ID, importID); err != nil {
+			return err
+		}
+		return newError(http.StatusConflict, "the import is over already")
+	}
+	view, err := s.loadTrelloImport(r.Context(), me.ID, importID)
+	if err != nil {
+		return err
+	}
+	if view.Status == importCancelled { // it never ran, so nobody else drops the token
+		s.dropTrelloConnection(r.Context(), me.ID)
+	}
+	writeJSON(w, http.StatusOK, view)
+	return nil
+}
+
+func (s *Server) dropTrelloConnection(ctx context.Context, userID string) {
+	if _, err := s.db.Exec(ctx, `DELETE FROM trello_connections WHERE user_id = $1`, userID); err != nil {
+		log.Error().Err(err).Msg("delete a Trello connection")
+	}
+}
+
+// startTrelloImport records the import and queues it for a worker. Who may create boards in
+// which team is checked again for every board when it is written.
 func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *user) error {
 	var body struct {
 		Boards []struct {
 			TrelloID string `json:"trello_id"`
+			// Name is only shown on the progress page until the board is read from Trello.
+			Name string `json:"name"`
 			// TeamID is the team to create the board in; null creates a personal board.
 			TeamID *string `json:"team_id"`
 		} `json:"boards"`
@@ -156,30 +242,36 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 		if board.TeamID != nil && !isUUID(*board.TeamID) {
 			return errNotFound
 		}
-		states[i] = importBoardState{TrelloID: board.TrelloID, TeamID: board.TeamID, State: boardPending, Warnings: []string{}}
+		states[i] = importBoardState{TrelloID: board.TrelloID, Name: clipText(board.Name, maxBoardNameRunes), TeamID: board.TeamID, State: boardPending, Warnings: []string{}}
 	}
-	client, err := s.trelloClientFor(r.Context(), s.db, me.ID)
-	if err != nil {
+	if _, err := s.trelloClientFor(r.Context(), s.db, me.ID); err != nil {
 		return err
+	}
+	if !s.trelloStartLimit.allow(me.ID, 1) {
+		return errTooManyTrelloImports
 	}
 	rawBoards, err := json.Marshal(states)
 	if err != nil {
 		return err
 	}
 	var importID string
-	err = s.db.QueryRow(r.Context(), `INSERT INTO trello_imports (user_id, status, boards) VALUES ($1, 'running', $2) RETURNING id`,
-		me.ID, rawBoards).Scan(&importID)
+	err = s.db.QueryRow(r.Context(), `INSERT INTO trello_imports (user_id, status, boards, owner) VALUES ($1, 'queued', $2, $3) RETURNING id`,
+		me.ID, rawBoards, s.instanceID).Scan(&importID)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return newError(http.StatusConflict, "an import of yours is still running")
+		return newError(http.StatusConflict, "an import of yours is still waiting or running")
 	}
 	if err != nil {
 		return err
 	}
 
-	job := &trelloImportJob{s: s, id: importID, userID: me.ID, client: client, mapping: mapping, boards: states, downloadBudget: maxDownloadBytesPerImport}
-	// The job outlives the request: it ends with the server, not with the browser tab.
-	go job.run(s.ctx)
+	job := &trelloImportJob{s: s, id: importID, userID: me.ID, mapping: mapping, boards: states}
+	select {
+	case s.trelloQueue <- job:
+	default:
+		s.failTrelloImport(r.Context(), importID, me.ID, "The server has too many imports waiting.")
+		return newError(http.StatusServiceUnavailable, "busy, try again later")
+	}
 	view, err := s.loadTrelloImport(r.Context(), me.ID, importID)
 	if err != nil {
 		return err
@@ -188,57 +280,187 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 	return nil
 }
 
-// failInterruptedTrelloImports marks imports that were running when the server stopped as failed,
-// and drops the tokens of their owners: nothing resumes them.
-func (s *Server) failInterruptedTrelloImports(ctx context.Context) {
-	_, err := s.db.Exec(ctx,
-		`WITH interrupted AS (
-		     UPDATE trello_imports SET status = 'failed', error = 'The server restarted during the import.', finished_at = now()
-		     WHERE status = 'running' RETURNING user_id)
-		 DELETE FROM trello_connections WHERE user_id IN (SELECT user_id FROM interrupted)`)
+// failTrelloImport ends an import that never ran or whose server is gone: it deletes the staged
+// files and the token like a normal end would.
+func (s *Server) failTrelloImport(ctx context.Context, importID, userID, reason string) {
+	var staged []string
+	err := s.db.QueryRow(ctx,
+		`UPDATE trello_imports SET status = 'failed', error = $2, finished_at = now(), staged_keys = '{}'
+		 WHERE id = $1 AND status IN ('queued', 'running')
+		 RETURNING (SELECT staged_keys FROM trello_imports WHERE id = $1)`, importID, reason).Scan(&staged)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		log.Error().Err(err).Str("import", importID).Msg("fail a Trello import")
+	}
+	s.removeFiles(ctx, staged)
+	s.dropTrelloConnection(ctx, userID)
+}
+
+// startTrelloImportWorkers runs the workers that take imports from the queue, and the heartbeat
+// that tells the other servers that their jobs are alive.
+func (s *Server) startTrelloImportWorkers(ctx context.Context) {
+	s.reapAbandonedTrelloImports(ctx)
+	for range maxRunningTrelloImports {
+		go func() {
+			for {
+				select {
+				case job := <-s.trelloQueue:
+					job.run(ctx)
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	go func() {
+		ticker := time.NewTicker(trelloHeartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				_, err := s.db.Exec(ctx, `UPDATE trello_imports SET heartbeat_at = now() WHERE owner = $1 AND status IN ('queued', 'running')`, s.instanceID)
+				if err != nil && ctx.Err() == nil {
+					log.Error().Err(err).Msg("send the Trello import heartbeat")
+				}
+				s.reapAbandonedTrelloImports(ctx)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+
+// reapAbandonedTrelloImports fails the imports whose server stopped sending heartbeats. Jobs of
+// a server that is alive are left alone, so several servers can share one database.
+func (s *Server) reapAbandonedTrelloImports(ctx context.Context) {
+	rows, err := s.db.Query(ctx,
+		`SELECT id, user_id FROM trello_imports
+		 WHERE status IN ('queued', 'running') AND heartbeat_at < now() - make_interval(secs => $1)`, trelloHeartbeatTimeout.Seconds())
 	if err != nil {
-		log.Error().Err(err).Msg("mark interrupted Trello imports as failed")
+		log.Error().Err(err).Msg("look for abandoned Trello imports")
+		return
+	}
+	type abandoned struct{ importID, userID string }
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (abandoned, error) {
+		var a abandoned
+		return a, row.Scan(&a.importID, &a.userID)
+	})
+	if err != nil {
+		log.Error().Err(err).Msg("look for abandoned Trello imports")
+		return
+	}
+	for _, a := range found {
+		s.failTrelloImport(ctx, a.importID, a.userID, "The server stopped during the import.")
 	}
 }
 
 // trelloImportJob imports the chosen boards one after the other, each in its own transaction,
-// and keeps its progress in the trello_imports row. Only the job's goroutine touches its fields.
+// and keeps its progress in the trello_imports row. Only the worker running it touches its
+// fields. It reads the Trello token from the database whenever it talks to Trello, so a
+// disconnect or the expiry of the token stops it.
 type trelloImportJob struct {
 	s      *Server
 	id     string
 	userID string
-	client *trello.Client
 	// mapping is one Trello member to Lanes user mapping for all boards.
-	mapping        map[string]string
-	boards         []importBoardState
-	cardsDone      int
-	filesDone      int
-	downloadBudget int64
+	mapping         map[string]string
+	boards          []importBoardState
+	cardsDone       int
+	filesDone       int
+	bytesDownloaded int64
 }
 
-func (j *trelloImportJob) run(ctx context.Context) {
+func (j *trelloImportJob) run(serverCtx context.Context) {
+	tag, err := j.s.db.Exec(serverCtx, `UPDATE trello_imports SET status = 'running', heartbeat_at = now() WHERE id = $1 AND status = 'queued'`, j.id)
+	if err != nil || tag.RowsAffected() == 0 {
+		return // cancelled while it waited, or the server is stopping
+	}
+	ctx, cancel := context.WithTimeoutCause(serverCtx, trelloImportDeadline, errImportDeadline)
+	defer cancel()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			log.Error().Any("panic", recovered).Msg("Trello import crashed")
-			j.finish(context.WithoutCancel(ctx), "failed", "The import stopped unexpectedly.")
+			j.finish(context.WithoutCancel(serverCtx), importFailed, "The import stopped unexpectedly.")
 		}
 	}()
+
 	for i := range j.boards {
-		if ctx.Err() != nil {
-			j.finish(context.WithoutCancel(ctx), "failed", "The server stopped during the import.")
+		if err := j.stopReason(ctx); err != nil {
+			j.finishStopped(context.WithoutCancel(serverCtx), err)
 			return
 		}
-		j.importBoard(ctx, &j.boards[i])
+		if err := j.importBoard(ctx, &j.boards[i]); err != nil {
+			j.finishStopped(context.WithoutCancel(serverCtx), err)
+			return
+		}
 	}
-	j.finish(ctx, "done", "")
+
+	// The deadline may have passed during the last board; the end is recorded anyway.
+	endCtx := context.WithoutCancel(serverCtx)
+	failed := 0
+	for _, board := range j.boards {
+		if board.State == boardFailed {
+			failed++
+		}
+	}
+	switch {
+	case failed == 0:
+		j.finish(endCtx, importDone, "")
+	case failed == len(j.boards):
+		j.finish(endCtx, importFailed, "None of the boards could be imported.")
+	default:
+		j.finish(endCtx, importDoneWithErrors, fmt.Sprintf("%d of %d boards could not be imported.", failed, len(j.boards)))
+	}
+}
+
+// stopReason says why the job has to stop before the next step, or nil. It looks at the
+// database: the person may have cancelled or disconnected, or the token expired.
+func (j *trelloImportJob) stopReason(ctx context.Context) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	var isCancelRequested bool
+	if err := j.s.db.QueryRow(ctx, `SELECT cancel_requested FROM trello_imports WHERE id = $1`, j.id).Scan(&isCancelRequested); err != nil {
+		return err
+	}
+	if isCancelRequested {
+		return errImportCancelled
+	}
+	return nil
+}
+
+// client returns a client with the token as it is now, or errTrelloNotConnected.
+func (j *trelloImportJob) client(ctx context.Context) (*trello.Client, error) {
+	return j.s.trelloClientFor(ctx, j.s.db, j.userID)
+}
+
+// finishStopped ends the job for a reason that is not a normal end.
+func (j *trelloImportJob) finishStopped(ctx context.Context, reason error) {
+	for i := range j.boards {
+		if j.boards[i].State == boardRunning {
+			j.boards[i].State, j.boards[i].Error = boardFailed, "The import stopped before this board was finished."
+		}
+	}
+	switch {
+	case errors.Is(reason, errImportCancelled):
+		j.finish(ctx, importCancelled, "")
+	case errors.Is(reason, errTrelloNotConnected):
+		j.finish(ctx, importFailed, connectionEndedReason)
+	case errors.Is(reason, errImportDeadline):
+		j.finish(ctx, importFailed, "The import took too long and was stopped.")
+	case errors.Is(reason, context.Canceled):
+		j.finish(ctx, importFailed, "The server stopped during the import.")
+	default:
+		log.Error().Err(reason).Str("import", j.id).Msg("stop the Trello import")
+		j.finish(ctx, importFailed, "The import stopped unexpectedly.")
+	}
 }
 
 // save writes the progress; the page polls it.
 func (j *trelloImportJob) save(ctx context.Context) {
 	rawBoards, err := json.Marshal(j.boards)
 	if err == nil {
-		_, err = j.s.db.Exec(ctx, `UPDATE trello_imports SET boards = $2, cards_done = $3, files_done = $4 WHERE id = $1`,
-			j.id, rawBoards, j.cardsDone, j.filesDone)
+		_, err = j.s.db.Exec(ctx, `UPDATE trello_imports SET boards = $2, cards_done = $3, files_done = $4, bytes_downloaded = $5 WHERE id = $1`,
+			j.id, rawBoards, j.cardsDone, j.filesDone, j.bytesDownloaded)
 	}
 	if err != nil && ctx.Err() == nil {
 		log.Error().Err(err).Str("import", j.id).Msg("save Trello import progress")
@@ -256,11 +478,13 @@ func (j *trelloImportJob) finish(ctx context.Context, status, message string) {
 	}
 }
 
-func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardState) {
+// importBoard imports one board. A board that fails is recorded and the import goes on; the
+// returned error is only for reasons to stop the whole import.
+func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardState) error {
 	board.State = boardRunning
 	j.save(ctx)
 
-	fail := func(message string, err error) {
+	fail := func(message string, err error) error {
 		log.Error().Err(err).Str("import", j.id).Str("trello_board", board.TrelloID).Msg(message)
 		var apiErr *apiError
 		if errors.As(err, &apiErr) {
@@ -268,17 +492,28 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		}
 		board.State, board.Error = boardFailed, message
 		j.save(ctx)
+		return nil
 	}
 
-	export, err := j.client.Export(ctx, board.TrelloID)
+	client, err := j.client(ctx)
 	if err != nil {
-		fail("Could not read the board from Trello.", err)
-		return
+		return err
 	}
-	board.Name, board.Cards = clipText(export.Name, 200), len(export.Cards)
+	export, err := client.Export(ctx, board.TrelloID)
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if err != nil {
+		return fail("Could not read the board from Trello.", err)
+	}
+	board.Name, board.Cards = clipText(export.Name, maxBoardNameRunes), len(export.Cards)
 	j.save(ctx)
 
-	files, fileWarnings := j.downloadFiles(ctx, export, board)
+	files, fileWarnings, err := j.downloadFiles(ctx, export, board)
+	if err != nil {
+		j.dropStaged(context.WithoutCancel(ctx), files)
+		return err
+	}
 	var plan *trelloimport.Plan
 	err = j.s.inTx(ctx, func(tx pgx.Tx) error {
 		mapping, leftOut, err := restrictMapping(ctx, tx, j.userID, board.TeamID, j.mapping)
@@ -289,16 +524,17 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		if leftOut > 0 {
 			plan.Warnings = append(plan.Warnings, fmt.Sprintf("%d mapped people are not added to this board: they are not members of its team.", leftOut))
 		}
-		return trelloimport.Import(ctx, tx, plan, importTarget(j.userID, board.TeamID, false))
+		if err := trelloimport.Import(ctx, tx, plan, importTarget(j.userID, board.TeamID, false)); err != nil {
+			return err
+		}
+		return unstageFiles(ctx, tx, j.id, files) // the board owns the files now
 	})
 	if err != nil {
-		keys := make([]string, 0, len(files))
-		for _, file := range files {
-			keys = append(keys, file.StorageKey)
+		j.dropStaged(context.WithoutCancel(ctx), files)
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
 		}
-		j.s.removeFiles(context.WithoutCancel(ctx), keys)
-		fail("Could not write the board.", err)
-		return
+		return fail("Could not write the board.", err)
 	}
 
 	board.State, board.BoardID, board.Name = boardDone, &plan.BoardID, plan.Title
@@ -309,6 +545,36 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		j.s.sendChatEvent(ctx, "", chatEvent{Type: "channels.changed"})
 	} else {
 		j.s.sendChatEvent(ctx, "", chatEvent{Type: "channels.changed", UserID: j.userID})
+	}
+	return nil
+}
+
+// unstageFiles removes the keys of files from the job's staged list: they belong to a board now.
+func unstageFiles(ctx context.Context, tx interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, importID string, files map[string]trelloimport.StoredFile,
+) error {
+	keys := fileKeys(files)
+	_, err := tx.Exec(ctx, `UPDATE trello_imports SET staged_keys = ARRAY(SELECT k FROM unnest(staged_keys) k WHERE k <> ALL($2::text[])) WHERE id = $1`, importID, keys)
+	return err
+}
+
+func fileKeys(files map[string]trelloimport.StoredFile) []string {
+	keys := make([]string, 0, len(files))
+	for _, file := range files {
+		keys = append(keys, file.StorageKey)
+	}
+	return keys
+}
+
+// dropStaged deletes files that were stored for a board that did not get written.
+func (j *trelloImportJob) dropStaged(ctx context.Context, files map[string]trelloimport.StoredFile) {
+	if len(files) == 0 {
+		return
+	}
+	j.s.removeFiles(ctx, fileKeys(files))
+	if err := unstageFiles(ctx, j.s.db, j.id, files); err != nil {
+		log.Error().Err(err).Str("import", j.id).Msg("forget staged Trello files")
 	}
 }
 
@@ -358,15 +624,27 @@ func restrictMapping(ctx context.Context, tx pgx.Tx, importerID string, teamID *
 	return restricted, len(userIDs) - len(allowed), nil
 }
 
+// downloadAllowance is how many bytes the next download may read: the upload limit, capped by
+// what is left of the import's and of the instance's daily budget.
+func (j *trelloImportJob) downloadAllowance(ctx context.Context, maxFileBytes int64) (int64, error) {
+	var usedToday int64
+	err := j.s.db.QueryRow(ctx, `SELECT COALESCE(sum(bytes_downloaded), 0) FROM trello_imports WHERE started_at > now() - interval '24 hours'`).Scan(&usedToday)
+	if err != nil {
+		return 0, err
+	}
+	return max(0, min(maxFileBytes, maxDownloadBytesPerImport-j.bytesDownloaded, maxDownloadBytesPerDay-usedToday)), nil
+}
+
 // downloadFiles fetches the files attached to the cards that will be imported and stores them.
-// A file is left as a link when it is over the upload limit or the import's download budget, or
+// A file is left as a link when it is over the upload limit or what is left of the budgets, or
 // when its download fails; the warnings say how many. Trello's announced size is only a first
-// check, the file store enforces the limit while reading.
-func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimport.Export, board *importBoardState) (map[string]trelloimport.StoredFile, []string) {
+// check: the download is cut at the allowance while reading, and every byte read counts.
+// The error is for reasons to stop the whole import; the files stored so far are returned with it.
+func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimport.Export, board *importBoardState) (map[string]trelloimport.StoredFile, []string, error) {
 	files := map[string]trelloimport.StoredFile{}
 	maxFileBytes, err := j.s.maxUploadBytes(ctx, j.s.db)
 	if err != nil {
-		return files, []string{"Attachment files could not be downloaded."}
+		return files, []string{"Attachment files could not be downloaded."}, nil
 	}
 	listIDs := make(map[string]bool, len(export.Lists))
 	for _, list := range export.Lists {
@@ -381,12 +659,22 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 			if !attachment.IsUpload || attachment.ID == "" {
 				continue
 			}
-			if attachment.Bytes > maxFileBytes || attachment.Bytes > j.downloadBudget {
+			if cause := context.Cause(ctx); cause != nil {
+				return files, nil, cause
+			}
+			allowance, err := j.downloadAllowance(ctx, maxFileBytes)
+			if err != nil {
+				return files, nil, err
+			}
+			if attachment.Bytes > allowance {
 				tooLarge++
 				continue
 			}
-			stored, err := j.downloadFile(ctx, card.ID, attachment, maxFileBytes)
+			stored, err := j.downloadFile(ctx, card.ID, attachment, allowance)
+			j.save(ctx) // the bytes count even when the download failed
 			switch {
+			case errors.Is(err, errTrelloNotConnected) || context.Cause(ctx) != nil:
+				return files, nil, cmpError(err, context.Cause(ctx))
 			case errors.Is(err, trello.ErrTooLarge) || errors.Is(err, storage.ErrTooLarge):
 				tooLarge++
 			case err != nil:
@@ -394,7 +682,6 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 				failed++
 			default:
 				files[attachment.ID] = stored
-				j.downloadBudget -= stored.Size
 				j.filesDone++
 				board.Files++
 				j.save(ctx)
@@ -403,31 +690,64 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 	}
 	var warnings []string
 	if tooLarge > 0 {
-		warnings = append(warnings, fmt.Sprintf("%d files are larger than the upload limit (%s) or than what one import may download and stay links in the card descriptions.", tooLarge, formatMB(maxFileBytes)))
+		warnings = append(warnings, fmt.Sprintf("%d files are larger than the upload limit (%s) or than what this import or the server may still download, and stay links in the card descriptions.", tooLarge, formatMB(maxFileBytes)))
 	}
 	if failed > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d files could not be downloaded and stay links in the card descriptions.", failed))
 	}
-	return files, warnings
+	return files, warnings, nil
 }
 
-// downloadFile stores one attachment. Like for uploads, the type comes from the file's first
-// bytes: neither Trello's claim nor the name is trusted.
-func (j *trelloImportJob) downloadFile(ctx context.Context, cardID string, attachment trelloimport.Attachment, maxFileBytes int64) (trelloimport.StoredFile, error) {
-	body, err := j.client.Download(ctx, cardID, attachment.ID, attachment.Name, maxFileBytes)
+// cmpError returns the first error that is not nil.
+func cmpError(first, second error) error {
+	if first != nil {
+		return first
+	}
+	return second
+}
+
+// countingReader adds the bytes read to a counter.
+type countingReader struct {
+	reader io.Reader
+	count  *int64
+}
+
+func (c countingReader) Read(p []byte) (int, error) {
+	n, err := c.reader.Read(p)
+	*c.count += int64(n)
+	return n, err
+}
+
+// downloadFile stores one attachment, reading at most maxBytes. Like for uploads, the type comes
+// from the file's first bytes: neither Trello's claim nor the name is trusted. The key of the
+// stored file is recorded on the job row until the board that owns it is written.
+func (j *trelloImportJob) downloadFile(ctx context.Context, cardID string, attachment trelloimport.Attachment, maxBytes int64) (trelloimport.StoredFile, error) {
+	client, err := j.client(ctx)
+	if err != nil {
+		return trelloimport.StoredFile{}, err
+	}
+	body, err := client.Download(ctx, cardID, attachment.ID, attachment.Name, maxBytes)
 	if err != nil {
 		return trelloimport.StoredFile{}, err
 	}
 	defer body.Close()
+	// One byte more than allowed tells the file store that the file is too large; nothing beyond
+	// is read.
+	counted := countingReader{reader: io.LimitReader(body, maxBytes+1), count: &j.bytesDownloaded}
 	head := make([]byte, sniffLength)
-	n, err := io.ReadFull(body, head)
+	n, err := io.ReadFull(counted, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return trelloimport.StoredFile{}, err
 	}
 	head = head[:n]
 	contentType, _, _ := strings.Cut(http.DetectContentType(head), ";")
-	stored, err := j.s.store.Put(ctx, io.MultiReader(bytes.NewReader(head), body), maxFileBytes, contentType)
+	stored, err := j.s.store.Put(ctx, io.MultiReader(bytes.NewReader(head), counted), maxBytes, contentType)
 	if err != nil {
+		return trelloimport.StoredFile{}, err
+	}
+	_, err = j.s.db.Exec(ctx, `UPDATE trello_imports SET staged_keys = array_append(staged_keys, $2) WHERE id = $1`, j.id, stored.Key)
+	if err != nil {
+		j.s.removeFiles(context.WithoutCancel(ctx), []string{stored.Key})
 		return trelloimport.StoredFile{}, err
 	}
 	return trelloimport.StoredFile{Name: cleanFilename(attachment.Name), ContentType: contentType, StorageKey: stored.Key, Size: stored.Size}, nil

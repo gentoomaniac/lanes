@@ -72,7 +72,8 @@ export function ImportTrelloPage() {
       <TrelloAccountImport />
 
       <section className="home-section">
-        <h2>Or import one board from a file: 1. Export it in Trello</h2>
+        <h2>Or import one board from a file</h2>
+        <h3>1. Export it in Trello</h3>
         <ol className="import-steps">
           <li>Open the board in Trello and choose <em>Show menu</em>, then <em>Print, export and share</em>.</li>
           <li>
@@ -98,7 +99,7 @@ export function ImportTrelloPage() {
       {preview && (
         <>
           <section className="home-section">
-            <h2>2. Check what will be imported</h2>
+            <h3>2. Check what will be imported</h3>
             <p>
               <strong>{preview.board_name}</strong>: {preview.summary.lists} lists, {preview.summary.cards} cards ({preview.summary.archived_cards} archived),{" "}
               {preview.summary.labels} labels, {preview.summary.checklists} checklists with {preview.summary.checklist_items} items, {preview.summary.comments} comments.
@@ -113,7 +114,7 @@ export function ImportTrelloPage() {
           </section>
 
           <section className="home-section">
-            <h2>3. Map the people</h2>
+            <h3>3. Map the people</h3>
             <p className="hint">
               Trello exports have no email addresses, so match people by hand. Mapped people become members of the board and of their cards; their comments keep their name.
               Comments of everybody else are imported under you, with their Trello name in front.
@@ -122,7 +123,7 @@ export function ImportTrelloPage() {
           </section>
 
           <section className="home-section import-target">
-            <h2>4. Choose where it goes</h2>
+            <h3>4. Choose where it goes</h3>
             <label>
               Owner
               <select value={teamId} onChange={(event) => setTeamId(event.target.value)}>

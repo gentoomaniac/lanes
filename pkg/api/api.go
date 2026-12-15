@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -41,6 +42,12 @@ type Server struct {
 	resetByUser, resetByIP, resetAttemptsByIP *rateLimiter
 	// resetSlots holds a token while a password reset hashes its new password.
 	resetSlots chan struct{}
+	// trelloQueue holds the account imports that wait for a worker, see trello_import.go.
+	trelloQueue chan *trelloImportJob
+	// trelloStartLimit caps how often one user can start account imports.
+	trelloStartLimit *rateLimiter
+	// instanceID names this server process in the rows of the jobs it runs.
+	instanceID string
 }
 
 // New returns the API handler. Live updates (see events.go) run until ctx is done.
@@ -52,10 +59,13 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 		resetByIP:         newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
 		resetAttemptsByIP: newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
 		resetSlots:        make(chan struct{}, maxConcurrentResets),
+		trelloQueue:       make(chan *trelloImportJob, maxQueuedTrelloImports),
+		trelloStartLimit:  newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
+		instanceID:        rand.Text(),
 	}
 	go s.hub.listen(ctx, pool)
 	go runNotificationJobs(ctx, pool)
-	s.failInterruptedTrelloImports(ctx)
+	s.startTrelloImportWorkers(ctx)
 	go s.cleanUpTrello(ctx)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()

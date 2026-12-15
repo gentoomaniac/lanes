@@ -1254,25 +1254,45 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   import and applies to every board. For a team board, mapped users who are not members of the
   team are left out with a note instead of failing the board (the file import still answers
   400); unmapped members are dropped as before.
-- **Import.** `POST /api/import/trello/imports {boards: [{trello_id, team_id}], mapping}` answers
-  202 and starts a goroutine bound to the server's lifetime. At most 50 boards, and at most one
+- **Import.** `POST /api/import/trello/imports {boards: [{trello_id, name, team_id}], mapping}`
+  answers 202 with the import in status `queued`. At most 50 boards, and at most one queued or
   running import per user (unique partial index on `trello_imports`; 409). Boards are imported
   one after the other, each in its own transaction (team role and membership checked inside,
   like the file import), so a failing board does not stop or undo the others. Progress is the
   `trello_imports` row (status, per-board state, warnings, errors, cards and files done), written
   after each step; the page polls `GET /api/import/trello/imports/{id}` (or `/latest`, `null`
   when there is none) every 1.5 s. The summary lists the new boards with links and their notes.
-  The job keeps the credentials in memory, so a disconnect does not stop it. A restart marks
-  running imports failed (and drops the tokens): nothing resumes them.
+  Final status: `done`, `done_with_errors` (some boards failed), `failed` (all failed, or the
+  import was stopped), `cancelled`.
+- **Instance limits.** Imports are expensive for the whole instance, so: two workers per server
+  take imports from a first-in-first-out queue (at most 100 waiting, then 503), the page shows
+  the queue position; a user may start 5 imports per hour (429; in memory, like the mail limits);
+  and attachment downloads share budgets: 2 GiB per import and 20 GiB per 24 hours for the
+  instance (constants `maxDownloadBytesPerImport` and `maxDownloadBytesPerDay`). Every download
+  is cut at the smallest of the upload limit and what is left of both budgets, and every byte
+  read counts, also of failed or cut downloads. An import ends after 2 hours.
+- **Cancel, disconnect, expiry.** `POST .../imports/{id}/cancel` stops a queued import at once
+  and a running one after the board it is on (the remaining boards stay pending). The job reads
+  the token from the database before every request batch (a board, a download), so it stops
+  when the person disconnects or the token expires. The token lasts one hour, which also bounds
+  an import that is still running: a longer import fails at its next board with "The Trello
+  connection ended" (the boards done so far stay). Pasted tokens have the same expiry as the
+  ones from the authorize page.
+- **Several servers, crashes.** A job row names its server (`owner`) and carries a heartbeat
+  that the server refreshes every 30 seconds; every server fails jobs whose heartbeat is older
+  than 2 minutes (and drops their tokens and staged files), so a restart does not kill the jobs
+  of a live server. Nothing resumes an abandoned job.
 - **Attachment files.** Uploaded files (`isUpload`) are downloaded from
   `/1/cards/{card}/attachments/{id}/download/{name}` on the Trello host, with the
   `Authorization` header (the address inside the board data is not used). A file is skipped
-  (stays a link in the description, with a note) if Trello says it is larger than the
-  instance's upload limit, if it turns out larger while reading (the file store enforces the
-  limit), or if the import already downloaded 2 GiB; a failed download stays a link too. Links
-  to other hosts are never fetched. The type is sniffed from the first bytes, as for uploads, and
-  the file is stored through `pkg/storage`; the rows are written in the board's transaction and
-  the files are deleted if it fails.
+  (stays a link in the description, with a note) if it is larger than the allowance above, by
+  Trello's announcement or while reading; a failed download stays a link too. Links to other
+  hosts are never fetched. The type is sniffed from the first bytes, as for uploads, and the
+  file is stored through `pkg/storage`. Its key is recorded on the job row (`staged_keys`) until
+  the board's transaction, which writes the attachment rows and removes the keys, has committed;
+  the job deletes the files of a board that fails and the reaper those of an abandoned job. (A
+  crash between storing a file and recording its key can still leave one orphan file: the store
+  chooses the key, so it cannot be recorded earlier.)
 - **Trello ids.** Every Trello import (file or account) records the Trello id of the board, its
   lists, cards, labels, checklists and comments in `trello_objects (board_id, kind, trello_id,
   lanes_id)`. It marks imported boards and lets a later mirror ("Linked Trello boards")
@@ -1282,7 +1302,8 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   run exist; a follow-up.
 - **Tests.** A fake Trello (`httptest`) covers connect and encryption, expiry, listing, a
   multi-board import with mapping and files (within and over the limit, redirected away), a
-  failing board, one running import per user and the restart rule; `pkg/trello` tests cover
+  failing board, one active import per user, the queue and cancel, disconnect and budgets, the
+  rate limit, staged files and the heartbeat rule; `pkg/trello` tests cover
   429 retries, host checks and size limits. The e2e run screenshots the pages with mocked
   endpoints (no internet).
 

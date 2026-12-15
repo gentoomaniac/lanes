@@ -295,7 +295,9 @@ export interface TrelloImportBoard {
 /** Progress of an account import (GET /api/import/trello/imports/{id}). */
 export interface TrelloImport {
   id: string;
-  status: "running" | "done" | "failed";
+  status: "queued" | "running" | "done" | "done_with_errors" | "failed" | "cancelled";
+  /** 1 for the import that starts next; only while queued. */
+  queue_position?: number;
   error?: string;
   started_at: string;
   finished_at: string | null;

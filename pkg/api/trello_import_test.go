@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -76,7 +78,7 @@ func waitForImport(t *testing.T, c *client) obj {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		view := c.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)
-		if view["status"] != "running" {
+		if view["status"] != "running" && view["status"] != "queued" {
 			return view
 		}
 		if time.Now().After(deadline) {
@@ -195,7 +197,7 @@ func TestAccountImportOneFailingBoardDoesNotStopTheOthers(t *testing.T) {
 	})
 	view := waitForImport(t, ada)
 	boards := view["boards"].([]any)
-	if view["status"] != "done" || boards[0].(obj)["state"] != "failed" || boards[0].(obj)["error"] == "" || boards[1].(obj)["state"] != "done" {
+	if view["status"] != "done_with_errors" || boards[0].(obj)["state"] != "failed" || boards[0].(obj)["error"] == "" || boards[1].(obj)["state"] != "done" {
 		t.Fatalf("import: %v", view)
 	}
 	if view["boards_done"] != 2.0 {
@@ -266,24 +268,42 @@ func TestAccountImportOfAnotherUserIsInvisible(t *testing.T) {
 	}
 }
 
-func TestInterruptedImportsAreFailedAtStartup(t *testing.T) {
+func TestAbandonedImportsAreFailedButLiveOnesAreNot(t *testing.T) {
 	e, _, ada := connectedFixture(t)
-	if _, err := e.pool.Exec(context.Background(),
-		`INSERT INTO trello_imports (user_id, status, boards) VALUES ($1, 'running', '[]')`, ada.id); err != nil {
+	bob := e.register("bob")
+	// A staged file that nobody took over: the reaper has to delete it.
+	staleKey := "0123456789abcdef0123456789abcdef"
+	if err := os.MkdirAll(filepath.Join(e.filesDir, staleKey[:2]), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.filesDir, staleKey[:2], staleKey), []byte("orphan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	insert := `INSERT INTO trello_imports (user_id, status, boards, owner, heartbeat_at, staged_keys) VALUES ($1, 'running', '[]', $2, now() - make_interval(secs => $3), $4)`
+	if _, err := e.pool.Exec(context.Background(), insert, ada.id, "dead-server", 180.0, []string{staleKey}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(context.Background(), insert, bob.id, "live-server", 20.0, []string{}); err != nil {
 		t.Fatal(err)
 	}
 
-	store, err := storage.NewFilesystem(t.TempDir())
+	store, err := storage.NewFilesystem(e.filesDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	api.New(t.Context(), e.pool, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, store) // a restarted server
+	api.New(t.Context(), e.pool, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, store) // another server starts
 
 	view := ada.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)
 	if view["status"] != "failed" || view["error"] == "" {
-		t.Fatalf("interrupted import: %v", view)
+		t.Fatalf("abandoned import: %v", view)
 	}
 	if ada.expect(http.StatusOK, "GET", "/api/import/trello/account", nil)["connected"] != false {
-		t.Error("the token of an interrupted import must be deleted")
+		t.Error("the token of an abandoned import must be deleted")
+	}
+	if storedFiles(e) != 0 {
+		t.Error("the staged file of an abandoned import must be deleted")
+	}
+	if status := bob.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)["status"]; status != "running" {
+		t.Errorf("an import of a live server must go on: %v", status)
 	}
 }
