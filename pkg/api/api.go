@@ -29,10 +29,15 @@ type Server struct {
 	db  *pgxpool.Pool
 	cfg config.Config
 	mux *http.ServeMux
+	// ctx ends the event streams and the listener when the server shuts down.
+	ctx context.Context
+	hub *hub
 }
 
-func New(pool *pgxpool.Pool, cfg config.Config) http.Handler {
-	s := &Server{db: pool, cfg: cfg, mux: http.NewServeMux()}
+// New returns the API handler. Live updates (see events.go) run until ctx is done.
+func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) http.Handler {
+	s := &Server{db: pool, cfg: cfg, mux: http.NewServeMux(), ctx: ctx, hub: newHub()}
+	go s.hub.listen(ctx, pool)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
 	s.registerTeamRoutes()
@@ -42,6 +47,7 @@ func New(pool *pgxpool.Pool, cfg config.Config) http.Handler {
 	s.registerCardLinkRoutes()
 	s.registerChecklistRoutes()
 	s.registerCommentRoutes()
+	s.registerEventRoutes()
 	return s.mux
 }
 

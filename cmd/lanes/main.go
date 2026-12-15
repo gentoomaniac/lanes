@@ -69,7 +69,7 @@ func main() {
 func serve(ctx context.Context, pool *pgxpool.Pool) error {
 	server := &http.Server{
 		Addr:              args.ListenAddr,
-		Handler:           api.New(pool, args.Config),
+		Handler:           api.New(ctx, pool, args.Config),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

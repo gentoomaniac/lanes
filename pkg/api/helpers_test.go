@@ -34,7 +34,7 @@ func newEnv(t *testing.T) *env {
 func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
 	t.Helper()
 	pool := dbtest.New(t)
-	server := httptest.NewServer(api.New(pool, cfg))
+	server := httptest.NewServer(api.New(t.Context(), pool, cfg))
 	t.Cleanup(server.Close)
 	return &env{t: t, url: server.URL, pool: pool}
 }

@@ -112,7 +112,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
-| `GET /api/boards/{id}/events` | SSE stream (task 3) |
+| `GET /api/boards/{id}/events` | SSE stream of change events, see Live updates |
 | `GET /api/healthz` | liveness, checks DB |
 
 ### API details
@@ -210,7 +210,7 @@ more log output (the pod runs the server with `-vv`).
 The Postgres password (`lanes`) is written in `deploy/pod.yaml`: Postgres is only reachable
 inside the pod and this is a LAN setup. The server retries its database connection for up to two
 minutes, so it survives Postgres starting later. nginx proxies `/api/` to `127.0.0.1:8000`, with
-buffering off and a one hour read timeout for `/api/boards/{id}/events` (SSE, task 3).
+buffering off and a one hour read timeout for `/api/boards/{id}/events` (SSE).
 
 `deploy/Containerfile.web` is a two-stage build: a node stage runs `npm ci && npm run build` in
 `web/`, and nginx serves the resulting `web/dist`.
