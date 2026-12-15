@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -37,22 +36,11 @@ type cardSummary struct {
 	LinkCount int  `json:"link_count"`
 }
 
-// canReadBoard is the SQL condition that the viewer (a uuid parameter, NULL when logged out)
-// can read the board with the given alias: public, a board member, or a member of the team of
-// a team-visible board. Same rule as effectiveBoardRole.
-func canReadBoard(board, viewer string) string {
-	return `(` + board + `.visibility = 'public'
-		OR EXISTS (SELECT 1 FROM board_members vbm WHERE vbm.board_id = ` + board + `.id AND vbm.user_id = ` + viewer + `::uuid)
-		OR (` + board + `.visibility = 'team' AND EXISTS (SELECT 1 FROM team_members vtm
-		      WHERE vtm.team_id = ` + board + `.team_id AND vtm.user_id = ` + viewer + `::uuid)))`
-}
-
 // queryCards returns card summaries ordered by position. where is a constant SQL condition on
-// c (cards) and l (their lists) with the arguments as $1... The viewer (nil when logged out)
-// decides which linked cards count for blocked and blocking: ones the viewer cannot read are
-// ignored, so that these flags do not reveal their progress.
-func (s *Server) queryCards(ctx context.Context, viewerID *string, where string, args ...any) ([]cardSummary, error) {
-	viewer := "$" + strconv.Itoa(len(args)+1)
+// c (cards) and l (their lists) with the arguments as $1... Blocked and blocking count linked
+// cards whether or not the viewer can read them (user decision 2026-12-15): the flags do reveal
+// when a hidden blocker is done, which is accepted.
+func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]cardSummary, error) {
 	rows, err := s.db.Query(ctx,
 		`SELECT c.id, c.list_id, c.title, c.position, c.description <> '', c.due_at, c.due_complete, c.start_at,
 		        c.cover_color, c.archived,
@@ -67,17 +55,15 @@ func (s *Server) queryCards(ctx context.Context, viewerID *string, where string,
 		        c.cover_attachment_id,
 		        EXISTS (SELECT 1 FROM card_links k JOIN link_types t ON t.id = k.link_type_id AND t.blocks_target
 		                JOIN cards oc ON oc.id = k.from_card_id JOIN lists ol ON ol.id = oc.list_id
-		                JOIN boards ob ON ob.id = oc.board_id
-		                WHERE k.to_card_id = c.id AND NOT `+cardIsDone("oc", "ol")+` AND `+canReadBoard("ob", viewer)+`),
+		                WHERE k.to_card_id = c.id AND NOT `+cardIsDone("oc", "ol")+`),
 		        NOT `+cardIsDone("c", "l")+` AND EXISTS (SELECT 1 FROM card_links k
 		                JOIN link_types t ON t.id = k.link_type_id AND t.blocks_target
 		                JOIN cards oc ON oc.id = k.to_card_id JOIN lists ol ON ol.id = oc.list_id
-		                JOIN boards ob ON ob.id = oc.board_id
-		                WHERE k.from_card_id = c.id AND NOT `+cardIsDone("oc", "ol")+` AND `+canReadBoard("ob", viewer)+`),
+		                WHERE k.from_card_id = c.id AND NOT `+cardIsDone("oc", "ol")+`),
 		        (SELECT count(*) FROM card_links k WHERE k.from_card_id = c.id)
 		          + (SELECT count(*) FROM card_links k WHERE k.to_card_id = c.id)
 		 FROM cards c JOIN lists l ON l.id = c.list_id
-		 WHERE `+where+` ORDER BY c.position`, append(args, viewerID)...)
+		 WHERE `+where+` ORDER BY c.position`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +167,7 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error
 // who do not get to see email addresses.
 func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, status int, cardID string) error {
 	ctx := r.Context()
-	summaries, err := s.queryCards(ctx, viewerIDOf(me), `c.id = $1`, cardID)
+	summaries, err := s.queryCards(ctx, `c.id = $1`, cardID)
 	if err != nil {
 		return err
 	}

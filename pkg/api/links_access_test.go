@@ -46,28 +46,41 @@ func (f secretFixture) summary(c *client, card string) obj {
 	return nil
 }
 
-func TestBlockedIgnoresCardsTheReaderCannotRead(t *testing.T) {
+func TestBlockedCountsCardsTheReaderCannotRead(t *testing.T) {
 	f := newSecretFixture(t)
 
-	if got := f.summary(f.ada, f.visible); got["blocked"] != true {
-		t.Fatalf("ada can read the blocker: %v", got)
+	for name, c := range map[string]*client{"ada": f.ada, "bob": f.bob} {
+		if got := f.summary(c, f.visible); got["blocked"] != true || got["link_count"] != float64(1) {
+			t.Fatalf("%s: a hidden blocker still blocks: %v", name, got)
+		}
 	}
-	bobView := f.summary(f.bob, f.visible)
-	if bobView["blocked"] != false || bobView["blocking"] != false || bobView["link_count"] != float64(1) {
-		t.Fatalf("bob must not learn the blocker's state, only that there is a link: %v", bobView)
-	}
-	// Finishing the hidden card changes nothing for bob and nothing about it reaches him.
+	// Bob learns when the hidden blocker is done (accepted by the user), nothing else about it.
 	f.ada.expect(http.StatusOK, "PATCH", "/api/cards/"+f.secret, obj{"archived": true})
 	if got := f.summary(f.bob, f.visible); got["blocked"] != false {
 		t.Fatalf("after the hidden blocker is done: %v", got)
 	}
-	// The same holds for the card detail and the placeholder carries no done flag.
-	if got := f.bob.expect(http.StatusOK, "GET", "/api/cards/"+f.visible, nil); got["blocked"] != false {
+	f.ada.expect(http.StatusOK, "PATCH", "/api/cards/"+f.secret, obj{"archived": false})
+	if got := f.bob.expect(http.StatusOK, "GET", "/api/cards/"+f.visible, nil); got["blocked"] != true {
 		t.Fatalf("card detail: %v", got)
 	}
 	links := f.bob.expectList(http.StatusOK, "GET", "/api/cards/"+f.visible+"/links", nil)
 	if other := links[0]["other"].(obj); len(other) != 1 || other["hidden"] != true {
-		t.Fatalf("placeholder: %v", other)
+		t.Fatalf("placeholder carries more than hidden: %v", other)
+	}
+}
+
+func TestBlockingCountsCardsTheReaderCannotRead(t *testing.T) {
+	f := newSecretFixture(t)
+	blocker := addCardTo(f.ada, f.openBoard, "Blocker")
+	f.ada.expect(http.StatusCreated, "POST", "/api/cards/"+blocker+"/links",
+		obj{"link_type_id": f.blocks, "other_card_id": f.secret, "direction": "outward"})
+
+	if got := f.summary(f.bob, blocker); got["blocking"] != true {
+		t.Fatalf("blocking a hidden card: %v", got)
+	}
+	f.ada.expect(http.StatusOK, "PATCH", "/api/cards/"+f.secret, obj{"archived": true})
+	if got := f.summary(f.bob, blocker); got["blocking"] != false {
+		t.Fatalf("the hidden card is done: %v", got)
 	}
 }
 

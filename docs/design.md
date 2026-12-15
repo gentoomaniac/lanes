@@ -372,8 +372,8 @@ Answers from the user (2026-12-15, second question form):
 - **Unmapped Trello members** are dropped from cards; their comments keep the "Originally by"
   note (unchanged).
 - **Blocked by a hidden card:** a card blocked by a card the viewer cannot see still shows
-  Blocked, accepting that the viewer learns when that hidden card is done (planned change, see
-  "Card links").
+  Blocked, accepting that the viewer learns when that hidden card is done (built, see "Card
+  links").
 - **Global link types** can be deleted while boards have same-named types (unchanged).
 
 ## Registration modes
@@ -636,12 +636,13 @@ API (all need a login except the card's links, which follow the card's read acce
   board, so nobody is stuck with a link to a card whose board they cannot write to. A logged-out
   visitor gets 401 for a card id that does not exist as well as for a private one, so ids cannot
   be probed.
-- **Hidden cards stay hidden.** The placeholder has no title, board, ids or done state, and
-  `blocked`, `blocking` (so also the board filter) are computed only from linked cards the
-  viewer can read: a card that is blocked only by cards on boards the reader cannot see does not
-  show Blocked to that reader. `link_count` still counts every link.
-  Planned change (user decision 2026-12-15): hidden blockers count for `blocked` again, so such a
-  card shows Blocked; the placeholder still has no title, board or ids.
+- **Hidden cards.** The placeholder has no title, board, ids or done state. `blocked` and
+  `blocking` (so also the board filter) count linked cards whether or not the viewer can read
+  them (user decision 2026-12-15, "Blocked by a hidden card"): a card blocked by a card on a
+  board the reader cannot see still shows Blocked and matches the "blocked" filter, and the
+  reader thereby learns when that hidden card is done, which is accepted. `blocking` follows the
+  same rule for symmetry: a card that blocks a hidden, not done card shows as blocking. The
+  card dialog shows such an entry as "Hidden card" in its "is blocked by" group.
 - **Cycles.** For `blocks_target` types the API follows blocking links from the new link's inward
   card; if that reaches the outward card the request is a 409. The walk has a budget of 10,000
   cards: a longer chain is refused with 409 "dependency chain too long" rather than checked in
