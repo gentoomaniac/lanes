@@ -390,6 +390,12 @@
 }
 
 @media (max-width: 600px) {
+  /* The member row would sit next to the profile button of the top bar; logged-in people find the
+     members in the board menu. Logged-out readers have neither, so they keep the row. */
+  .board-members.hide-on-phone {
+    display: none;
+  }
+
   .board-canvas {
     scroll-snap-type: x proximity;
   }

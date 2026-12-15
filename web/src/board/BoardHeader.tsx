@@ -96,7 +96,13 @@ export function BoardHeader() {
       )}
       <span className="spacer" />
       <BoardFilter />
-      <AvatarStack people={view.members} max={5} />
+      {/* Only yourself says nothing: the top bar already shows you. Phones hide it for logged-in people, who have the
+          top bar and the board menu (see board.css). */}
+      {view.members.some((member) => member.user_id !== user?.id) && (
+        <span className={user ? "board-members hide-on-phone" : "board-members"}>
+          <AvatarStack people={view.members} max={5} />
+        </span>
+      )}
       {canWatch && (
         <button className="board-button icon" aria-label="Board menu" title="Board menu" onClick={() => setIsSettingsOpen(true)}>
           <Icon name="more" size={16} />
