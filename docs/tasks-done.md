@@ -80,3 +80,10 @@
    downloaded from Trello hosts only (public addresses, byte budgets); Trello ids kept in
    `trello_objects` for a later mirror. Reviewed by Sonnet and four GPT 6.1 Sol rounds. Not
    built: cross-board "relates to" links.
+22. **API tokens and API docs** (2026-12-15). Personal access tokens (`Bearer lanes_...`, hashed,
+   expiry, revocation that closes open streams, 600/min, 50 per user, never admin rights, no
+   cookie fallback) managed in the profile; `/api/openapi.json` generated from Go route
+   descriptors and types, with tests that keep it complete. Reviewed by Sonnet and three GPT 6.1
+   Sol rounds.
+23. **Trello token help** (2026-12-15). The import page explains how to get a key and token
+   ("Get a token"), and shows Trello's reason when it refuses them.
