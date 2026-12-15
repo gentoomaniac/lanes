@@ -42,7 +42,7 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Live updates (Server-Sent Events fed by Postgres `LISTEN/NOTIFY`) | Done |
 | Archive and restore, card search, board filter by label, member and due date | Done |
 | Chat side panel with channels, threads, `#card` links and `@mentions` | Done |
-| Card dependencies (blocks, relates to, parent of, with editable link types) | Planned |
+| Card dependencies (blocks, relates to, parent of, with editable link types) | Done |
 | Activity log and notifications | Planned |
 | Attachments (files, image previews, covers, board background photos) | Done |
 | New card view (quick actions, activity, phone layout) | Planned |

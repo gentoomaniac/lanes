@@ -39,3 +39,8 @@
     nesting and per-type budgets, text caps, batched member matching). Follow-ups: attachment
     file download with a Trello API key, card references as "relates to" links; see "Trello
     import" in docs/design.md.
+11. **Card dependencies** (2026-12-15). Jira-like card links with editable link types (global
+    ones in the "Link types" tab of /admin, board-specific ones in board settings), blocks /
+    is blocked by as one type seen from both ends, relates to, parent / sub-task, Done list
+    flag, Blocked and link-count badges, blocked/blocking filters, cycle check with a budget,
+    hidden-card placeholders; see "Card links" in docs/design.md.
