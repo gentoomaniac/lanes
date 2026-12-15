@@ -31,7 +31,7 @@ export function NotificationSettingsSection() {
       <legend>Notifications</legend>
       <div className="stack">
         {OPTIONS.map(({ key, label }) => (
-          <label key={key} className="row">
+          <label key={key} className="picker-row">
             <input type="checkbox" checked={settings?.[key] ?? false} disabled={!settings} onChange={(event) => void change(key, event.target.checked)} /> {label}
           </label>
         ))}

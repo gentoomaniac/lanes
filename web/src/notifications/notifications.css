@@ -29,31 +29,16 @@
 }
 
 .notification-header {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 4px;
 }
 
-.notification-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-
+/* In the flow of the panel: the popover scrolls, so an absolute menu would be clipped. */
 .notification-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 1;
-  min-width: 200px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: var(--shadow-raised);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
 }
 
 .notification-list {

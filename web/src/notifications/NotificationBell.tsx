@@ -166,29 +166,29 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
       {(close) => (
         <div className="notification-panel">
           <div className="notification-header">
-            <label className="notification-toggle">
+            <label className="picker-row">
               <input type="checkbox" checked={onlyUnread} onChange={(event) => setOnlyUnread(event.target.checked)} /> Only show unread
             </label>
             <button className="icon-button" aria-label="Notification actions" aria-expanded={isMenuOpen} onClick={() => setIsMenuOpen(!isMenuOpen)}>
               <Icon name="more" size={16} />
             </button>
-            {isMenuOpen && (
-              <div className="menu notification-menu">
-                <button className="menu-item" onClick={markAllRead}>
-                  <Icon name="check" /> Mark all as read
-                </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    close();
-                    onOpenSettings();
-                  }}
-                >
-                  Notification settings
-                </button>
-              </div>
-            )}
           </div>
+          {isMenuOpen && (
+            <div className="menu notification-menu">
+              <button className="menu-item" onClick={markAllRead}>
+                <Icon name="check" /> Mark all as read
+              </button>
+              <button
+                className="menu-item"
+                onClick={() => {
+                  close();
+                  onOpenSettings();
+                }}
+              >
+                Notification settings
+              </button>
+            </div>
+          )}
           {error && <p className="form-error">{error}</p>}
           {entries?.length === 0 && <EmptyState isFiltered={onlyUnread} />}
           {entries && entries.length > 0 && (
