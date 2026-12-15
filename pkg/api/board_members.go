@@ -83,6 +83,9 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
+		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleAdmin); err != nil {
+			return err
+		}
 		if body.Role != roleAdmin.String() {
 			if err := requireAnotherBoardAdmin(r.Context(), tx, boardID, targetID); err != nil {
 				return err
@@ -125,6 +128,9 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
+		if err := recheckBoardRole(r.Context(), tx, me, boardID, minRole); err != nil {
+			return err
+		}
 		if err := requireAnotherBoardAdmin(r.Context(), tx, boardID, targetID); err != nil {
 			return err
 		}
@@ -141,6 +147,19 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// recheckBoardRole repeats the access check under the board lock: the check before the
+// transaction may be stale if the actor was demoted in the meantime.
+func recheckBoardRole(ctx context.Context, tx pgx.Tx, me *user, boardID string, minRole boardRole) error {
+	role, err := boardRoleOf(ctx, tx, me.ID, boardID)
+	if err != nil {
+		return err
+	}
+	if role < minRole {
+		return errForbidden
+	}
 	return nil
 }
 

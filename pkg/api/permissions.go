@@ -30,15 +30,20 @@ func parseBoardRole(name string) boardRole {
 	return roleNone
 }
 
+// rowQuerier is satisfied by both the pool and a transaction.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // boardRoleOf computes the effective role (see docs/design.md, Permissions). userID is empty
 // for logged-out visitors.
-func (s *Server) boardRoleOf(ctx context.Context, userID, boardID string) (boardRole, error) {
+func boardRoleOf(ctx context.Context, db rowQuerier, userID, boardID string) (boardRole, error) {
 	var userParam *string
 	if userID != "" {
 		userParam = &userID
 	}
 	var visibility, boardMemberRole, teamMemberRole string
-	err := s.db.QueryRow(ctx,
+	err := db.QueryRow(ctx,
 		`SELECT b.visibility, coalesce(bm.role, ''), coalesce(tm.role, '')
 		 FROM boards b
 		 LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $2::uuid
@@ -76,7 +81,7 @@ func (s *Server) requireBoardRole(ctx context.Context, me *user, boardID string,
 	if me != nil {
 		userID = me.ID
 	}
-	role, err := s.boardRoleOf(ctx, userID, boardID)
+	role, err := boardRoleOf(ctx, s.db, userID, boardID)
 	if err != nil {
 		return roleNone, err
 	}

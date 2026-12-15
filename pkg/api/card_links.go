@@ -62,7 +62,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	role, err := s.boardRoleOf(r.Context(), userID, boardID)
+	role, err := boardRoleOf(r.Context(), s.db, userID, boardID)
 	if err != nil {
 		return err
 	}
