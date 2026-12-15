@@ -134,10 +134,11 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb}`, see "Registration modes" |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, smtp_*, public_url, mail_enabled}`, see "Registration modes" and "Email" |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions, like deactivating; the last active admin cannot be demoted or deactivated (409) |
-| `GET /api/auth/registration` | public: `{mode, is_first_account}` for the login and register pages |
+| `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
+| `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled}` for the login and register pages |
 | `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
 | `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
 | `GET /api/healthz` | liveness, checks DB |
@@ -463,11 +464,44 @@ Decisions:
   because the check at the top of the handler ran before the body was read.
 - `REGISTRATION_OPEN=false` stays as an alias of `REGISTRATION_MODE=admin`.
 - Frontend: "Server settings" (`/admin`, avatar menu, instance admins) has the tabs General
-  (registration mode), Users and Invites. The Invites tab offers the whole server or the admin's
+  (registration mode, upload limit), Email, Users and Invites. The Invites tab offers the whole server or the admin's
   own teams (there is no endpoint listing all teams). Team admins find "Invite links" on the team
   page. `/register?invite=<token>` shows the team; in `invite` or `admin` mode without a valid link
   the register page explains that registration is closed. A user with `must_change_password`
   sees only the "Choose a new password" screen, whatever the URL.
+
+## Email
+
+Built in three steps: the mailer and settings, invite mails, password reset links.
+
+- **Mailer** (`pkg/mail`): an interface (`Mailer.Send(ctx, Message)`) and an SMTP implementation
+  on the standard library's `net/smtp`. It covers what a client needs (STARTTLS, PLAIN auth, DATA)
+  without a dependency; the library is frozen but stable, and the message is built in our own
+  code anyway. TLS modes `none`, `starttls` (the connection must offer it, else the send fails)
+  and `tls` (implicit TLS); optional PLAIN login (the standard library refuses to send the
+  password unencrypted to anything but localhost); 10 s connect timeout and 30 s for the whole
+  conversation. Messages have text and an optional HTML alternative (quoted-printable), `Date`,
+  `Message-ID` (domain of the sender), `From` with display name and an RFC 2047 encoded subject.
+  Recipients and the sender must be one plain address (`mail.ValidateAddress`: no display name,
+  no angle brackets, no line breaks); CR and LF are stripped from subject and sender name, so
+  input cannot add headers. One message goes to one recipient, so addresses are never shared.
+  `pkg/mail/mailtest` is an in-process SMTP server for tests.
+- **Settings** (server settings, instance admins; keys in `server_settings`): `smtp_host`,
+  `smtp_port` (default 587), `smtp_username`, `smtp_password`, `smtp_from_address`,
+  `smtp_from_name` (default `Lanes`), `smtp_tls` (default `starttls`) and `public_url` (base of
+  the links in mails, without trailing slash; the reverse proxy task reuses it). Env vars
+  `SMTP_*` and `PUBLIC_URL` are the initial values until one is stored. Mail is on only while host, sender address and
+  public URL are set (`mail_enabled`; a link needs the public URL, and the Host header of a
+  request is not trusted for that, because it would allow reset link poisoning). The public
+  `GET /api/auth/registration` reports `mail_enabled`, so the login page and the invite form can
+  hide mail-only actions. The password is write-only: `smtp_password_set` says whether one is
+  stored, an empty `smtp_password` removes it, an absent one keeps it.
+- **Sending** goes through `Server.loadMailer`, always after the database transaction is done.
+  Notification mails (a later task) use the same entry point; they add a per-user setting and a
+  queue, nothing here. Admins see the SMTP error of a failed test mail (it is their setup);
+  other users never get SMTP details, failures are only logged.
+- **Rate limit:** every mail a user makes the server send (test mail, invite mails) counts
+  against 50 per user and hour. The counters live in memory, so a restart resets them.
 
 ## Chat
 
@@ -954,6 +988,10 @@ Design notes behind them:
 ## Known limitations
 
 Accepted for now (low impact, found in review 2026-12-15):
+- The SMTP password is stored in plain text in `server_settings` (the server needs it to log in
+  to the mail server) and is also readable from the process environment when set there. Protect
+  database access and backups like the password of any service account. It is never sent to the
+  browser.
 - There is no storage quota: any board member can fill the disk by uploading many files (each
   at most `MAX_UPLOAD_MB`). A per-user or instance quota comes with the server settings.
 - nginx streams request bodies to the server (`proxy_request_buffering off`) and has no

@@ -15,6 +15,16 @@ type Config struct {
 	AttachmentsDir   string `help:"Directory where uploaded files are stored." env:"ATTACHMENTS_DIR" default:"/var/lib/lanes/files"`
 	MaxUploadMB      int    `help:"Largest accepted upload in megabytes." env:"MAX_UPLOAD_MB" default:"25"`
 	RegistrationMode string `help:"Registration mode until an instance admin changes it in the server settings: open, invite or admin. The first account can always register." env:"REGISTRATION_MODE" enum:"open,invite,admin," default:""`
+	// The SMTP settings and PublicURL are initial values: an instance admin can store others in the
+	// server settings, which then win. Mail is off while the host, sender address or public URL is empty.
+	SMTPHost        string `help:"SMTP server for outgoing mail." env:"SMTP_HOST"`
+	SMTPPort        int    `help:"SMTP server port." env:"SMTP_PORT" default:"587"`
+	SMTPUsername    string `help:"SMTP user; empty means no authentication." env:"SMTP_USERNAME"`
+	SMTPPassword    string `help:"SMTP password." env:"SMTP_PASSWORD"`
+	SMTPFromAddress string `help:"Sender address of outgoing mail." env:"SMTP_FROM_ADDRESS"`
+	SMTPFromName    string `help:"Sender name of outgoing mail." env:"SMTP_FROM_NAME" default:"Lanes"`
+	SMTPTLS         string `help:"Connection security: none, starttls or tls (TLS from the start, usually port 465)." env:"SMTP_TLS" enum:"none,starttls,tls" default:"starttls"`
+	PublicURL       string `help:"Address people reach Lanes at, used in links in emails, e.g. https://lanes.example.com." env:"PUBLIC_URL"`
 	// RegistrationOpen is the old switch: false means mode "admin". REGISTRATION_MODE wins.
 	RegistrationOpen bool `help:"Deprecated, use --registration-mode. False means --registration-mode=admin." env:"REGISTRATION_OPEN" default:"true" negatable:""`
 }

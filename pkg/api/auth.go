@@ -90,11 +90,11 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 		}
 		var inviteTeamID *string
 		if !isFirst {
-			settings, err := s.loadSettings(r.Context(), tx)
+			mode, err := s.registrationMode(r.Context(), tx)
 			if err != nil {
 				return err
 			}
-			if inviteTeamID, err = claimInvite(r.Context(), tx, settings.RegistrationMode, body.InviteToken); err != nil {
+			if inviteTeamID, err = claimInvite(r.Context(), tx, mode, body.InviteToken); err != nil {
 				return err
 			}
 		}
@@ -126,9 +126,10 @@ func isFirstAccount(ctx context.Context, q rowQuerier) (bool, error) {
 
 var errRegistrationClosed = newError(http.StatusForbidden, "registration is closed")
 
-// getRegistration tells the login and register pages how people can sign up.
+// getRegistration tells the login and register pages how people can sign up and whether the
+// server can send mail (the login page then offers "Forgot password?").
 func (s *Server) getRegistration(w http.ResponseWriter, r *http.Request, _ *user) error {
-	settings, err := s.loadSettings(r.Context(), s.db)
+	mode, err := s.registrationMode(r.Context(), s.db)
 	if err != nil {
 		return err
 	}
@@ -136,7 +137,11 @@ func (s *Server) getRegistration(w http.ResponseWriter, r *http.Request, _ *user
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": settings.RegistrationMode, "is_first_account": isFirst})
+	mailConfig, err := s.loadMailSettings(r.Context(), s.db)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mode": mode, "is_first_account": isFirst, "mail_enabled": mailConfig.isEnabled()})
 	return nil
 }
 

@@ -4,10 +4,11 @@ import { InviteLinks } from "../components/InviteLinks";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { useSession } from "../session";
 import type { RegistrationMode, ServerSettings, Team } from "../types";
+import { MailSettings } from "./MailSettings";
 import { UsersTab } from "./UsersTab";
 import "./admin.css";
 
-const TABS = ["General", "Users", "Invites", "Link types"] as const;
+const TABS = ["General", "Email", "Users", "Invites", "Link types"] as const;
 type Tab = (typeof TABS)[number];
 
 const MODES: { value: RegistrationMode; label: string; help: string }[] = [
@@ -33,6 +34,7 @@ export function AdminPage() {
         ))}
       </div>
       {tab === "General" && <GeneralTab />}
+      {tab === "Email" && <MailSettings />}
       {tab === "Users" && <UsersTab />}
       {tab === "Invites" && <InvitesTab />}
       {tab === "Link types" && <LinkTypesTab />}

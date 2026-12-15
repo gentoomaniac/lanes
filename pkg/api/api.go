@@ -35,11 +35,16 @@ type Server struct {
 	// ctx ends the event streams and the listener when the server shuts down.
 	ctx context.Context
 	hub *hub
+	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
+	mailLimit *rateLimiter
 }
 
 // New returns the API handler. Live updates (see events.go) run until ctx is done.
 func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
-	s := &Server{db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub()}
+	s := &Server{
+		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
+		mailLimit: newRateLimiter(mailsPerUserPerHour, rateWindow),
+	}
 	go s.hub.listen(ctx, pool)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()

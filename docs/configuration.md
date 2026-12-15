@@ -11,6 +11,20 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
 | `MAX_UPLOAD_MB` | `25` | Initial largest accepted upload in megabytes. Instance admins change it (1 to 1024) in the server settings, and the stored value wins |
 | `REGISTRATION_MODE` | `open` | Initial registration mode: `open`, `invite` or `admin`. Instance admins change it later in the server settings, and the stored value wins. The first account can always register |
 | `REGISTRATION_OPEN` | `true` | Deprecated: `false` means `REGISTRATION_MODE=admin`; `REGISTRATION_MODE` wins when both are set |
+| `SMTP_HOST` | empty | SMTP server for outgoing mail; mail is off while this, `SMTP_FROM_ADDRESS` or `PUBLIC_URL` is empty |
+| `SMTP_PORT` | `587` | SMTP server port |
+| `SMTP_TLS` | `starttls` | Connection security: `none`, `starttls` or `tls` (TLS from the start, usually port 465) |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | empty | SMTP login; no username means no authentication |
+| `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
+| `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail |
+
+The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the
+"Email" tab of the server settings (with a "Send test mail" button), and the stored values win.
+The SMTP password is write-only there (never shown again) and stored in plain text in the
+database. Every user may make the server send 50 emails per hour (test mails and invite
+mails); the count is kept in memory. The client address of rate limits comes from the
+`X-Forwarded-For` header that nginx sets, so the server port must only be reachable through the
+proxy (trusted-proxy settings come with the reverse proxy task).
 
 `-v` / `-vv` give more log output (the pod runs the server with `-vv`). `lanes migrate` only
 applies the database migrations.

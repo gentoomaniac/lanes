@@ -194,6 +194,8 @@ export type RegistrationMode = "open" | "invite" | "admin";
 export interface RegistrationInfo {
   mode: RegistrationMode;
   is_first_account: boolean;
+  /** The server can send email: "Forgot password?" works and invites can be mailed. */
+  mail_enabled: boolean;
 }
 
 /** Public: what an invite link leads to (GET /invites/{token}). */
@@ -206,6 +208,17 @@ export interface ServerSettings {
   registration_mode: RegistrationMode;
   /** Largest accepted upload in megabytes. */
   max_upload_mb: number;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_tls: string;
+  smtp_username: string;
+  /** The password itself is never sent; this says whether one is stored. */
+  smtp_password_set: boolean;
+  smtp_from_address: string;
+  smtp_from_name: string;
+  /** Base of the links in emails. */
+  public_url: string;
+  mail_enabled: boolean;
 }
 
 export interface AdminUser extends User {

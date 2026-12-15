@@ -30,11 +30,17 @@ const (
 type serverSettings struct {
 	RegistrationMode string `json:"registration_mode"`
 	MaxUploadMB      int    `json:"max_upload_mb"`
+	mailSettings
+	// SMTPPasswordSet tells whether a password is stored; the password itself is never sent.
+	SMTPPasswordSet bool `json:"smtp_password_set"`
+	// MailEnabled is false until the SMTP host, sender address and public URL are set.
+	MailEnabled bool `json:"mail_enabled"`
 }
 
 func (s *Server) registerAdminRoutes() {
 	s.routeAuthed("GET /api/admin/settings", s.getSettings)
 	s.routeAuthed("PATCH /api/admin/settings", s.patchSettings)
+	s.routeAuthed("POST /api/admin/settings/test-mail", s.sendTestMail)
 }
 
 // requireInstanceAdmin fails with 403 unless me administers the whole instance.
@@ -46,12 +52,26 @@ func requireInstanceAdmin(me *user) error {
 }
 
 func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings, error) {
-	mode, err := getSetting(ctx, q, settingRegistrationMode, s.cfg.InitialRegistrationMode())
+	mode, err := s.registrationMode(ctx, q)
 	if err != nil {
 		return serverSettings{}, err
 	}
 	maxUploadMB, err := getSetting(ctx, q, settingMaxUploadMB, s.cfg.MaxUploadMB)
-	return serverSettings{RegistrationMode: mode, MaxUploadMB: maxUploadMB}, err
+	if err != nil {
+		return serverSettings{}, err
+	}
+	mailConfig, err := s.loadMailSettings(ctx, q)
+	return serverSettings{
+		RegistrationMode: mode,
+		MaxUploadMB:      maxUploadMB,
+		mailSettings:     mailConfig,
+		SMTPPasswordSet:  mailConfig.Password != "",
+		MailEnabled:      mailConfig.isEnabled(),
+	}, err
+}
+
+func (s *Server) registrationMode(ctx context.Context, q rowQuerier) (string, error) {
+	return getSetting(ctx, q, settingRegistrationMode, s.cfg.InitialRegistrationMode())
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -73,6 +93,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	var body struct {
 		RegistrationMode *string `json:"registration_mode"`
 		MaxUploadMB      *int    `json:"max_upload_mb"`
+		mailPatch
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -82,6 +103,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	if mb := body.MaxUploadMB; mb != nil && (*mb < minUploadMB || *mb > maxUploadMB) {
 		return badRequest(fmt.Sprintf("max_upload_mb must be between %d and %d", minUploadMB, maxUploadMB))
+	}
+	if err := body.mailPatch.validate(); err != nil {
+		return err
 	}
 
 	var updated serverSettings
@@ -98,6 +122,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 			if err := setSetting(r.Context(), tx, settingMaxUploadMB, *body.MaxUploadMB, me.ID); err != nil {
 				return err
 			}
+		}
+		if err := body.mailPatch.store(r.Context(), tx, me.ID); err != nil {
+			return err
 		}
 		var err error
 		updated, err = s.loadSettings(r.Context(), tx)
