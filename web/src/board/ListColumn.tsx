@@ -10,7 +10,7 @@ import { CardFront } from "./CardFront";
 import { cardsOfList, toSummary, upsertCard } from "./model";
 
 export function ListColumn({ list, index }: { list: List; index: number }) {
-  const { view, canEdit, setView, showError, isCardShown } = useBoard();
+  const { view, canEdit, setView, reload, showError, isCardShown } = useBoard();
   const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
 
   const rename = async (title: string) => {
@@ -39,6 +39,7 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
     try {
       const updated = await api.patch<List>(`/lists/${list.id}`, { is_done: !list.is_done });
       setView((current) => ({ ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, is_done: updated.is_done } : item)) }));
+      await reload(); // what cards block depends on it
     } catch (e) {
       showError(errorMessage(e));
     }

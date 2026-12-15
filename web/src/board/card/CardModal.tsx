@@ -105,7 +105,12 @@ export function CardModal() {
   const list = view.lists.find((candidate) => candidate.id === card.list_id);
   const labels = view.labels.filter((label) => card.labels.some((cardLabel) => cardLabel.id === label.id));
 
-  const patchCard = (patch: Record<string, unknown>) => attempt(async () => setCard(await api.patch<CardDetail>(`/cards/${card.id}`, patch)));
+  // Done, archived and the list decide what a linked card blocks, so the board is refetched for those.
+  const patchCard = (patch: Record<string, unknown>) =>
+    attempt(async () => {
+      setCard(await api.patch<CardDetail>(`/cards/${card.id}`, patch));
+      if (card.link_count > 0) await reload();
+    });
 
   const toggleLabel = (label: Label, shouldSelect: boolean) =>
     attempt(async () => {
@@ -131,7 +136,7 @@ export function CardModal() {
       const index = cardsOfList(view.cards, listId).filter((other) => other.id !== card.id).length;
       const result = await api.post<MoveResult>(`/cards/${card.id}/move`, { list_id: listId, index });
       setLoadedCard((current) => ({ ...current, list_id: listId, position: result.position }));
-      if (result.renumbered) await reload();
+      if (result.renumbered || card.link_count > 0) await reload();
     });
 
   const deleteCard = () =>
