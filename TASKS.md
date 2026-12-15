@@ -1,17 +1,15 @@
 # Tasks
 
-Open queue, in order. New tasks go at the end unless the user says otherwise.
+Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
+move to [docs/tasks-done.md](docs/tasks-done.md).
 
-1. **Backend + deployment skeleton.** Go server from go-template, Postgres schema and
-   migrations, auth, teams, boards, lists, cards, labels, members, checklists, comments API
-   with permissions; Containerfiles, nginx, `deploy/pod.yaml`, Makefile; integration tests.
-2. **Frontend MVP.** React SPA: login/register, home (personal, team and starred boards),
-   create board, board view with lists and cards and drag and drop, card detail modal,
-   team management, board settings (background, visibility, members), light/dark theme.
-3. **Live updates.** SSE per board fed by Postgres LISTEN/NOTIFY; the frontend applies events.
-4. **Archive, search and filters.** Archived items view, global card search, board filter by
-   label/member/due.
-5. **Activity log and notifications.** Board/card activity, @mentions, watch.
+1. **Live updates.** SSE per board fed by Postgres LISTEN/NOTIFY; the frontend applies events.
+2. **Archive, search and filters.** Archived items view, global card search, board filter by
+   label/member/due. Also the gaps found while building the frontend: delete for good
+   for archived lists, a list of archived boards to restore, board members should say whether
+   they are explicit or come from the team (the UI can't change team-derived roles), and the list
+   rename should roll back when the PATCH fails.
+3. **Activity log and notifications.** Board/card activity, @mentions, watch.
 
 ## Later
 

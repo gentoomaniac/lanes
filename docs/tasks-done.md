@@ -1,0 +1,9 @@
+# Done tasks
+
+1. **Backend + deployment skeleton** (2026-12-15). Go server from go-template, Postgres schema
+   and migrations, auth, teams, boards, lists, cards, labels, members, checklists, comments API
+   with permissions; Containerfiles, nginx, `deploy/pod.yaml`, Makefile; integration tests.
+   Reviewed by Sonnet and GPT 6.1 Sol; race fixes and known limitations in docs/design.md.
+2. **Frontend MVP** (2026-12-15). React SPA: login/register, home, create board, board view
+   with drag and drop, card detail, teams, board settings, light/dark theme, phone layout;
+   `make e2e` headless browser check.
