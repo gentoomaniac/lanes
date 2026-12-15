@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test test-ci web-check e2e readme-shots fmt fmt-check check images up down logs
+.PHONY: build test test-ci web-check icons e2e readme-shots fmt fmt-check check images up down logs
 
 build:
 	mkdir -p bin
@@ -39,6 +39,10 @@ web/node_modules: web/package-lock.json
 # Type check and production build of the frontend (the build script runs tsc first).
 web-check: web/node_modules
 	cd web && npm run --silent build
+
+# Renders the PWA icons in web/public from docs/assets/logo.svg (needs Chrome); the PNGs are committed.
+icons: web/node_modules
+	node web/scripts/make-icons.mjs
 
 # Browser smoke test (puppeteer, needs Chrome) against a throwaway stack; not part of check.
 # Screenshots go to SHOTS_DIR (default ~/.cache/trello-work/e2e-shots).

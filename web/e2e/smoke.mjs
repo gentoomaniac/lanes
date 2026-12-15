@@ -300,6 +300,31 @@ async function trelloAccountScreens(label, viewport) {
 }
 
 try {
+  step("web app manifest and icons");
+  await page.goto(`${baseUrl}/register`);
+  const manifestUrl = await page.$eval('link[rel="manifest"]', (link) => link.href);
+  const manifestResponse = await fetch(manifestUrl);
+  const manifest = await manifestResponse.json();
+  if (manifest.name !== "Lanes" || manifest.display !== "standalone" || manifest.start_url !== "/") {
+    problems.push(`manifest fields: ${JSON.stringify(manifest)}`);
+  }
+  const expectedIcons = [["192x192", "any"], ["512x512", "any"], ["512x512", "maskable"]];
+  for (const [sizes, purpose] of expectedIcons) {
+    const icon = manifest.icons.find((candidate) => candidate.sizes === sizes && candidate.purpose === purpose);
+    if (!icon) {
+      problems.push(`manifest has no ${sizes} ${purpose} icon`);
+      continue;
+    }
+    const response = await fetch(new URL(icon.src, manifestUrl));
+    const png = Buffer.from(await response.arrayBuffer());
+    const [width, height] = sizes.split("x").map(Number);
+    if (response.status !== 200 || png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
+      problems.push(`icon ${icon.src}: status ${response.status}, not ${sizes}`);
+    }
+  }
+  const appleIconStatus = await page.$eval('link[rel="apple-touch-icon"]', (link) => fetch(link.href).then((response) => response.status));
+  if (appleIconStatus !== 200) problems.push(`apple-touch-icon: status ${appleIconStatus}`);
+
   step("register");
   await page.goto(`${baseUrl}/register`);
   await typeInto('input[autocomplete="name"]', "Erin E2E");
@@ -443,6 +468,9 @@ try {
 
   step("avatar: upload in the profile, see it in the top bar and on the card, remove it");
   const avatarImage = (selector) => page.$eval(`${selector} img`, (img) => img.complete && img.naturalWidth > 0).catch(() => false);
+  // A picture that is still loading right after the reload is not a failure.
+  const avatarImageLoads = (selector) =>
+    page.waitForFunction((selector) => { const img = document.querySelector(`${selector} img`); return img?.complete && img.naturalWidth > 0; }, { timeout: 5000 }, selector).then(() => true, () => false);
   await page.click(".topbar .avatar-button");
   await clickText(".popover .menu-item", "Profile");
   await page.waitForSelector('input[aria-label="Avatar picture"]', { hidden: true });
@@ -454,8 +482,8 @@ try {
   // The board view loads the members once, like their names and colours: a reload shows the change.
   await page.reload();
   await page.waitForSelector(".card-front .card-members .avatar");
-  if (!(await avatarImage(".topbar .avatar"))) problems.push("avatar: the top bar does not show the uploaded picture");
-  if (!(await avatarImage(".card-front .card-members .avatar"))) problems.push("avatar: the card front does not show the member's picture");
+  if (!(await avatarImageLoads(".topbar .avatar"))) problems.push("avatar: the top bar does not show the uploaded picture");
+  if (!(await avatarImageLoads(".card-front .card-members .avatar"))) problems.push("avatar: the card front does not show the member's picture");
   await shot("05-avatar-board-light");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   await sleep(300);

@@ -18,6 +18,8 @@ rotated 8 degrees). The lanes are the foreground colour at 50% opacity, the card
 
 The favicon is `web/public/favicon.svg` (a copy of `logo.svg`); the top bar draws the mark in
 `web/src/components/Logo.tsx` with the theme variables `--primary` and `--logo-lane`.
+The app icons (`icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`)
+in `web/public/` are rendered from `logo.svg` by `make icons`; rerun it when the mark changes.
 Edit the SVGs by hand; if the mark changes, change all variants, the favicon and `Logo.tsx`.
 
 ## Colours
