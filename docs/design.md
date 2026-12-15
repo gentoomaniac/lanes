@@ -38,8 +38,8 @@ browser ──HTTP :8080──▶ nginx (web container)
 ## Data model
 
 ```
-users(id, email unique, name, password_hash, avatar_color, theme, is_admin, created_at,
-      must_change_password, deactivated, last_login_at)
+users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avatar_updated_at NULL,
+      theme, is_admin, created_at, must_change_password, deactivated, last_login_at)
 sessions(token_hash pk, user_id, created_at, expires_at)
 api_tokens(id, user_id, name, token_hash unique, prefix, created_at, expires_at NULL, last_used_at NULL,
            revoked_at NULL)
@@ -123,6 +123,8 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/auth/logout` | clears session |
 | `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, avatar_color, password?, current_password?}` |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?}` (the secret is in this one response only) / revoke |
+| `PUT /api/me/avatar` / `DELETE /api/me/avatar` | upload (multipart `file`) or remove my avatar → user; see "Avatars" |
+| `GET /api/users/{id}/avatar?v=` | the avatar PNG; 404 without one |
 | `GET /api/users?q=` | search users by name/email (for invites) |
 | `GET /api/teams` / `POST /api/teams` | my teams / create `{name, description}` |
 | `GET/PATCH/DELETE /api/teams/{id}` | team with members |
@@ -166,6 +168,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, smtp_*, public_url, mail_enabled}`, see "Registration modes" and "Email" |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
+| `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
 | `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
@@ -189,7 +192,7 @@ are not public), `403` role too low or CSRF header missing, `404` unknown id *or
 of boards/teams you cannot see are not revealed), `409` conflict (duplicate email or member,
 last owner/admin, deleting a card or list that is not archived).
 
-**Users** are `{id, email, name, avatar_color, theme, is_admin, created_at, must_change_password}`.
+**Users** are `{id, email, name, avatar_color, avatar_url, theme, is_admin, created_at, must_change_password}`.
 While `must_change_password` is true the server answers every request except `GET /api/me`,
 `PATCH /api/me` (password change only) and logout with 403 "password change required". Deactivated
 users cannot log in (403), their sessions are deleted and they do not show up in `/api/users`.
@@ -212,7 +215,7 @@ user may lose access to. The one exception is an attachment of a `world` board (
 no-cache`: kept, but revalidated on every use).
 
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
-member endpoints) include `members: [{user_id, name, email, avatar_color, role}]`. Deleting a team
+member endpoints) include `members: [{user_id, name, email, avatar_color, avatar_url, role}]`. Deleting a team
 deletes its boards. Member add/change returns the whole team.
 
 **Boards**: `{id, title, owner_user_id|null, owner_team_id|null, created_by, visibility, background,
@@ -233,7 +236,7 @@ blue` labels with empty names.
 
 ```
 { board, my_role: "owner"|"editor"|"viewer"|"reader",
-  members: [{user_id, name, email, avatar_color, role, source}], // everybody with a role: the owner, explicit members and
+  members: [{user_id, name, email, avatar_color, avatar_url, role, source, explicit_role}], // everybody with a role: the owner, explicit members and
                                                            // the people of the owning and member teams; role is the
                                                            // effective one ("owner"|"editor"|"viewer"); source is "owner"
                                                            // (the owning account), "board" (an explicit row, which
@@ -256,9 +259,9 @@ respace all siblings; refetch the board then. Target list must be on the same bo
 **Card detail** is returned by `GET /api/cards/{id}`, `POST /api/lists/{id}/cards` (201) and
 `PATCH /api/cards/{id}`: all fields of the board-view card summary plus `board_id, description,
 created_by, created_at, updated_at`, `labels: [{id, name, color}]`,
-`members: [{user_id, name, email, avatar_color}]`,
+`members: [{user_id, name, email, avatar_color, avatar_url}]`,
 `checklists: [{id, title, position, items: [{id, text, done, position}]}]` and
-`comments: [{id, user_id, user_name, avatar_color, body, created_at, edited_at}]` (oldest first).
+`comments: [{id, user_id, user_name, avatar_color, avatar_url, body, created_at, edited_at}]` (oldest first).
 Checklist create/PATCH return the checklist (with items), item create/PATCH the item, comment
 create/PATCH the comment. `PATCH /api/cards/{id}` accepts `null` for `due_at`, `start_at` and
 `cover_color` to clear them. Adding a label needs a label of the card's board; adding a member
@@ -939,7 +942,7 @@ Backend decisions taken while building:
   returns `deleted: true`. Replies are one level deep and must belong to a top-level message of
   the same channel.
 - **References are resolved per reader.** Every returned message has
-  `refs: {cards: {<id>: {title, board_id} | null}, users: {<id>: {name, avatar_color}}}`
+  `refs: {cards: {<id>: {title, board_id} | null}, users: {<id>: {name, avatar_color, avatar_url}}}`
   for the `#card:<id>` / `@user:<id>` found in its body. A card the reader cannot read
   (or that does not exist) is present with `null`, so the title never leaves the server. Users
   are resolved by id for everyone (names are searchable by every logged-in user anyway);
@@ -959,13 +962,13 @@ API (all under `/api/chat`, all need a login):
 | `GET /channels` | `[{id, kind, team_id, board_id, name, team_name, can_write, unread, unread_mentions}]`, teams first, then boards by name |
 | `GET /channels/{id}/messages?before=&limit=` | top-level messages, `{messages (oldest first), has_more}`; the newest page by default, `before` is the id of the oldest message already loaded; `limit` 1 to 50 (default 50) |
 | `POST /channels/{id}/messages` | `{body, parent_id?}` creates a message or a reply; `201` with the message |
-| `GET /channels/{id}/members` | `[{id, name, avatar_color}]`, the people the `@` picker offers (team members, or the people with a role on the board) |
+| `GET /channels/{id}/members` | `[{id, name, avatar_color, avatar_url}]`, the people the `@` picker offers (team members, or the people with a role on the board) |
 | `PUT /channels/{id}/read` | marks everything as read; `204` |
 | `GET /messages/{id}` | one message (the client fetches it when an event arrives, so that refs are resolved for it) |
 | `GET /messages/{id}/replies` | all replies of a message, oldest first (threads are not paged) |
 | `PATCH /messages/{id}` / `DELETE /messages/{id}` | `{body}` / soft delete, own messages only |
 
-A message is `{id, channel_id, parent_id, user_id, user_name, avatar_color, body, created_at,
+A message is `{id, channel_id, parent_id, user_id, user_name, avatar_color, avatar_url, body, created_at,
 edited_at, deleted, reply_count, last_reply_at, refs}`; `reply_count` and `last_reply_at`
 ignore deleted replies.
 
@@ -1178,6 +1181,43 @@ Built. Files of cards and photos for board backgrounds.
   the cover and a count badge; the board settings background picker has "Upload photo". The full
   card view redesign (below) reuses the section.
 
+## Avatars
+
+Built. Members upload a picture; everywhere a person is shown, the picture replaces the initials.
+
+- **Upload.** `PUT /api/me/avatar`, multipart with a `file` field, at most 5 MB (fixed, not the
+  attachment limit; `413` above). PNG, JPEG, GIF (first frame) and still WebP are accepted (animated WebP is not supported: `400`) by their
+  content, not by the client's claims. The dimensions are read from the header
+  (`image.DecodeConfig`) before the picture is decoded: more than 4096 x 4096 pixels is refused
+  (`400`), so a small file cannot expand into gigabytes. The server crops the centre square,
+  scales it to 256 x 256 (CatmullRom) and stores it as a new PNG in the attachments store;
+  re-encoding drops all metadata (EXIF, GPS). 256 px stays sharp at 32 px on a 4x display.
+  The response is the updated user.
+- **Limits.** Decoding takes up to about 64 MB, so at most 2 uploads are processed at once; one
+  that finds both slots busy waits up to 5 seconds, then gets `503`. One user may upload 10
+  times per 10 minutes (`429`; counted in memory like the mail limits, failed uploads included).
+- **Authorization.** Changing an avatar runs in one transaction that locks the caller and the
+  target user rows in id order (like `patchUser`) and checks again that the caller is still
+  active and that the session or API token still exists (`401` if not), and, for the admin
+  route, that the caller is an admin (`403`). API tokens may set their own avatar.
+- **Record.** `users.avatar_key` (storage key) and `avatar_updated_at`, both NULL without an
+  avatar. The user row is locked while they change; the previous file is deleted after the
+  commit (a failure only leaves an orphan, like attachments). Avatars do not count against a
+  future per-user quota: they are small and replaced, not accumulated.
+- **Remove.** `DELETE /api/me/avatar`, and for instance admins `DELETE
+  /api/admin/users/{id}/avatar` (abuse; the Users tab has a "Remove avatar" button). Both answer
+  the updated user. There is no audit log yet; the admin removal is recorded there once it
+  exists (see "Metrics, audit log and board activity").
+- **Serving.** `GET /api/users/{id}/avatar?v=<avatar_updated_at in microseconds since the epoch>`: any logged-in user may
+  fetch any avatar. A logged-out visitor gets it only for the people with a role on a `world` board (owner, members, team people),
+  otherwise `404`, and the page shows initials. Headers: `Content-Type: image/png`,
+  `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`, and
+  `Cache-Control: private, no-cache` and an `ETag` (the version), so the browser asks again on
+  every use and gets a `304` after the access check: a viewer who lost access stops seeing the
+  picture at once. `v` only makes a replaced picture a new URL. `404` without an avatar.
+- **JSON.** Every user shape has `avatar_url` next to `avatar_color`: the versioned path, or
+  `null` without an avatar. It is built in SQL (`avatarURLColumn`).
+
 ## Card view
 
 Asked for by the user on 2026-12-15 with a screenshot of the Trello Android card view; take the
@@ -1348,7 +1388,7 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   field `file` and need a login; the body limit is 25 MB plus 1 MB.
   - `POST /api/import/trello/preview` parses and validates the export and returns
     `{board_name, is_public, summary: {lists, cards, archived_cards, labels, checklists,
-    checklist_items, comments}, members: [{id, full_name, username, suggestions: [{id, name, avatar_color}]}],
+    checklist_items, comments}, members: [{id, full_name, username, suggestions: [{id, name, avatar_color, avatar_url}]}],
     warnings}`. Suggestions are users whose name is the Trello full name or username, or whose
     email starts with the username (at most 3, found with one query for all members; no email
     or admin flag is returned). Nothing is stored.

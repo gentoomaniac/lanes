@@ -52,6 +52,7 @@ type chatMessage struct {
 	UserID      string     `json:"user_id"`
 	UserName    string     `json:"user_name"`
 	AvatarColor string     `json:"avatar_color"`
+	AvatarURL   *string    `json:"avatar_url"`
 	Body        string     `json:"body" doc:"Markdown with #card:<id> and @user:<id> references; empty when deleted."`
 	CreatedAt   time.Time  `json:"created_at"`
 	EditedAt    *time.Time `json:"edited_at"`
@@ -76,14 +77,16 @@ type chatCardRef struct {
 }
 
 type chatUserRef struct {
-	Name        string `json:"name"`
-	AvatarColor string `json:"avatar_color"`
+	Name        string  `json:"name"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
 }
 
 type chatMember struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	AvatarColor string `json:"avatar_color"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
 }
 
 type channelAccess struct{ read, write bool }
@@ -242,7 +245,7 @@ func (s *Server) listChatChannels(w http.ResponseWriter, r *http.Request, me *us
 	return nil
 }
 
-const chatMessageQuery = `SELECT m.id, m.channel_id, m.parent_id, m.user_id, u.name, u.avatar_color,
+var chatMessageQuery = `SELECT m.id, m.channel_id, m.parent_id, m.user_id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `,
 	       CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END, m.created_at, m.edited_at,
 	       m.deleted_at IS NOT NULL,
 	       (SELECT count(*) FROM chat_messages r WHERE r.parent_id = m.id AND r.deleted_at IS NULL),
@@ -294,14 +297,14 @@ func (s *Server) resolveChatRefs(ctx context.Context, readerID string, messages 
 		}
 	}
 	if len(userIDs) > 0 {
-		rows, err := s.db.Query(ctx, `SELECT id, name, avatar_color FROM users WHERE id = ANY($1::uuid[])`, userIDs)
+		rows, err := s.db.Query(ctx, `SELECT id, name, avatar_color, `+avatarURLColumn("")+` FROM users WHERE id = ANY($1::uuid[])`, userIDs)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var id string
 			var ref chatUserRef
-			if err := rows.Scan(&id, &ref.Name, &ref.AvatarColor); err != nil {
+			if err := rows.Scan(&id, &ref.Name, &ref.AvatarColor, &ref.AvatarURL); err != nil {
 				return err
 			}
 			knownUsers[id] = ref
@@ -407,11 +410,11 @@ func (s *Server) listChatMembers(w http.ResponseWriter, r *http.Request, me *use
 			return err
 		}
 		for _, m := range boardMembers {
-			members = append(members, chatMember{ID: m.UserID, Name: m.Name, AvatarColor: m.AvatarColor})
+			members = append(members, chatMember{ID: m.UserID, Name: m.Name, AvatarColor: m.AvatarColor, AvatarURL: m.AvatarURL})
 		}
 	} else {
 		rows, err := s.db.Query(r.Context(),
-			`SELECT u.id, u.name, u.avatar_color FROM team_members tm JOIN users u ON u.id = tm.user_id
+			`SELECT u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+` FROM team_members tm JOIN users u ON u.id = tm.user_id
 			 WHERE tm.team_id = $1 ORDER BY lower(u.name), u.id`, *teamID)
 		if err != nil {
 			return err

@@ -45,9 +45,10 @@ type notification struct {
 }
 
 type notificationActor struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	AvatarColor string `json:"avatar_color"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
 }
 
 type notificationTarget struct {
@@ -57,13 +58,13 @@ type notificationTarget struct {
 
 // notificationQuery selects the notifications of the user in $1. It ends in "AND " for the
 // caller to append canReadSQL("n.user_id"), further conditions on n and a, and an ORDER BY.
-const notificationQuery = `SELECT n.id, a.kind,
+var notificationQuery = `SELECT n.id, a.kind,
 	  CASE WHEN a.kind IN ('card_member_added', 'board_member_added', 'team_member_added') THEN 'added'
 	       WHEN a.kind = 'card_due_soon' THEN 'due'
 	       WHEN a.kind = 'chat_mentioned' OR a.data->'mentioned' @> to_jsonb(n.user_id::text) THEN 'mention'
 	       ELSE 'watching' END,
 	  n.read_at IS NOT NULL, n.created_at,
-	  u.id, u.name, u.avatar_color, c.id, c.title, b.id, b.title, t.id, t.name, tl.id, tl.title,
+	  u.id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, c.id, c.title, b.id, b.title, t.id, t.name, tl.id, tl.title,
 	  m.channel_id, a.data
 	FROM notifications n
 	JOIN activity a ON a.id = n.activity_id
@@ -77,14 +78,14 @@ const notificationQuery = `SELECT n.id, a.kind,
 
 func scanNotification(row pgx.CollectableRow) (notification, error) {
 	var n notification
-	var actorID, actorName, actorColor, cardID, cardTitle, boardID, boardTitle, teamID, teamName, listID, listTitle *string
-	err := row.Scan(&n.ID, &n.Kind, &n.Reason, &n.IsRead, &n.CreatedAt, &actorID, &actorName, &actorColor,
+	var actorID, actorName, actorColor, actorAvatarURL, cardID, cardTitle, boardID, boardTitle, teamID, teamName, listID, listTitle *string
+	err := row.Scan(&n.ID, &n.Kind, &n.Reason, &n.IsRead, &n.CreatedAt, &actorID, &actorName, &actorColor, &actorAvatarURL,
 		&cardID, &cardTitle, &boardID, &boardTitle, &teamID, &teamName, &listID, &listTitle, &n.ChannelID, &n.Data)
 	if err != nil {
 		return n, err
 	}
 	if actorID != nil {
-		n.Actor = &notificationActor{*actorID, *actorName, *actorColor}
+		n.Actor = &notificationActor{*actorID, *actorName, *actorColor, actorAvatarURL}
 	}
 	target := func(id, title *string) *notificationTarget {
 		if id == nil {

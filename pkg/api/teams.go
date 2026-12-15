@@ -26,11 +26,12 @@ type team struct {
 }
 
 type teamMember struct {
-	UserID      string `json:"user_id"`
-	Name        string `json:"name"`
-	Email       string `json:"email"`
-	AvatarColor string `json:"avatar_color"`
-	Role        string `json:"role" enum:"owner,admin,member"`
+	UserID      string  `json:"user_id"`
+	Name        string  `json:"name"`
+	Email       string  `json:"email"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
+	Role        string  `json:"role" enum:"owner,admin,member"`
 }
 
 func (s *Server) registerTeamRoutes() {
@@ -164,7 +165,7 @@ func (s *Server) writeTeam(w http.ResponseWriter, r *http.Request, status int, t
 		return err
 	}
 	rows, err := s.db.Query(r.Context(),
-		`SELECT u.id, u.name, u.email, u.avatar_color, tm.role
+		`SELECT u.id, u.name, u.email, u.avatar_color, `+avatarURLColumn("u.")+`, tm.role
 		 FROM team_members tm JOIN users u ON u.id = tm.user_id
 		 WHERE tm.team_id = $1 ORDER BY lower(u.name)`, teamID)
 	if err != nil {
@@ -173,7 +174,7 @@ func (s *Server) writeTeam(w http.ResponseWriter, r *http.Request, status int, t
 	defer rows.Close()
 	for rows.Next() {
 		var m teamMember
-		if err := rows.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.Role); err != nil {
+		if err := rows.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &m.Role); err != nil {
 			return err
 		}
 		t.Members = append(t.Members, m)

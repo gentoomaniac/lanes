@@ -16,6 +16,9 @@ var operationDocs = map[string]operationDoc{
 	"GET /api/me":                {ID: "getMe", Desc: "Get the user the credentials belong to. Use to check that a token works."},
 	"PATCH /api/me":              {ID: "updateMe", Desc: "Change the name, theme or avatar colour, or the password (needs current_password). Not available with an API token.", Body: patchMeRequest{}, Response: user{}},
 	"GET /api/users":             {ID: "searchUsers", Desc: "Find active users by part of their name or email, for example to add them to a card, board or team.", Query: []queryParam{{"q", "string", "Text to look for in name or email."}}, Response: []user{}},
+	"PUT /api/me/avatar":         {ID: "setAvatar", Desc: "Set the user's avatar from a PNG, JPEG, GIF or still WebP picture (multipart/form-data, part \"file\"; at most 5 MB and 4096 x 4096 pixels). It is cropped to a square and scaled to 256 x 256.", Upload: true, Response: user{}},
+	"DELETE /api/me/avatar":      {ID: "removeAvatar", Desc: "Remove the user's avatar; the initials show again.", Response: user{}},
+	"GET /api/users/{id}/avatar": {ID: "getAvatar", Desc: "Download a user's avatar as a PNG, at the avatar_url of the user. 404 without an avatar.", Query: []queryParam{{"v", "string", "The version from avatar_url; tells a replaced picture from the old one."}}, RawContentType: "image/png"},
 	"GET /api/me/events": {
 		ID: "streamEvents", Desc: "Open a Server-Sent Events stream of live changes: board events for ?board=<id>, new notifications and chat events. The stream ends when the token or session is revoked.",
 		Query: []queryParam{{"board", "string", "Also stream the changes of this board (id)."}}, RawContentType: "text/event-stream",

@@ -59,6 +59,10 @@ type Server struct {
 	anonymousReadsByIP *rateLimiter
 	// resetSlots holds a token while a password reset hashes its new password.
 	resetSlots chan struct{}
+	// avatarSlots limits the pictures decoded at once, avatarLimit how often one user uploads.
+	avatarSlots    chan struct{}
+	avatarSlotWait time.Duration
+	avatarLimit    *rateLimiter
 	// trelloQueue holds the account imports that wait for a worker, see trello_import.go.
 	trelloQueue chan *trelloImportJob
 	// trelloStartLimit caps how often one user can start account imports.
@@ -78,6 +82,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 		resetAttemptsByIP:  newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
 		anonymousReadsByIP: newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
 		resetSlots:         make(chan struct{}, maxConcurrentResets),
+		avatarSlots:        make(chan struct{}, maxConcurrentAvatarUploads),
+		avatarSlotWait:     avatarSlotWait,
+		avatarLimit:        newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),
 		trelloQueue:        make(chan *trelloImportJob, maxQueuedTrelloImports),
 		trelloStartLimit:   newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
 		instanceID:         rand.Text(),
@@ -116,6 +123,7 @@ func (s *Server) registerRoutes() {
 	s.registerChecklistRoutes()
 	s.registerCommentRoutes()
 	s.registerAttachmentRoutes()
+	s.registerAvatarRoutes()
 	s.registerSearchRoutes()
 	s.registerEventRoutes()
 	s.registerNotificationRoutes()

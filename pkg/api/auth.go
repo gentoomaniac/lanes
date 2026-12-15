@@ -31,6 +31,7 @@ type user struct {
 	Email       string    `json:"email"`
 	Name        string    `json:"name"`
 	AvatarColor string    `json:"avatar_color"`
+	AvatarURL   *string   `json:"avatar_url"`
 	Theme       string    `json:"theme" enum:"system,light,dark"`
 	IsAdmin     bool      `json:"is_admin"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -42,11 +43,12 @@ type user struct {
 // registrationLockID is the key of the advisory lock that serializes registrations.
 const registrationLockID = 7_368_201
 
-const userColumns = `id, email, name, avatar_color, theme, is_admin, created_at, must_change_password`
+// userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn.
+var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, created_at, must_change_password`
 
 func scanUser(row pgx.Row) (*user, error) {
 	var u user
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword)
 	return &u, err
 }
 
@@ -176,7 +178,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		var isDeactivated bool
 		err := tx.QueryRow(r.Context(),
 			`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 FOR NO KEY UPDATE`,
-			normalizeEmail(body.Email)).Scan(&passwordHash, &isDeactivated, &u.ID, &u.Email, &u.Name, &u.AvatarColor,
+			normalizeEmail(body.Email)).Scan(&passwordHash, &isDeactivated, &u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL,
 			&u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return invalid

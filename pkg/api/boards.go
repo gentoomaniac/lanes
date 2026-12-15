@@ -29,10 +29,11 @@ type board struct {
 }
 
 type boardMember struct {
-	UserID      string `json:"user_id"`
-	Name        string `json:"name"`
-	Email       string `json:"email,omitempty"`
-	AvatarColor string `json:"avatar_color"`
+	UserID      string  `json:"user_id"`
+	Name        string  `json:"name"`
+	Email       string  `json:"email,omitempty"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
 	// Role is the effective role: owner, editor or viewer.
 	Role string `json:"role" enum:"owner,editor,viewer"`
 	// Source says where the person is managed: "owner" (the owning account), "board" (an

@@ -18,8 +18,8 @@ const (
 // the owner, explicit members, and the members of the owning team and of member teams. The role
 // is the effective one, the strongest of all sources; explicit_role is the row the board's
 // editors can change, if there is one (it may be weaker than what a team gives).
-const boardMembersSQL = `
-	SELECT u.id, u.name, u.email, u.avatar_color, a.level,
+var boardMembersSQL = `
+	SELECT u.id, u.name, u.email, u.avatar_color, ` + avatarURLColumn("u.") + `, a.level,
 	       CASE WHEN b.owner_user_id = u.id THEN '` + memberSourceOwner + `'
 	            WHEN bm.role IS NOT NULL THEN '` + memberSourceBoard + `'
 	            ELSE '` + memberSourceTeam + `' END, bm.role
@@ -43,7 +43,7 @@ func (s *Server) boardMembers(ctx context.Context, boardID string, onlyUserID *s
 	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (boardMember, error) {
 		var m boardMember
 		var level boardRole
-		err := row.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &level, &m.Source, &m.ExplicitRole)
+		err := row.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &level, &m.Source, &m.ExplicitRole)
 		m.Role = level.String()
 		return m, err
 	})

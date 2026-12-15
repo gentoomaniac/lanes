@@ -88,9 +88,10 @@ func (s *Server) previewTrelloImport(w http.ResponseWriter, r *http.Request, me 
 
 // suggestedUser is what the preview shows of a possible match: no email, no admin flag.
 type suggestedUser struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	AvatarColor string `json:"avatar_color"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
 }
 
 // suggestUsers finds, in one query for all members, users whose name is the Trello full name
@@ -111,7 +112,7 @@ func (s *Server) suggestUsers(r *http.Request, members []trelloimport.Member) (m
 		}
 	}
 	rows, err := s.db.Query(r.Context(),
-		`SELECT id, name, avatar_color, lower(name), lower(split_part(email, '@', 1)) FROM users
+		`SELECT id, name, avatar_color, `+avatarURLColumn("")+`, lower(name), lower(split_part(email, '@', 1)) FROM users
 		 WHERE lower(name) = ANY($1) OR lower(split_part(email, '@', 1)) = ANY($2)
 		 ORDER BY lower(name), id LIMIT $3`,
 		slices.Collect(maps.Keys(membersByName)), slices.Collect(maps.Keys(membersByUsername)), maxSuggestionCandidates)
@@ -135,7 +136,7 @@ func (s *Server) suggestUsers(r *http.Request, members []trelloimport.Member) (m
 	for membersWithRoom > 0 && rows.Next() {
 		var candidate suggestedUser
 		var lowerName, emailName string
-		if err := rows.Scan(&candidate.ID, &candidate.Name, &candidate.AvatarColor, &lowerName, &emailName); err != nil {
+		if err := rows.Scan(&candidate.ID, &candidate.Name, &candidate.AvatarColor, &candidate.AvatarURL, &lowerName, &emailName); err != nil {
 			return nil, err
 		}
 		for _, position := range membersByName[lowerName] {

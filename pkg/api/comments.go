@@ -14,12 +14,13 @@ type comment struct {
 	UserID      string     `json:"user_id"`
 	UserName    string     `json:"user_name"`
 	AvatarColor string     `json:"avatar_color"`
+	AvatarURL   *string    `json:"avatar_url"`
 	Body        string     `json:"body"`
 	CreatedAt   time.Time  `json:"created_at"`
 	EditedAt    *time.Time `json:"edited_at"`
 }
 
-const commentQuery = `SELECT co.id, co.user_id, u.name, u.avatar_color, co.body, co.created_at, co.edited_at
+var commentQuery = `SELECT co.id, co.user_id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, co.body, co.created_at, co.edited_at
 	FROM comments co JOIN users u ON u.id = co.user_id`
 
 func (s *Server) registerCommentRoutes() {

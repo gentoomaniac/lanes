@@ -93,10 +93,11 @@ type cardDetail struct {
 }
 
 type cardMember struct {
-	UserID      string `json:"user_id"`
-	Name        string `json:"name"`
-	Email       string `json:"email,omitempty"`
-	AvatarColor string `json:"avatar_color"`
+	UserID      string  `json:"user_id"`
+	Name        string  `json:"name"`
+	Email       string  `json:"email,omitempty"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
 }
 
 func (s *Server) registerCardRoutes() {
@@ -206,7 +207,7 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 		return err
 	}
 	rows, err = s.db.Query(ctx,
-		`SELECT u.id, u.name, u.email, u.avatar_color FROM card_members cm JOIN users u ON u.id = cm.user_id
+		`SELECT u.id, u.name, u.email, u.avatar_color, `+avatarURLColumn("u.")+` FROM card_members cm JOIN users u ON u.id = cm.user_id
 		 WHERE cm.card_id = $1 ORDER BY lower(u.name)`, cardID)
 	if err != nil {
 		return err

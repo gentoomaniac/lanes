@@ -51,8 +51,8 @@ func TestTrelloPreviewSuggestionsHideEmailAndAdminFlag(t *testing.T) {
 	_, preview := ada.uploadTrello("/api/import/trello/preview", trelloFixture(t, "board.json"), nil)
 	for _, member := range preview["members"].([]any) {
 		for _, suggestion := range member.(obj)["suggestions"].([]any) {
-			if len(suggestion.(obj)) != 3 {
-				t.Fatalf("a suggestion has only id, name and avatar_color: %v", suggestion)
+			if len(suggestion.(obj)) != 4 {
+				t.Fatalf("a suggestion has only id, name, avatar_color and avatar_url: %v", suggestion)
 			}
 		}
 	}
