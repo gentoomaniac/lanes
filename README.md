@@ -5,6 +5,15 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://github.com/gentoomaniac/lanes/actions/workflows/tests.yaml"><img alt="Tests" src="https://github.com/gentoomaniac/lanes/actions/workflows/tests.yaml/badge.svg"></a>
+  <a href="https://github.com/gentoomaniac/lanes/actions/workflows/releases.yaml"><img alt="Release build" src="https://github.com/gentoomaniac/lanes/actions/workflows/releases.yaml/badge.svg"></a>
+  <a href="https://github.com/gentoomaniac/lanes/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/gentoomaniac/lanes?include_prereleases&sort=semver"></a>
+  <a href="https://github.com/gentoomaniac/lanes/pkgs/container/lanes-server"><img alt="Container images on ghcr.io" src="https://img.shields.io/badge/images-ghcr.io-2496ED?logo=docker&logoColor=white"></a>
+  <a href="go.mod"><img alt="Go 1.27" src="https://img.shields.io/badge/go-1.27-00ADD8?logo=go&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
+
 Lanes is a self-hosted kanban board for teams that want their boards on their own hardware.
 Boards hold lists (lanes) of cards you drag around; cards carry labels, members, checklists,
 due dates, Markdown descriptions and comments. Teams, personal and shared boards, light and

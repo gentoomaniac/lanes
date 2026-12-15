@@ -20,3 +20,7 @@ DATABASE_URL=postgres://user:pass@localhost:5433/lanes bin/lanes -vv serve
 are in [AGENTS.md](../AGENTS.md).
 
 CI runs these checks plus gofumpt on every push; see [ci.md](ci.md).
+
+The README badges for Go and the license are static: update the Go badge when `go.mod` moves to
+a new Go version. The tests, release and version badges come from GitHub and shields.io; the
+shields.io release badge only works once the repository is public.
