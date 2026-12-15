@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router";
 import { useSession } from "../session";
 import { Avatar } from "./Avatar";
 import { Logo } from "./Logo";
+import { CreateBoardDialog } from "./CreateBoardDialog";
 import { Popover } from "./Popover";
 import { ProfileDialog } from "./ProfileDialog";
 
@@ -10,6 +11,7 @@ export function TopBar() {
   const { user, logout } = useSession();
   const location = useLocation();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isCreateBoardOpen, setIsCreateBoardOpen] = useState(false);
 
   return (
     <header className="topbar">
@@ -21,6 +23,21 @@ export function TopBar() {
           <Link to="/" className="topbar-link">
             Boards
           </Link>
+          <Popover button="Create" buttonClassName="button primary" title="Create">
+            {(close) => (
+              <div className="menu">
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    close();
+                    setIsCreateBoardOpen(true);
+                  }}
+                >
+                  Create board
+                </button>
+              </div>
+            )}
+          </Popover>
           <span className="spacer" />
           <Popover button={<Avatar name={user.name} color={user.avatar_color} />} buttonClassName="avatar-button" buttonTitle="Account" align="right" title={user.name}>
             {(close) => (
@@ -41,6 +58,7 @@ export function TopBar() {
               </div>
             )}
           </Popover>
+          {isCreateBoardOpen && <CreateBoardDialog initialTeamId={null} onClose={() => setIsCreateBoardOpen(false)} />}
           {isProfileOpen && <ProfileDialog onClose={() => setIsProfileOpen(false)} />}
         </>
       ) : (

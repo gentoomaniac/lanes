@@ -1,0 +1,76 @@
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.tile {
+  position: relative;
+  height: 96px;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+
+.tile-link {
+  position: absolute;
+  inset: 0;
+  padding: 8px 10px;
+  color: #fff;
+  text-decoration: none;
+  background: linear-gradient(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.02));
+}
+
+.tile-link:hover {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.tile-title {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tile-star {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+
+.tile:hover .tile-star,
+.tile-star:focus-visible,
+.tile-star.starred {
+  opacity: 1;
+}
+
+.tile-star.starred {
+  color: #f5cd47;
+}
+
+@media (hover: none) {
+  .tile-star {
+    opacity: 1;
+  }
+}
+
+.tile-create {
+  background: var(--surface-sunken);
+  border: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.tile-create:hover {
+  background: var(--border);
+}

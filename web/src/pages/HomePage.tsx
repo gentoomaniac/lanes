@@ -1,10 +1,55 @@
-import { useSession } from "../session";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router";
+import { api, errorMessage } from "../api";
+import { BoardTiles } from "../components/BoardTiles";
+import { CreateBoardDialog } from "../components/CreateBoardDialog";
+import type { BoardGroups } from "../types";
+import "./home.css";
+
+function Section({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <section className="home-section">
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
+}
 
 export function HomePage() {
-  const { user } = useSession();
+  const [groups, setGroups] = useState<BoardGroups | null>(null);
+  const [error, setError] = useState("");
+  /** Set while the create dialog is open: the preselected team, null for personal. */
+  const [createForTeam, setCreateForTeam] = useState<{ id: string | null } | null>(null);
+
+  const load = useCallback(() => {
+    api.get<BoardGroups>("/boards").then(setGroups, (e) => setError(errorMessage(e)));
+  }, []);
+  useEffect(load, [load]);
+
+  if (error) return <p className="page-message form-error">{error}</p>;
+  if (!groups) return <p className="page-message">Loading…</p>;
+
   return (
     <main className="page">
-      <h1>Welcome, {user?.name}</h1>
+      {groups.starred.length > 0 && (
+        <Section title="★ Starred boards">
+          <BoardTiles boards={groups.starred} onChanged={load} />
+        </Section>
+      )}
+      <Section title="Personal boards">
+        <BoardTiles boards={groups.personal} onChanged={load} onCreate={() => setCreateForTeam({ id: null })} />
+      </Section>
+      {groups.shared.length > 0 && (
+        <Section title="Shared with me">
+          <BoardTiles boards={groups.shared} onChanged={load} />
+        </Section>
+      )}
+      {groups.teams.map(({ team, boards }) => (
+        <Section key={team.id} title={<Link to={`/t/${team.id}`}>{team.name}</Link>}>
+          <BoardTiles boards={boards} onChanged={load} onCreate={() => setCreateForTeam({ id: team.id })} />
+        </Section>
+      ))}
+      {createForTeam && <CreateBoardDialog initialTeamId={createForTeam.id} onClose={() => setCreateForTeam(null)} />}
     </main>
   );
 }

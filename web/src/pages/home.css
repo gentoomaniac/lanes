@@ -1,0 +1,16 @@
+.home-section {
+  margin-bottom: 32px;
+}
+
+.home-section h2 {
+  margin-bottom: 12px;
+}
+
+.home-section h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.home-section h2 a:hover {
+  text-decoration: underline;
+}
