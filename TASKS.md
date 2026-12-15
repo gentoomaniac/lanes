@@ -8,7 +8,9 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    for archived lists, a list of archived boards to restore, board members should say whether
    they are explicit or come from the team (the UI can't change team-derived roles), and the list
    rename should roll back when the PATCH fails.
-2. **Activity log and notifications.** Board/card activity, @mentions, watch.
+2. **Chat** (asked by the user 2026-12-15). Collapsible chat side panel with channels, history,
+   threads, `#card` links and `@mentions`; see "Chat" in docs/design.md.
+3. **Activity log and notifications.** Board/card activity, @mentions (cards and chat), watch.
 
 ## Later
 

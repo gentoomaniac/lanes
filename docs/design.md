@@ -214,6 +214,42 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   `board.deleted` or a lost stream with `401`/`404` on refetch sends the user home with a toast.
   After a reconnect the board is refetched once.
 
+## Chat
+
+Asked for by the user on 2026-12-15: a chat with history and threads in a side panel that is
+collapsed by default, where `#` links cards and `@` mentions people. Defaults taken (see
+QUESTIONS.md 12-14):
+
+- **Panel.** A narrow rail on the right edge of every logged-in page with a chat icon and an
+  unread badge. Clicking it opens a ~360 px side panel that pushes the page content aside (the
+  board stays usable); on phones it covers the screen. Open/closed and the last channel are
+  remembered per browser (localStorage).
+- **Channels.** Every team has a channel (team members), every board has one (everyone with
+  access to the board; observers can read and write), and any two users can have a direct
+  message channel. The panel lists them with unread counts; on a board page the board's channel
+  is preselected. Access is checked with the same rules as the team or board.
+- **Messages and history.** Stored in Postgres, loaded newest first in pages of 50 with
+  infinite scroll back. Markdown like card comments (sanitized). Own messages can be edited and
+  deleted (soft delete, shown as "message deleted").
+- **Threads.** Any top-level message can get replies; the channel shows the reply count and the
+  last reply time, and opening it shows the thread inside the panel. Replies are one level deep.
+- **`#` cards.** Typing `#` autocompletes cards from boards the user can see (title search). The
+  message stores the reference as `#[title](card:<id>)`; it renders as a chip that opens the card
+  dialog. Readers who can't see that card get a plain "#unknown card" chip.
+- **`@` people.** Typing `@` autocompletes the members of the channel. Stored as
+  `@[name](user:<id>)`, rendered as a highlighted name. A mention counts as unread for that user
+  (feeds into notifications later).
+- **Unread.** Per user and channel the last read message is stored; the rail badge sums unread
+  counts.
+- **Live.** New, edited and deleted messages are pushed through the existing LISTEN/NOTIFY hub,
+  on a per-user stream (`GET /api/chat/events`) that carries events of every channel the user can
+  read, so the badge updates while the panel is closed.
+
+Tables: `chat_channels(id, kind: team|board|direct, team_id, board_id, created_at)`,
+`chat_channel_members(channel_id, user_id)` (direct channels only),
+`chat_messages(id, channel_id, parent_id NULL, user_id, body, created_at, edited_at, deleted_at)`,
+`chat_reads(channel_id, user_id, last_read_at)`.
+
 ## Repository layout
 
 ```

@@ -25,3 +25,10 @@ to [docs/design.md](docs/design.md).
     pushed.
 11. **Parallel work.** Tasks run one at a time (your workflow rule). Backend and frontend could
     run in parallel against the API contract in the design doc to get there faster. Want that?
+12. **Chat channels.** Defaults: one channel per team, one per board (its members), and direct
+    messages between two people. No free-form channels yet. Want group channels or fewer kinds?
+13. **Chat placement and order.** Collapsed rail on the right of every page; the open panel
+    pushes the content aside instead of covering it. Chat is queued after archive/search and
+    before activity/notifications. Should it come first?
+14. **Chat editing.** Own messages can be edited and deleted (shown as "edited" / "deleted");
+    no reactions, attachments or typing indicators yet. Want any of those?
