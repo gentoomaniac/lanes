@@ -26,6 +26,25 @@ CREATE INDEX trello_objects_lanes_id_idx ON trello_objects (lanes_id);
 -- "Was this Trello board imported already?"
 CREATE INDEX trello_objects_board_kind_idx ON trello_objects (trello_id) WHERE kind = 'board';
 
+-- One row per account import: the background job's progress. `boards` holds a JSON list with the
+-- state of every chosen board (pending, running, done or failed, the new board, warnings, errors).
+-- A job that was running when the server stopped is marked failed at the next start.
+CREATE TABLE trello_imports (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    status      text NOT NULL CHECK (status IN ('running', 'done', 'failed')),
+    boards      jsonb NOT NULL,
+    cards_done  integer NOT NULL DEFAULT 0,
+    files_done  integer NOT NULL DEFAULT 0,
+    error       text NOT NULL DEFAULT '',
+    started_at  timestamptz NOT NULL DEFAULT now(),
+    finished_at timestamptz
+);
+-- At most one running import per user.
+CREATE UNIQUE INDEX trello_imports_one_running_idx ON trello_imports (user_id) WHERE status = 'running';
+CREATE INDEX trello_imports_user_idx ON trello_imports (user_id, started_at DESC);
+
 -- +goose Down
+DROP TABLE trello_imports;
 DROP TABLE trello_objects;
 DROP TABLE trello_connections;

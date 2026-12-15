@@ -74,6 +74,15 @@ type PlannedCard struct {
 	MemberIDs   []string
 	Checklists  []PlannedChecklist
 	Comments    []PlannedComment
+	Files       []StoredFile
+}
+
+// StoredFile is an attachment whose content is in the file store already; Import records it.
+type StoredFile struct {
+	Name        string
+	ContentType string
+	StorageKey  string
+	Size        int64
 }
 
 type PlannedChecklist struct {
@@ -129,6 +138,13 @@ func (p *Plan) Summary() Summary {
 // members that are absent or mapped to "" are skipped. Comments of skipped members are kept
 // under importerID with an "Originally by" line.
 func BuildPlan(export *Export, memberMapping map[string]string, importerID string) *Plan {
+	return BuildPlanWithFiles(export, memberMapping, importerID, nil)
+}
+
+// BuildPlanWithFiles is BuildPlan for attachments whose files are stored already (account
+// import): files maps the Trello attachment id to the stored file. Those become attachments of
+// their card instead of lines in its description.
+func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importerID string, files map[string]StoredFile) *Plan {
 	plan := &Plan{BoardID: newUUID(), TrelloID: export.ID, Title: clip(strings.TrimSpace(export.Name), maxNameBytes)}
 	warn := func(format string, args ...any) { plan.Warnings = append(plan.Warnings, fmt.Sprintf(format, args...)) }
 
@@ -199,8 +215,8 @@ func BuildPlan(export *Export, memberMapping map[string]string, importerID strin
 			Due:         card.Due,
 			DueComplete: card.DueComplete,
 		}
-		description, files := describe(card)
-		fileCount += files
+		description, notDownloaded := describe(card, files)
+		fileCount += notDownloaded
 		planned.Description = clip(rewriteCardLinks(description, plan.BoardID, linkTargets), maxDescriptionBytes)
 		if card.Cover.Color != "" {
 			color, _ := mapColor(card.Cover.Color)
@@ -217,6 +233,11 @@ func BuildPlan(export *Export, memberMapping map[string]string, importerID strin
 			}
 		}
 		list.Cards = append(list.Cards, planned)
+		for _, attachment := range card.Attachments {
+			if file, isStored := files[attachment.ID]; isStored {
+				planned.Files = append(planned.Files, file)
+			}
+		}
 		cardsByTrelloID[card.ID] = planned
 	}
 	if fileCount > 0 {
@@ -266,16 +287,21 @@ func authorName(member Member) string {
 }
 
 // describe returns the card description with its attachments listed below, cut to
-// maxDescriptionBytes. Trello downloads need a login, so files stay links; the second result
-// counts them. Only http and https addresses are linked.
-func describe(card Card) (description string, fileCount int) {
+// maxDescriptionBytes. Attachments whose file is stored (by Trello id) are not listed: they
+// become attachments of the card. Other files stay links that need a Trello login; the second
+// result counts them. Only http and https addresses are linked.
+func describe(card Card, stored map[string]StoredFile) (description string, fileCount int) {
 	description = clip(strings.TrimSpace(card.Desc), maxDescriptionBytes)
-	if len(card.Attachments) == 0 {
+	listed := slices.DeleteFunc(slices.Clone(card.Attachments), func(a Attachment) bool {
+		_, isStored := stored[a.ID]
+		return isStored
+	})
+	if len(listed) == 0 {
 		return description, 0
 	}
 	var section strings.Builder
 	section.WriteString("## Trello attachments\n")
-	for _, attachment := range card.Attachments {
+	for _, attachment := range listed {
 		if section.Len() >= maxDescriptionBytes {
 			break
 		}

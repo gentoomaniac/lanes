@@ -111,6 +111,15 @@ func insertCard(ctx context.Context, tx pgx.Tx, boardID, listID, importerID stri
 			}
 		}
 	}
+	for _, file := range card.Files {
+		err := exec(ctx, tx,
+			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			boardID, card.ID, file.Name, file.ContentType, file.Size, file.StorageKey, importerID)
+		if err != nil {
+			return err
+		}
+	}
 	for _, comment := range card.Comments {
 		var commentID string
 		err := tx.QueryRow(ctx, `INSERT INTO comments (card_id, user_id, body, created_at) VALUES ($1, $2, $3, $4) RETURNING id`,

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -44,10 +45,15 @@ func (h *hub) publishChat(e chatEvent) {
 
 // notifyChat sends the event to every server process through Postgres, like notify.
 func (s *Server) notifyChat(r *http.Request, e chatEvent) {
-	e.ClientID = clientID(r)
+	s.sendChatEvent(r.Context(), clientID(r), e)
+}
+
+// sendChatEvent is notifyChat for code that runs outside a request, such as the Trello import.
+func (s *Server) sendChatEvent(ctx context.Context, fromClient string, e chatEvent) {
+	e.ClientID = fromClient
 	payload, err := json.Marshal(e)
 	if err == nil {
-		_, err = s.db.Exec(r.Context(), `SELECT pg_notify($1, $2)`, chatNotifyChannel, string(payload))
+		_, err = s.db.Exec(ctx, `SELECT pg_notify($1, $2)`, chatNotifyChannel, string(payload))
 	}
 	if err != nil {
 		log.Error().Err(err).Str("type", e.Type).Str("channel", e.ChannelID).Msg("send chat event")

@@ -185,15 +185,8 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 
-	visibility := "private"
-	switch {
-	case options.External:
-		visibility = "public"
-	case options.TeamID != nil:
-		visibility = "team"
-	}
 	plan := trelloimport.BuildPlan(export, mapping, me.ID)
-	target := trelloimport.Target{OwnerID: me.ID, TeamID: options.TeamID, Visibility: visibility}
+	target := importTarget(me.ID, options.TeamID, options.External)
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		if err := checkImportAccess(r.Context(), tx, me.ID, options.TeamID, mappedUserIDs); err != nil {
 			return err
@@ -204,7 +197,7 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 
-	if visibility == "team" || len(plan.BoardMemberIDs) > 0 {
+	if target.Visibility == "team" || len(plan.BoardMemberIDs) > 0 {
 		s.notifyChannelsChanged(r, "")
 	} else {
 		s.notifyChannelsChanged(r, me.ID)
@@ -215,6 +208,19 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 	}
 	writeJSON(w, http.StatusCreated, imported)
 	return nil
+}
+
+// importTarget is where an imported board goes: the one place that turns the choice "personal or
+// a team" into an owner and a visibility, for the file import and the account import alike.
+func importTarget(ownerID string, teamID *string, isExternal bool) trelloimport.Target {
+	visibility := "private"
+	switch {
+	case isExternal:
+		visibility = "public"
+	case teamID != nil:
+		visibility = "team"
+	}
+	return trelloimport.Target{OwnerID: ownerID, TeamID: teamID, Visibility: visibility}
 }
 
 func isUUID(value string) bool {

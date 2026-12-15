@@ -55,6 +55,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	}
 	go s.hub.listen(ctx, pool)
 	go runNotificationJobs(ctx, pool)
+	s.failInterruptedTrelloImports(ctx)
 	go s.cleanUpTrello(ctx)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
@@ -80,6 +81,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.registerTrelloImportRoutes()
 	s.registerTrelloAccountRoutes()
 	s.registerTrelloBoardRoutes()
+	s.registerTrelloImportJobRoutes()
 	return s.mux
 }
 

@@ -69,6 +69,8 @@ type Card struct {
 }
 
 type Attachment struct {
+	ID       string `json:"id"`
+	Bytes    int64  `json:"bytes"`
 	Name     string `json:"name"`
 	URL      string `json:"url"`
 	IsUpload bool   `json:"isUpload"`
