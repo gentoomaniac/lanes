@@ -6,7 +6,7 @@ import { useShortcut } from "../components/useShortcut";
 import { useSession } from "../session";
 import { useBoard } from "./BoardContext";
 import { colorValue } from "./colors";
-import { DUE_FILTER_LABELS, EMPTY_FILTER, ME, NONE, toggled, type DueFilter } from "./filter";
+import { DUE_FILTER_LABELS, EMPTY_FILTER, LINK_FILTER_LABELS, ME, NONE, toggled, type DueFilter, type LinkFilter } from "./filter";
 
 /** The header's Filter button (shortcut `f`) with its panel, and the "N cards match" status. */
 export function BoardFilter() {
@@ -89,6 +89,16 @@ export function BoardFilter() {
                   Any due date
                 </button>
               )}
+            </fieldset>
+
+            <fieldset className="filter-group">
+              <legend>Links</legend>
+              {(Object.keys(LINK_FILTER_LABELS) as LinkFilter[]).map((link) => (
+                <label key={link} className="picker-row">
+                  <input type="checkbox" checked={filter.links.includes(link)} onChange={() => setFilter({ ...filter, links: toggled(filter.links, link) as LinkFilter[] })} />
+                  {LINK_FILTER_LABELS[link]}
+                </label>
+              ))}
             </fieldset>
 
             {isFiltering && (

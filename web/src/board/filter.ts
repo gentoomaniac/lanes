@@ -13,6 +13,13 @@ export const DUE_FILTER_LABELS: Record<DueFilter, string> = {
   done: "Marked complete",
 };
 
+export type LinkFilter = "blocked" | "blocking";
+
+export const LINK_FILTER_LABELS: Record<LinkFilter, string> = {
+  blocked: "Blocked by another card",
+  blocking: "Blocking another card",
+};
+
 /** In `labels` and `members`: cards without any label or member. */
 export const NONE = "none";
 /** In `members`: whoever opens the link, so a shared "my cards" filter works for everybody. */
@@ -25,9 +32,11 @@ export interface CardFilter {
   /** User ids, ME or NONE; a card matches when it has any of them. */
   members: string[];
   due: DueFilter | null;
+  /** A card matches when it is any of them. */
+  links: LinkFilter[];
 }
 
-export const EMPTY_FILTER: CardFilter = { keyword: "", labels: [], members: [], due: null };
+export const EMPTY_FILTER: CardFilter = { keyword: "", labels: [], members: [], due: null, links: [] };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
@@ -43,6 +52,7 @@ export function parseFilter(params: URLSearchParams): CardFilter {
     labels: splitList(params.get("labels")),
     members: splitList(params.get("members")),
     due: due && due in DUE_FILTER_LABELS ? (due as DueFilter) : null,
+    links: splitList(params.get("links")).filter((link): link is LinkFilter => link in LINK_FILTER_LABELS),
   };
 }
 
@@ -52,11 +62,12 @@ export function filterToParams(filter: CardFilter): URLSearchParams {
   if (filter.labels.length) params.set("labels", filter.labels.join(","));
   if (filter.members.length) params.set("members", filter.members.join(","));
   if (filter.due) params.set("due", filter.due);
+  if (filter.links.length) params.set("links", filter.links.join(","));
   return params;
 }
 
 export function isFilterActive(filter: CardFilter): boolean {
-  return filter.keyword.trim() !== "" || filter.labels.length > 0 || filter.members.length > 0 || filter.due !== null;
+  return filter.keyword.trim() !== "" || filter.labels.length > 0 || filter.members.length > 0 || filter.due !== null || filter.links.length > 0;
 }
 
 interface FilterContext {
@@ -96,6 +107,7 @@ export function matchesFilter(card: CardSummary, filter: CardFilter, { labels, m
     });
     if (!hasWanted) return false;
   }
+  if (filter.links.length && !filter.links.some((wanted) => card[wanted])) return false;
   return filter.due === null || matchesDue(card, filter.due, now);
 }
 
