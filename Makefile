@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test web-check e2e check images up down logs
+.PHONY: build test test-ci web-check e2e check images up down logs
 
 build:
 	mkdir -p bin
@@ -25,6 +25,11 @@ test:
 	port=$$(podman port "$$name" 5432/tcp | sed 's/.*://'); \
 	TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
 		go test ./...
+
+# Runs the tests against the Postgres that TEST_DATABASE_URL names (the CI service container).
+test-ci:
+	@[ -n "$${TEST_DATABASE_URL:-}" ] || { echo "TEST_DATABASE_URL is not set" >&2; exit 1; }
+	go test -race ./...
 
 web/node_modules: web/package-lock.json
 	cd web && npm ci --no-audit --no-fund --silent
