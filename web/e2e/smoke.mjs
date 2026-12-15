@@ -1,6 +1,6 @@
 // Browser smoke test: walks through the main flows against a running Lanes (BASE_URL), reports
 // console errors and saves screenshots to SHOTS_DIR. Run it with `make e2e`.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import puppeteer from "puppeteer-core";
 
 const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
@@ -180,11 +180,44 @@ try {
   await sleep(300);
   await shot("04-card-light");
 
+  step("attachments: upload an image, make it cover, upload and download a text file");
+  const photoPath = `${shotsDir}/e2e-photo.png`;
+  const photoBase64 = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 200;
+    const context = canvas.getContext("2d");
+    const gradient = context.createLinearGradient(0, 0, 320, 200);
+    gradient.addColorStop(0, "#f9a03f");
+    gradient.addColorStop(1, "#8e44ad");
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 320, 200);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  writeFileSync(photoPath, Buffer.from(photoBase64, "base64"));
+  const notesPath = `${shotsDir}/e2e-notes.txt`;
+  writeFileSync(notesPath, "plain notes\n");
+  await (await page.$('input[aria-label="Upload attachments"]')).uploadFile(photoPath);
+  await page.waitForSelector(".attachment-row img");
+  await clickText(".attachment-row button", "Make cover");
+  await page.waitForSelector(".card-dialog-cover-image");
+  await (await page.$('input[aria-label="Upload attachments"]')).uploadFile(notesPath);
+  await page.waitForFunction(() => document.querySelectorAll("a.attachment-name").length === 2);
+  const notes = await page.evaluate(async () => {
+    const link = [...document.querySelectorAll("a.attachment-name")].find((a) => a.textContent === "e2e-notes.txt");
+    const response = await fetch(link.href);
+    return { disposition: response.headers.get("content-disposition"), body: await response.text() };
+  });
+  if (!notes.disposition?.startsWith("attachment") || notes.body !== "plain notes\n") problems.push(`text attachment download: ${JSON.stringify(notes)}`);
+  await shot("04a-card-attachments");
+
   step("close the dialog and check the card front");
   await page.keyboard.press("Escape");
   await page.waitForSelector(".card-dialog", { hidden: true });
   const front = await page.$eval(".card-front", (el) => el.textContent);
   if (!front.includes("1/2")) problems.push(`card front misses the checklist badge: "${front}"`);
+  if (!front.includes("2")) problems.push(`card front misses the attachment count: "${front}"`);
+  if (!(await page.$(".card-front .card-cover-image"))) problems.push("card front does not show the cover image");
   await shot("05-board-with-badges");
 
   step("search finds a card and opens it");
@@ -230,6 +263,8 @@ try {
   await page.waitForSelector(".settings-dialog");
   await page.click('.settings-dialog [aria-label="Background gradient ocean"]');
   await sleep(300);
+  await (await page.$('input[aria-label="Upload background photo"]')).uploadFile(photoPath);
+  await page.waitForFunction(() => document.querySelector(".board-page").style.background.includes("/api/attachments/"));
   await shot("05b-settings");
   await page.keyboard.press("Escape");
   await page.click(".list-slot:nth-child(3) .icon-button");

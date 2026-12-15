@@ -9,7 +9,10 @@ name=lanes-e2e-$$-$(date +%s)
 api_port=$(shuf -i 20000-29999 -n 1)
 web_port=$(shuf -i 30000-39999 -n 1)
 pids=()
+mkdir -p "$HOME/.cache/trello-work"
+files_dir=$(mktemp -d "$HOME/.cache/trello-work/e2e-files.XXXXXX")
 cleanup() {
+  rm -rf "$files_dir"
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   podman rm -f --volumes "$name" >/dev/null 2>&1 || true
 }
@@ -24,7 +27,7 @@ done
 db_port=$(podman port "$name" 5432/tcp | sed 's/.*://')
 
 DATABASE_URL="postgres://postgres:test@127.0.0.1:$db_port/postgres?sslmode=disable" \
-  LISTEN_ADDR="127.0.0.1:$api_port" bin/lanes serve >/dev/null 2>&1 &
+  ATTACHMENTS_DIR="$files_dir" LISTEN_ADDR="127.0.0.1:$api_port" bin/lanes serve >/dev/null 2>&1 &
 pids+=($!)
 (cd web && LANES_API="http://127.0.0.1:$api_port" exec node_modules/.bin/vite preview --host 127.0.0.1 --port "$web_port" >/dev/null 2>&1) &
 pids+=($!)
