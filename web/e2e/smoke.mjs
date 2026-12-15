@@ -32,15 +32,21 @@ const step = (name) => console.log(`- ${name}`);
 const shot = (name) => page.screenshot({ path: `${shotsDir}/${name}.png` });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Clicks the first element of the selector whose text contains the given text. */
+/**
+ * Clicks the first element of the selector whose text contains the given text, waiting up to
+ * 5 seconds for it to render (the UI often updates right after an API call).
+ */
 async function clickText(selector, text) {
-  const handle = await page.evaluateHandle(
-    (selector, text) => [...document.querySelectorAll(selector)].find((el) => el.textContent.includes(text)),
-    selector,
-    text,
-  );
-  const element = handle.asElement();
-  if (!element) throw new Error(`no ${selector} with text "${text}"`);
+  const handle = await page
+    .waitForFunction(
+      (selector, text) => [...document.querySelectorAll(selector)].find((el) => el.textContent.includes(text)),
+      { timeout: 5000 },
+      selector,
+      text,
+    )
+    .catch((error) => error);
+  const element = handle instanceof Error ? null : handle.asElement();
+  if (!element) throw new Error(`no ${selector} with text "${text}"${handle instanceof Error ? ` (${handle.message})` : ""}`);
   await element.click();
 }
 
@@ -406,6 +412,8 @@ try {
   const sprintUrl = page.url();
   const throwaway = await apiSend("POST", "/boards", { title: "Throwaway", visibility: "private" });
   await page.goto(`${baseUrl}/b/${throwaway.id}`);
+  // The board loads after navigation: wait for its header before opening the menu.
+  await page.waitForSelector('[aria-label="Board menu"]');
   await page.click('[aria-label="Board menu"]');
   await page.waitForSelector(".settings-dialog");
   await clickText(".settings-dialog button", "Delete board");
