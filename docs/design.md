@@ -401,9 +401,11 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
 - **Members.** People and teams can be added to a board. Members of a member team are board
   members. The owner is always a member (for a team owner: all its members).
 - **Viewers** (user, 2026-12-15: "rename observer role to viewer"): the read-only role stays,
-  renamed from `observer` to `viewer` in API, database and UI. A member is either a full
-  member or a viewer; viewers read, never write.
-- **One permission level.** All full members have the same permissions: edit lists, cards, labels,
+  renamed from `observer` to `viewer` in API, database and UI. Wording (user: "a Member is
+  something else than a Viewer; a Member in your context is more like a classical Editor"):
+  everyone added to a board is a *member*, with the role `editor` or `viewer`; the old `admin`
+  and `member` roles both become `editor`. Viewers read, never write.
+- **One permission level.** All editors have the same permissions: edit lists, cards, labels,
   comments, attachments and links, rename the board, change its background, add and remove
   members (except the owner). Only the owner deletes the board, changes its visibility and
   transfers it. "The owner" is the account for a personal board and the team's owners and
@@ -422,7 +424,8 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
 - **Migration:** `team_id` boards get the team as owner and keep their explicit members;
   personal boards keep their account owner; `public` becomes `world`; `team` and `private`
   become `members`; every board_members role becomes plain membership; `owner_id` becomes
-  `created_by`. Everything built on board roles follows: permissions, chat channel access,
+  `created_by`; roles `admin` and `member` become `editor`, `observer` becomes `viewer`.
+  Everything built on board roles follows: permissions, chat channel access,
   watching, card links (hidden cards), attachments, search, SSE rechecks, Trello import
   ("mark as world"), the admin boards panel, the UI (member list without roles, board settings
   with owner, visibility and transfer).

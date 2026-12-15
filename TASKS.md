@@ -26,7 +26,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    visibility and transfers; visibility members | instance ("Public") | world (with link,
    without login), replacing public boards and board roles. Covers the earlier "external
    boards" and "team admins manage all team boards" tasks. See "Board ownership and access" in
-   docs/design.md. Includes renaming the observer role to viewer (user, 2026-12-15). After
+   docs/design.md. Board roles become editor | viewer (observer renamed, user 2026-12-15). After
    notifications and the admin boards panel merge (both build on the
    current roles and get adapted here).
 7. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
