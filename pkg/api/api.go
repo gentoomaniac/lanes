@@ -36,6 +36,7 @@ func New(pool *pgxpool.Pool, cfg config.Config) http.Handler {
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
 	s.registerTeamRoutes()
+	s.registerBoardRoutes()
 	return s.mux
 }
 

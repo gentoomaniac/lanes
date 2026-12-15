@@ -1,0 +1,117 @@
+package api
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// boardRole is a user's effective role on a board; higher values include the lower ones.
+type boardRole int
+
+const (
+	roleNone boardRole = iota
+	roleObserver
+	roleMember
+	roleAdmin
+)
+
+var boardRoleNames = map[boardRole]string{roleObserver: "observer", roleMember: "member", roleAdmin: "admin"}
+
+func (r boardRole) String() string { return boardRoleNames[r] }
+
+func parseBoardRole(name string) boardRole {
+	for role, roleName := range boardRoleNames {
+		if roleName == name {
+			return role
+		}
+	}
+	return roleNone
+}
+
+// boardRoleOf computes the effective role (see docs/design.md, Permissions). userID is empty
+// for logged-out visitors.
+func (s *Server) boardRoleOf(ctx context.Context, userID, boardID string) (boardRole, error) {
+	var userParam *string
+	if userID != "" {
+		userParam = &userID
+	}
+	var visibility, boardMemberRole, teamMemberRole string
+	err := s.db.QueryRow(ctx,
+		`SELECT b.visibility, coalesce(bm.role, ''), coalesce(tm.role, '')
+		 FROM boards b
+		 LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $2::uuid
+		 LEFT JOIN team_members tm ON tm.team_id = b.team_id AND tm.user_id = $2::uuid
+		 WHERE b.id = $1`, boardID, userParam).Scan(&visibility, &boardMemberRole, &teamMemberRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return roleNone, nil
+	}
+	if err != nil {
+		return roleNone, err
+	}
+
+	role := parseBoardRole(boardMemberRole)
+	if visibility == "team" && teamMemberRole != "" {
+		role = max(role, teamRoleOnBoard(teamMemberRole))
+	}
+	if visibility == "public" {
+		role = max(role, roleObserver)
+	}
+	return role, nil
+}
+
+// teamRoleOnBoard is what a team member may do on the team's boards that are visible to the team.
+func teamRoleOnBoard(teamRole string) boardRole {
+	if teamRole == teamRoleOwner || teamRole == teamRoleAdmin {
+		return roleAdmin
+	}
+	return roleMember
+}
+
+// requireBoardRole fails unless me has at least minRole on the board. Users without any access
+// get a 404 so that board ids do not leak; logged-out visitors are asked to log in.
+func (s *Server) requireBoardRole(ctx context.Context, me *user, boardID string, minRole boardRole) (boardRole, error) {
+	userID := ""
+	if me != nil {
+		userID = me.ID
+	}
+	role, err := s.boardRoleOf(ctx, userID, boardID)
+	if err != nil {
+		return roleNone, err
+	}
+	switch {
+	case role >= minRole && role != roleNone:
+		return role, nil
+	case me == nil:
+		return roleNone, errUnauthorized
+	case role == roleNone:
+		return roleNone, errNotFound
+	default:
+		return roleNone, errForbidden
+	}
+}
+
+// Queries that find the board a child object belongs to.
+var boardIDQueries = map[string]string{
+	"list":      `SELECT board_id FROM lists WHERE id = $1`,
+	"card":      `SELECT board_id FROM cards WHERE id = $1`,
+	"label":     `SELECT board_id FROM labels WHERE id = $1`,
+	"checklist": `SELECT c.board_id FROM checklists cl JOIN cards c ON c.id = cl.card_id WHERE cl.id = $1`,
+	"item": `SELECT c.board_id FROM checklist_items ci
+	         JOIN checklists cl ON cl.id = ci.checklist_id JOIN cards c ON c.id = cl.card_id WHERE ci.id = $1`,
+	"comment": `SELECT c.board_id FROM comments co JOIN cards c ON c.id = co.card_id WHERE co.id = $1`,
+}
+
+// requireRoleFor is requireBoardRole for the board that owns the list, card, label, checklist,
+// item or comment with the given id. It returns that board's id.
+func (s *Server) requireRoleFor(ctx context.Context, me *user, kind, objectID string, minRole boardRole) (string, error) {
+	var boardID string
+	if err := s.db.QueryRow(ctx, boardIDQueries[kind], objectID).Scan(&boardID); err != nil {
+		return "", err
+	}
+	if _, err := s.requireBoardRole(ctx, me, boardID, minRole); err != nil {
+		return "", err
+	}
+	return boardID, nil
+}

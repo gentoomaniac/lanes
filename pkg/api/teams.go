@@ -75,27 +75,31 @@ func (s *Server) requireTeamRole(ctx context.Context, me *user, teamID, minRole 
 }
 
 func (s *Server) listTeams(w http.ResponseWriter, r *http.Request, me *user) error {
-	rows, err := s.db.Query(r.Context(),
-		`SELECT t.id, t.name, t.description, t.created_at, tm.role
-		 FROM teams t JOIN team_members tm ON tm.team_id = t.id
-		 WHERE tm.user_id = $1 ORDER BY lower(t.name)`, me.ID)
+	teams, err := s.listTeamsOf(r.Context(), me)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	teams := []team{}
-	for rows.Next() {
-		var t team
-		if err := rows.Scan(&t.ID, &t.Name, &t.Description, &t.CreatedAt, &t.MyRole); err != nil {
-			return err
-		}
-		teams = append(teams, t)
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, teams)
 	return nil
+}
+
+func (s *Server) listTeamsOf(ctx context.Context, me *user) ([]team, error) {
+	rows, err := s.db.Query(ctx,
+		`SELECT t.id, t.name, t.description, t.created_at, tm.role
+		 FROM teams t JOIN team_members tm ON tm.team_id = t.id
+		 WHERE tm.user_id = $1 ORDER BY lower(t.name)`, me.ID)
+	if err != nil {
+		return nil, err
+	}
+	teams, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (team, error) {
+		var t team
+		err := row.Scan(&t.ID, &t.Name, &t.Description, &t.CreatedAt, &t.MyRole)
+		return t, err
+	})
+	if teams == nil {
+		teams = []team{}
+	}
+	return teams, err
 }
 
 func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, me *user) error {

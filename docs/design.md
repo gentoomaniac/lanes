@@ -115,6 +115,65 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/{id}/events` | SSE stream (task 3) |
 | `GET /api/healthz` | liveness, checks DB |
 
+### API details
+
+The contract the frontend relies on. All field names are snake_case, ids are UUID strings.
+
+**Status codes.** `201` for creates, `200` with the object for PATCH/move, `204` without body for
+DELETE and PUT. `400` bad input, `401` not logged in (also for logged-out visitors of boards that
+are not public), `403` role too low or CSRF header missing, `404` unknown id *or* no access (ids
+of boards/teams you cannot see are not revealed), `409` conflict (duplicate email or member,
+last owner/admin, deleting a card that is not archived).
+
+**Users** are `{id, email, name, avatar_color, theme, is_admin, created_at}`. Passwords are 8 to
+72 bytes. Registration returns 403 when `REGISTRATION_OPEN=false`, except for the very first
+account. Sessions last 30 days; the cookie is `lanes_session`.
+
+**Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
+member endpoints) include `members: [{user_id, name, email, avatar_color, role}]`. Deleting a team
+deletes its boards. Member add/change returns the whole team.
+
+**Boards**: `{id, title, team_id|null, owner_id, visibility, background, archived, created_at,
+starred}`. `GET /api/boards` returns `{personal, teams: [{team, boards}], shared, starred}`:
+`personal` are my own boards without a team, `teams` has every team I am in (also with no boards),
+`shared` are boards of others where I am an explicit board member, `starred` repeats starred
+boards from the other groups. Archived boards are not listed. `PATCH /api/boards/{id}` takes
+`team_id: null` to turn a team board into a personal one. Label `color` and card `cover_color` are
+palette names or CSS colours chosen by the frontend; new boards get `green yellow orange red purple
+blue` labels with empty names.
+
+**`GET /api/boards/{id}`** (also for logged-out visitors of public boards):
+
+```
+{ board, my_role: "admin"|"member"|"observer",
+  members: [{user_id, name, email, avatar_color, role}],   // explicit members + team members if visibility=team
+  labels:  [{id, name, color}],
+  lists:   [{id, title, position, archived}],             // not archived, by position
+  cards:   [{id, list_id, title, position, has_description, due_at, due_complete, start_at,
+             cover_color, archived, label_ids, member_ids,
+             checklist_total, checklist_done, comment_count}] }  // not archived, by position
+```
+
+**Moves.** `POST /api/lists/{id}/move {index}` and `POST /api/cards/{id}/move {list_id, index}`
+place the item at `index` (0 based, clamped) among the non-archived siblings and return
+`{id, position, renumbered}` (cards also `list_id`). When `renumbered` is true the server had to
+respace all siblings; refetch the board then. Target list must be on the same board.
+
+**`GET /api/cards/{id}`**: the card columns (`id, board_id, list_id, title, description, position,
+due_at, due_complete, start_at, cover_color, archived, created_by, created_at, updated_at`) plus
+`labels: [{id, name, color}]`, `members: [{user_id, name, email, avatar_color}]`,
+`checklists: [{id, title, position, items: [{id, text, done, position}]}]` and
+`comments: [{id, user_id, user_name, avatar_color, body, created_at, edited_at}]` (oldest first).
+Checklist/comment create and PATCH endpoints return the created or changed object in that shape.
+`PATCH /api/cards/{id}` accepts `null` for `due_at`, `start_at` and `cover_color` to clear them.
+
+**`GET /api/boards/{id}/archived`**: `{lists: [...], cards: [...]}` with the same shapes as in the
+board view (cards: archived ones, including those in archived lists).
+
+**Activity.** Card created/moved/archived, list created and comment added are written to the
+`activity` table (`kind` = `card_created`, `card_moved`, `card_archived`, `list_created`,
+`comment_added`); there is no endpoint to read it yet.
+
 ## Repository layout
 
 ```
@@ -122,8 +181,8 @@ cmd/lanes/          main.go: kong CLI (serve, migrate, version)
 pkg/cli, pkg/logging  from go-template
 pkg/config          env/flags (DATABASE_URL, LISTEN_ADDR, ...)
 pkg/db              pool, migrations (embedded SQL in pkg/db/migrations)
-pkg/store           queries per entity
-pkg/api             HTTP handlers, middleware, auth, permissions
+pkg/api             HTTP handlers (SQL inline), middleware, auth, permissions, positioning
+pkg/dbtest          fresh migrated database for integration tests
 web/                React SPA (Vite)
 deploy/             pod.yaml, nginx.conf, Containerfiles
 Makefile            build, check, up, down, logs

@@ -1,0 +1,73 @@
+package api
+
+import (
+	"net/http"
+)
+
+func (s *Server) createLabel(w http.ResponseWriter, r *http.Request, me *user) error {
+	boardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleMember); err != nil {
+		return err
+	}
+	var body label
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if body.Color == "" {
+		return badRequest("color is required")
+	}
+	err = s.db.QueryRow(r.Context(), `INSERT INTO labels (board_id, name, color) VALUES ($1, $2, $3) RETURNING id`,
+		boardID, body.Name, body.Color).Scan(&body.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusCreated, body)
+	return nil
+}
+
+func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) error {
+	labelID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireRoleFor(r.Context(), me, "label", labelID, roleMember); err != nil {
+		return err
+	}
+	var body struct {
+		Name  *string `json:"name"`
+		Color *string `json:"color"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if body.Color != nil && *body.Color == "" {
+		return badRequest("color must not be empty")
+	}
+	var updated label
+	err = s.db.QueryRow(r.Context(),
+		`UPDATE labels SET name = coalesce($2, name), color = coalesce($3, color) WHERE id = $1
+		 RETURNING id, name, color`, labelID, body.Name, body.Color).Scan(&updated.ID, &updated.Name, &updated.Color)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, updated)
+	return nil
+}
+
+func (s *Server) deleteLabel(w http.ResponseWriter, r *http.Request, me *user) error {
+	labelID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireRoleFor(r.Context(), me, "label", labelID, roleMember); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(r.Context(), `DELETE FROM labels WHERE id = $1`, labelID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
