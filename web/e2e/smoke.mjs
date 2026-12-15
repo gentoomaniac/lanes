@@ -316,6 +316,17 @@ try {
   await page.waitForSelector(".tile");
   await shot("05f-home-light");
 
+  step("phone width, light");
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.goto(`${baseUrl}/b/${boardId}`);
+  await page.waitForSelector(".card-front");
+  await shot("08z-board-phone-light");
+  await page.click(".card-front");
+  await page.waitForSelector(".card-dialog");
+  await shot("08z2-card-phone-light");
+  await page.keyboard.press("Escape");
+  await page.setViewport({ width: 1280, height: 800 });
+
   step("dark theme");
   await page.click(".topbar .avatar-button");
   await clickText(".popover .menu-item", "Profile");
