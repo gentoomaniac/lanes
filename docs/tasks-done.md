@@ -111,3 +111,8 @@
    pixel limits), re-hosted so browsers never contact the site, cached per board with expiry and
    an LRU storage cap; per-board and instance rate limits; admin switch. Migration 00016.
    Reviewed by Opus and three GPT 6.1 Sol rounds.
+29. **Board photos** (2026-12-15). Trello imports bring the board's background photo (from
+   Trello's and Unsplash's hosts, without credentials). Photos form a library of the board's
+   owner, shown as tiles next to the colours: editors upload and pick, the account or the team's
+   owners and admins delete (not while in use), 50 per owner, transfers take the photo along.
+   Migration 00017. Reviewed by Sonnet and three GPT 6.1 Sol rounds.
