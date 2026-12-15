@@ -54,6 +54,9 @@ export function toSummary(detail: CardDetail): CardSummary {
     comment_count: detail.comments.length,
     attachment_count: detail.attachments.length,
     cover_attachment_id: detail.cover_attachment_id,
+    blocked: detail.blocked,
+    blocking: detail.blocking,
+    link_count: detail.link_count,
   };
 }
 

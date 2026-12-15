@@ -102,6 +102,11 @@ export interface CardSummary {
   comment_count: number;
   attachment_count: number;
   cover_attachment_id: string | null;
+  /** A card that blocks this one is not done yet. */
+  blocked: boolean;
+  /** This card is not done and blocks a card that is not done either. */
+  blocking: boolean;
+  link_count: number;
 }
 
 export interface BoardView {
@@ -237,4 +242,40 @@ export interface TrelloPreview {
   };
   members: { id: string; full_name: string; username: string; suggestions: Pick<User, "id" | "name" | "avatar_color">[] }[];
   warnings: string[];
+}
+
+/** A kind of card link; board_id is null for a global type. */
+export interface LinkType {
+  id: string;
+  board_id: string | null;
+  outward_name: string;
+  inward_name: string;
+  symmetric: boolean;
+  /** The card at the outward end has to be done before the inward card can go on. */
+  blocks_target: boolean;
+  /** How many links use the type. */
+  link_count: number;
+}
+
+/** The card at the other end of a link; a reader without access only gets `hidden`. */
+export interface LinkedCard {
+  hidden: boolean;
+  id?: string;
+  title?: string;
+  board_id?: string;
+  board_title?: string;
+  list_id?: string;
+  list_title?: string;
+  /** Left out for a hidden card, whose progress the reader must not learn. */
+  done?: boolean;
+}
+
+/** A link as seen from one card: `name` is the type's name for this card's end. */
+export interface CardLink {
+  id: string;
+  link_type_id: string;
+  name: string;
+  direction: "outward" | "inward";
+  blocks_target: boolean;
+  other: LinkedCard;
 }

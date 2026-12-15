@@ -331,6 +331,12 @@
   color: #1d2125;
 }
 
+.badge.blocked {
+  background: var(--danger);
+  color: #fff;
+  font-weight: 600;
+}
+
 .badge.due-done {
   background: var(--success);
   color: #fff;

@@ -47,6 +47,11 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
             )}
             <div className="card-title">{card.title}</div>
             <div className="card-footer">
+              {card.blocked && (
+                <span className="badge blocked" title="Blocked by a card that is not done yet">
+                  Blocked
+                </span>
+              )}
               {card.due_at && (
                 <span className={`badge due-${dueState(card.due_at, card.due_complete)}`} title="Due date">
                   <Icon name="clock" /> {formatDate(card.due_at)}
@@ -70,6 +75,11 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
               {card.attachment_count > 0 && (
                 <span className="badge" title="Attachments">
                   <Icon name="attachment" /> {card.attachment_count}
+                </span>
+              )}
+              {card.link_count > 0 && (
+                <span className="badge" title="Linked cards">
+                  <Icon name="link" /> {card.link_count}
                 </span>
               )}
               {members.length > 0 && (

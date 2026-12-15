@@ -442,3 +442,72 @@ h4 {
     width: auto;
   }
 }
+
+/* Linked cards */
+.card-links h3 .card-links-add {
+  margin-left: auto;
+}
+
+.link-group {
+  margin-bottom: 12px;
+}
+
+.link-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.link-done {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.link-done.is-done {
+  border-color: var(--success);
+  background: var(--success);
+  color: #fff;
+}
+
+.link-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.link-title.hidden-card {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.link-where {
+  flex: none;
+  max-width: 40%;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.add-link {
+  width: 280px;
+}

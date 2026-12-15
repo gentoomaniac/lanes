@@ -16,6 +16,7 @@ import { CardAttachments, useAttachmentUploads } from "./CardAttachments";
 import { CardChecklists } from "./CardChecklists";
 import { CardComments } from "./CardComments";
 import { CardDescription } from "./CardDescription";
+import { CardLinks } from "./CardLinks";
 import "./card.css";
 
 function Section({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
@@ -233,6 +234,8 @@ export function CardModal() {
             )}
 
             <CardChecklists card={card} setCard={setLoadedCard} />
+
+            <CardLinks card={card} />
 
             <Section icon="comment" title="Comments">
               <CardComments card={card} setCard={setLoadedCard} />
