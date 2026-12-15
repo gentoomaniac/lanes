@@ -26,7 +26,7 @@ db_port=$(podman port "$name" 5432/tcp | sed 's/.*://')
 DATABASE_URL="postgres://postgres:test@127.0.0.1:$db_port/postgres?sslmode=disable" \
   LISTEN_ADDR="127.0.0.1:$api_port" bin/lanes serve >/dev/null 2>&1 &
 pids+=($!)
-(cd web && LANES_API="http://127.0.0.1:$api_port" npx vite preview --host 127.0.0.1 --port "$web_port" >/dev/null 2>&1) &
+(cd web && LANES_API="http://127.0.0.1:$api_port" exec node_modules/.bin/vite preview --host 127.0.0.1 --port "$web_port" >/dev/null 2>&1) &
 pids+=($!)
 
 for _ in $(seq 60); do
