@@ -30,8 +30,9 @@ reachable through the proxy (trusted-proxy settings come with the reverse proxy 
 
 **Trello account import.** With `TRELLO_API_KEY` (or the key in the server settings) people connect
 their Trello account on "Import from Trello" and choose boards; without a key they paste their
-own key and token. To get a key, create a Power-Up at trello.com/power-ups/admin, add the address
-Lanes is served from as an allowed origin and copy its API key. The server calls `api.trello.com`
+own key and token; the page walks them through it ("Get a token" opens Trello's authorize page
+for the pasted key). To get a key, create a Power-Up at trello.com/power-ups/admin, add the
+address Lanes is served from as an allowed origin and copy its API key. The server calls `api.trello.com`
 only. Tokens are kept encrypted for at most an hour and deleted when the import ends; the
 encryption key is generated on first use and stored in the `server_settings` table. Attachment
 files are downloaded within the upload limit (`MAX_UPLOAD_MB`). The import limits (two imports at

@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { api, ApiError, errorMessage } from "../api";
 import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
 import type { Team, TrelloAccount, TrelloBoard, TrelloImport, TrelloImportBoard, TrelloMember } from "../types";
-import { trelloAuthorizeUrl } from "./TrelloConnectPage";
+import { trelloAuthorizeUrl, trelloManualTokenUrl } from "./TrelloConnectPage";
 
 const POLL_MS = 1500;
 /** The server refuses more boards than this in one import. */
@@ -227,13 +227,38 @@ function ConnectForm({ apiKey, pastedKey, pastedToken, isBusy, onKeyChange, onTo
       }}
     >
       <p>
-        This server has no Trello API key, so bring your own: open <em>trello.com/app-key</em>, copy the key, then follow the link there to generate a token with read access. Lanes keeps them for one hour
-        and forgets them when the import is over.
+        This server has no Trello API key, so bring your own. Lanes keeps the key and token for one hour and forgets them when the import is over. (An instance admin can
+        set a key once under Server settings → Integrations; then everyone just clicks "Connect Trello account".)
       </p>
+      <ol className="trello-steps">
+        <li>
+          Open{" "}
+          <a href="https://trello.com/power-ups/admin" target="_blank" rel="noreferrer">
+            trello.com/power-ups/admin
+          </a>{" "}
+          and create a Power-Up: any name, one of your workspaces, and any address as "Iframe connector URL" (for example this Lanes address).
+        </li>
+        <li>
+          In the Power-Up, open the <em>API key</em> tab, click <em>Generate a new API key</em> and paste the key here.
+        </li>
+        <li>Click "Get a token", allow read access on the Trello page that opens, and paste the token it shows here.</li>
+      </ol>
       <label>
         API key
         <input value={pastedKey} onChange={(event) => onKeyChange(event.target.value)} autoComplete="off" spellCheck={false} required />
       </label>
+      <p>
+        <a
+          className={`button${pastedKey.trim() ? "" : " disabled"}`}
+          href={pastedKey.trim() ? trelloManualTokenUrl(pastedKey.trim()) : undefined}
+          target="_blank"
+          rel="noreferrer"
+          role="link"
+          aria-disabled={!pastedKey.trim()}
+        >
+          Get a token
+        </a>
+      </p>
       <label>
         Token
         <input type="password" value={pastedToken} onChange={(event) => onTokenChange(event.target.value)} autoComplete="off" spellCheck={false} required />

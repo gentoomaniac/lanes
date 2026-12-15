@@ -251,3 +251,16 @@
 .trello-progress > .button {
   margin-top: 12px;
 }
+
+.trello-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trello-paste a.button.disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}

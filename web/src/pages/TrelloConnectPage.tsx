@@ -26,6 +26,15 @@ export function trelloAuthorizeUrl(apiKey: string, state: string): string {
 }
 
 /**
+ * Trello's authorize page for a pasted key, without a return address: Trello then shows the token
+ * on its page for the user to copy into Lanes (read access, valid one hour).
+ */
+export function trelloManualTokenUrl(apiKey: string): string {
+  const query = new URLSearchParams({ expiration: "1hour", scope: "read", response_type: "token", name: "Lanes", key: apiKey });
+  return `https://trello.com/1/authorize?${query}`;
+}
+
+/**
  * The page Trello returns to. It hands the token from the fragment to the server and removes it
  * from the address bar and the history, so that it stays in the browser's memory for a moment only.
  */
