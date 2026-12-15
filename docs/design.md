@@ -878,6 +878,19 @@ Built: the mailer and settings, invite mails, password reset links.
   no angle brackets, no line breaks); CR and LF are stripped from subject and sender name, so
   input cannot add headers. One message goes to one recipient, so addresses are never shared.
   `pkg/mail/mailtest` is an in-process SMTP server for tests.
+- **Branded mails** (`pkg/mail/templates`): every mail is a `Content` (preheader, heading, intro
+  paragraphs, one optional button, small print, the reason for the mail) rendered by one layout
+  into both alternatives. The HTML is table-based with inline CSS (Gmail, Outlook and Apple Mail
+  ignore much else), a light page, `color-scheme` metas and `prefers-color-scheme` rules for the
+  dark theme (clients that invert colours themselves still get readable pairs), no web fonts and no
+  script. The mark is `<public_url>/mail-logo.png` (a 96 px PNG of the mark in `web/public`, shown
+  at 40 px); the wordmark is text beside it, so a blocked image leaves a branded header. Text and
+  button label come from the Go code, are escaped by `html/template`, and `html/template` also drops
+  links that are not http(s). The plain text version is the same words wrapped at 72 columns, with
+  the button's link on a line of its own. Mails: password reset (also the admin reset link),
+  invite (to the instance or a team) and the SMTP test mail; a new mail is a function in
+  `mails.go`. `make mail-preview` writes all of them with sample data. The layout and voice are in
+  [brand.md](brand.md#mails).
 - **Settings** (server settings, instance admins; keys in `server_settings`): `smtp_host`,
   `smtp_port` (default 587), `smtp_username`, `smtp_password`, `smtp_from_address`,
   `smtp_from_name` (default `Lanes`), `smtp_tls` (default `starttls`) and `public_url` (base of
@@ -1981,6 +1994,7 @@ cmd/lanes/          main.go: kong CLI (serve, migrate, version)
 pkg/cli, pkg/logging  from go-template
 pkg/config          env/flags (DATABASE_URL, LISTEN_ADDR, ...)
 pkg/db              pool, migrations (embedded SQL in pkg/db/migrations)
+pkg/mail            SMTP mailer; pkg/mail/templates: the branded mail layout and the mails
 pkg/api             HTTP handlers (SQL inline), middleware, auth, permissions, positioning
 pkg/dbtest          fresh migrated database for integration tests
 web/                React SPA (Vite)

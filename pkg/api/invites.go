@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/mail"
+	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 )
 
 const (
@@ -211,17 +211,18 @@ func (s *Server) mailInvite(ctx context.Context, m *mailer, sender *user, inv in
 	ctx, cancel := context.WithTimeout(ctx, mailSendTimeout)
 	defer cancel()
 	link := m.link("/register?invite=" + url.QueryEscape(inv.Token))
-	where := "Lanes"
+	teamName := ""
 	if inv.TeamName != nil {
-		where = "the team " + *inv.TeamName + " on Lanes"
+		teamName = *inv.TeamName
 	}
-	text := fmt.Sprintf("%s invited you to join %s.\n\nCreate your account here:\n%s\n\nThe link works until %s.\n",
-		sender.Name, where, link, inv.ExpiresAt.UTC().Format("2006-01-02 15:04 MST"))
-	htmlBody := fmt.Sprintf(`<p>%s invited you to join %s.</p><p><a href="%s">Create your account</a></p><p>The link works until %s.</p>`,
-		html.EscapeString(sender.Name), html.EscapeString(where), html.EscapeString(link), inv.ExpiresAt.UTC().Format("2006-01-02 15:04 MST"))
+	msg, err := templates.Invite(m.site(), sender.Name, teamName, link, inv.ExpiresAt)
+	if err != nil {
+		log.Error().Err(err).Str("invite", inv.ID).Msg("render the invite mail")
+		return nil, emails
+	}
 	for _, email := range emails {
-		err := m.Send(ctx, mail.Message{To: email, Subject: sender.Name + " invited you to Lanes", Text: text, HTML: htmlBody})
-		if err != nil {
+		msg.To = email
+		if err := m.Send(ctx, msg); err != nil {
 			log.Warn().Err(err).Str("invite", inv.ID).Msg("invite mail failed")
 			failed = append(failed, email)
 			continue

@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/gentoomaniac/lanes/pkg/mail"
+	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 )
 
 // Keys of the server_settings table for outgoing mail.
@@ -90,6 +91,9 @@ type mailer struct {
 	mail.Mailer
 	publicURL string
 }
+
+// site describes the instance for the mail layout.
+func (m *mailer) site() templates.Site { return templates.Site{URL: m.publicURL} }
 
 // link returns the absolute address of a path in the app.
 func (m *mailer) link(path string) string { return m.publicURL + path }
@@ -212,13 +216,12 @@ func (s *Server) sendTestMail(w http.ResponseWriter, r *http.Request, me *user) 
 	if !s.mailLimit.allow(me.ID, 1) {
 		return errTooManyMails
 	}
-	err = m.Send(r.Context(), mail.Message{
-		To:      me.Email,
-		Subject: "Lanes test mail",
-		Text:    "This is a test mail from your Lanes server. Email is set up correctly.",
-		HTML:    "<p>This is a test mail from your Lanes server. Email is set up correctly.</p>",
-	})
+	msg, err := templates.Test(m.site())
 	if err != nil {
+		return err
+	}
+	msg.To = me.Email
+	if err := m.Send(r.Context(), msg); err != nil {
 		log.Warn().Err(err).Msg("test mail failed")
 		return newError(http.StatusBadGateway, fmt.Sprintf("could not send the mail: %v", err))
 	}

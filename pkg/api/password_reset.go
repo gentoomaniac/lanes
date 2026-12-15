@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,7 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/gentoomaniac/lanes/pkg/mail"
+	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 )
 
 const (
@@ -108,7 +107,7 @@ func (s *Server) mailPasswordReset(m *mailer, email string) {
 		log.Error().Err(err).Msg("create a password reset token")
 		return
 	}
-	if err := m.Send(ctx, resetMail(m, email, name, token)); err != nil {
+	if err := sendResetMail(ctx, m, email, name, token); err != nil {
 		log.Warn().Err(err).Str("user", userID).Msg("password reset mail failed")
 	}
 }
@@ -136,17 +135,14 @@ func issueResetToken(ctx context.Context, tx pgx.Tx, userID string) (string, err
 	return token, err
 }
 
-func resetMail(m *mailer, to, name, token string) mail.Message {
-	link := m.link("/reset-password?token=" + url.QueryEscape(token))
-	return mail.Message{
-		To:      to,
-		Subject: "Reset your Lanes password",
-		Text: fmt.Sprintf("Hello %s,\n\nuse this link within one hour to choose a new password:\n%s\n\n"+
-			"If you did not ask for this, ignore this mail: your password stays as it is.\n", name, link),
-		HTML: fmt.Sprintf(`<p>Hello %s,</p><p><a href="%s">Choose a new password</a> within one hour.</p>`+
-			`<p>If you did not ask for this, ignore this mail: your password stays as it is.</p>`,
-			html.EscapeString(name), html.EscapeString(link)),
+// sendResetMail mails the link that lets the user choose a new password.
+func sendResetMail(ctx context.Context, m *mailer, to, name, token string) error {
+	msg, err := templates.PasswordReset(m.site(), name, m.link("/reset-password?token="+url.QueryEscape(token)))
+	if err != nil {
+		return err
 	}
+	msg.To = to
+	return m.Send(ctx, msg)
 }
 
 type resetPasswordRequest struct {
@@ -287,7 +283,7 @@ func (s *Server) sendResetLink(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	if err := m.Send(r.Context(), resetMail(m, email, name, token)); err != nil {
+	if err := sendResetMail(r.Context(), m, email, name, token); err != nil {
 		log.Warn().Err(err).Str("user", targetID).Msg("password reset mail failed")
 		return newError(http.StatusBadGateway, fmt.Sprintf("could not send the mail: %v", err))
 	}
