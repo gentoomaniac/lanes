@@ -1,0 +1,37 @@
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
+import { TopBar } from "./components/TopBar";
+import { AuthPage } from "./pages/AuthPage";
+import { HomePage } from "./pages/HomePage";
+import { useSession } from "./session";
+
+/** Pages that need a login: logged-out visitors are sent to /login and back afterwards. */
+function RequireLogin() {
+  const { user, isLoading } = useSession();
+  const location = useLocation();
+  if (isLoading) return <p className="page-message">Loading…</p>;
+  if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  return <Outlet />;
+}
+
+function WithTopBar() {
+  return (
+    <>
+      <TopBar />
+      <Outlet />
+    </>
+  );
+}
+
+export function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<AuthPage mode="login" />} />
+      <Route path="/register" element={<AuthPage mode="register" />} />
+      <Route element={<WithTopBar />}>
+        <Route element={<RequireLogin />}>
+          <Route path="/" element={<HomePage />} />
+        </Route>
+      </Route>
+    </Routes>
+  );
+}

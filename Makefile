@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test check images up down logs
+.PHONY: build test web-check check images up down logs
 
 build:
 	mkdir -p bin
@@ -26,9 +26,18 @@ test:
 	TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
 		go test ./...
 
+web/node_modules: web/package-lock.json
+	cd web && npm ci --no-audit --no-fund --silent
+	touch web/node_modules
+
+# Type check and production build of the frontend (the build script runs tsc first).
+web-check: web/node_modules
+	cd web && npm run --silent build
+
 check:
 	go vet ./...
 	$(MAKE) test
+	$(MAKE) web-check
 
 images:
 	podman build -t localhost/lanes-server:latest -f deploy/Containerfile.server .

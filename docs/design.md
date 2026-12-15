@@ -199,8 +199,8 @@ Makefile            build, check, up, down, logs
 `make up` builds both images and (re)starts the pod (with `--network pasta`: rootless netavark
 cannot create veth pairs on this host); the app is at `http://<host>:8080`.
 `make down` stops it and keeps the data. `make check` runs Go vet and the tests against a
-throwaway Postgres container (random local port, removed afterwards); the frontend checks join it
-with task 2.
+throwaway Postgres container (random local port, removed afterwards), then type checks and builds
+the frontend (`make web-check`).
 
 Configuration (flags or environment variables of `lanes serve`): `DATABASE_URL` (required),
 `LISTEN_ADDR` (default `:8000`), `COOKIE_SECURE` (default `false`; set `true` behind HTTPS),
@@ -212,8 +212,17 @@ inside the pod and this is a LAN setup. The server retries its database connecti
 minutes, so it survives Postgres starting later. nginx proxies `/api/` to `127.0.0.1:8000`, with
 buffering off and a one hour read timeout for `/api/boards/{id}/events` (SSE, task 3).
 
-`deploy/Containerfile.web` currently copies the placeholder `web/index.html`; task 2 adds a node
-build stage there and serves `web/dist`.
+`deploy/Containerfile.web` is a two-stage build: a node stage runs `npm ci && npm run build` in
+`web/`, and nginx serves the resulting `web/dist`.
+
+### Frontend layout
+
+`web/src`: `api.ts` (typed fetch wrapper, CSRF header, 401 handling), `session.tsx` (current
+user, theme), `types.ts` (API shapes), `components/` (shared widgets: dialog, popover, inline
+edit, composer, avatar), `pages/` (routes) and `board/` (board view and card dialog). State is
+plain React state; the board page holds the board view and applies optimistic updates itself.
+For development run `bin/lanes serve` and `npm run dev` in `web/` (the Vite dev server proxies
+`/api` to `LANES_API`, default `http://127.0.0.1:8000`).
 
 ## Known limitations
 

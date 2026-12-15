@@ -15,8 +15,9 @@ Needs podman. `make up` builds the images and starts the pod, then open `http://
 The first account you register becomes the instance admin. `make down` stops it (data is kept
 in the podman volume `lanes-pgdata`); `make logs` follows the logs.
 
-Development: `make check` runs `go vet` and the tests against a throwaway Postgres container,
-`make build` builds `bin/lanes`. To run the server by hand:
+Development: `make check` runs `go vet`, the tests against a throwaway Postgres container and
+the frontend type check and build (`make web-check`); `make build` builds `bin/lanes`. The
+frontend lives in `web/` (`npm run dev` serves it with an `/api` proxy to a local server). To run the server by hand:
 
 ```
 DATABASE_URL=postgres://user:pass@localhost:5433/lanes bin/lanes -vv serve

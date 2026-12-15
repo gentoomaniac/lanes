@@ -1,0 +1,149 @@
+// Shapes of the JSON API, see docs/design.md ("API details").
+
+export type Theme = "system" | "light" | "dark";
+export type Visibility = "private" | "team" | "public";
+export type BoardRole = "admin" | "member" | "observer";
+export type TeamRole = "owner" | "admin" | "member";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  avatar_color: string;
+  theme: Theme;
+  is_admin: boolean;
+  created_at: string;
+}
+
+/** Someone shown as an avatar: board member, team member or card member. */
+export interface Person {
+  user_id: string;
+  name: string;
+  email?: string;
+  avatar_color: string;
+}
+
+export interface BoardMember extends Person {
+  role: BoardRole;
+}
+
+export interface TeamMember extends Person {
+  role: TeamRole;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  my_role: TeamRole;
+  members?: TeamMember[];
+}
+
+export interface Board {
+  id: string;
+  title: string;
+  team_id: string | null;
+  owner_id: string;
+  visibility: Visibility;
+  background: string;
+  archived: boolean;
+  created_at: string;
+  starred: boolean;
+}
+
+export interface BoardGroups {
+  personal: Board[];
+  teams: { team: Team; boards: Board[] }[];
+  shared: Board[];
+  starred: Board[];
+}
+
+export interface Label {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface List {
+  id: string;
+  title: string;
+  position: number;
+  archived: boolean;
+}
+
+/** A card as the board view shows it. */
+export interface CardSummary {
+  id: string;
+  list_id: string;
+  title: string;
+  position: number;
+  has_description: boolean;
+  due_at: string | null;
+  due_complete: boolean;
+  start_at: string | null;
+  cover_color: string | null;
+  archived: boolean;
+  label_ids: string[];
+  member_ids: string[];
+  checklist_total: number;
+  checklist_done: number;
+  comment_count: number;
+}
+
+export interface BoardView {
+  board: Board;
+  my_role: BoardRole;
+  members: BoardMember[];
+  labels: Label[];
+  lists: List[];
+  cards: CardSummary[];
+}
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+  position: number;
+}
+
+export interface Checklist {
+  id: string;
+  title: string;
+  position: number;
+  items: ChecklistItem[];
+}
+
+export interface Comment {
+  id: string;
+  user_id: string;
+  user_name: string;
+  avatar_color: string;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+}
+
+export interface CardDetail extends CardSummary {
+  board_id: string;
+  description: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  labels: Label[];
+  members: Person[];
+  checklists: Checklist[];
+  comments: Comment[];
+}
+
+export interface MoveResult {
+  id: string;
+  position: number;
+  renumbered: boolean;
+  list_id?: string;
+}
+
+export interface ArchivedItems {
+  lists: List[];
+  cards: CardSummary[];
+}
