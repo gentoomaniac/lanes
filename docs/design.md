@@ -427,7 +427,7 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   `created_by`; roles `admin` and `member` become `editor`, `observer` becomes `viewer`.
   Everything built on board roles follows: permissions, chat channel access,
   watching, card links (hidden cards), attachments, search, SSE rechecks, Trello import
-  ("mark as world"), the admin boards panel, the UI (member list without roles, board settings
+  ("mark as world"), the admin boards panel, the UI (member list with editor / viewer, board settings
   with owner, visibility and transfer).
 
 ## API tokens, bot accounts and MCP (planned)
@@ -503,6 +503,38 @@ Decisions:
   page. `/register?invite=<token>` shows the team; in `invite` or `admin` mode without a valid link
   the register page explains that registration is closed. A user with `must_change_password`
   sees only the "Choose a new password" screen, whatever the URL.
+
+## Metrics, audit log and board activity (planned)
+
+Asked by the user on 2026-12-15.
+
+- **Disabling accounts and bots.** Instance admins can already deactivate people (Users tab);
+  bots get the same switch when bot accounts are built, and deactivating a bot stops its
+  tokens at once (like `user.revoked` for sessions).
+- **User activity for admins.** The Users tab already shows the last login. Add "last active"
+  (the last authenticated request, written at most once every 5 minutes per user), sorting by
+  both, and a filter "inactive for more than N days", so admins can decide whom to deactivate.
+- **Server metrics.** `GET /metrics` in Prometheus format: request counts and latency by route,
+  open live connections, DB pool, logins and failed logins, notifications sent, mail sent and
+  failed, job runs, users and active users (7 and 30 days), boards and cards. Off by default;
+  enabled with a bearer token in server settings (or `LANES_METRICS_TOKEN`). An admin
+  "Overview" tab shows a few of them (users, active users, boards, storage used, mail status).
+- **Instance audit log.** An `audit_log` table, written in the same transaction as the action:
+  - security events: logins and failed logins, password changes and resets, sessions revoked,
+    tokens and bots created, disabled or revoked, registrations and invites;
+  - admin actions, including admin joins and other admin board changes;
+  - every setting change (user: "audit log should also contain setting changes, not only
+    board activity"): server settings (registration, mail, uploads, metrics), board settings
+    (visibility, activity visibility, owner, archive, delete), team settings and membership,
+    account settings (email, admin flag, deactivation), each with old and new value; secrets
+    such as the SMTP password are recorded only as "changed".
+  Admin "Audit log" tab with filters (actor, kind, target, time) and paging; kept 365 days by
+  default (a server setting).
+- **Board activity view.** A board shows its activity (the `activity` table from
+  notifications): who did what, newest first, paged, filterable by card. The board owner sets
+  who sees it: editors, viewers, world (each on or off; default editors only, as in the user's
+  example "members can see the activity, viewers and world can not"). Card activity in the
+  card view follows the same setting.
 
 ## Email
 
