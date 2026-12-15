@@ -499,15 +499,31 @@ func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
 		return err
 	}
+	if err := s.deleteBoardAfter(r, boardID, nil); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// deleteBoardAfter deletes the board with its attachments and tells its viewers. recheck, when
+// given, runs first inside the transaction (the admin panel re-checks its admin there).
+func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(tx pgx.Tx) error) error {
 	var keys []string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if recheck != nil {
+			if err := recheck(tx); err != nil {
+				return err
+			}
+		}
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
+		var err error
 		if keys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1`, boardID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID)
+		_, err = tx.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID)
 		return err
 	})
 	if err != nil {
@@ -516,7 +532,6 @@ func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	s.removeFiles(r.Context(), keys)
 	s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
 	s.notifyChannelsChanged(r, "")
-	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

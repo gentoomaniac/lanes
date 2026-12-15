@@ -1,0 +1,255 @@
+package api_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
+
+const missingID = "00000000-0000-0000-0000-000000000000"
+
+// adminBoardsFixture has Ada (instance admin), Bob, who owns the board "Secret plans" with one
+// card, and Eve, an ordinary user.
+type adminBoardsFixture struct {
+	e               *env
+	ada, bob, eve   *client
+	boardID, cardID string
+	listPath        string
+	boardPath       string
+}
+
+const (
+	secretBoardTitle = "Secret plans"
+	secretCardTitle  = "Layoff list"
+)
+
+func newAdminBoardsFixture(t *testing.T) adminBoardsFixture {
+	e := newEnv(t)
+	f := adminBoardsFixture{e: e, listPath: "/api/admin/boards"}
+	f.ada, f.bob, f.eve = e.register("ada"), e.register("bob"), e.register("eve")
+	f.boardID = createBoard(f.bob, obj{"title": secretBoardTitle})
+	list := id(f.bob.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "To do"}))
+	f.cardID = id(f.bob.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": secretCardTitle}))
+	f.boardPath = f.listPath + "/" + f.boardID
+	return f
+}
+
+func (f adminBoardsFixture) listed(query string) []any {
+	f.ada.t.Helper()
+	return f.ada.expect(http.StatusOK, "GET", f.listPath+query, nil)["boards"].([]any)
+}
+
+func TestAdminBoardEndpointsAreAdminOnly(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+
+	for _, who := range []*client{f.bob, f.eve} {
+		who.expect(http.StatusForbidden, "GET", f.listPath, nil)
+		who.expect(http.StatusForbidden, "PATCH", f.boardPath, obj{"archived": true})
+		who.expect(http.StatusForbidden, "DELETE", f.boardPath, nil)
+		who.expect(http.StatusForbidden, "POST", f.boardPath+"/join", nil)
+	}
+	f.e.newClient().expect(http.StatusUnauthorized, "GET", f.listPath, nil)
+	if board := f.bob.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["board"].(obj); board["archived"] != false {
+		t.Fatalf("a refused request changed the board: %v", board)
+	}
+}
+
+func TestDemotedAdminLosesTheBoardEndpoints(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.bob.id, obj{"is_admin": true})
+	f.bob.expect(http.StatusOK, "GET", f.listPath, nil)
+
+	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.bob.id, obj{"is_admin": false})
+	f.bob.expect(http.StatusForbidden, "GET", f.listPath, nil)
+	f.bob.expect(http.StatusForbidden, "PATCH", f.boardPath, obj{"archived": true})
+	f.bob.expect(http.StatusForbidden, "DELETE", f.boardPath, nil)
+	f.bob.expect(http.StatusForbidden, "POST", f.boardPath+"/join", nil)
+}
+
+func TestAdminBoardListShowsMetadataOnly(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
+	createBoard(f.bob, obj{"title": "Team board", "team_id": team, "visibility": "team"})
+
+	body := f.ada.expect(http.StatusOK, "GET", f.listPath, nil)
+	boards := body["boards"].([]any)
+	if len(boards) != 2 || body["next_cursor"] != nil {
+		t.Fatalf("list: %v", body)
+	}
+	// The team board was created last and comes first.
+	teamBoard, secret := boards[0].(obj), boards[1].(obj)
+	if teamBoard["team"].(obj)["name"] != "Platform" || teamBoard["member_count"] != float64(1) {
+		t.Errorf("team board: %v", teamBoard)
+	}
+	if secret["title"] != secretBoardTitle || secret["team"] != nil || secret["owner"].(obj)["name"] != "bob" ||
+		secret["card_count"] != float64(1) || secret["member_count"] != float64(1) || secret["is_member"] != false ||
+		secret["last_activity"] == nil || secret["created_at"] == nil {
+		t.Errorf("personal board: %v", secret)
+	}
+
+	resp, raw := f.ada.fetch(f.listPath)
+	if resp.StatusCode != http.StatusOK || strings.Contains(string(raw), secretCardTitle) {
+		t.Errorf("the list leaks card titles")
+	}
+	f.ada.expect(http.StatusNotFound, "GET", "/api/boards/"+f.boardID, nil)
+	f.ada.expect(http.StatusNotFound, "GET", "/api/cards/"+f.cardID, nil)
+}
+
+func TestAdminBoardListFiltersAndPages(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
+	const teamBoards = 54
+	for range teamBoards {
+		createBoard(f.bob, obj{"title": "Filler", "team_id": team, "visibility": "team"})
+	}
+	createBoard(f.bob, obj{"title": "Public 100%", "visibility": "public"})
+
+	seen := map[string]bool{}
+	path := f.listPath
+	pages := 0
+	for {
+		page := f.ada.expect(http.StatusOK, "GET", path, nil)
+		for _, b := range page["boards"].([]any) {
+			boardID := b.(obj)["id"].(string)
+			if seen[boardID] {
+				t.Fatalf("board %v is on two pages", boardID)
+			}
+			seen[boardID] = true
+		}
+		pages++
+		if page["next_cursor"] == nil {
+			break
+		}
+		path = f.listPath + "?cursor=" + page["next_cursor"].(string)
+	}
+	if want := teamBoards + 2; pages != 2 || len(seen) != want {
+		t.Errorf("%d pages with %d boards, want 2 with %d", pages, len(seen), want)
+	}
+
+	const fullPage = 50
+	for query, want := range map[string]int{
+		"?q=secret":              1,
+		"?q=100%25":              1,
+		"?team_id=" + team:       fullPage,
+		"?team_id=personal":      2,
+		"?visibility=public":     1,
+		"?visibility=team":       fullPage,
+		"?archived=true":         0,
+		"?archived=false&q=plan": 1,
+	} {
+		if got := len(f.listed(query)); got != want {
+			t.Errorf("%s: %d boards, want %d", query, got, want)
+		}
+	}
+	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?visibility=secret", nil)
+	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?archived=maybe", nil)
+	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?cursor=junk", nil)
+	f.ada.expect(http.StatusNotFound, "GET", f.listPath+"?team_id=junk", nil)
+}
+
+func TestAdminJoinGrantsAccessAndRecordsActivity(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	stream := f.bob.mustOpenStream(f.boardID)
+
+	joined := f.ada.expect(http.StatusOK, "POST", f.boardPath+"/join", nil)
+	if joined["is_member"] != true || joined["member_count"] != float64(2) {
+		t.Errorf("joined board: %v", joined)
+	}
+	if role := f.ada.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "admin" {
+		t.Errorf("role after joining: %v", role)
+	}
+	if e := stream.next(); e["type"] != "members.changed" {
+		t.Errorf("event: %v", e)
+	}
+
+	var kind string
+	err := f.e.pool.QueryRow(t.Context(),
+		`SELECT kind FROM activity WHERE board_id = $1 AND user_id = $2`, f.boardID, f.ada.id).Scan(&kind)
+	if err != nil || kind != "admin_joined" {
+		t.Errorf("activity: %q, %v", kind, err)
+	}
+
+	// Joining again changes nothing and records nothing.
+	f.ada.expect(http.StatusOK, "POST", f.boardPath+"/join", nil)
+	var count int
+	if err := f.e.pool.QueryRow(t.Context(), `SELECT count(*) FROM activity WHERE kind = 'admin_joined'`).Scan(&count); err != nil || count != 1 {
+		t.Errorf("%d admin_joined rows, want 1 (%v)", count, err)
+	}
+	f.ada.expect(http.StatusNotFound, "POST", f.listPath+"/"+missingID+"/join", nil)
+}
+
+func TestAdminPatchBoard(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	team := id(f.eve.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
+	stream := f.bob.mustOpenStream(f.boardID)
+
+	archived := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"archived": true})
+	if archived["archived"] != true {
+		t.Errorf("archived: %v", archived)
+	}
+	for _, want := range []string{"board.updated", "members.changed"} {
+		if e := stream.next(); e["type"] != want {
+			t.Errorf("event %v, want %s", e, want)
+		}
+	}
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"archived": false})
+
+	// Moving into a team keeps the owner; team visibility then shows the board to the team.
+	moved := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"team_id": team, "visibility": "team"})
+	if moved["team"].(obj)["id"] != team || moved["visibility"] != "team" || moved["owner"].(obj)["name"] != "bob" || moved["member_count"] != float64(2) {
+		t.Errorf("moved board: %v", moved)
+	}
+	f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)
+
+	// Placement rules: personal needs an owner and cannot stay team-visible.
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"team_id": nil})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"team_id": nil, "owner_id": f.eve.id})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"visibility": "xyz"})
+	f.ada.expect(http.StatusNotFound, "PATCH", f.boardPath, obj{"team_id": missingID})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"team_id": "junk"})
+	f.ada.expect(http.StatusNotFound, "PATCH", f.listPath+"/"+missingID, obj{"archived": true})
+
+	personal := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"team_id": nil, "owner_id": f.eve.id, "visibility": "private"})
+	if personal["team"] != nil || personal["owner"].(obj)["name"] != "eve" || personal["visibility"] != "private" {
+		t.Errorf("personal board: %v", personal)
+	}
+	if role := f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "admin" {
+		t.Errorf("new owner's role: %v", role)
+	}
+}
+
+func TestAdminTransferNeedsAnActiveUser(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.eve.id, obj{"deactivated": true})
+
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_id": f.eve.id})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_id": missingID})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_id": "junk"})
+
+	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.eve.id, obj{"deactivated": false})
+	transferred := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": f.eve.id})
+	if transferred["owner"].(obj)["name"] != "eve" || transferred["member_count"] != float64(2) {
+		t.Errorf("transferred board: %v", transferred)
+	}
+}
+
+func TestAdminDeleteBoardRemovesItsFiles(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	f.bob.uploadOK("/api/cards/"+f.cardID+"/attachments", "a.png", pngBytes(t))
+	if storedFiles(f.e) != 1 {
+		t.Fatal("the attachment was not stored")
+	}
+	stream := f.bob.mustOpenStream(f.boardID)
+
+	f.ada.expectStatus(http.StatusNoContent, "DELETE", f.boardPath, nil)
+	if got := storedFiles(f.e); got != 0 {
+		t.Errorf("%d files left after deleting the board", got)
+	}
+	// board.deleted ends the stream of a viewer who lost access, instead of being sent.
+	stream.expectClosed()
+	f.bob.expect(http.StatusNotFound, "GET", "/api/boards/"+f.boardID, nil)
+	f.ada.expect(http.StatusNotFound, "DELETE", f.boardPath, nil)
+	if got := len(f.listed("")); got != 0 {
+		t.Errorf("%d boards listed after the delete", got)
+	}
+}

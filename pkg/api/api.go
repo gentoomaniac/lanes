@@ -59,6 +59,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
 	s.registerAdminUserRoutes()
+	s.registerAdminBoardRoutes()
 	s.registerInviteRoutes()
 	s.registerTeamRoutes()
 	s.registerBoardRoutes()

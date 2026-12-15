@@ -89,6 +89,10 @@ settings, visibility, members and delete the board. Team owners/admins manage te
 The board creator becomes its admin. The first registered user becomes instance admin
 (`is_admin`); instance admins choose the registration mode (see "Registration modes", planned).
 
+Instance admins have **no implicit access to board content**. They manage boards through the
+metadata-only admin panel (see "Admin boards panel") and read a board only after joining it as
+board admin, which is recorded in the board's activity.
+
 ## API
 
 JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutations need the
@@ -140,6 +144,8 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
 | `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
+| `GET /api/admin/boards?q=&team_id=&visibility=&archived=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
+| `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, team_id, owner_id}` / delete / join as board admin |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled}` for the login and register pages |
 | `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
 | `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
@@ -603,6 +609,39 @@ Built: the mailer and settings, invite mails, password reset links.
 - **Rate limit:** every mail a user makes the server send (test mail, invite mails, admin reset
   links; one per address) counts against 50 per user and hour, `429` beyond that. The counters
   live in memory, so a restart resets them.
+
+## Admin boards panel
+
+Built. The "Boards" tab of `/admin` (instance admins) lists and manages every board.
+
+- **Metadata only.** `GET /api/admin/boards` returns `{boards, next_cursor}`: per board `id, title,
+  team {id, name} | null, owner {id, name}, visibility, archived, member_count, card_count,
+  last_activity, created_at, is_member`. No card titles, lists or comments. Reading a board's
+  content needs the explicit **join** (decided with the user, 2026-12-15): instance admins get no
+  implicit read access, so that looking at a board leaves a trace.
+- **One query.** Counts and the last activity are scalar subqueries in a single statement, not a
+  query per board. `member_count` counts explicit members plus the team's members of
+  team-visible boards. `last_activity` is the newest of the board's creation, its activity rows
+  and its cards' `updated_at`; `card_count` ignores archived cards. Pages hold 50 boards ordered
+  by `(last_activity, id)` descending; `next_cursor` is `<last_activity in microseconds>.<id>`.
+  Filters: `q` (title substring), `team_id` (an id or `personal`), `visibility`, `archived`.
+- **Join.** `POST /api/admin/boards/{id}/join` makes the admin explicit board admin (also lifting
+  a lower board role) and inserts an `activity` row of kind `admin_joined`; a `members.changed`
+  event follows. An admin who already administers the board changes nothing. Leaving is the
+  normal member removal.
+- **Change.** `PATCH` takes `archived`, `visibility`, `team_id` (a team, or `null` for personal)
+  and `owner_id`. Making a team board personal needs `owner_id`; team visibility needs a team;
+  an `owner_id` must be an active user and becomes board admin (the old owner keeps their
+  role). Sends `board.updated`, `members.changed` and `channels.changed` (chat channels follow
+  boards).
+- **Delete.** Same path as the board admin's delete (`deleteBoardAfter` in `boards.go`): rows,
+  then attachment files after the commit, then `board.deleted`.
+- **Locks.** Every mutation calls `requireActiveAdminTx` first, then locks team, then board.
+  `lockTeam` and `lockBoard` answer 404 when the row is gone.
+- **Frontend.** `web/src/pages/BoardsTab.tsx`: a table with search, team, visibility and
+  archived filters, "Load more" paging and a row menu (open, join, archive/restore, visibility,
+  move to team, make personal, transfer owner, delete). Join and delete confirm in a dialog
+  (join says it is recorded; delete asks for the board title). On a phone the rows stack.
 
 ## Chat
 

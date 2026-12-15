@@ -24,15 +24,23 @@ type positionedRow struct {
 // Take the board lock before any insert under a list, because the insert's foreign key locks
 // would otherwise lock the list before the board.
 func lockBoard(ctx context.Context, tx pgx.Tx, boardID string) error {
-	_, err := tx.Exec(ctx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID)
+	return lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID)
+}
+
+// lockRow runs a locking query for one row; a row that is gone (deleted since the caller looked)
+// is a 404.
+func lockRow(ctx context.Context, tx pgx.Tx, query, id string) error {
+	tag, err := tx.Exec(ctx, query, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		return errNotFound
+	}
 	return err
 }
 
 // lockTeam keeps a team from being deleted while a board is created in it or moved into it;
 // deleteTeam takes the exclusive lock on the team row.
 func lockTeam(ctx context.Context, tx pgx.Tx, teamID string) error {
-	_, err := tx.Exec(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, teamID)
-	return err
+	return lockRow(ctx, tx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, teamID)
 }
 
 // moveTo puts the row id of table at index among its siblings (the non-archived rows whose
