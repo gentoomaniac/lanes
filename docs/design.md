@@ -140,7 +140,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (observer role) / delete (uploader or board admin) |
 | `POST /api/boards/{id}/background-image` | multipart upload of a board photo (board admin) → board |
-| `GET /api/search?q=` | card search over my boards, see "Search" below |
+| `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/notifications?unread=1&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, see "Notifications" |
 | `GET /api/notifications/unread-count` | `{unread}`, the badge |
@@ -238,7 +238,7 @@ board view (cards: archived ones, including those in archived lists).
 **Search.** `GET /api/search?q=` (login required) returns an array of at most 50 cards,
 `{id, title, board_id, board_title, list_id, list_title, labels: [{id, name, color}]}`, whose
 title or description contains `q` (case-insensitive substring; `%` and `_` are literal; a blank
-`q` gives `[]`). Title matches come first, then the most recently updated. Only non-archived
+`q` gives `[]`). The optional `board_id` limits the search to that board (applied before the 50-card cap). Title matches come first, then the most recently updated. Only non-archived
 cards in non-archived lists on non-archived boards are searched, and only on boards the user
 *belongs to*: an explicit board member, or a team member of a team-visible board (the same
 rule as the home listing). Public boards of others are readable by link but not searched,

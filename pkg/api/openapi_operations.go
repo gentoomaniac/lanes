@@ -115,7 +115,7 @@ var operationDocs = map[string]operationDoc{
 	"DELETE /api/card-links/{id}": {ID: "deleteCardLink", Desc: "Remove a link between two cards."},
 
 	// Search
-	"GET /api/search": {ID: "searchCards", Desc: "Find open cards by title or description on the boards the user belongs to. Use to locate a card when its board is unknown.", Query: []queryParam{{"q", "string", "Text to look for."}}, Response: []searchResult{}},
+	"GET /api/search": {ID: "searchCards", Desc: "Find open cards by title or description on the boards the user belongs to. Use to locate a card when its board is unknown.", Query: []queryParam{{"q", "string", "Text to look for."}, {"board_id", "string", "Only search this board."}}, Response: []searchResult{}},
 
 	// Chat
 	"GET /api/chat/channels":                {ID: "listChatChannels", Desc: "List the chat channels the user can read, with unread counts.", Response: []chatChannel{}},

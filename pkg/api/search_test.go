@@ -119,3 +119,23 @@ func TestSearchReturnsAtMostFiftyCards(t *testing.T) {
 		t.Errorf("got %d results, want 50", got)
 	}
 }
+
+func TestSearchCanBeLimitedToOneBoard(t *testing.T) {
+	e := newEnv(t)
+	ada := e.register("ada")
+	first := createBoard(ada, obj{"title": "First"})
+	second := createBoard(ada, obj{"title": "Second"})
+	addCardTo(ada, first, "needle one")
+	addCardTo(ada, second, "needle two")
+
+	found := ada.expectList(http.StatusOK, "GET", "/api/search?q=needle&board_id="+second, nil)
+	if len(found) != 1 || found[0]["title"] != "needle two" {
+		t.Fatalf("search on the second board: %v", found)
+	}
+	// A board the user does not belong to finds nothing, and a malformed id is refused.
+	outsider := e.register("outsider")
+	if found := outsider.expectList(http.StatusOK, "GET", "/api/search?q=needle&board_id="+second, nil); len(found) != 0 {
+		t.Fatalf("outsider found %v", found)
+	}
+	ada.expectStatus(http.StatusBadRequest, "GET", "/api/search?q=needle&board_id=nope", nil)
+}

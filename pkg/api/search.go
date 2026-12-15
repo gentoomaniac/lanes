@@ -29,10 +29,17 @@ func (s *Server) registerSearchRoutes() {
 }
 
 // searchCards finds non-archived cards by title or description on the boards the user belongs
-// to. Public boards of others are not searched: they are readable by link but not meant to be
+// to, or only on the board named by ?board_id=. Public boards of others are not searched: they are readable by link but not meant to be
 // browsed (see Search in docs/design.md).
 func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) error {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	var boardID *string
+	if raw := r.URL.Query().Get("board_id"); raw != "" {
+		if _, err := parseID(raw); err != nil {
+			return badRequest("invalid board_id")
+		}
+		boardID = &raw
+	}
 	results := []searchResult{}
 	if query != "" {
 		rows, err := s.db.Query(r.Context(),
@@ -45,8 +52,9 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 			 JOIN lists l ON l.id = c.list_id `+memberOfBoardJoin+`
 			 WHERE `+isMemberOfBoard+` AND NOT b.archived AND NOT l.archived AND NOT c.archived
 			   AND (c.title ILIKE $2 OR c.description ILIKE $2)
+			   AND ($4::uuid IS NULL OR b.id = $4::uuid)
 			 ORDER BY c.title ILIKE $2 DESC, c.updated_at DESC
-			 LIMIT $3`, me.ID, "%"+likeEscaper.Replace(query)+"%", maxSearchResults)
+			 LIMIT $3`, me.ID, "%"+likeEscaper.Replace(query)+"%", maxSearchResults, boardID)
 		if err != nil {
 			return err
 		}
