@@ -262,7 +262,10 @@ Defaults taken (QUESTIONS.md 15-16):
   in use can only be deleted after its links are moved to another type ("move all links to...")
   or removed.
 - `card_links(id, from_card_id, to_card_id, link_type_id, created_by, created_at)`, unique per
-  (from, to, type). Shown from both ends with the outward / inward name. No self links. No
+  (from, to, type). One link, two directions: a "Blocks" link from A to B is a single row and
+  shows as "blocks B" on A and "is blocked by A" on B. When adding a link the picker offers both
+  names of every type ("blocks...", "is blocked by..."); picking the inward one just stores the
+  row the other way round. No self links. No
   "duplicates" type by default (user, 2026-12-15): a duplicate card is simply closed (archived);
   admins can still add such a type.
 - Links may cross boards. Creating or removing one needs member rights on the source card's
