@@ -934,9 +934,10 @@ try {
     await clickText(".popover .menu-item", text);
   };
   await rowAction("Archive");
-  await page.waitForSelector(".admin-boards tr.archived");
+  await page.waitForSelector(".admin-boards tbody tr.archived");
   await rowAction("Restore");
-  await page.waitForSelector(".admin-boards tr:not(.archived)");
+  // tbody only: the header row is never "archived" and would match at once.
+  await page.waitForSelector(".admin-boards tbody tr:not(.archived)");
   if ((await api("/admin/boards?q=Ines")).boards[0].archived) problems.push("admin boards: restore did not stick");
   await rowAction("Join as admin");
   await page.waitForSelector(".dialog");
