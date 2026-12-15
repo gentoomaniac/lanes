@@ -34,10 +34,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Clicks the first element of the selector whose text contains the given text, waiting up to
- * 5 seconds for it to render (the UI often updates right after an API call).
+ * 5 seconds for it to render (the UI often updates right after an API call). `target` is the
+ * page or a frame.
  */
-async function clickText(selector, text) {
-  const handle = await page
+async function clickText(selector, text, target = page) {
+  const handle = await target
     .waitForFunction(
       (selector, text) => [...document.querySelectorAll(selector)].find((el) => el.textContent.includes(text)),
       { timeout: 5000 },
@@ -123,6 +124,103 @@ async function openTrelloImport() {
 async function mapFirstTrelloMemberToErin() {
   const erinOption = await page.$$eval(".import-members tbody tr:first-child option", (options) => options.find((o) => o.textContent.includes("Erin E2E"))?.value);
   await page.select(".import-members tbody tr:first-child select", erinOption);
+}
+
+const FAKE_TRELLO_BOARDS = [
+  { id: "65a000000000000000000001", name: "Website Relaunch", workspace_id: "w1", workspace_name: "Acme Marketing", last_activity: "2026-12-01T10:00:00Z", closed: false, imported_board_id: null },
+  { id: "65a000000000000000000002", name: "Content calendar with a rather long name that has to wrap on phones", workspace_id: "w1", workspace_name: "Acme Marketing", last_activity: "2026-11-20T10:00:00Z", closed: false, imported_board_id: null },
+  { id: "65a000000000000000000003", name: "Hiring 2025", workspace_id: "w1", workspace_name: "Acme Marketing", last_activity: "2025-06-01T10:00:00Z", closed: true, imported_board_id: null },
+  { id: "65a000000000000000000004", name: "Roadmap", workspace_id: "w2", workspace_name: "Platform team", last_activity: "2026-12-10T10:00:00Z", closed: false, imported_board_id: "00000000-0000-4000-8000-000000000001" },
+  { id: "65a000000000000000000005", name: "Groceries", workspace_id: null, workspace_name: null, last_activity: null, closed: false, imported_board_id: null },
+];
+
+const fakeImportView = (status) => ({
+  id: "00000000-0000-4000-8000-0000000000aa",
+  status,
+  started_at: new Date().toISOString(),
+  finished_at: status === "running" ? null : new Date().toISOString(),
+  cards_done: status === "running" ? 12 : 31,
+  files_done: status === "running" ? 3 : 7,
+  boards_total: 3,
+  boards_done: status === "running" ? 1 : 3,
+  boards: [
+    { trello_id: "65a000000000000000000001", team_id: null, name: "Website Relaunch", state: "done", board_id: "00000000-0000-4000-8000-000000000002", cards: 12, files: 3, warnings: ["The board has a photo background; it is replaced by a gradient."] },
+    { trello_id: "65a000000000000000000002", team_id: null, name: status === "running" ? "Content calendar" : "Content calendar", state: status === "running" ? "running" : "done", board_id: status === "running" ? null : "00000000-0000-4000-8000-000000000003", cards: 19, files: 4, warnings: ["2 files are larger than the upload limit (25 MB) or than what one import may download and stay links in the card descriptions."] },
+    status === "running"
+      ? { trello_id: "65a000000000000000000005", team_id: null, name: "", state: "pending", board_id: null, cards: 0, files: 0, warnings: [] }
+      : { trello_id: "65a000000000000000000005", team_id: null, name: "Groceries", state: "failed", board_id: null, cards: 0, files: 0, warnings: [], error: "Could not read the board from Trello." },
+  ],
+});
+
+/**
+ * Walks through the account import on a second page with the Trello endpoints mocked: the real
+ * ones need the real Trello. Takes screenshots named after the label (light, dark or phone).
+ */
+async function trelloAccountScreens(label, viewport) {
+  const mock = { account: { api_key: "", connected: false }, latest: null };
+  const trelloPage = await browser.newPage();
+  trelloPage.on("pageerror", (error) => problems.push(`pageerror (trello ${label}): ${error.message}`));
+  trelloPage.on("console", (message) => {
+    if (message.type() === "error" && !message.text().includes("401")) problems.push(`console (trello ${label}): ${message.text()}`);
+  });
+  await trelloPage.setViewport(viewport);
+  await trelloPage.setRequestInterception(true);
+  trelloPage.on("request", (request) => {
+    const route = `${request.method()} ${new URL(request.url()).pathname}`;
+    const respond = (body, status = 200) => request.respond({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (route === "GET /api/import/trello/account") return respond(mock.account);
+    if (route === "PUT /api/import/trello/connection") {
+      mock.account = { api_key: "demokey", connected: true, trello_username: "erin", expires_at: new Date(Date.now() + 3600e3).toISOString() };
+      return respond(mock.account);
+    }
+    if (route === "GET /api/import/trello/boards") return respond(FAKE_TRELLO_BOARDS);
+    if (route === "POST /api/import/trello/members") {
+      return respond([
+        { id: "65a0000000000000000000d1", full_name: "Erin E2E", username: "erin", suggestions: [] },
+        { id: "65a0000000000000000000d2", full_name: "Carol Unmapped", username: "carol", suggestions: [] },
+      ]);
+    }
+    if (route === "POST /api/import/trello/imports") {
+      mock.latest = fakeImportView("running");
+      return respond(mock.latest, 202);
+    }
+    if (route === "GET /api/import/trello/imports/latest") return respond(mock.latest);
+    if (route.startsWith("GET /api/import/trello/imports/")) return respond(mock.latest);
+    return request.continue();
+  });
+  const shotOf = (name) => trelloPage.screenshot({ path: `${shotsDir}/${name}-${label}.png`, fullPage: false });
+
+  await trelloPage.goto(`${baseUrl}/import/trello`);
+  await trelloPage.waitForSelector(".trello-paste");
+  if (await trelloPage.$(".chat-panel:not([hidden])")) await trelloPage.click('.chat-panel [aria-label="Close chat"]'); // it covers the page on phones
+  await trelloPage.waitForSelector(".chat-panel", { hidden: true });
+  await shotOf("06c-trello-connect-paste");
+  mock.account = { api_key: "demokey", connected: false };
+  await trelloPage.reload();
+  await trelloPage.waitForSelector(".trello-account a.button");
+  const authorizeUrl = await trelloPage.$eval(".trello-account a.button", (link) => link.href);
+  if (!authorizeUrl.startsWith("https://trello.com/1/authorize?") || !authorizeUrl.includes("expiration=1hour") || !authorizeUrl.includes("scope=read") || !authorizeUrl.includes("callback_method=fragment")) {
+    problems.push(`trello authorize url: ${authorizeUrl}`);
+  }
+  await shotOf("06d-trello-connect-key");
+
+  // Trello returns to the connect page with the token in the fragment; it must not stay in the address.
+  await trelloPage.goto(`${baseUrl}/import/trello/connect#token=secrettoken123`);
+  await trelloPage.waitForSelector(".trello-connection");
+  if (trelloPage.url().includes("secrettoken123") || trelloPage.url().includes("#")) problems.push(`token left in the address: ${trelloPage.url()}`);
+
+  await trelloPage.waitForSelector(".trello-boards");
+  await shotOf("06e-trello-boards");
+  await clickText(".trello-account .button.primary", "Next: map the people", trelloPage);
+  await trelloPage.waitForSelector(".import-members");
+  await shotOf("06f-trello-mapping");
+  await clickText(".trello-account .button.primary", "Import", trelloPage);
+  await trelloPage.waitForSelector(".trello-progress");
+  await shotOf("06g-trello-progress");
+  mock.latest = fakeImportView("done");
+  await trelloPage.waitForFunction(() => document.querySelector(".trello-progress")?.textContent.includes("Import finished"), { timeout: 10000 });
+  await shotOf("06h-trello-done");
+  await trelloPage.close();
 }
 
 try {
@@ -848,6 +946,8 @@ try {
   await openTrelloImport();
   await mapFirstTrelloMemberToErin();
   await shot("06a-import-trello-light");
+  step("account import in light");
+  await trelloAccountScreens("light", { width: 1280, height: 1500 });
   await page.goto(`${baseUrl}/b/${boardId}`);
   await page.waitForSelector(".card-front");
 
@@ -860,6 +960,10 @@ try {
   await shot("06-profile-dark");
   await page.keyboard.press("Escape");
   await shot("06b-home-dark");
+  step("account import in dark and on a phone");
+  await trelloAccountScreens("dark", { width: 1280, height: 1500 });
+  await trelloAccountScreens("phone", { width: 390, height: 2000, isMobile: true, hasTouch: true });
+
   await page.goto(`${baseUrl}/b/${boardId}`);
   await page.waitForSelector(".card-front");
   await page.click(".card-front");

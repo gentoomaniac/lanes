@@ -1130,8 +1130,8 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   to the description; file attachments are listed there too, with their Trello URL and the note
   "file, needs a Trello login" (built). File attachments need authentication to download; the
   page will take an optional Trello API key and token, used only for that import request and
-  never stored, to download the files into Lanes attachments. **Follow-up task** (the attachment
-  system, `pkg/storage`, is on main now).
+  never stored, to download the files into Lanes attachments. The account import below does
+  that; the file import stays without downloads.
 - **Card references:** Trello card URLs (matched by the card's `shortLink`) in descriptions and
   link attachments that point to cards of the same export are rewritten to the imported cards
   (built: a bare URL becomes a Markdown link titled with the card, a URL that already is a link
@@ -1192,34 +1192,89 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
     preselected when there is exactly one, "Someone else…" searches users), owner and external
     options and the Import button, which opens the new board.
   - An activity row of kind `board_imported` records the import (`data` has the summary).
-- **Later:** importing a whole Trello workspace through the Trello API with key and token.
+- Importing a whole Trello account through the API is built, see below.
 
-### Account import from Trello (planned)
+### Account import from Trello
 
 Asked by the user on 2026-12-15: "a user can fill their account by providing an API token to
-log in to Trello, then select which boards to import".
+log in to Trello, then select which boards to import". Built; the JSON file upload stays as it is.
 
-- **Connect.** The instance admin sets a Trello API key once in server settings (a Trello
-  Power-Up key; `LANES_TRELLO_API_KEY` as alternative). "Import from Trello" then offers
-  "Connect Trello account": Trello's authorize page (`scope=read`, `expiration=1hour`,
-  `name=Lanes`) returns a token to `/import/trello/connect`. Without an admin key the user
-  can paste their own key and token. The JSON file upload stays as it is.
-- **Token handling.** The token is kept server-side only for the import (encrypted with a
-  server key, never returned to the browser, never logged), deleted when the import finishes,
-  on "Disconnect" and after one hour at the latest. Requests to Trello go only to
-  `api.trello.com` over HTTPS, with timeouts, rate limit handling (429 backoff) and the
-  existing size budgets.
-- **Select.** Lanes lists the user's Trello boards and workspaces (name, workspace, last
-  activity, card count, closed) with checkboxes, "select all" and a target per board
-  (personal or one of the user's teams; a Trello workspace can map to a team).
-- **Map members once.** One member mapping across all selected boards, matched by email and
-  name like the file import; unmatched members are dropped with a note, as before.
-- **Import.** A background job per account import with a progress view (board n of m, cards,
-  attachments), each board in its own transaction so one failing board does not undo the
-  others; a summary at the end with links to the new boards and per-board warnings. Re-running
-  marks boards already imported from the same Trello id and offers to skip them.
-- **Extras the token allows:** attachment files are downloaded (within the upload limit; larger
-  ones stay links), and card references between imported boards become "relates to" links.
+- **Connect.** The instance admin sets a Trello API key once (a Trello Power-Up key; "Integrations"
+  on the General tab of the server settings, or `TRELLO_API_KEY`; the stored setting wins). The
+  key is public (it is part of the authorize address), so `GET /api/admin/settings` returns it.
+  "Import from Trello" then offers "Connect Trello account": a link to Trello's authorize page
+  (`scope=read`, `expiration=1hour`, `name=Lanes`, `callback_method=fragment`, `return_url` =
+  `<origin>/import/trello/connect`). Trello returns to that page with `#token=...`; the page
+  reads the fragment, removes it from the address bar and history, and sends the token with
+  `PUT /api/import/trello/connection`. Without an admin key the page asks for the person's own
+  key and token (the key goes in the same request). The server checks them with `members/me`
+  (400 if Trello refuses them, 502 if it cannot be reached). `GET /api/import/trello/account`
+  tells the page the instance key, whether a connection exists, the Trello username and the
+  expiry; `DELETE .../connection` disconnects. Trello is never called from the browser.
+- **Token handling.** One row per user in `trello_connections`: API key and token as JSON,
+  encrypted with AES-GCM (the user id is authenticated data). Lanes has no other server secret,
+  so the 32-byte key is generated on first use and stored in `server_settings`
+  (`trello_token_key`, never returned by the settings API). That protects against partial leaks
+  (a dump of one table, a backup of the table), not against someone with the whole database.
+  The token is never returned to the browser and never logged (it travels in an `Authorization`
+  header to Trello, not in URLs, so it is not in error texts either). A connection lasts one
+  hour (`expires_at`; reads ignore expired rows and a sweep every 10 minutes deletes them), and
+  is deleted on "Disconnect", when the import ends and when a restart finds the import
+  interrupted.
+- **Client** (`pkg/trello`). Talks to `api.trello.com` over HTTPS (`trello.APIBase`; tests pass
+  the address of a fake server through the hidden `Config.TrelloBaseURL`). Redirects are followed
+  only to the same host or `trello.com`/`*.trello.com`, with the same scheme. Whole request
+  timeout 10 minutes (downloads), 30 s for the answer to start; a 429 is retried three times
+  after `Retry-After` (at most 30 s, 5 s without the header); answers are capped (8 MB lists, the
+  export budgets for boards). A board is fetched with one call
+  (`boards/{id}?lists=all&cards=all&card_attachments=true&labels=all&checklists=all&members=all&actions=commentCard`)
+  whose answer is read by `trelloimport.Parse`, exactly like an uploaded export, so the size
+  budgets and the whole mapping code are shared. Like the export, a board gets at most the 1,000
+  newest comments (`actions_limit`).
+- **Select.** `GET /api/import/trello/boards` lists the boards (name, workspace, last activity,
+  closed) and marks those that the user is a member of in Lanes already (`imported_board_id`, from
+  `trello_objects`, so file imports count). *Deviation:* no card count: Trello has no cheap
+  call for it. The page offers a checkbox list grouped by workspace, "select all" (skipping
+  imported boards), a target per board (personal or one of the user's teams) and, per workspace,
+  one choice that sets the target of all its boards. Closed and imported boards start unticked.
+  The choice "personal or team" becomes owner, team and visibility in `importTarget`
+  (`pkg/api/import_trello.go`), used by the file and the account import.
+- **Map members once.** `POST /api/import/trello/members {board_ids}` returns the members of all
+  chosen boards once each, with the same suggestions as the file import. The mapping goes to the
+  import and applies to every board. For a team board, mapped users who are not members of the
+  team are left out with a note instead of failing the board (the file import still answers
+  400); unmapped members are dropped as before.
+- **Import.** `POST /api/import/trello/imports {boards: [{trello_id, team_id}], mapping}` answers
+  202 and starts a goroutine bound to the server's lifetime. At most 50 boards, and at most one
+  running import per user (unique partial index on `trello_imports`; 409). Boards are imported
+  one after the other, each in its own transaction (team role and membership checked inside,
+  like the file import), so a failing board does not stop or undo the others. Progress is the
+  `trello_imports` row (status, per-board state, warnings, errors, cards and files done), written
+  after each step; the page polls `GET /api/import/trello/imports/{id}` (or `/latest`, `null`
+  when there is none) every 1.5 s. The summary lists the new boards with links and their notes.
+  The job keeps the credentials in memory, so a disconnect does not stop it. A restart marks
+  running imports failed (and drops the tokens): nothing resumes them.
+- **Attachment files.** Uploaded files (`isUpload`) are downloaded from
+  `/1/cards/{card}/attachments/{id}/download/{name}` on the Trello host, with the
+  `Authorization` header (the address inside the board data is not used). A file is skipped
+  (stays a link in the description, with a note) if Trello says it is larger than the
+  instance's upload limit, if it turns out larger while reading (the file store enforces the
+  limit), or if the import already downloaded 2 GiB; a failed download stays a link too. Links
+  to other hosts are never fetched. The type is sniffed from the first bytes, as for uploads, and
+  the file is stored through `pkg/storage`; the rows are written in the board's transaction and
+  the files are deleted if it fails.
+- **Trello ids.** Every Trello import (file or account) records the Trello id of the board, its
+  lists, cards, labels, checklists and comments in `trello_objects (board_id, kind, trello_id,
+  lanes_id)`. It marks imported boards and lets a later mirror ("Linked Trello boards")
+  update instead of duplicating. Attachments and checklist items are not recorded.
+- **Not built:** turning card references between the imported boards into "relates to" links
+  (references inside one board are rewritten as before). It needs a pass after all boards of a
+  run exist; a follow-up.
+- **Tests.** A fake Trello (`httptest`) covers connect and encryption, expiry, listing, a
+  multi-board import with mapping and files (within and over the limit, redirected away), a
+  failing board, one running import per user and the restart rule; `pkg/trello` tests cover
+  429 retries, host checks and size limits. The e2e run screenshots the pages with mocked
+  endpoints (no internet).
 
 
 

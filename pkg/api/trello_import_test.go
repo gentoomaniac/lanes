@@ -260,7 +260,10 @@ func TestAccountImportOfAnotherUserIsInvisible(t *testing.T) {
 
 	bob := e.register("bob")
 	bob.expect(http.StatusNotFound, "GET", "/api/import/trello/imports/"+id(started), nil)
-	bob.expect(http.StatusNotFound, "GET", "/api/import/trello/imports/latest", nil)
+	var latest *obj
+	if status := bob.do("GET", "/api/import/trello/imports/latest", nil, &latest); status != http.StatusOK || latest != nil {
+		t.Errorf("bob never imported, his latest import is null: %d %v", status, latest)
+	}
 }
 
 func TestInterruptedImportsAreFailedAtStartup(t *testing.T) {

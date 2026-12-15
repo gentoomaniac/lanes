@@ -105,3 +105,140 @@
 .import-page h1 {
   margin-bottom: 20px;
 }
+
+.trello-connection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.trello-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 420px;
+}
+
+.trello-boards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.trello-select-all {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.trello-workspace {
+  margin: 0;
+  padding: 8px 12px 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.trello-workspace legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+
+.trello-workspace-team {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.trello-workspace ul,
+.trello-results {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trello-board-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.trello-board-row .import-checkbox {
+  flex: 1 1 200px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.trello-board-name {
+  overflow-wrap: anywhere;
+}
+
+.trello-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.trello-tag.is-imported {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.trello-activity {
+  font-size: 12px;
+}
+
+.trello-progress progress {
+  width: 100%;
+  margin: 4px 0 8px;
+}
+
+.trello-result {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.trello-result.is-failed .trello-result-state {
+  color: var(--danger);
+}
+
+.trello-result.is-done .trello-result-state {
+  color: var(--success);
+}
+
+.trello-result details,
+.trello-result .form-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.trello-account h3 {
+  margin: 16px 0 4px;
+}
+
+.trello-account .import-actions {
+  margin-top: 12px;
+}
+
+.trello-board-row input[type="checkbox"] {
+  flex-shrink: 0;
+}

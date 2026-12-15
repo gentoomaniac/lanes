@@ -10,6 +10,7 @@ import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordReset";
 import { HomePage } from "./pages/HomePage";
 import { ImportTrelloPage } from "./pages/ImportTrelloPage";
 import { TeamPage } from "./pages/TeamPage";
+import { TrelloConnectPage } from "./pages/TrelloConnectPage";
 import { useSession } from "./session";
 
 /** Pages that need a login: logged-out visitors are sent to /login and back afterwards. */
@@ -53,6 +54,7 @@ export function App() {
           <Route path="/t/:teamId" element={<TeamPage />} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/import/trello" element={<ImportTrelloPage />} />
+          <Route path="/import/trello/connect" element={<TrelloConnectPage />} />
         </Route>
       </Route>
     </Routes>

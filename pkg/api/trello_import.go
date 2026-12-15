@@ -111,9 +111,14 @@ func (s *Server) getTrelloImport(w http.ResponseWriter, r *http.Request, me *use
 	return nil
 }
 
-// getLatestTrelloImport lets the page find its import again after a reload.
+// getLatestTrelloImport lets the page find its import again after a reload. The answer is null
+// for somebody who never imported, which is no error.
 func (s *Server) getLatestTrelloImport(w http.ResponseWriter, r *http.Request, me *user) error {
 	view, err := s.loadTrelloImport(r.Context(), me.ID, "")
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusOK, nil)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

@@ -249,6 +249,63 @@ export interface Invite {
   status: InviteStatus;
 }
 
+/** A Trello member to be mapped to a Lanes user; suggestions come without an email. */
+export interface TrelloMember {
+  id: string;
+  full_name: string;
+  username: string;
+  suggestions: Pick<User, "id" | "name" | "avatar_color">[];
+}
+
+/** Answer of GET /api/import/trello/account. The token itself never reaches the browser. */
+export interface TrelloAccount {
+  /** The instance's Trello API key; empty when people have to bring their own. */
+  api_key: string;
+  connected: boolean;
+  trello_username?: string;
+  expires_at?: string;
+}
+
+/** A board of the connected Trello account (GET /api/import/trello/boards). */
+export interface TrelloBoard {
+  id: string;
+  name: string;
+  workspace_id: string | null;
+  workspace_name: string | null;
+  last_activity: string | null;
+  closed: boolean;
+  /** A Lanes board of the user that came from this Trello board. */
+  imported_board_id: string | null;
+}
+
+export type TrelloImportBoardState = "pending" | "running" | "done" | "failed";
+
+export interface TrelloImportBoard {
+  trello_id: string;
+  team_id: string | null;
+  name: string;
+  state: TrelloImportBoardState;
+  board_id: string | null;
+  cards: number;
+  files: number;
+  warnings: string[];
+  error?: string;
+}
+
+/** Progress of an account import (GET /api/import/trello/imports/{id}). */
+export interface TrelloImport {
+  id: string;
+  status: "running" | "done" | "failed";
+  error?: string;
+  started_at: string;
+  finished_at: string | null;
+  cards_done: number;
+  files_done: number;
+  boards_total: number;
+  boards_done: number;
+  boards: TrelloImportBoard[];
+}
+
 /** Answer of POST /api/import/trello/preview. */
 export interface TrelloPreview {
   board_name: string;
@@ -262,7 +319,7 @@ export interface TrelloPreview {
     checklist_items: number;
     comments: number;
   };
-  members: { id: string; full_name: string; username: string; suggestions: Pick<User, "id" | "name" | "avatar_color">[] }[];
+  members: TrelloMember[];
   warnings: string[];
 }
 

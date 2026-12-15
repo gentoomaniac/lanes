@@ -1,33 +1,20 @@
 import { useEffect, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
-import { UserSearch } from "../components/UserSearch";
-import { useSession } from "../session";
-import type { Board, Team, TrelloPreview, User } from "../types";
+import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
+import type { Board, Team, TrelloPreview } from "../types";
+import { TrelloAccountImport } from "./TrelloAccountImport";
 import "./import-trello.css";
-
-/** Value of the "Someone else" option, which opens a user search instead of picking a user. */
-const SEARCH_OPTION = "__search";
-
-/** A Lanes user offered for a Trello member; suggestions come without an email. */
-type Candidate = Pick<User, "id" | "name" | "avatar_color"> & { email?: string };
-
-/** Trello member id to chosen Lanes user id ("" skips the member). */
-type Mapping = Record<string, string>;
 
 export function ImportTrelloPage() {
   const navigate = useNavigate();
-  const { user: me } = useSession();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<TrelloPreview | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [teams, setTeams] = useState<Team[]>([]);
   const [teamId, setTeamId] = useState("");
   const [isExternal, setIsExternal] = useState(false);
-  const [mapping, setMapping] = useState<Mapping>({});
-  // Users offered in the dropdowns besides the suggestions: the importer and those found by search.
-  const [searchedUsers, setSearchedUsers] = useState<User[]>([]);
-  const [searchingFor, setSearchingFor] = useState<string | null>(null);
+  const [mapping, setMapping] = useState<MemberMapping>({});
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -46,9 +33,7 @@ export function ImportTrelloPage() {
       setFile(chosen);
       setPreview(result);
       setIsExternal(false);
-      setSearchedUsers([]);
-      // Preselect the only suggestion; with several the choice is left to the user.
-      setMapping(Object.fromEntries(result.members.map((member) => [member.id, member.suggestions.length === 1 ? member.suggestions[0].id : ""])));
+      setMapping(suggestedMapping(result.members));
     } catch (e) {
       setFile(null);
       setPreview(null);
@@ -80,17 +65,14 @@ export function ImportTrelloPage() {
     void chooseFile(event.dataTransfer.files[0]);
   };
 
-  const optionsFor = (suggestions: Candidate[]): Candidate[] => {
-    const offered: Candidate[] = me ? [me, ...suggestions, ...searchedUsers] : [...suggestions, ...searchedUsers];
-    return offered.filter((user, index) => offered.findIndex((other) => other.id === user.id) === index);
-  };
-
   return (
     <main className="page import-page">
       <h1>Import from Trello</h1>
 
+      <TrelloAccountImport />
+
       <section className="home-section">
-        <h2>1. Export the board in Trello</h2>
+        <h2>Or import one board from a file: 1. Export it in Trello</h2>
         <ol className="import-steps">
           <li>Open the board in Trello and choose <em>Show menu</em>, then <em>Print, export and share</em>.</li>
           <li>
@@ -136,56 +118,7 @@ export function ImportTrelloPage() {
               Trello exports have no email addresses, so match people by hand. Mapped people become members of the board and of their cards; their comments keep their name.
               Comments of everybody else are imported under you, with their Trello name in front.
             </p>
-            {preview.members.length === 0 ? (
-              <p className="hint">The board has no members.</p>
-            ) : (
-              <table className="import-members">
-                <thead>
-                  <tr>
-                    <th>In Trello</th>
-                    <th>In Lanes</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.members.map((member) => (
-                    <tr key={member.id}>
-                      <td>
-                        {member.full_name || member.username}
-                        {member.full_name && member.username && <span className="hint"> @{member.username}</span>}
-                      </td>
-                      <td>
-                        <select
-                          aria-label={`Lanes user for ${member.full_name || member.username}`}
-                          value={mapping[member.id] ?? ""}
-                          onChange={(event) => {
-                            if (event.target.value === SEARCH_OPTION) setSearchingFor(member.id);
-                            else setMapping({ ...mapping, [member.id]: event.target.value });
-                          }}
-                        >
-                          <option value="">Skip (do not map)</option>
-                          {optionsFor(member.suggestions).map((user) => (
-                            <option key={user.id} value={user.id}>
-                              {user.email ? `${user.name} (${user.email})` : user.name}
-                            </option>
-                          ))}
-                          <option value={SEARCH_OPTION}>Someone else…</option>
-                        </select>
-                        {searchingFor === member.id && (
-                          <UserSearch
-                            excludedUserIds={[]}
-                            onPick={(picked) => {
-                              setSearchedUsers([...searchedUsers, picked]);
-                              setMapping({ ...mapping, [member.id]: picked.id });
-                              setSearchingFor(null);
-                            }}
-                          />
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+            <TrelloMemberMapping members={preview.members} mapping={mapping} onChange={setMapping} />
           </section>
 
           <section className="home-section import-target">
@@ -218,9 +151,4 @@ export function ImportTrelloPage() {
       )}
     </main>
   );
-}
-
-/** The API takes null for people that are not mapped. */
-function nullIfSkipped(mapping: Mapping): Record<string, string | null> {
-  return Object.fromEntries(Object.entries(mapping).map(([trelloId, userId]) => [trelloId, userId || null]));
 }
