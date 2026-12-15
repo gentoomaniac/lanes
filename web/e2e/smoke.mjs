@@ -70,7 +70,7 @@ async function apiSend(method, path, body, target = page) {
         headers: { "X-Requested-With": "lanes", "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      return response.json();
+      return response.status === 204 ? null : response.json();
     },
     method,
     path,
@@ -485,6 +485,81 @@ try {
   await otherPage.screenshot({ path: `${shotsDir}/14-chat-hidden-card.png` });
   await closeChat(otherPage);
 
+  step("notifications: a watched card, the live bell, the panel and clicking through");
+  const readBadge = () => otherPage.evaluate(() => document.querySelector(".bell-badge")?.textContent ?? "");
+  const waitForBadge = (text) =>
+    otherPage.waitForFunction((expected) => (document.querySelector(".bell-badge")?.textContent ?? "") === expected, { timeout: 5000 }, text);
+  // What the earlier steps caused (added to the board, the chat mention) is not under test.
+  await apiSend("POST", "/notifications/read-all", {}, otherPage);
+  await otherPage.reload();
+  await otherPage.waitForSelector(".board-page");
+  if (await readBadge()) problems.push(`notifications: unread badge "${await readBadge()}" after read-all`);
+
+  const watchedCard = (await api(`/boards/${boardId}`)).cards.find((card) => card.title === "Ship it");
+  const openedFront = await otherPage.evaluateHandle(() => [...document.querySelectorAll(".card-front")].find((el) => el.textContent.includes("Ship it")));
+  await openedFront.asElement().click();
+  await otherPage.waitForSelector(".card-dialog");
+  await otherPage.evaluate(() => [...document.querySelectorAll(".card-dialog-title .button")].find((el) => el.textContent.includes("Watch"))?.click());
+  await otherPage.waitForFunction(() => document.querySelector(".card-dialog-title .button")?.textContent.includes("Watching"), { timeout: 5000 });
+  await otherPage.keyboard.press("Escape");
+  await otherPage.waitForSelector(".card-dialog", { hidden: true });
+  if (!(await otherPage.$('.card-front [title="You are watching this card"]'))) problems.push("notifications: no eye badge on the watched card");
+
+  await apiSend("POST", `/cards/${watchedCard.id}/comments`, { body: "Is this ready to ship?" });
+  try {
+    await waitForBadge("1");
+  } catch {
+    problems.push(`notifications: the bell did not show 1 live (it shows "${await readBadge()}")`);
+  }
+  await otherPage.click(".bell-button");
+  await otherPage.waitForSelector(".notification-entry.unread");
+  const entryText = await otherPage.$eval(".notification-entry", (el) => el.textContent);
+  if (!entryText.includes("Erin E2E") || !entryText.includes("commented on") || !entryText.includes("Ship it") || !entryText.includes("Sprint board")) {
+    problems.push(`notifications: the entry reads "${entryText}"`);
+  }
+  await otherPage.screenshot({ path: `${shotsDir}/15-notifications-light.png` });
+  await otherPage.click(".notification-main");
+  await otherPage.waitForSelector(".card-dialog");
+  if (!otherPage.url().endsWith(`/c/${watchedCard.id}`)) problems.push(`notifications: clicking an entry went to ${otherPage.url()}`);
+  try {
+    await waitForBadge("");
+  } catch {
+    problems.push(`notifications: the badge stays after clicking through ("${await readBadge()}")`);
+  }
+  await otherPage.keyboard.press("Escape");
+  await otherPage.waitForSelector(".card-dialog", { hidden: true });
+
+  await otherPage.click(".bell-button");
+  await otherPage.waitForSelector(".notification-empty");
+  await otherPage.screenshot({ path: `${shotsDir}/15b-notifications-empty-light.png` });
+  await otherPage.keyboard.press("Escape");
+
+  // Dark and phone layout with a read and an unread entry.
+  await apiSend("PATCH", "/me", { theme: "dark" }, otherPage);
+  await otherPage.reload();
+  await otherPage.waitForSelector(".board-page");
+  await apiSend("POST", `/cards/${watchedCard.id}/comments`, { body: "Second thoughts" });
+  await waitForBadge("1");
+  await otherPage.click(".bell-button");
+  await otherPage.waitForSelector(".notification-entry.unread");
+  await otherPage.click(".notification-header .icon-button");
+  await otherPage.waitForSelector(".notification-menu");
+  await otherPage.screenshot({ path: `${shotsDir}/15c-notifications-dark.png` });
+  await otherPage.click(".notification-header .icon-button");
+  await otherPage.click(".notification-header input");
+  await otherPage.waitForSelector(".notification-entry:not(.unread)");
+  await otherPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  // Emulating a phone reloads the page.
+  await otherPage.waitForSelector(".board-page");
+  await otherPage.click(".bell-button");
+  await otherPage.click(".notification-header input");
+  await otherPage.waitForSelector(".notification-entry:not(.unread)");
+  const panelWidth = await otherPage.$eval(".notification-panel", (el) => el.getBoundingClientRect().width);
+  if (panelWidth < 390 - 40) problems.push(`notifications: the panel is ${panelWidth}px wide on a phone`);
+  await otherPage.screenshot({ path: `${shotsDir}/15d-notifications-phone-dark.png` });
+  await otherPage.setViewport({ width: 1280, height: 800 });
+  await apiSend("PATCH", "/me", { theme: "system" }, otherPage);
+
   await other.close();
 
   // Browsers allow six HTTP/1.1 connections per host. Each tab holds one live stream, so five
@@ -535,7 +610,7 @@ try {
   for (const tab of tabs) await tab.close();
 
   step("public board while logged out");
-  await page.click(".board-header .board-button:not(.icon)");
+  await page.click('.board-header [title="Change visibility"]');
   await clickText(".popover .menu-item", "Public");
   await sleep(500);
   const anonymous = await browser.createBrowserContext();

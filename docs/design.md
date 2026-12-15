@@ -990,7 +990,7 @@ features, not the look one to one:
 Asked for by the user on 2026-12-15 (with a screenshot of Trello's notification panel):
 notifications for your account about updates in your boards and on cards you work on;
 subscribe to cards or boards, unsubscribe, and a setting to subscribe by default to boards and
-cards you create. Planned, as part of the activity log task. Defaults taken:
+cards you create. Built as part of the activity log task. Defaults taken:
 
 - **Panel.** A bell in the top bar with an unread count badge. It opens a panel with "Only show
   unread" (on by default) and a "..." menu: "Mark all as read", "Notification settings". Each
@@ -1020,7 +1020,11 @@ cards you create. Planned, as part of the activity log task. Defaults taken:
   watch it. Losing access drops the watches and stops notifications.
 - **Live.** New notifications go to the tab's one stream, `GET /api/me/events` (built, see
   Live updates), as frames named `notification` next to `board` and `chat`.
-- **Email** copies (per-user setting, off by default) come with the SMTP task.
+- **Email** copies (per-user setting, off by default) come with the SMTP task. The hook: every
+  new notification is a row of `notifications` plus a `notification_events` payload
+  `{user_id, notification_id}`, sent on commit by the one statement in `recordActivity` (and the
+  due-soon job); a mailer can `LISTEN` on that channel (or poll rows with `read_at IS NULL`) and
+  load the entry like the stream does. Nothing mails yet.
 
 ### Notifications: what was built
 
@@ -1079,6 +1083,19 @@ cards you create. Planned, as part of the activity log task. Defaults taken:
   each stream loads the entry for its user (skipped if they cannot read it) and writes
   `event: notification` with `{unread, notification}`, `notification` shaped like a list entry.
   Marking entries read sends no frame; other tabs catch up when they resync.
+- **Frontend** (`web/src/notifications/`). `NotificationBell` sits in the top bar: the unread
+  badge (99+ above 99) comes from `GET /api/notifications/unread-count` and the stream's
+  `notification` frames (`followNotifications` in `liveEvents.ts`, with a resync after every
+  interruption). The panel is a popover with "Only show unread" (on by default), a "..." menu
+  (Mark all as read, Notification settings, which opens the profile dialog), entries with the
+  actor's avatar (a clock for system entries), the sentence from `describe.ts`, board and time,
+  a button to mark one entry read, "Load more" paging and an empty state with a small SVG. An
+  entry stays in the list after it was read until the panel is reloaded. Clicking opens the
+  card (or board, team page) and marks it read; a chat mention opens the chat on its channel
+  (window event `lanes:open-chat`, handled by `ChatProvider`). On screens up to 640 px the
+  panel is as wide as the screen. Watch buttons (members only, `canWatch` in the board
+  context): card dialog, list menu, board header; watched cards and lists show an eye. The
+  settings are a section of the profile dialog.
 - **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
   tokens; the comment composer has no picker for them yet.
 
