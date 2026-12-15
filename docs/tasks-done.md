@@ -105,3 +105,9 @@
    by Sonnet and three GPT 6.1 Sol rounds.
 27. **Board header on phones** (2026-12-15). The member row hides when it only shows you, and
    on phones for logged-in people.
+28. **Link previews** (2026-12-15). Cards whose title or description holds links show the page's
+   title, picture and site, fetched by the server behind an SSRF guard (public addresses on ports
+   80/443 only, checked at every dial and redirect, absolute deadlines, no compression, byte and
+   pixel limits), re-hosted so browsers never contact the site, cached per board with expiry and
+   an LRU storage cap; per-board and instance rate limits; admin switch. Migration 00016.
+   Reviewed by Opus and three GPT 6.1 Sol rounds.
