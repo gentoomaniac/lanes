@@ -1,0 +1,407 @@
+/* The app shell: the page on the left, the chat panel and its rail on the right. */
+.app-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-rail {
+  flex: none;
+  width: 44px;
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+  background: var(--topbar-bg);
+  border-left: 1px solid var(--border);
+}
+
+.chat-rail-button {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.chat-rail-button:hover,
+.chat-rail-button[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.chat-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--primary);
+  color: var(--primary-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.chat-badge.mention {
+  background: var(--danger);
+  color: #fff;
+}
+
+.chat-rail-button .chat-badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+}
+
+.chat-panel {
+  flex: none;
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+}
+
+.chat-panel[hidden] {
+  display: none;
+}
+
+.chat-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-header h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-header small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.chat-note {
+  margin: 0;
+  padding: 16px 12px;
+  color: var(--text-muted);
+}
+
+.chat-channels {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.chat-channel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-channel:hover {
+  background: var(--surface-hover);
+}
+
+.chat-channel-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-channel-name small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Messages */
+.chat-scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.chat-day {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 12px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.chat-day::before,
+.chat-day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.chat-message {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  padding: 4px 12px;
+}
+
+.chat-message:hover {
+  background: var(--surface-hover);
+}
+
+.chat-message-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-message-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.chat-message-head time,
+.chat-message-edited {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.chat-message-deleted {
+  margin: 0;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.chat-message-actions {
+  position: absolute;
+  top: -10px;
+  right: 8px;
+  display: none;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.chat-message:hover .chat-message-actions,
+.chat-message:focus-within .chat-message-actions {
+  display: flex;
+}
+
+.chat-thread-link {
+  margin-top: 2px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-thread-link:hover {
+  text-decoration: underline;
+}
+
+.chat-body .markdown {
+  overflow-wrap: anywhere;
+}
+
+.chat-body .markdown > :first-child {
+  margin-top: 0;
+}
+
+.chat-body .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+/* Chips for #card and @user references, in messages and in the editor */
+.chat-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--button-bg);
+  font-size: 13px;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-chip-card {
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.chat-chip-card:hover {
+  background: var(--button-hover);
+}
+
+.chat-chip-user {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.chat-chip-me {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+
+.chat-chip-hidden {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* Composer */
+.chat-composer {
+  position: relative;
+  flex: none;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.chat-message .chat-composer {
+  padding: 0;
+  border: 0;
+}
+
+.chat-editor {
+  min-height: 36px;
+  max-height: 140px;
+  overflow-y: auto;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chat-editor:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.chat-editor.is-empty::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.chat-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.chat-composer-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.chat-picker {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% - 4px);
+  z-index: 5;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+}
+
+.chat-picker:empty {
+  display: none;
+}
+
+.member-picker-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* On phones the panel covers the screen and the rail is a floating button. */
+@media (max-width: 640px) {
+  .chat-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    width: auto;
+  }
+
+  .chat-panel:not([hidden]) ~ .chat-rail {
+    display: none;
+  }
+
+  .chat-rail {
+    position: fixed;
+    right: 14px;
+    bottom: 14px;
+    z-index: 20;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    box-shadow: var(--shadow-raised);
+  }
+
+  .chat-rail-button {
+    width: 48px;
+    height: 48px;
+    border-radius: 24px;
+  }
+
+  .chat-message-actions {
+    display: flex;
+  }
+}

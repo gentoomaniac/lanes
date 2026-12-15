@@ -1,0 +1,95 @@
+import { useState } from "react";
+import { api, errorMessage } from "../api";
+import { Avatar } from "../components/Avatar";
+import { Icon } from "../components/Icon";
+import { useSession } from "../session";
+import { ChatComposer } from "./ChatComposer";
+import { MessageBody } from "./MessageBody";
+import { formatAgo, formatTime } from "./time";
+import type { ChatMember, ChatMessage } from "./types";
+
+interface MessageItemProps {
+  message: ChatMessage;
+  members: ChatMember[];
+  canWrite: boolean;
+  /** Given in the channel, where a message shows its replies; replies are not threads. */
+  onOpenThread?: (message: ChatMessage) => void;
+  /** Called with the message as the server has it after an edit or a delete. */
+  onChanged: (message: ChatMessage) => void;
+}
+
+export function MessageItem({ message, members, canWrite, onOpenThread, onChanged }: MessageItemProps) {
+  const { user } = useSession();
+  const [isEditing, setIsEditing] = useState(false);
+  const [error, setError] = useState("");
+  const isOwn = message.user_id === user?.id;
+  const canChange = isOwn && canWrite && !message.deleted;
+
+  const remove = async () => {
+    if (!confirm("Delete this message?")) return;
+    try {
+      await api.delete(`/chat/messages/${message.id}`);
+      onChanged({ ...message, body: "", deleted: true });
+    } catch (problem) {
+      setError(errorMessage(problem));
+    }
+  };
+
+  return (
+    <div className="chat-message">
+      <Avatar name={message.user_name} color={message.avatar_color} size="sm" />
+      <div className="chat-message-main">
+        <div className="chat-message-head">
+          <strong>{message.user_name}</strong>
+          <time dateTime={message.created_at} title={new Date(message.created_at).toLocaleString()}>
+            {formatTime(message.created_at)}
+          </time>
+          {message.edited_at && !message.deleted && <span className="chat-message-edited">(edited)</span>}
+        </div>
+        {message.deleted ? (
+          <p className="chat-message-deleted">message deleted</p>
+        ) : isEditing ? (
+          <ChatComposer
+            members={members}
+            placeholder="Edit message"
+            initial={{ body: message.body, refs: message.refs }}
+            autoFocus
+            onSubmit={async (body) => {
+              onChanged(await api.patch<ChatMessage>(`/chat/messages/${message.id}`, { body }));
+              setIsEditing(false);
+            }}
+            onCancel={() => setIsEditing(false)}
+          />
+        ) : (
+          <MessageBody body={message.body} refs={message.refs} />
+        )}
+        {error && <p className="form-error">{error}</p>}
+        {onOpenThread && message.reply_count > 0 && (
+          <button type="button" className="chat-thread-link" onClick={() => onOpenThread(message)}>
+            {message.reply_count} {message.reply_count === 1 ? "reply" : "replies"}
+            {message.last_reply_at && <span> · last reply {formatAgo(message.last_reply_at)}</span>}
+          </button>
+        )}
+      </div>
+      {!isEditing && !message.deleted && (
+        <div className="chat-message-actions">
+          {onOpenThread && canWrite && (
+            <button type="button" className="icon-button" title="Reply in thread" aria-label="Reply in thread" onClick={() => onOpenThread(message)}>
+              <Icon name="reply" />
+            </button>
+          )}
+          {canChange && (
+            <>
+              <button type="button" className="icon-button" title="Edit message" aria-label="Edit message" onClick={() => setIsEditing(true)}>
+                <Icon name="edit" />
+              </button>
+              <button type="button" className="icon-button" title="Delete message" aria-label="Delete message" onClick={() => void remove()}>
+                <Icon name="trash" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

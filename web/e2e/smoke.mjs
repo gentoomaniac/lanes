@@ -188,9 +188,9 @@ try {
   step("search finds a card and opens it");
   await page.keyboard.press("/");
   await page.keyboard.type("write the SPEC");
-  await page.waitForSelector(".search-result");
+  await page.waitForSelector(".card-picker-result");
   await shot("05a-search");
-  await page.click(".search-result");
+  await page.click(".card-picker-result");
   await page.waitForSelector(".card-dialog");
   if (!page.url().includes("/c/")) problems.push("search result did not open the card dialog");
   if (!(await page.$eval(".card-dialog-title", (el) => el.textContent)).includes("Write the spec")) problems.push("search opened the wrong card");

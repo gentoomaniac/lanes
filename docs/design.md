@@ -116,6 +116,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/search?q=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/boards/{id}/events` | SSE stream of change events, see Live updates |
+| `/api/chat/...` | chat channels, messages, threads, read markers and `GET /api/chat/events`, see Chat |
 | `GET /api/healthz` | liveness, checks DB |
 
 ### API details
@@ -312,8 +313,8 @@ Instance admins can also reset a user's password and deactivate users.
 
 Asked for by the user on 2026-12-15: a chat with history and threads in a side panel that is
 collapsed by default, where `#` links cards and `@` mentions people. Defaults taken (see
-"User decisions"). The backend is built (see "what was built" below); reactions, attachments
-and typing indicators come in a later round.
+"User decisions"). Built (see "what was built" below); reactions, attachments and typing
+indicators come in a later round.
 
 - **Panel.** A narrow rail on the right edge of every logged-in page with a chat icon and an
   unread badge. Clicking it opens a ~360 px side panel that pushes the page content aside (the
@@ -352,9 +353,9 @@ chat_messages(id, channel_id, parent_id NULL, user_id, body, created_at, edited_
 chat_reads(channel_id, user_id, last_read_at)
 ```
 
-### Chat: what was built (backend)
+### Chat: what was built
 
-Decisions taken while building:
+Backend decisions taken while building:
 
 - **Channels are created by database triggers** on insert into `teams` / `boards` (and by the
   migration for existing rows), so no handler has to remember it. Deleting the team or board
@@ -414,6 +415,35 @@ once, even if no `channels.changed` reached the stream). `channels.changed` relo
 is forwarded so the client reloads its channel list; it is sent when team or board members
 change (only to that user, `user_id`), when a team or board is created, renamed, changed or
 deleted (to everyone). `client_id` works like for boards.
+
+Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for logged-in users):
+
+- **Shell.** `App.tsx` lays the page out as `app-main` (top bar and page) next to the chat: the
+  panel (360 px) and the 44 px rail. The panel pushes the page aside. At 640 px and below the
+  panel covers the screen and the rail becomes a floating button. Open state and the last
+  channel live in localStorage (`lanes.chat.open`, `lanes.chat.channel`, every access wrapped
+  in try/catch). On a board page the channel of that board is selected once per board visited.
+- **State.** `ChatProvider` holds the channel list (unread counts), the one `EventSource` of the
+  tab and the panel state; views subscribe to events with `useChatEvents`. Events caused by the
+  tab itself (`client_id`) are skipped, the views apply the API response instead. After a
+  reconnect everything is reloaded. Opening a channel (or a message arriving in the open one)
+  marks it read.
+- **Views.** `ChannelView` pages back with `before=<oldest id>` when scrolled to the top (the
+  scroll position is kept), `ThreadView` shows a message with its replies, `MessageItem` has
+  reply, edit and delete (own messages), `MessageScroller` adds the day separators.
+- **Composer.** A contenteditable element, because a textarea cannot hold chips. `#` opens
+  `CardPicker` (search through `/api/search`, so only cards of boards the user belongs to),
+  `@` opens `MemberPicker` (the channel's members); the pick becomes a chip and is stored as
+  `#card:<id>` / `@user:<id>`. Enter sends, Shift+Enter inserts a line break, pasting is plain
+  text. `CardPicker` is a reusable component without a text field of its own (the top bar
+  search uses it as well): the caller passes the query and forwards key presses through a ref.
+- **Rendering.** `Markdown` (sanitized) with a `decorate` hook; `MessageBody` replaces
+  references in the text (not in code or links) with chips from the message's `refs`. A card
+  chip opens the card route (`/b/<board>/c/<id>`); `null` refs render as "#hidden card".
+  Chips carry only an in-app path in `data-href`, which the click handler accepts only if it
+  starts with `/`.
+- Known gaps: on a board the user only views (public) the panel has no channel; threads are not paged; the
+  message toolbar (reply, edit, delete) is shown on hover, and always on phones.
 
 ## Card links
 
@@ -543,7 +573,8 @@ name once at start, so restart `web` after recreating `server`.
 
 `web/src`: `api.ts` (typed fetch wrapper, CSRF header, 401 handling), `session.tsx` (current
 user, theme), `types.ts` (API shapes), `components/` (shared widgets: dialog, popover, inline
-edit, composer, avatar), `pages/` (routes) and `board/` (board view and card dialog). State is
+edit, composer, avatar, card picker), `pages/` (routes), `board/` (board view and card dialog)
+and `chat/` (chat panel). State is
 plain React state; the board page holds the board view and applies optimistic updates itself.
 `make e2e` runs a puppeteer smoke test (`web/e2e/`) against a throwaway Postgres, `bin/lanes` and
 the built frontend, and saves screenshots; it needs Chrome and is not part of `make check`.

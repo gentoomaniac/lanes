@@ -9,7 +9,15 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
-export function Markdown({ source }: { source: string }) {
-  const html = DOMPurify.sanitize(marked.parse(source, { async: false, breaks: true, gfm: true }));
-  return <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+interface MarkdownProps {
+  source: string;
+  /** Changes the sanitized document before it is shown, e.g. to turn references into chips. */
+  decorate?: (root: HTMLElement) => void;
+}
+
+export function Markdown({ source, decorate }: MarkdownProps) {
+  const root = document.createElement("div");
+  root.append(DOMPurify.sanitize(marked.parse(source, { async: false, breaks: true, gfm: true }), { RETURN_DOM_FRAGMENT: true }) ?? "");
+  decorate?.(root);
+  return <div className="markdown" dangerouslySetInnerHTML={{ __html: root.innerHTML }} />;
 }

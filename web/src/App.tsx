@@ -1,4 +1,5 @@
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
+import { ChatDock } from "./chat/ChatDock";
 import { TopBar } from "./components/TopBar";
 import { BoardPage } from "./board/BoardPage";
 import { CardModal } from "./board/card/CardModal";
@@ -16,12 +17,17 @@ function RequireLogin() {
   return <Outlet />;
 }
 
-function WithTopBar() {
+/** The top bar and page, with the chat beside them for logged-in users. */
+function AppShell() {
+  const { user } = useSession();
   return (
-    <>
-      <TopBar />
-      <Outlet />
-    </>
+    <div className="app-layout">
+      <div className="app-main">
+        <TopBar />
+        <Outlet />
+      </div>
+      {user && <ChatDock />}
+    </div>
   );
 }
 
@@ -30,7 +36,7 @@ export function App() {
     <Routes>
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
-      <Route element={<WithTopBar />}>
+      <Route element={<AppShell />}>
         <Route path="/b/:boardId" element={<BoardPage />}>
           <Route path="c/:cardId" element={<CardModal />} />
         </Route>

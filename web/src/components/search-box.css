@@ -35,9 +35,7 @@
   z-index: 30;
   max-height: 70vh;
   overflow-y: auto;
-  margin: 0;
   padding: 4px;
-  list-style: none;
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
@@ -45,50 +43,6 @@
   border: 1px solid var(--border);
 }
 
-.search-result {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2px 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.search-result:hover,
-.search-result.active {
-  background: var(--surface-hover);
-}
-
-.search-result-title {
-  overflow-wrap: anywhere;
-}
-
-.search-result-where {
-  grid-column: 1;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.search-result-labels {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.search-label {
-  width: 16px;
-  height: 8px;
-  border-radius: 4px;
-}
-
-.search-empty {
-  padding: 8px;
-  color: var(--text-muted);
+.search-results:empty {
+  display: none;
 }

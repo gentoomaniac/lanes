@@ -1,0 +1,53 @@
+// Shapes of the chat API, see "Chat" in docs/design.md.
+
+export interface ChatChannel {
+  id: string;
+  kind: "team" | "board";
+  team_id: string | null;
+  board_id: string | null;
+  /** The team's name or the board's title. */
+  name: string;
+  /** The team of a board channel. */
+  team_name: string | null;
+  can_write: boolean;
+  unread: number;
+  unread_mentions: number;
+}
+
+/** What the reader may know about the ids in a message body; a card they cannot read is null. */
+export interface ChatRefs {
+  cards: Record<string, { title: string; board_id: string } | null>;
+  users: Record<string, { name: string; avatar_color: string }>;
+}
+
+export interface ChatMessage {
+  id: string;
+  channel_id: string;
+  parent_id: string | null;
+  user_id: string;
+  user_name: string;
+  avatar_color: string;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+  deleted: boolean;
+  reply_count: number;
+  last_reply_at: string | null;
+  refs: ChatRefs;
+}
+
+export interface ChatMember {
+  id: string;
+  name: string;
+  avatar_color: string;
+}
+
+export interface ChatEvent {
+  type: string;
+  channel_id?: string;
+  message_id?: string;
+  parent_id?: string;
+}
+
+/** Not sent by the server: the stream was interrupted, so events may have been missed. */
+export const CHAT_RESYNC: ChatEvent = { type: "resync" };
