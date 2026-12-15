@@ -29,3 +29,6 @@ project specifics.
   merge (user: "always push to both") with the git-ignored deploy key:
   `for r in origin github; do GIT_SSH_COMMAND="ssh -i /home/marco/git/trello/deploy_key -o IdentitiesOnly=yes" git push $r main; done`.
   Workers never push; worker branches stay local.
+- After each push the coordinator checks that the GitHub "Run Tests" run for the new `main`
+  goes green (`gh run list -R gentoomaniac/lanes -L 3`); a red run is fixed before the next
+  merge.

@@ -44,3 +44,6 @@
     is blocked by as one type seen from both ends, relates to, parent / sub-task, Done list
     flag, Blocked and link-count badges, blocked/blocking filters, cycle check with a budget,
     hidden-card placeholders; see "Card links" in docs/design.md.
+12. **Go module path** (2026-12-15). `github.com/gentoomaniac/trello` renamed to
+    `github.com/gentoomaniac/lanes`; with it, `make check` runs the CI's pinned gofumpt, which
+    had been failing CI since the chat merge.
