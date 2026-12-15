@@ -4,7 +4,7 @@ import (
 	"net/http"
 )
 
-func (s *Server) registerCardLinkRoutes() {
+func (s *Server) registerCardLabelMemberRoutes() {
 	s.routeAuthed("PUT /api/cards/{id}/labels/{labelId}", s.addCardLabel)
 	s.routeAuthed("DELETE /api/cards/{id}/labels/{labelId}", s.removeCardLabel)
 	s.routeAuthed("PUT /api/cards/{id}/members/{userId}", s.addCardMember)
