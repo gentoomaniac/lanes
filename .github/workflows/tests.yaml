@@ -39,7 +39,7 @@ jobs:
 
       - name: Gofumpt
         run: |-
-          go install mvdan.cc/gofumpt@latest
+          go install mvdan.cc/gofumpt@v0.12.0 # same version as GOFUMPT_VERSION in the Makefile
           if [ "$(gofumpt -l . | wc -l)" -gt 0 ]; then gofumpt -d . && exit 1; fi
 
       - name: Go mod download

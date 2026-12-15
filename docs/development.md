@@ -1,7 +1,8 @@
 # Development
 
 ```
-make check   # go vet, tests against a throwaway Postgres container, frontend type check and build
+make check   # gofumpt, go vet, tests against a throwaway Postgres, frontend type check and build
+make fmt     # format the Go code with gofumpt (the version CI uses)
 make e2e     # browser smoke test with screenshots (needs Chrome)
 make build   # bin/lanes
 ```
@@ -19,7 +20,8 @@ DATABASE_URL=postgres://user:pass@localhost:5433/lanes bin/lanes -vv serve
 `lanes migrate` only applies the database migrations. Project rules for contributors and agents
 are in [AGENTS.md](../AGENTS.md).
 
-CI runs these checks plus gofumpt on every push; see [ci.md](ci.md).
+CI runs the same checks on every push (with `go test -race`); see [ci.md](ci.md). The
+gofumpt version is pinned in the Makefile and `tests.yaml`; change both together.
 
 The README badges for Go and the license are static: update the Go badge when `go.mod` moves to
 a new Go version. The tests, release and version badges come from GitHub and shields.io; the

@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test test-ci web-check e2e check images up down logs
+.PHONY: build test test-ci web-check e2e fmt fmt-check check images up down logs
 
 build:
 	mkdir -p bin
@@ -44,7 +44,17 @@ web-check: web/node_modules
 e2e: build web-check
 	web/e2e/run.sh
 
-check:
+# Same gofumpt version as CI (.github/workflows/tests.yaml).
+GOFUMPT_VERSION := v0.12.0
+
+fmt-check:
+	@files=$$(go run mvdan.cc/gofumpt@$(GOFUMPT_VERSION) -l cmd pkg); \
+	if [ -n "$$files" ]; then echo "gofumpt wants changes in (run make fmt):"; echo "$$files"; exit 1; fi
+
+fmt:
+	go run mvdan.cc/gofumpt@$(GOFUMPT_VERSION) -w cmd pkg
+
+check: fmt-check
 	go vet ./...
 	$(MAKE) test
 	$(MAKE) web-check

@@ -144,8 +144,10 @@ func (s *Server) createLinkType(w http.ResponseWriter, r *http.Request, me *user
 		}
 		body.BoardID = &boardID
 	}
-	created := linkType{BoardID: body.BoardID, OutwardName: body.OutwardName, InwardName: body.InwardName,
-		Symmetric: body.Symmetric, BlocksTarget: body.BlocksTarget}
+	created := linkType{
+		BoardID: body.BoardID, OutwardName: body.OutwardName, InwardName: body.InwardName,
+		Symmetric: body.Symmetric, BlocksTarget: body.BlocksTarget,
+	}
 	if err := created.normalize(); err != nil {
 		return err
 	}

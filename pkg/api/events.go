@@ -106,8 +106,10 @@ type hub struct {
 }
 
 func newHub() *hub {
-	return &hub{subs: make(map[string]map[*subscriber]struct{}),
-		chatSubs: make(map[*chatSubscriber]struct{}), listening: make(chan struct{})}
+	return &hub{
+		subs:     make(map[string]map[*subscriber]struct{}),
+		chatSubs: make(map[*chatSubscriber]struct{}), listening: make(chan struct{}),
+	}
 }
 
 func (h *hub) subscribe(boardID, userID string) *subscriber {
