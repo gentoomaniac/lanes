@@ -51,7 +51,7 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 		return badRequest("title is required")
 	}
 	var created list
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		position, err := nextPosition(r.Context(), tx, "lists", "board_id", boardID)
 		if err != nil {
 			return err
@@ -98,10 +98,12 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 		return badRequest("title must not be empty")
 	}
 	var updated list
-	err = s.db.QueryRow(r.Context(),
-		`UPDATE lists SET title = coalesce($2, title), archived = coalesce($3, archived), is_done = coalesce($4, is_done) WHERE id = $1
-		 RETURNING id, title, position, archived, is_done`, listID, body.Title, body.Archived, body.IsDone).
-		Scan(&updated.ID, &updated.Title, &updated.Position, &updated.Archived, &updated.IsDone)
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(),
+			`UPDATE lists SET title = coalesce($2, title), archived = coalesce($3, archived), is_done = coalesce($4, is_done) WHERE id = $1
+			 RETURNING id, title, position, archived, is_done`, listID, body.Title, body.Archived, body.IsDone).
+			Scan(&updated.ID, &updated.Title, &updated.Position, &updated.Archived, &updated.IsDone)
+	})
 	if err != nil {
 		return err
 	}

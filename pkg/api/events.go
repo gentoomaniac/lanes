@@ -30,11 +30,10 @@ const (
 	frameWriteTimeout = 10 * time.Second
 
 	// Caps on open streams, so that nobody can tie up the server with them. A browser tab
-	// holds one stream. Over the cap per user (or per address for logged-out viewers) a new
-	// stream gets 429, over the cap of the process 503.
-	maxStreamsPerUser        = 20
-	maxAnonymousStreamsPerIP = 20
-	maxStreams               = 5000
+	// holds one stream. Over the cap per user a new stream gets 429, over the cap of the
+	// process 503.
+	maxStreamsPerUser = 20
+	maxStreams        = 5000
 
 	minListenBackoff = time.Second
 	maxListenBackoff = 30 * time.Second
@@ -91,11 +90,8 @@ func (s *Server) notifyTeamBoards(r *http.Request, teamID, eventType string) {
 
 // subscriber is one open event stream (GET /api/me/events).
 type subscriber struct {
-	// userID is empty for logged-out viewers of public boards; they get no chat events.
+	// userID is whom the stream belongs to and whom the stream caps count against.
 	userID string
-	// owner is the user id, or "ip:<address>" for logged-out viewers: whom the stream caps
-	// count against.
-	owner string
 	// tokenID is the API token the stream was opened with, empty for a session.
 	tokenID string
 	// boardID is the one board whose events the stream carries, empty for none.
@@ -166,28 +162,23 @@ func newHub() *hub {
 	return &hub{byOwner: make(subscriberSets), byBoard: make(subscriberSets), listening: make(chan struct{})}
 }
 
-// subscribe registers a stream for the user (empty for logged-out viewers, who are counted by
-// their address) and the board (empty for none), unless that is over one of the caps.
-func (h *hub) subscribe(userID, tokenID, address, boardID string) (*subscriber, error) {
+// subscribe registers a stream for the user (opened with the token, if any) and the board (empty
+// for none), unless that is over one of the caps.
+func (h *hub) subscribe(userID, tokenID, boardID string) (*subscriber, error) {
 	sub := &subscriber{
-		userID: userID, owner: userID, tokenID: tokenID, boardID: boardID,
+		userID: userID, tokenID: tokenID, boardID: boardID,
 		events: make(chan any, subscriberBuffer), done: make(chan struct{}),
-	}
-	ownerCap := maxStreamsPerUser
-	if userID == "" {
-		sub.owner = "ip:" + address
-		ownerCap = maxAnonymousStreamsPerIP
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	switch {
 	case h.count >= maxStreams:
 		return nil, errServerStreamsAtLimit
-	case len(h.byOwner[sub.owner]) >= ownerCap:
+	case len(h.byOwner[userID]) >= maxStreamsPerUser:
 		return nil, errTooManyStreams
 	}
 	h.count++
-	h.byOwner.add(sub.owner, sub)
+	h.byOwner.add(userID, sub)
 	if boardID != "" {
 		h.byBoard.add(boardID, sub)
 	}
@@ -202,11 +193,11 @@ func (h *hub) unsubscribe(sub *subscriber) {
 
 // remove drops the subscriber if it is still registered. Callers hold h.mu.
 func (h *hub) remove(sub *subscriber) {
-	if _, ok := h.byOwner[sub.owner][sub]; !ok {
+	if _, ok := h.byOwner[sub.userID][sub]; !ok {
 		return
 	}
 	h.count--
-	h.byOwner.remove(sub.owner, sub)
+	h.byOwner.remove(sub.userID, sub)
 	if sub.boardID != "" {
 		h.byBoard.remove(sub.boardID, sub)
 	}
@@ -358,7 +349,7 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 // client is still there.
 func (s *Server) startStream(w http.ResponseWriter, r *http.Request) (write func(frame string) bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	out := http.NewResponseController(w)
 	write = func(frame string) bool {
@@ -398,13 +389,13 @@ func clientAddress(r *http.Request) string {
 }
 
 func (s *Server) registerEventRoutes() {
-	s.routePublicRead("GET /api/me/events", s.streamEvents)
+	s.routeAuthed("GET /api/me/events", s.streamEvents)
 }
 
 // streamEvents is the one Server-Sent Events stream of a browser tab: the chat events and the
-// new notifications of a logged-in user and, with ?board=<id>, the events of that board. Logged-out visitors need a
-// board, a public one. Access is checked again before each event, so that someone who loses
-// access stops receiving at once.
+// new notifications of a logged-in user and, with ?board=<id>, the events of that board.
+// Logged-out visitors of world boards get no stream (they reload to see changes). Access is
+// checked again before each event, so that someone who loses access stops receiving at once.
 func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) error {
 	boardID := r.URL.Query().Get("board")
 	if boardID != "" {
@@ -414,26 +405,19 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {
 			return err
 		}
-	} else if me == nil {
-		return errUnauthorized
 	}
-	userID := ""
-	if me != nil {
-		userID = me.ID
-	}
+	userID := me.ID
 
 	// Subscribing first means a membership change during the load below is not missed.
-	sub, err := s.hub.subscribe(userID, tokenIDOf(r), clientAddress(r), boardID)
+	sub, err := s.hub.subscribe(userID, tokenIDOf(r), boardID)
 	if err != nil {
 		return err
 	}
 	defer s.hub.unsubscribe(sub)
 
-	var readableChannels map[string]bool
-	if me != nil {
-		if readableChannels, err = s.readableChannelIDs(r, me.ID); err != nil {
-			return err
-		}
+	readableChannels, err := s.readableChannelIDs(r, me.ID)
+	if err != nil {
+		return err
 	}
 	write := s.startStream(w, r)
 	if write == nil {
@@ -458,7 +442,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		case <-s.ctx.Done():
 			return nil
 		case <-ping.C:
-			if me != nil && !s.stillAuthenticated(r) {
+			if !s.stillAuthenticated(r) {
 				return nil
 			}
 			if !writeFrame(": ping\n\n") {
@@ -479,9 +463,6 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 					return nil
 				}
 			case notificationEvent:
-				if me == nil {
-					continue
-				}
 				frame, err := s.newNotificationFrame(r.Context(), me.ID, e.NotificationID)
 				if err != nil {
 					log.Error().Err(err).Msg("load new notification")

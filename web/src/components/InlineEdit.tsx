@@ -4,7 +4,7 @@ interface InlineEditProps {
   value: string;
   onSave: (value: string) => void;
   className?: string;
-  /** Read-only text without edit affordance (observers). */
+  /** Read-only text without edit affordance (viewers and visitors). */
   isReadOnly?: boolean;
   /** Wraps long text instead of scrolling it sideways (card titles, list titles). */
   isMultiline?: boolean;

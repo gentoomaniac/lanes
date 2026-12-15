@@ -103,11 +103,53 @@ func (s *Server) registerChatRoutes() {
 // channelAccessOf says whether the user may read and write the channel. It asks the same
 // query as the channel list, so that list, REST and event stream cannot disagree.
 func (s *Server) channelAccessOf(ctx context.Context, userID, channelID string) (channelAccess, error) {
-	channels, err := s.channelsOf(ctx, userID, channelID)
+	return channelAccessIn(ctx, s.db, userID, channelID)
+}
+
+// channelAccessIn is channelAccessOf on the pool or inside a transaction.
+func channelAccessIn(ctx context.Context, q querier, userID, channelID string) (channelAccess, error) {
+	channels, err := channelsIn(ctx, q, userID, channelID)
 	if err != nil || len(channels) == 0 {
 		return channelAccess{}, err
 	}
 	return channelAccess{read: true, write: channels[0].CanWrite}, nil
+}
+
+// inChannelTx runs fn in a transaction in which the user was found to still have the access to
+// the channel that the request was authorized for. It locks what changes that access first (the
+// team, or the board of a board channel), so a member who was removed meanwhile cannot post.
+func (s *Server) inChannelTx(ctx context.Context, me *user, channelID string, needWrite bool, fn func(tx pgx.Tx) error) error {
+	return s.inChannelTxMentioning(ctx, me, channelID, needWrite, nil, fn)
+}
+
+// inChannelTxMentioning is inChannelTx for a message that mentions people: they are locked
+// with the author first, see inTxLockingUsers.
+func (s *Server) inChannelTxMentioning(ctx context.Context, me *user, channelID string, needWrite bool, mentioned []string, fn func(tx pgx.Tx) error) error {
+	return s.inTxLockingUsers(ctx, append([]string{me.ID}, mentioned...), func(tx pgx.Tx) error {
+		var teamID, boardID *string
+		err := tx.QueryRow(ctx, `SELECT team_id, board_id FROM chat_channels WHERE id = $1`, channelID).Scan(&teamID, &boardID)
+		if err != nil {
+			return err
+		}
+		if teamID != nil {
+			err = lockTeam(ctx, tx, *teamID)
+		} else {
+			err = lockBoard(ctx, tx, *boardID)
+		}
+		if err != nil {
+			return err
+		}
+		access, err := channelAccessIn(ctx, tx, me.ID, channelID)
+		switch {
+		case err != nil:
+			return err
+		case !access.read:
+			return errNotFound
+		case needWrite && !access.write:
+			return errForbidden
+		}
+		return fn(tx)
+	})
 }
 
 // requireChannel fails with 404 unless the user can read the channel, and with 403 if write
@@ -132,11 +174,20 @@ func (s *Server) requireChannel(ctx context.Context, me *user, channelID string,
 // the result is that channel alone, archived or not: members keep reading the history of an
 // archived board but cannot write there.
 func (s *Server) channelsOf(ctx context.Context, userID, onlyID string) ([]chatChannel, error) {
+	return channelsIn(ctx, s.db, userID, onlyID)
+}
+
+// querier is satisfied by both the pool and a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func channelsIn(ctx context.Context, db querier, userID, onlyID string) ([]chatChannel, error) {
 	var only *string
 	if onlyID != "" {
 		only = &onlyID
 	}
-	rows, err := s.db.Query(ctx,
+	rows, err := db.Query(ctx,
 		`SELECT c.*, u.unread, u.mentions
 		 FROM (
 		   SELECT ch.id, ch.kind, ch.team_id, ch.board_id, t.name AS name, NULL::text AS team_name, true AS can_write
@@ -425,7 +476,7 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		}
 	}
 	var messageID string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inChannelTxMentioning(r.Context(), me, channelID, true, mentionedUserIDs(req.Body), func(tx pgx.Tx) error {
 		err := tx.QueryRow(r.Context(),
 			`INSERT INTO chat_messages (channel_id, parent_id, user_id, body) VALUES ($1, $2, $3, $4) RETURNING id`,
 			channelID, req.ParentID, me.ID, req.Body).Scan(&messageID)
@@ -479,9 +530,12 @@ func (s *Server) markChatRead(w http.ResponseWriter, r *http.Request, me *user) 
 	if err := s.requireChannel(r.Context(), me, channelID, false); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(r.Context(),
-		`INSERT INTO chat_reads (channel_id, user_id, last_read_at) VALUES ($1, $2, now())
-		 ON CONFLICT (channel_id, user_id) DO UPDATE SET last_read_at = excluded.last_read_at`, channelID, me.ID)
+	err = s.inChannelTx(r.Context(), me, channelID, false, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(),
+			`INSERT INTO chat_reads (channel_id, user_id, last_read_at) VALUES ($1, $2, now())
+			 ON CONFLICT (channel_id, user_id) DO UPDATE SET last_read_at = excluded.last_read_at`, channelID, me.ID)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -577,8 +631,11 @@ func (s *Server) patchChatMessage(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `UPDATE chat_messages SET body = $2, edited_at = now() WHERE id = $1`,
-		messageID, req.Body); err != nil {
+	err = s.inChannelTx(r.Context(), me, row.channelID, true, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = $2, edited_at = now() WHERE id = $1`, messageID, req.Body)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	s.notifyChat(r, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
@@ -596,8 +653,11 @@ func (s *Server) deleteChatMessage(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `UPDATE chat_messages SET body = '', deleted_at = now() WHERE id = $1`,
-		messageID); err != nil {
+	err = s.inChannelTx(r.Context(), me, row.channelID, true, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = '', deleted_at = now() WHERE id = $1`, messageID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	s.notifyChat(r, chatEvent{Type: "message.deleted", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})

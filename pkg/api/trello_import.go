@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -289,26 +290,13 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 // failed by another server that looked a moment too early.
 func (s *Server) failTrelloImport(ctx context.Context, importID, reason string, onlyIfAbandoned bool) bool {
 	var staged []string
-	isFailed := false
+	var isFailed bool
 	// The token goes in the transaction that frees the user's slot: a new import or connection
-	// started right after cannot lose its token to this cleanup.
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		var userID string
-		err := tx.QueryRow(ctx,
-			`WITH old AS (SELECT staged_keys FROM trello_imports WHERE id = $1 FOR UPDATE)
-			 UPDATE trello_imports t SET status = 'failed', error = $2, finished_at = now(), staged_keys = '{}'
-			 FROM old
-			 WHERE t.id = $1 AND t.status IN ('queued', 'running')
-			   AND (NOT $3 OR t.heartbeat_at < now() - make_interval(secs => $4))
-			 RETURNING t.user_id, old.staged_keys`, importID, reason, onlyIfAbandoned, trelloHeartbeatTimeout.Seconds()).Scan(&userID, &staged)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		isFailed = true
-		_, err = tx.Exec(ctx, `DELETE FROM trello_connections WHERE user_id = $1`, userID)
+	// started right after cannot lose its token to this cleanup. inTx may run the function again
+	// after a deadlock: what it found is taken from the last run only, so files the first run
+	// saw are never deleted on account of a run that was rolled back.
+	err := s.inTx(ctx, func(tx pgx.Tx) (err error) {
+		staged, isFailed, err = failTrelloImportIn(ctx, tx, importID, reason, onlyIfAbandoned)
 		return err
 	})
 	if err != nil {
@@ -317,6 +305,28 @@ func (s *Server) failTrelloImport(ctx context.Context, importID, reason string, 
 	}
 	s.removeFiles(ctx, staged)
 	return isFailed
+}
+
+// failTrelloImportIn fails the import in the transaction and returns its staged file keys, which
+// the caller deletes once the transaction has committed; none, and false, when the import was not
+// queued or running (or not abandoned).
+func failTrelloImportIn(ctx context.Context, tx pgx.Tx, importID, reason string, onlyIfAbandoned bool) (staged []string, isFailed bool, err error) {
+	var userID string
+	err = tx.QueryRow(ctx,
+		`WITH old AS (SELECT staged_keys FROM trello_imports WHERE id = $1 FOR UPDATE)
+		 UPDATE trello_imports t SET status = 'failed', error = $2, finished_at = now(), staged_keys = '{}'
+		 FROM old
+		 WHERE t.id = $1 AND t.status IN ('queued', 'running')
+		   AND (NOT $3 OR t.heartbeat_at < now() - make_interval(secs => $4))
+		 RETURNING t.user_id, old.staged_keys`, importID, reason, onlyIfAbandoned, trelloHeartbeatTimeout.Seconds()).Scan(&userID, &staged)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM trello_connections WHERE user_id = $1`, userID)
+	return staged, err == nil, err
 }
 
 // releaseStagedFiles deletes the files that no board took over, whatever way the job ended.
@@ -553,7 +563,7 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		return err
 	}
 	var plan *trelloimport.Plan
-	err = j.s.inTx(ctx, func(tx pgx.Tx) error {
+	err = j.s.inTxLockingUsers(ctx, append([]string{j.userID}, slices.Collect(maps.Values(j.mapping))...), func(tx pgx.Tx) error {
 		mapping, leftOut, err := restrictMapping(ctx, tx, j.userID, board.TeamID, j.mapping)
 		if err != nil {
 			return err

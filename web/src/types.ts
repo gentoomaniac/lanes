@@ -34,6 +34,8 @@ export interface BoardMember extends Person {
   role: "owner" | MemberRole;
   /** "owner" is the owning account, "board" an explicit row, "team" comes through a team and is managed there. */
   source: "owner" | "board" | "team";
+  /** The role of the explicit row, which a team may outdo: then it differs from `role`. */
+  explicit_role: MemberRole | null;
 }
 
 /** A team that owns a board or is a member of it. */
@@ -63,7 +65,8 @@ export interface Board {
   /** Exactly one of the two owner fields is set. */
   owner_user_id: string | null;
   owner_team_id: string | null;
-  created_by: string;
+  /** Null once the account that made the board is gone. */
+  created_by: string | null;
   visibility: Visibility;
   background: string;
   archived: boolean;
@@ -389,7 +392,8 @@ export interface AdminBoard {
   /** Exactly one of the two owners is set. */
   owner_user: NamedRef | null;
   owner_team: NamedRef | null;
-  created_by: NamedRef;
+  /** Null once the account that made the board is gone. */
+  created_by: NamedRef | null;
   visibility: Visibility;
   archived: boolean;
   member_count: number;

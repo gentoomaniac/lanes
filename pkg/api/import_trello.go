@@ -193,7 +193,7 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 
 	plan := trelloimport.BuildPlan(export, mapping, me.ID)
 	target := importTarget(me.ID, options.OwnerTeamID, options.Visibility)
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTxLockingUsers(r.Context(), append([]string{me.ID}, mappedUserIDs...), func(tx pgx.Tx) error {
 		if err := checkImportAccess(r.Context(), tx, me.ID, options.OwnerTeamID, mappedUserIDs); err != nil {
 			return err
 		}

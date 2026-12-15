@@ -283,6 +283,12 @@ func (s *Server) sendResetLink(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	var email, name, token string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		// Both users at once, in id order, with the strongest lock the two steps below need:
+		// two admins sending each other a link would otherwise each hold a share lock on
+		// themselves and wait for the update lock on the other.
+		if err := lockUsers(r.Context(), tx, lockNoKeyUpdate, me.ID, targetID); err != nil {
+			return err
+		}
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}

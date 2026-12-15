@@ -28,7 +28,7 @@ type adminBoard struct {
 	// Exactly one of OwnerUser and OwnerTeam is set.
 	OwnerUser    *namedRef `json:"owner_user"`
 	OwnerTeam    *namedRef `json:"owner_team"`
-	CreatedBy    namedRef  `json:"created_by"`
+	CreatedBy    *namedRef `json:"created_by"`
 	Visibility   string    `json:"visibility"`
 	Archived     bool      `json:"archived"`
 	MemberCount  int       `json:"member_count"`
@@ -58,15 +58,18 @@ var adminBoardSelect = `
 	       b.created_at,
 	       ` + isMemberOfBoard + ` AS is_member
 	FROM boards b
-	JOIN users cb ON cb.id = b.created_by
+	LEFT JOIN users cb ON cb.id = b.created_by
 	LEFT JOIN users ou ON ou.id = b.owner_user_id
 	LEFT JOIN teams ot ON ot.id = b.owner_team_id`
 
 func scanAdminBoard(row pgx.Row) (adminBoard, error) {
 	var b adminBoard
-	var ownerUserID, ownerUserName, ownerTeamID, ownerTeamName *string
-	err := row.Scan(&b.ID, &b.Title, &ownerUserID, &ownerUserName, &ownerTeamID, &ownerTeamName, &b.CreatedBy.ID, &b.CreatedBy.Name,
+	var ownerUserID, ownerUserName, ownerTeamID, ownerTeamName, createdByID, createdByName *string
+	err := row.Scan(&b.ID, &b.Title, &ownerUserID, &ownerUserName, &ownerTeamID, &ownerTeamName, &createdByID, &createdByName,
 		&b.Visibility, &b.Archived, &b.MemberCount, &b.CardCount, &b.LastActivity, &b.CreatedAt, &b.IsMember)
+	if createdByID != nil && createdByName != nil {
+		b.CreatedBy = &namedRef{ID: *createdByID, Name: *createdByName}
+	}
 	if ownerUserID != nil && ownerUserName != nil {
 		b.OwnerUser = &namedRef{ID: *ownerUserID, Name: *ownerUserName}
 	}
@@ -259,11 +262,34 @@ func logAdminActivity(ctx context.Context, tx pgx.Tx, boardID, adminID, kind str
 	return err
 }
 
-// lockUsersInOrder takes shared locks on the admin and the new owner together, in id order like
-// patchUser's exclusive locks, so that two transactions cannot wait for each other's user row.
-// Lock order of patchAdminBoard: users (this), team, board.
+// lockUsersInOrder takes shared locks on the given users together, in id order like patchUser's
+// exclusive locks, so that two transactions cannot wait for each other's user row. They come
+// before teams and boards (see lockBoard).
 func lockUsersInOrder(ctx context.Context, tx pgx.Tx, userIDs ...string) error {
-	_, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`, userIDs)
+	return lockUsers(ctx, tx, lockShare, userIDs...)
+}
+
+// The row locks that lockUsers takes. A foreign key to a user takes KEY SHARE, which is what a
+// transaction that merely references users needs to hold early; patchUser takes UPDATE.
+const (
+	lockKeyShare    = "FOR KEY SHARE"
+	lockShare       = "FOR SHARE"
+	lockNoKeyUpdate = "FOR NO KEY UPDATE"
+)
+
+// lockUsers locks the users in one statement, in id order, with the given row lock. Rows that do
+// not exist are not an error here: whoever needs them finds them missing.
+func lockUsers(ctx context.Context, tx pgx.Tx, mode string, userIDs ...string) error {
+	ids := make([]string, 0, len(userIDs))
+	for _, id := range userIDs {
+		if _, err := parseID(id); err == nil {
+			ids = append(ids, strings.ToLower(id))
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = ANY($1::uuid[]) ORDER BY id `+mode, sortedUnique(ids...))
 	return err
 }
 
@@ -310,8 +336,14 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 
 	var updated adminBoard
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if target != nil && target.UserID != nil {
-			if err := lockUsersInOrder(r.Context(), tx, me.ID, *target.UserID); err != nil {
+		// Lock order: users, teams, board (see lockBoard).
+		var lockedFor boardOwner
+		if target != nil {
+			var err error
+			if lockedFor, err = readBoardOwner(r.Context(), tx, boardID); err != nil {
+				return err
+			}
+			if err := lockTransferUsers(r.Context(), tx, me.ID, lockedFor, *target); err != nil {
 				return err
 			}
 		}
@@ -319,7 +351,7 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 			return err
 		}
 		if target != nil {
-			if err := lockBoardOwnerTarget(r.Context(), tx, *target); err != nil {
+			if err := lockTransferTeams(r.Context(), tx, lockedFor, *target); err != nil {
 				return err
 			}
 		}
@@ -331,7 +363,7 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 			return err
 		}
 		if target != nil {
-			from, err := transferBoardOwnership(r.Context(), tx, boardID, *target)
+			from, err := transferBoardOwnership(r.Context(), tx, boardID, *target, lockedFor)
 			if err != nil {
 				return err
 			}

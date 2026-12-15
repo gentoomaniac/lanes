@@ -19,12 +19,44 @@ type positionedRow struct {
 	position float64
 }
 
+// The lock order of every transaction, so that none can wait for another that waits for it:
+//
+//	users (all of them in one statement, in id order) -> teams (id order) -> boards (id order)
+//	-> lists and cards
+//
+// A change that needs a user, team or board lock takes it in this order; a request that finds
+// it needs an earlier kind after a later one (the owner of a board is only known by reading it)
+// reads first without a lock, locks in order, and validates what it read under the locks.
+
 // lockBoard serialises concurrent moves and membership changes on one board until the
-// transaction ends. Lock order everywhere: team (lockTeam), then board, then lists and cards.
+// transaction ends. Lock order everywhere: see above (teams, then board, then lists and cards).
 // Take the board lock before any insert under a list, because the insert's foreign key locks
 // would otherwise lock the list before the board.
+//
+// It also repeats, under the lock, the write access this request was granted on the board, so
+// that every mutation that locks its board is checked at the moment it changes something.
 func lockBoard(ctx context.Context, tx pgx.Tx, boardID string) error {
-	return lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID)
+	if err := lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID); err != nil {
+		return err
+	}
+	return recheckAccess(ctx, tx, boardID)
+}
+
+// inBoardTx runs fn in a transaction that holds the board lock and has re-checked the access of
+// the request.
+func (s *Server) inBoardTx(ctx context.Context, boardID string, fn func(tx pgx.Tx) error) error {
+	return s.inBoardTxWithUsers(ctx, boardID, nil, fn)
+}
+
+// inBoardTxWithUsers is inBoardTx for a change that writes rows referencing several users (the
+// actor and somebody else): they are locked first, see inTxLockingUsers.
+func (s *Server) inBoardTxWithUsers(ctx context.Context, boardID string, userIDs []string, fn func(tx pgx.Tx) error) error {
+	return s.inTxLockingUsers(ctx, userIDs, func(tx pgx.Tx) error {
+		if err := lockBoard(ctx, tx, boardID); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
 }
 
 // lockRow runs a locking query for one row; a row that is gone (deleted since the caller looked)

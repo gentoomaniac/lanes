@@ -69,7 +69,8 @@ export function BoardPage() {
     }
   }, [boardId, navigate]);
 
-  const isLive = useBoardEvents(boardId, (event) => {
+  // Visitors without a login read a world board but get no live stream.
+  const isLive = useBoardEvents(user ? boardId : undefined, (event) => {
     listeners.current.forEach((listener) => listener(event));
     clearTimeout(refetchTimer.current);
     refetchTimer.current = setTimeout(() => void refetchFromEvent(), REFETCH_DEBOUNCE_MS);

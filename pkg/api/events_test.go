@@ -202,26 +202,27 @@ func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
 	stream.expectNoEvent()
 }
 
-func TestAnonymousVisitorsCanFollowPublicBoardsOnly(t *testing.T) {
+func TestStreamsNeedALoginEvenForWorldBoards(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
 	publicID := createBoard(f.ada, obj{"title": "Open", "visibility": "world", "owner_team_id": f.teamID})
 	privateID := createBoard(f.ada, obj{"title": "Closed"})
 	visitor := e.newClient()
 
-	stream := visitor.mustOpenStream(publicID)
+	// Visitors read world boards but get no live updates: they reload.
+	for _, boardID := range []string{publicID, privateID, ""} {
+		if _, status := visitor.openStream(boardID); status != http.StatusUnauthorized {
+			t.Fatalf("anonymous on board %q: status %d", boardID, status)
+		}
+	}
+	// A logged-in stranger follows a world board read-only: board events, no chat.
+	stream := f.outsider.mustOpenStream(publicID)
 	f.ada.say(f.ada.channelNamed("Open"), "members only")
 	e.notifyBoard(publicID, "card.created")
 	if got := stream.next(); got["type"] != "card.created" {
 		t.Fatalf("got %v", got)
 	}
 	stream.expectNoEvent()
-
-	for _, boardID := range []string{privateID, ""} {
-		if _, status := visitor.openStream(boardID); status != http.StatusUnauthorized {
-			t.Fatalf("anonymous on board %q: status %d", boardID, status)
-		}
-	}
 	if _, status := f.outsider.openStream(privateID); status != http.StatusNotFound {
 		t.Fatalf("stranger on private board: status %d", status)
 	}

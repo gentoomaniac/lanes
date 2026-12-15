@@ -59,8 +59,14 @@ func teamRank(role string) int {
 // requireTeamRole returns the user's role in the team. Non-members get a 404 so that team
 // ids do not leak; members below minRole get a 403.
 func (s *Server) requireTeamRole(ctx context.Context, me *user, teamID, minRole string) (string, error) {
+	return requireTeamRoleIn(ctx, s.db, me, teamID, minRole)
+}
+
+// requireTeamRoleIn is requireTeamRole on the pool or inside a transaction. Inside a transaction
+// that holds the team lock (lockTeam), it is the check a concurrent removal cannot get around.
+func requireTeamRoleIn(ctx context.Context, q rowQuerier, me *user, teamID, minRole string) (string, error) {
 	var role string
-	err := s.db.QueryRow(ctx, `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
+	err := q.QueryRow(ctx, `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
 		teamID, me.ID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", errNotFound
@@ -235,11 +241,13 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	var boardIDs, sharedBoardIDs, keys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		// Lock the team first so that no board is created in or moved into it from here on, then
-		// its boards (in id order) so that no upload lands after the keys are collected.
+		// its boards, owned and shared (in id order, like everything that locks several boards),
+		// so that no upload lands after the keys are collected and no change of a member team
+		// waits for a lock the deletion takes in the opposite order.
 		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM teams WHERE id = $1 FOR UPDATE`, teamID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards WHERE owner_team_id = $1 ORDER BY id FOR UPDATE`, teamID); err != nil {
+		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards b WHERE `+boardsOfTeamSQL+` ORDER BY b.id FOR UPDATE`, teamID); err != nil {
 			return err
 		}
 		keys, err = deleteAttachmentRows(r.Context(), tx, `board_id IN (SELECT id FROM boards WHERE owner_team_id = $1)`, teamID)
@@ -360,6 +368,11 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 			if err := requireAnotherOwner(r.Context(), tx, teamID, targetID); err != nil {
 				return err
 			}
+		}
+		// The role decides who owns the team's boards: lock them (id order, after the team)
+		// before it changes, like every change of a board's access.
+		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards WHERE owner_team_id = $1 ORDER BY id FOR UPDATE`, teamID); err != nil {
+			return err
 		}
 		_, err := tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
 			teamID, targetID, body.Role)

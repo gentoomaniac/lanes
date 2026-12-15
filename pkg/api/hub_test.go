@@ -12,38 +12,26 @@ import (
 func TestHubCapsStreamsPerOwnerAndInTotal(t *testing.T) {
 	h := newHub()
 	for range maxStreamsPerUser {
-		if _, err := h.subscribe("ada", "", "", ""); err != nil {
+		if _, err := h.subscribe("ada", "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := h.subscribe("ada", "", "", ""); err != errTooManyStreams {
+	if _, err := h.subscribe("ada", "", ""); err != errTooManyStreams {
 		t.Fatalf("stream over the user cap: %v", err)
 	}
-	for range maxAnonymousStreamsPerIP {
-		if _, err := h.subscribe("", "", "192.0.2.1", "board"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := h.subscribe("", "", "192.0.2.1", "board"); err != errTooManyStreams {
-		t.Fatalf("stream over the address cap: %v", err)
-	}
-	if _, err := h.subscribe("", "", "192.0.2.2", "board"); err != nil {
-		t.Fatalf("another address: %v", err)
-	}
-
 	for h.count < maxStreams {
-		if _, err := h.subscribe(fmt.Sprint("user-", h.count), "", "", ""); err != nil {
+		if _, err := h.subscribe(fmt.Sprint("user-", h.count), "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := h.subscribe("bob", "", "", ""); err != errServerStreamsAtLimit {
+	if _, err := h.subscribe("bob", "", ""); err != errServerStreamsAtLimit {
 		t.Fatalf("stream over the server cap: %v", err)
 	}
 }
 
 func TestDroppedStreamIsDoneWithEventsStillQueued(t *testing.T) {
 	h := newHub()
-	sub, err := h.subscribe("ada", "", "", "board")
+	sub, err := h.subscribe("ada", "", "board")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +50,8 @@ func TestDroppedStreamIsDoneWithEventsStillQueued(t *testing.T) {
 
 func TestBoardEventsReachOnlyStreamsOfThatBoard(t *testing.T) {
 	h := newHub()
-	onBoard, _ := h.subscribe("ada", "", "", "board")
-	offBoard, _ := h.subscribe("ada", "", "", "")
+	onBoard, _ := h.subscribe("ada", "", "board")
+	offBoard, _ := h.subscribe("ada", "", "")
 
 	h.publish(event{BoardID: "board", Type: "card.created"})
 	h.publish(event{Type: "card.created"})

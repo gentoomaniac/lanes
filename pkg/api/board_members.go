@@ -16,13 +16,13 @@ const (
 
 // boardMembersSQL lists the people with a role on the board $1 (all of them, or only user $2):
 // the owner, explicit members, and the members of the owning team and of member teams. The role
-// is the effective one. The source is the explicit row when it gives that same role, so that
-// what the board's members can change on the board is marked "board".
+// is the effective one, the strongest of all sources; explicit_role is the row the board's
+// editors can change, if there is one (it may be weaker than what a team gives).
 const boardMembersSQL = `
 	SELECT u.id, u.name, u.email, u.avatar_color, a.level,
 	       CASE WHEN b.owner_user_id = u.id THEN '` + memberSourceOwner + `'
-	            WHEN bm.role IS NOT NULL AND CASE bm.role WHEN 'editor' THEN 3 ELSE 2 END = a.level THEN '` + memberSourceBoard + `'
-	            ELSE '` + memberSourceTeam + `' END
+	            WHEN bm.role IS NOT NULL THEN '` + memberSourceBoard + `'
+	            ELSE '` + memberSourceTeam + `' END, bm.role
 	FROM boards b
 	JOIN users u ON u.id = b.owner_user_id
 	             OR u.id IN (SELECT user_id FROM board_members WHERE board_id = b.id)
@@ -43,7 +43,7 @@ func (s *Server) boardMembers(ctx context.Context, boardID string, onlyUserID *s
 	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (boardMember, error) {
 		var m boardMember
 		var level boardRole
-		err := row.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &level, &m.Source)
+		err := row.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &level, &m.Source, &m.ExplicitRole)
 		m.Role = level.String()
 		return m, err
 	})
@@ -92,13 +92,7 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
-		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
-			return err
-		}
+	err = s.inBoardTxWithUsers(r.Context(), boardID, []string{me.ID, userID}, func(tx pgx.Tx) error {
 		if err := requireNotOwner(r.Context(), tx, boardID, userID); err != nil {
 			return err
 		}
@@ -146,9 +140,6 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
-			return err
-		}
 		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
 			return err
 		}
@@ -189,9 +180,6 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 	}
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
-		if err := recheckBoardRole(r.Context(), tx, me, boardID, minRole); err != nil {
 			return err
 		}
 		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
@@ -249,10 +237,10 @@ func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) 
 		if err := lockTeam(r.Context(), tx, teamID); err != nil {
 			return err
 		}
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+		if _, err := requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleMember); err != nil {
 			return err
 		}
-		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
 		var ownsBoard bool
@@ -299,9 +287,6 @@ func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
-			return err
-		}
 		tag, err := tx.Exec(r.Context(), `UPDATE board_member_teams SET role = $3 WHERE board_id = $1 AND team_id = $2`, boardID, teamID, body.Role)
 		if err == nil && tag.RowsAffected() == 0 {
 			return errNotFound
@@ -334,9 +319,6 @@ func (s *Server) deleteBoardTeam(w http.ResponseWriter, r *http.Request, me *use
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
-			return err
-		}
 		tag, err := tx.Exec(r.Context(), `DELETE FROM board_member_teams WHERE board_id = $1 AND team_id = $2`, boardID, teamID)
 		if err != nil {
 			return err
@@ -367,19 +349,6 @@ func (s *Server) writeBoardTeam(w http.ResponseWriter, status int, r *http.Reque
 		}
 	}
 	return errNotFound
-}
-
-// recheckBoardRole repeats the access check under the board lock: the check before the
-// transaction may be stale if the actor lost their role in the meantime.
-func recheckBoardRole(ctx context.Context, tx pgx.Tx, me *user, boardID string, minRole boardRole) error {
-	role, err := boardRoleOf(ctx, tx, me.ID, boardID)
-	if err != nil {
-		return err
-	}
-	if role < minRole {
-		return errForbidden
-	}
-	return nil
 }
 
 // errIsOwner answers a change to the owning account, who is a member that cannot be added to,

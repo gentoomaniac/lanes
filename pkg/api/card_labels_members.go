@@ -22,17 +22,20 @@ func (s *Server) addCardLabel(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	var labelOnBoard bool
-	err = s.db.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM labels WHERE id = $1 AND board_id = $2)`,
-		labelID, boardID).Scan(&labelOnBoard)
-	if err != nil {
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		var labelOnBoard bool
+		err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM labels WHERE id = $1 AND board_id = $2)`,
+			labelID, boardID).Scan(&labelOnBoard)
+		if err != nil {
+			return err
+		}
+		if !labelOnBoard {
+			return errNotFound
+		}
+		_, err = tx.Exec(r.Context(),
+			`INSERT INTO card_labels (card_id, label_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, labelID)
 		return err
-	}
-	if !labelOnBoard {
-		return errNotFound
-	}
-	_, err = s.db.Exec(r.Context(),
-		`INSERT INTO card_labels (card_id, label_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, labelID)
+	})
 	if err != nil {
 		return err
 	}
@@ -50,7 +53,11 @@ func (s *Server) removeCardLabel(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM card_labels WHERE card_id = $1 AND label_id = $2`, cardID, labelID); err != nil {
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `DELETE FROM card_labels WHERE card_id = $1 AND label_id = $2`, cardID, labelID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
@@ -74,10 +81,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	if role < roleViewer {
 		return badRequest("user is not a member of this board")
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTxWithUsers(r.Context(), boardID, []string{me.ID, userID}, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(r.Context(),
 			`INSERT INTO card_members (card_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, userID)
 		if err != nil || tag.RowsAffected() == 0 {
@@ -108,7 +112,11 @@ func (s *Server) removeCardMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM card_members WHERE card_id = $1 AND user_id = $2`, cardID, userID); err != nil {
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `DELETE FROM card_members WHERE card_id = $1 AND user_id = $2`, cardID, userID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})

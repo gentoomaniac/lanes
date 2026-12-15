@@ -217,9 +217,10 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
                   {member.name}
                   {member.user_id === user?.id && " (you)"}
                   {member.source === "team" && <span className="hint"> via team</span>}
+                  {member.source === "board" && member.explicit_role !== member.role && <span className="hint"> {member.role} via team</span>}
                 </span>
                 {canEdit && member.source === "board" ? (
-                  <select aria-label={`Role of ${member.name}`} value={member.role} onChange={(e) => void changeRole(member.user_id, e.target.value)}>
+                  <select aria-label={`Role of ${member.name}`} value={member.explicit_role ?? member.role} onChange={(e) => void changeRole(member.user_id, e.target.value)}>
                     {ROLES.map((role) => (
                       <option key={role} value={role}>
                         {role}
@@ -284,10 +285,10 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
 
         {view.my_role !== "reader" && <ArchivedSection />}
 
-        {canEdit && (
+        {view.my_role !== "reader" && (
           <Section title="Danger zone">
             <div className="row">
-              <button className="button" onClick={() => void archiveBoard()}>
+              <button className="button" disabled={!canEdit} aria-describedby={canEdit ? undefined : "owner-only-delete-note"} onClick={() => void archiveBoard()}>
                 Archive board
               </button>
               <button className="button danger" disabled={!isOwner} aria-describedby={isOwner ? undefined : "owner-only-delete-note"} onClick={() => void deleteBoard()}>
@@ -296,7 +297,7 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
             </div>
             {!isOwner && (
               <p id="owner-only-delete-note" className="hint">
-                {OWNER_ONLY_NOTE}
+                {canEdit ? OWNER_ONLY_NOTE : "Only editors can archive the board and only the board owner can delete it"}
               </p>
             )}
           </Section>

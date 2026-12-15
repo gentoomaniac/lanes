@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -76,6 +78,62 @@ func boardRoleBelowSQL(board, user string, minRole boardRole) string {
 // viewer, also through a team. Reading an instance or world board does not make a member.
 var isMemberOfBoard = boardRoleAtLeastSQL("b.id", "$1::uuid", roleViewer)
 
+// accessLog remembers, for one request, the access that requireBoardRole granted. The grant is made before the request body or an upload is read, so a mutation checks
+// it again inside its transaction (see recheckAccess): an editor who was demoted or removed
+// meanwhile cannot finish what they started.
+type accessLog struct {
+	mu     sync.Mutex
+	checks []accessCheck
+}
+
+type accessCheck struct {
+	userID, boardID string
+	minRole         boardRole
+}
+
+type accessLogKey struct{}
+
+func withAccessLog(ctx context.Context) context.Context {
+	return context.WithValue(ctx, accessLogKey{}, &accessLog{})
+}
+
+func recordAccess(ctx context.Context, check accessCheck) {
+	if log, ok := ctx.Value(accessLogKey{}).(*accessLog); ok {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		log.checks = append(log.checks, check)
+	}
+}
+
+// recheckAccess repeats the write access the request was granted on the board (every board when
+// boardID is empty) in the transaction: 403 or 404 when it is gone.
+func recheckAccess(ctx context.Context, tx pgx.Tx, boardID string) error {
+	log, ok := ctx.Value(accessLogKey{}).(*accessLog)
+	if !ok {
+		return nil
+	}
+	log.mu.Lock()
+	checks := slices.Clone(log.checks)
+	log.mu.Unlock()
+	for _, check := range checks {
+		if boardID != "" && check.boardID != boardID {
+			continue
+		}
+		role, err := boardRoleOf(ctx, tx, check.userID, check.boardID)
+		switch {
+		case err != nil:
+			return err
+		case role == roleNone:
+			return errNotFound
+		case role < check.minRole && check.minRole == roleOwner:
+			return errOwnerOnly
+		case role < check.minRole:
+			return errForbidden
+		}
+	}
+	return nil
+}
+
 // requireBoardRole fails unless me has at least minRole on the board. Users without any access
 // get a 404 so that board ids do not leak; logged-out visitors are asked to log in.
 func (s *Server) requireBoardRole(ctx context.Context, me *user, boardID string, minRole boardRole) (boardRole, error) {
@@ -89,6 +147,7 @@ func (s *Server) requireBoardRole(ctx context.Context, me *user, boardID string,
 	}
 	switch {
 	case role >= minRole && role != roleNone:
+		recordAccess(ctx, accessCheck{userID: userID, boardID: boardID, minRole: minRole})
 		return role, nil
 	case me == nil:
 		return roleNone, errUnauthorized

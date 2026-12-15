@@ -41,8 +41,8 @@ func TestVisitorsReadWorldBoardsOnly(t *testing.T) {
 		visitor.expect(http.StatusUnauthorized, "GET", "/api/boards/"+boardID, nil)
 		visitor.expect(http.StatusUnauthorized, "GET", "/api/boards/"+boardID+"/archived", nil)
 	}
-	// Streams: a world board may be followed read-only, others not.
-	f.e.newClient().mustOpenStream(f.boardID)
+	// Visitors get no live stream, not even for a world board.
+	visitor.expect(http.StatusUnauthorized, "GET", "/api/me/events?board="+f.boardID, nil)
 	visitor.expect(http.StatusUnauthorized, "GET", "/api/me/events?board="+f.instanceBoard, nil)
 	visitor.expect(http.StatusUnauthorized, "GET", "/api/me/events", nil)
 }

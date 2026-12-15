@@ -79,3 +79,34 @@ func TestDeletingTeamRacingBoardCreationLeavesNoBoards(t *testing.T) {
 		}
 	}
 }
+
+// Transferring a team's board takes team locks before the board lock, like deleteTeam and the
+// team membership changes do. Taking the board first deadlocked with them (a 503 "busy").
+func TestTransferringATeamBoardRacingTeamChangesDoesNotDeadlock(t *testing.T) {
+	e := newEnv(t)
+	ada, bob := e.register("ada"), e.register("bob")
+	isExpected := func(status int) bool {
+		return status == http.StatusOK || status == http.StatusNoContent || status == http.StatusNotFound ||
+			status == http.StatusForbidden || status == http.StatusConflict
+	}
+	for range 25 {
+		owning := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Owning"}))
+		target := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Target"}))
+		ada.expect(http.StatusCreated, "POST", "/api/teams/"+owning+"/members", obj{"user_id": bob.id, "role": "member"})
+		boardID := createBoard(ada, obj{"title": "Contested", "owner_team_id": owning})
+		statuses := raceStatuses(
+			func() int { return ada.do("POST", "/api/boards/"+boardID+"/transfer", obj{"team_id": target}, nil) },
+			func() int { return ada.do("DELETE", "/api/teams/"+owning, nil, nil) },
+			func() int { return ada.do("DELETE", "/api/teams/"+owning+"/members/"+bob.id, nil, nil) },
+			func() int { return ada.do("DELETE", "/api/teams/"+target, nil, nil) },
+		)
+		for i, status := range statuses {
+			if !isExpected(status) {
+				t.Fatalf("request %d racing a transfer: status %d (all: %v)", i, status, statuses)
+			}
+		}
+		for _, team := range []string{owning, target} {
+			ada.do("DELETE", "/api/teams/"+team, nil, nil)
+		}
+	}
+}

@@ -327,10 +327,12 @@ func moveLinks(ctx context.Context, tx pgx.Tx, fromTypeID, toTypeID string) erro
 }
 
 // requireAdminForGlobal re-checks inside the transaction that me is still an active instance
-// admin when the type is global (boardID nil); board types need no such check.
+// admin when the type is global (boardID nil); a board type locks its board instead.
 func requireAdminForGlobal(r *http.Request, tx pgx.Tx, me *user, boardID *string) error {
 	if boardID != nil {
-		return nil
+		// Under the board lock, before the link lock below may make the request wait for long:
+		// the editor's access is checked again there.
+		return lockBoard(r.Context(), tx, *boardID)
 	}
 	return requireActiveAdminTx(r, tx, me)
 }

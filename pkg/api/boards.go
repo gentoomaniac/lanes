@@ -20,7 +20,7 @@ type board struct {
 	// The owner is an account or a team: exactly one of the two is set.
 	OwnerUserID *string   `json:"owner_user_id"`
 	OwnerTeamID *string   `json:"owner_team_id"`
-	CreatedBy   string    `json:"created_by"`
+	CreatedBy   *string   `json:"created_by" doc:"The account that made the board; null once that account is gone."`
 	Visibility  string    `json:"visibility" enum:"members,instance,world" doc:"members: only the members; instance: every logged-in account can read; world: anyone with the link, without login."`
 	Background  string    `json:"background" doc:"A colour or gradient key, or an image reference."`
 	Archived    bool      `json:"archived"`
@@ -35,9 +35,12 @@ type boardMember struct {
 	AvatarColor string `json:"avatar_color"`
 	// Role is the effective role: owner, editor or viewer.
 	Role string `json:"role" enum:"owner,editor,viewer"`
-	// Source says where the role comes from: "owner" (the owning account), "board" (an
-	// explicit row, managed on the board) or "team" (the owning team or a member team).
+	// Source says where the person is managed: "owner" (the owning account), "board" (an
+	// explicit row, which editors can change or remove) or "team" (only through the owning
+	// team or a member team).
 	Source string `json:"source" enum:"owner,board,team" doc:"team: member only through a team (managed on the team page)."`
+	// ExplicitRole is the role of the explicit row, if any; Role may be stronger because of a team.
+	ExplicitRole *string `json:"explicit_role" enum:"editor,viewer" doc:"The role of the explicit board row, if any; role may be stronger because of a team."`
 }
 
 // boardTeam is a team that owns a board or is a member of it.
@@ -261,6 +264,9 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 			if err := lockTeam(r.Context(), tx, *body.OwnerTeamID); err != nil {
 				return err
 			}
+			if _, err := requireTeamRoleIn(r.Context(), tx, me, *body.OwnerTeamID, teamRoleMember); err != nil {
+				return err
+			}
 		}
 		err := tx.QueryRow(r.Context(),
 			`INSERT INTO boards (title, owner_user_id, owner_team_id, created_by, visibility, background)
@@ -439,10 +445,8 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 
 	var photoKeys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		photoKeys = nil // set only below, and only for the last run
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
-		if err := recheckBoardRole(r.Context(), tx, me, boardID, minRole); err != nil {
 			return err
 		}
 		_, err := tx.Exec(r.Context(),
@@ -483,13 +487,8 @@ func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleOwner); err != nil {
 		return err
 	}
-	err = s.deleteBoardAfter(r, boardID, func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
-		return recheckBoardRole(r.Context(), tx, me, boardID, roleOwner)
-	})
-	if err != nil {
+	// deleteBoardAfter locks the board, which checks the owner's access again.
+	if err := s.deleteBoardAfter(r, boardID, nil); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -533,8 +532,11 @@ func (s *Server) starBoard(w http.ResponseWriter, r *http.Request, me *user) err
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleViewer); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(r.Context(),
-		`INSERT INTO board_stars (board_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, boardID, me.ID)
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(),
+			`INSERT INTO board_stars (board_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, boardID, me.ID)
+		return err
+	})
 	if err != nil {
 		return err
 	}

@@ -154,6 +154,7 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID string, ca
 	var created attachment
 	var replacedKeys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		replacedKeys = nil // set only for a board photo, and only by the last run
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
@@ -242,8 +243,11 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 		return err
 	}
 	var filename, contentType, key string
-	err = s.db.QueryRow(r.Context(), `SELECT filename, content_type, storage_key FROM attachments WHERE id = $1`, attachmentID).
-		Scan(&filename, &contentType, &key)
+	var isWorldReadable bool
+	err = s.db.QueryRow(r.Context(),
+		`SELECT a.filename, a.content_type, a.storage_key, b.visibility = 'world'
+		 FROM attachments a JOIN boards b ON b.id = a.board_id WHERE a.id = $1`, attachmentID).
+		Scan(&filename, &contentType, &key, &isWorldReadable)
 	if err != nil {
 		return err
 	}
@@ -268,7 +272,10 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	// The file never changes, so the id is a good ETag; revalidating on every use keeps lost
 	// access effective.
 	header.Set("ETag", `"`+attachmentID+`"`)
-	header.Set("Cache-Control", "private, no-cache")
+	if isWorldReadable {
+		// Anybody may read it, so the browser may keep it as long as it revalidates.
+		header.Set("Cache-Control", "private, no-cache")
+	}
 	http.ServeContent(w, r, filename, file.ModTime(), file)
 	return nil
 }

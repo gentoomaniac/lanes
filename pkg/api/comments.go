@@ -55,13 +55,13 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	var commentID string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	mentioned := mentionedUserIDs(body)
+	err = s.inBoardTxWithUsers(r.Context(), boardID, append([]string{me.ID}, mentioned...), func(tx pgx.Tx) error {
 		err := tx.QueryRow(r.Context(), `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, $3) RETURNING id`,
 			cardID, me.ID, body).Scan(&commentID)
 		if err != nil {
 			return err
 		}
-		mentioned := mentionedUserIDs(body)
 		return recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "comment_added",
 			Data: map[string]any{"comment_id": commentID, "mentioned": mentioned}, Direct: mentioned,
@@ -87,8 +87,11 @@ func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1`,
-		commentID, body); err != nil {
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1`, commentID, body)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
@@ -104,7 +107,11 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM comments WHERE id = $1`, commentID); err != nil {
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `DELETE FROM comments WHERE id = $1`, commentID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "card.detail"})

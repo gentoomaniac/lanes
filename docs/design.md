@@ -200,11 +200,16 @@ the card detail's members.
 
 **Logged-out visitors** can read `world` boards and nothing else: `GET /api/boards/{id}`, `.../archived`,
 `GET /api/cards/{id}` (with checklists, comments, attachments and labels), `GET /api/cards/{id}/links`,
-`GET /api/attachments/{id}` and the event stream `GET /api/me/events?board=` (read-only, no chat or
-notifications). These are registered with `routePublicRead`, which accepts GET patterns only
+`GET /api/attachments/{id}`. They get no live event stream (it needs a login): they reload to see
+changes. These are registered with `routePublicRead`, which accepts GET patterns only
 (it panics on anything else when the server starts) and limits each address to 600 requests per
 minute (`429`); every other endpoint answers `401` without a login. A board that is `members` or
 `instance` answers `401` as well, so a visitor cannot tell it from one that does not exist.
+
+**Caching.** Every `/api` response carries `Cache-Control: private, no-store` and `Vary: Cookie,
+Authorization`, because what is answered depends on who asks and a browser must not keep what a
+user may lose access to. The one exception is an attachment of a `world` board (`private,
+no-cache`: kept, but revalidated on every use).
 
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
 member endpoints) include `members: [{user_id, name, email, avatar_color, role}]`. Deleting a team
@@ -231,8 +236,9 @@ blue` labels with empty names.
   members: [{user_id, name, email, avatar_color, role, source}], // everybody with a role: the owner, explicit members and
                                                            // the people of the owning and member teams; role is the
                                                            // effective one ("owner"|"editor"|"viewer"); source is "owner"
-                                                           // (the owning account), "board" (an explicit row, managed on
-                                                           // the board) or "team" (via a team: change it on the team);
+                                                           // (the owning account), "board" (an explicit row, which
+                                                           // explicit_role names: a team may give more) or "team"
+                                                           // (only via a team: change it on the team);
                                                            // email is omitted unless the viewer is a member
   teams:   [{team_id, name, role, source}],                // the owning team (source "owner") and member teams ("board")
   labels:  [{id, name, color}],
@@ -327,15 +333,14 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   must be written within 10s, or the stream ends: a reader that stopped reading cannot hold its
   handler (which also runs the session check). If the LISTEN connection breaks, all streams are
   closed and it reconnects with backoff (1s to 30s); browsers reconnect and refetch.
-- **Caps.** A user may hold 20 streams, a logged-out viewer 20 per address (`X-Real-IP` from
-  nginx, which is the only way to reach the server; else the peer address); more get `429`. A
+- **Caps.** A user may hold 20 streams; more get `429`. A
   server process holds at most 5000 streams; more get `503`. Constants in `pkg/api/events.go`.
 - **One stream per tab.** Browsers allow six HTTP/1.1 connections per host, so a tab holds a single
   stream for everything (decided 2026-12-15; before, each tab had a board and a chat stream and
   three tabs stalled every further request). `GET /api/me/events` carries the chat events of the
-  logged-in user (see Chat) and, with `?board=<id>`, the events of that one board. Logged-out
-  visitors use the same endpoint with the `board` of a world board and get no chat events;
-  without a board they get `401`. The board needs at least the `reader` role (`401`/`404` as for the
+  logged-in user (see Chat) and, with `?board=<id>`, the events of that one board. The stream
+  needs a login, also for world boards (visitors get `401` and reload instead; decided in the
+  review of the ownership change). The board needs at least the `reader` role (`401`/`404` as for the
   board itself, a malformed id is a `404`), checked before the stream starts. The old
   `GET /api/boards/{id}/events` and `GET /api/chat/events` are gone (there were no other clients).
   Notifications go through this stream too (frames named `notification`).
@@ -487,6 +492,15 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   watching, card links (hidden cards), attachments, search, SSE rechecks, Trello import
   (a visibility choice instead of "mark as external"), the admin boards panel, the UI (member
   list with editor / viewer, board settings with owner, visibility and transfer).
+  Consequence accepted by the user (no real data yet): every member of a team now has access to
+  all boards the team owns, also to those that used to be private within the team. A rollback
+  (the migration's Down) gives the old model the effective access the new one granted, before
+  the access function is dropped: every owner, editor and viewer (also through the owning or a
+  member team) gets a board admin, member or observer row, merged with the explicit rows by the
+  strongest role; a creator with no access gets nothing, because the creator is never taken for
+  an owner. Team boards become team-visible, `instance` boards members-only. Tested up, down
+  and up again, with a creator who left the team and a team admin who did not make the board.
+  `created_by` is nullable (`ON DELETE SET NULL`): a team board outlives its creator.
 
 ### How it is built
 
@@ -517,7 +531,22 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   function, `transferBoardOwnership`. The previous owner (account or team) stays on the board as
   an editor, so a transfer never locks out the person who made the board. A transfer to a team
   needs the actor in that team; the admin panel is not bound by that. A new account owner must be
-  active. Lock order: user, team, board.
+  active. A transfer reads the owner without a lock, locks the actor, the previous owner and the
+  target account together, then the owning and target team FOR SHARE, then the board, and fails
+  with `409` if the owner changed in between (so it cannot deadlock with `deleteTeam`, a team
+  change or `patchUser`).
+- **Global lock order.** Users (all in one statement, id order), then teams (id order), then boards
+  (id order), then lists and cards; written down at `lockBoard` in `position.go`. A team role
+  change locks the boards the team owns before it changes the role. Creates (lists, comments,
+  cards, labels, checklists and items, attachments, links, chat messages), stars and chat read
+  markers run in a transaction that rechecks the access first. A change that writes rows for the
+  actor and another user (adding a member or a card member, a comment or chat message with
+  mentions, an import) first locks both FOR KEY SHARE in id order (`inTxLockingUsers`), as
+  `patchUser` takes its locks; the reset link of an admin locks the admin and the target FOR NO
+  KEY UPDATE together. Notification fan-out to watchers is not locked in advance. As a safety net
+  `inTx` runs a transaction again, up to three times with a short random pause, when Postgres
+  aborts it as a deadlock (40P01) or serialization failure (40001); that is safe because the
+  callers write files, events and mail only after the transaction, never inside it.
 - **Chat.** Board channels: owner, editors and viewers read, only owner and editors write (the
   chat section's rule that viewers read only stands). Readers have no channel.
 - **Watching and notifications.** Watching needs membership (`403` for readers). The watches of
@@ -531,13 +560,22 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   without a login the top bar offers "Log in", chat and notifications are absent, and a notice
   says the board is read-only.
 - **Admin panel.** The list shows `owner_user` or `owner_team` and `created_by`; filters
-  `owner_team_id` (a team, or `personal`) and `owner_user_id`; `PATCH` takes `visibility`,
+  `owner_team_id` (a team, or `personal`) and `user_id` with `relation`; `PATCH` takes `visibility`,
   `owner_user_id` or `owner_team_id`; joining makes the admin an editor.
 - **Not built.** "Activity visibility" (owner-only) does not exist yet, because the activity view
   is not built; the settings panel shows owner, visibility, transfer and delete.
-- **Migration numbering.** The migration is `00012`; `00011` is left free for the Trello account
-  import. goose applies a missing lower version on a fresh database in order; a database that
-  has 12 applied before 11 arrives needs `goose` out-of-order mode (not enabled).
+- **Migration numbering.** The migration is `00012`: `00011` belongs to the Trello account
+  import, which merges first.
+- **Access is checked again where the change happens.** `requireBoardRole` grants write access
+  before the body or an upload is read, and remembers the grant in the request. Every
+  transaction repeats it before it changes anything: `lockBoard` (so `inBoardTx`) does it under
+  the board lock, `inTx` at its start, the chat helper `inChannelTx` under the team or board lock.
+  An editor who was demoted or removed meanwhile gets `403` or `404` and changes nothing; every
+  access `requireBoardRole` grants is remembered, so a read access to a link's other board is
+  checked again under that board's lock too. There is one mechanism, no separate rechecks. Team
+  membership of a target team (board creation, member team, transfer) is checked in the
+  transaction after `lockTeam`, so a concurrent removal cannot be outrun. Deleting a team locks
+  the boards it owns or is a member of, in id order, before its rows go.
 
 ### Frontend
 
@@ -1538,6 +1576,9 @@ Design notes behind them:
 ## Known limitations
 
 Accepted for now (low impact, found in review 2026-12-15):
+- `board_access_level` is called per board in the lists (home page, search, admin panel). At
+  20,000 boards that measured 244 ms; if it ever hurts, prefilter with indexed `EXISTS` on the
+  member tables before calling it.
 - The SMTP password is stored in plain text in `server_settings` (the server needs it to log in
   to the mail server) and is also readable from the process environment when set there. Protect
   database access and backups like the password of any service account. It is never sent to the

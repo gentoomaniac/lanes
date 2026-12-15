@@ -258,6 +258,7 @@ func (s *Server) deleteCardLink(w http.ResponseWriter, r *http.Request, me *user
 		return err
 	}
 	var bestRole boardRole
+	var bestBoardID string
 	for _, cardID := range []string{from, to} {
 		var boardID string
 		if err := s.db.QueryRow(r.Context(), boardIDQueries[kindCard], cardID).Scan(&boardID); err != nil {
@@ -267,7 +268,9 @@ func (s *Server) deleteCardLink(w http.ResponseWriter, r *http.Request, me *user
 		if err != nil {
 			return err
 		}
-		bestRole = max(bestRole, role)
+		if role > bestRole {
+			bestRole, bestBoardID = role, boardID
+		}
 	}
 	switch {
 	case bestRole == roleNone:
@@ -275,7 +278,13 @@ func (s *Server) deleteCardLink(w http.ResponseWriter, r *http.Request, me *user
 	case bestRole < roleEditor:
 		return errForbidden
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM card_links WHERE id = $1`, linkID); err != nil {
+	// The transaction checks again, as for every write, that the role that allowed this still holds.
+	recordAccess(r.Context(), accessCheck{userID: me.ID, boardID: bestBoardID, minRole: roleEditor})
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `DELETE FROM card_links WHERE id = $1`, linkID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	s.notifyCardLinks(r, from, to)

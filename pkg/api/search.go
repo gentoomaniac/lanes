@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -52,7 +53,7 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 			 FROM boards b
 			 JOIN cards c ON c.board_id = b.id
 			 JOIN lists l ON l.id = c.list_id
-			 WHERE (`+isMemberOfBoard+` OR ($5 AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader)+`)) AND NOT b.archived AND NOT l.archived AND NOT c.archived
+			 WHERE board_access_level(b.id, $1::uuid) >= CASE WHEN $5 THEN `+strconv.Itoa(int(roleReader))+` ELSE `+strconv.Itoa(int(roleViewer))+` END AND NOT b.archived AND NOT l.archived AND NOT c.archived
 			   AND (c.title ILIKE $2 OR c.description ILIKE $2)
 			   AND ($4::uuid IS NULL OR b.id = $4::uuid)
 			 ORDER BY c.title ILIKE $2 DESC, c.updated_at DESC

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	mathrand "math/rand/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -202,6 +203,11 @@ func (s *Server) wrap(h handler, loginRequired bool, limit bodyLimit) http.Handl
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginRequired bool) error {
+	// What answers depend on who asks, so no shared cache may keep them and the browser must not
+	// keep what a user may lose access to. Attachments of world boards are the one exception.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Vary", "Cookie, Authorization")
+	r = r.WithContext(withAccessLog(r.Context()))
 	auth, err := s.authenticate(r)
 	if err != nil {
 		return err
@@ -341,13 +347,63 @@ func (o *optional[T]) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, &o.Value)
 }
 
-// inTx runs fn in a transaction that is rolled back if fn fails.
+// maxTxAttempts is how often inTx runs a transaction that Postgres aborted as a deadlock or a
+// serialization failure.
+const maxTxAttempts = 3
+
+// inTx runs fn in a transaction that is rolled back if fn fails. A transaction that Postgres
+// aborts as a deadlock (40P01) or a serialization failure (40001) runs again, up to
+// maxTxAttempts times, after a short random pause: the callers only change the database inside
+// fn (files, events and mail follow after it), so running it again is safe. fn must set what it
+// reports to the caller, not add to it.
 func (s *Server) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return s.inTxLockingUsers(ctx, nil, fn)
+}
+
+// inTxLockingUsers is inTx that first locks the given users FOR KEY SHARE, together and in id
+// order, as the first thing: a transaction that writes rows referencing two users (an actor and
+// the person it adds, mentions or imports) would otherwise take their foreign key locks one at a
+// time, in the order of its inserts, and deadlock with patchUser, which locks users in id order.
+func (s *Server) inTxLockingUsers(ctx context.Context, userIDs []string, fn func(tx pgx.Tx) error) error {
+	var err error
+	for attempt := 1; ; attempt++ {
+		err = s.runTx(ctx, userIDs, fn)
+		if !isRetryable(err) || attempt == maxTxAttempts {
+			return err
+		}
+		pause := time.Duration(5+mathrand.IntN(20*attempt)) * time.Millisecond
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return err
+		}
+	}
+}
+
+// isRetryable is true for the errors Postgres reports for a transaction it aborted to resolve
+// a conflict: deadlock_detected and serialization_failure.
+func isRetryable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")
+}
+
+func (s *Server) runTx(ctx context.Context, userIDs []string, fn func(tx pgx.Tx) error) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if len(userIDs) > 0 {
+		if err := lockUsers(ctx, tx, lockKeyShare, userIDs...); err != nil {
+			return err
+		}
+	}
+	// The access the request was granted is checked again before anything changes, also by
+	// transactions that do not lock their board (those that do check again under the lock). It
+	// cannot be after fn: a change may take away the actor's own access, like leaving a board.
+	if err := recheckAccess(ctx, tx, ""); err != nil {
+		return err
+	}
 	if err := fn(tx); err != nil {
 		return err
 	}

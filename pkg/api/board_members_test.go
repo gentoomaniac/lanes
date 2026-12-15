@@ -19,9 +19,10 @@ func TestBoardMembersSayWhetherTheyComeFromTheBoardOrTheTeam(t *testing.T) {
 	if added["source"] != "board" || added["role"] != "viewer" {
 		t.Fatalf("added member: %v", added)
 	}
-	// Cy is in the team too: the strongest role wins, here the team's editor.
+	// Cy is in the team too: the strongest role wins, here the team's editor, but the explicit
+	// viewer row stays visible and manageable.
 	added = ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": cy.id, "role": "viewer"})
-	if added["source"] != "team" || added["role"] != "editor" {
+	if added["source"] != "board" || added["role"] != "editor" || added["explicit_role"] != "viewer" {
 		t.Fatalf("member who is in the team: %v", added)
 	}
 
@@ -30,7 +31,7 @@ func TestBoardMembersSayWhetherTheyComeFromTheBoardOrTheTeam(t *testing.T) {
 		member := m.(obj)
 		sources[member["name"].(string)] = member["source"].(string)
 	}
-	want := map[string]string{"ada": "team", "bob": "team", "cy": "team", "dee": "board"}
+	want := map[string]string{"ada": "team", "bob": "team", "cy": "board", "dee": "board"}
 	if len(sources) != len(want) || sources["ada"] != want["ada"] || sources["bob"] != want["bob"] || sources["cy"] != want["cy"] || sources["dee"] != want["dee"] {
 		t.Fatalf("sources %v, want %v", sources, want)
 	}
