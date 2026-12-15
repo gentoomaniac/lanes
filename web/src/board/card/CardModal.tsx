@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError, errorMessage } from "../../api";
 import { Avatar, AvatarStack } from "../../components/Avatar";
 import { Dialog } from "../../components/Dialog";
@@ -51,7 +51,9 @@ export function CardModal() {
   const [card, setCard] = useState<CardDetail | null>(null);
   const [loadError, setLoadError] = useState("");
 
-  const close = useCallback(() => navigate(`/b/${boardId}`), [navigate, boardId]);
+  const { search } = useLocation();
+  // Keeps the filter in the URL query when the dialog closes.
+  const close = useCallback(() => navigate({ pathname: `/b/${boardId}`, search }), [navigate, boardId, search]);
 
   useEffect(() => {
     setCard(null);

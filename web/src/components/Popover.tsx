@@ -9,6 +9,9 @@ interface PopoverProps {
   /** Heading inside the panel. */
   title?: string;
   align?: "left" | "right";
+  /** Set both to control the panel from outside, e.g. to open it with a shortcut. */
+  isOpen?: boolean;
+  onOpenChange?: (isOpen: boolean) => void;
   children: (close: () => void) => ReactNode;
 }
 
@@ -18,8 +21,10 @@ const VIEWPORT_MARGIN_PX = 8;
  * A button that opens a floating panel. The panel is fixed-positioned in a portal so that
  * scrolling or overflow-hidden ancestors (lists, dialogs) cannot clip it.
  */
-export function Popover({ button, buttonClassName = "", buttonTitle, title, align = "left", children }: PopoverProps) {
-  const [isOpen, setIsOpen] = useState(false);
+export function Popover({ button, buttonClassName = "", buttonTitle, title, align = "left", isOpen: controlledIsOpen, onOpenChange, children }: PopoverProps) {
+  const [ownIsOpen, setOwnIsOpen] = useState(false);
+  const isOpen = controlledIsOpen ?? ownIsOpen;
+  const setIsOpen = onOpenChange ?? setOwnIsOpen;
   const [style, setStyle] = useState<CSSProperties>({ visibility: "hidden" });
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -32,6 +37,12 @@ export function Popover({ button, buttonClassName = "", buttonTitle, title, alig
     const left = Math.max(VIEWPORT_MARGIN_PX, Math.min(preferredLeft, window.innerWidth - panel.width - VIEWPORT_MARGIN_PX));
     setStyle({ left, top: anchor.bottom + 4, maxHeight: window.innerHeight - anchor.bottom - 2 * VIEWPORT_MARGIN_PX });
   }, [isOpen, align]);
+
+  // The panel is hidden until positioned, and hidden elements cannot take focus (no autoFocus).
+  const isPositioned = style.visibility !== "hidden";
+  useEffect(() => {
+    if (isOpen && isPositioned) panelRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+  }, [isOpen, isPositioned]);
 
   useEffect(() => {
     if (!isOpen) return;

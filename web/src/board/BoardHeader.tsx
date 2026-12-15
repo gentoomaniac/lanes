@@ -8,6 +8,7 @@ import { Popover } from "../components/Popover";
 import { useSession } from "../session";
 import type { Board, Visibility } from "../types";
 import { useBoard } from "./BoardContext";
+import { BoardFilter } from "./BoardFilter";
 import { BoardSettings } from "./BoardSettings";
 
 const VISIBILITY_ICONS: Record<Visibility, "lock" | "team" | "globe"> = { private: "lock", team: "team", public: "globe" };
@@ -80,6 +81,7 @@ export function BoardHeader() {
         <span className="board-button static">{visibilityBadge}</span>
       )}
       <span className="spacer" />
+      <BoardFilter />
       <AvatarStack people={view.members} max={5} />
       {user && (
         <button className="board-button icon" aria-label="Board menu" title="Board menu" onClick={() => setIsSettingsOpen(true)}>

@@ -1,14 +1,15 @@
 import { DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, ApiError, errorMessage } from "../api";
 import { backgroundStyle } from "../backgrounds";
 import { Composer } from "../components/Composer";
 import { useSession } from "../session";
-import type { BoardView, List, MoveResult } from "../types";
+import type { BoardView, CardSummary, List, MoveResult } from "../types";
 import { BoardContext, type BoardContextValue } from "./BoardContext";
 import { BoardHeader } from "./BoardHeader";
 import { ListColumn } from "./ListColumn";
+import { filterToParams, isFilterActive, matchesFilter, parseFilter, type CardFilter } from "./filter";
 import { useBoardEvents, type BoardEvent } from "./liveUpdates";
 import { moveCardLocally, moveListLocally, sortedLists } from "./model";
 import "./board.css";
@@ -25,6 +26,9 @@ export function BoardPage() {
   const [view, setView] = useState<BoardView | null>(null);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [toast, setToast] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filter = useMemo(() => parseFilter(searchParams), [searchParams]);
+  const setFilter = useCallback((next: CardFilter) => setSearchParams(filterToParams(next), { replace: true }), [setSearchParams]);
 
   const reload = useCallback(async () => {
     try {
@@ -87,6 +91,8 @@ export function BoardPage() {
 
   const context = useMemo<BoardContextValue | null>(() => {
     if (!view) return null;
+    const isFiltering = isFilterActive(filter);
+    const filterContext = { labels: view.labels, members: view.members, myUserId: user?.id, now: Date.now() };
     return {
       view,
       canEdit: view.my_role !== "observer",
@@ -96,8 +102,12 @@ export function BoardPage() {
       reload,
       showError: setToast,
       subscribe,
+      filter,
+      setFilter,
+      isFiltering,
+      isCardShown: (card: CardSummary) => !isFiltering || matchesFilter(card, filter, filterContext),
     };
-  }, [view, reload, subscribe]);
+  }, [view, reload, subscribe, filter, setFilter, user?.id]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;

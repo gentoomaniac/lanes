@@ -10,8 +10,8 @@ import { CardFront } from "./CardFront";
 import { cardsOfList, toSummary, upsertCard } from "./model";
 
 export function ListColumn({ list, index }: { list: List; index: number }) {
-  const { view, canEdit, setView, showError } = useBoard();
-  const cards = cardsOfList(view.cards, list.id);
+  const { view, canEdit, setView, showError, isCardShown } = useBoard();
+  const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
 
   const rename = async (title: string) => {
     const setTitle = (newTitle: string) =>

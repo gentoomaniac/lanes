@@ -199,6 +199,30 @@ result at `/b/{board}/c/{card}`.
 `activity` table (`kind` = `card_created`, `card_moved`, `card_archived`, `list_created`,
 `comment_added`); there is no endpoint to read it yet.
 
+### Board filter and shortcuts
+
+The board filter is client-side only, over the cards the board view already holds; the server
+knows nothing about it.
+
+- **URL.** The state lives in the query string, so it survives a reload and can be shared:
+  `?q=<keyword>&labels=<id,id,none>&members=<id,me,none>&due=<overdue|day|week|none|done>`.
+  Opening and closing a card keeps the query. `me` means whoever opens the link; `none` means
+  "no labels" / "no members".
+- **Semantics.** Within labels and within members any choice matches; all groups (keyword,
+  labels, members, due) must match. The keyword is a case-insensitive substring of the title,
+  a label name or a member name (descriptions are not in the board view). `day`/`week` are
+  not-yet-complete cards due within the next 24 hours / 7 days, `overdue` is past due and not
+  complete, `done` is "marked complete".
+- **Display.** Non-matching cards are hidden. While a filter is active the header shows
+  "N cards match · Clear" next to the Filter button.
+- **Drag and drop while filtered: cards cannot be dragged.** The drop index inside a list with
+  hidden cards would not map to a position among all cards, so the simplest correct behaviour
+  is to disable card dragging (tooltip "Clear the filter to move cards"). Lists can still be
+  dragged. Cards can still be created; a new card that does not match is hidden.
+- **Shortcuts** (`useShortcut`): `/` focuses the search box, `f` opens the filter panel, `Esc`
+  closes the panel, the search dropdown or a dialog. They do not fire while typing in an input,
+  textarea or select, with modifier keys, or while a dialog is open.
+
 ### Live updates
 
 Changes reach everybody who has the board open through Server-Sent Events, without reloading.

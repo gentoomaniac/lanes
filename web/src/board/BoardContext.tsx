@@ -1,6 +1,7 @@
 import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
 import { errorMessage } from "../api";
-import type { BoardView } from "../types";
+import type { BoardView, CardSummary } from "../types";
+import type { CardFilter } from "./filter";
 import type { BoardEvent } from "./liveUpdates";
 
 export interface BoardContextValue {
@@ -12,6 +13,11 @@ export interface BoardContextValue {
   /** Refetches the board, e.g. after the server renumbered positions or a change failed. */
   reload: () => Promise<void>;
   showError: (message: string) => void;
+  /** The card filter from the URL; cards it does not match are hidden. */
+  filter: CardFilter;
+  setFilter: (filter: CardFilter) => void;
+  isFiltering: boolean;
+  isCardShown: (card: CardSummary) => boolean;
   /** Calls listener with every live event (and resyncs) until the returned function is called. */
   subscribe: (listener: (event: BoardEvent) => void) => () => void;
 }

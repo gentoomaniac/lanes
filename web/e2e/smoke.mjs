@@ -197,6 +197,31 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForSelector(".card-dialog", { hidden: true });
 
+  step("filter by label hides the other cards and survives a reload");
+  const cardCount = async () => (await page.$$(".card-front")).length;
+  await page.keyboard.press("f");
+  await page.waitForSelector(".filter-panel");
+  await page.click(".filter-panel fieldset:nth-of-type(1) .picker-row:nth-of-type(2) input");
+  await sleep(300);
+  await shot("05a2-filter-panel");
+  await page.keyboard.press("Escape");
+  if ((await cardCount()) !== 1) problems.push(`label filter should leave 1 card, found ${await cardCount()}`);
+  if (!page.url().includes("labels=")) problems.push("filter is not in the URL");
+  if (!(await page.$eval(".filter-status", (el) => el.textContent)).includes("1 card matches")) problems.push("filter status does not count the matches");
+  await shot("05a3-filtered");
+  await page.reload();
+  await page.waitForSelector(".filter-status");
+  if ((await cardCount()) !== 1) problems.push("filter was lost on reload");
+  await page.click(".card-front");
+  await page.waitForSelector(".card-dialog");
+  if (!page.url().includes("labels=")) problems.push("opening a card dropped the filter");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".card-dialog", { hidden: true });
+  if (!page.url().includes("labels=")) problems.push("closing a card dropped the filter");
+  await clickText(".filter-status button", "Clear");
+  await sleep(200);
+  if ((await cardCount()) !== 3 || (await page.$(".filter-status"))) problems.push("clearing the filter did not bring the cards back");
+
   step("board settings: background, archive and restore");
   const boardId = page.url().split("/b/")[1].split("/")[0];
   await page.click('[aria-label="Board menu"]');
@@ -306,6 +331,14 @@ try {
   await shot("07-card-dark");
   await page.keyboard.press("Escape");
   await shot("08-board-dark");
+  await page.keyboard.press("f");
+  await page.waitForSelector(".filter-panel");
+  await sleep(200);
+  await page.keyboard.type("ship");
+  await sleep(300);
+  await shot("08b-filter-dark");
+  await page.keyboard.press("Escape");
+  await clickText(".filter-status button", "Clear");
 
   step("phone width");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });

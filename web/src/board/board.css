@@ -75,6 +75,65 @@
   stroke: #f5cd47;
 }
 
+.board-button.active {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.filter-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  white-space: nowrap;
+}
+
+.filter-status .link-button {
+  color: inherit;
+  font-size: inherit;
+}
+
+/* Filter panel (in a popover) */
+.filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 280px;
+  max-width: 100%;
+}
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.filter-group legend {
+  padding: 0 0 4px;
+}
+
+.filter-group input:not([type="checkbox"], [type="radio"]) {
+  font-weight: 400;
+  font-size: 14px;
+}
+
+.filter-panel .picker-row {
+  padding: 2px 4px;
+}
+
+.filter-swatch {
+  min-height: 20px;
+  line-height: 20px;
+  font-size: 12px;
+}
+
 /* Canvas and lists */
 .board-canvas {
   flex: 1;

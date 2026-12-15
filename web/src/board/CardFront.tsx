@@ -1,5 +1,5 @@
 import { Draggable } from "@hello-pangea/dnd";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { AvatarStack } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import type { CardSummary } from "../types";
@@ -8,13 +8,16 @@ import { colorValue } from "./colors";
 import { dueState, formatDate } from "./dates";
 
 export function CardFront({ card, index }: { card: CardSummary; index: number }) {
-  const { view, canEdit } = useBoard();
+  const { view, canEdit, isFiltering } = useBoard();
   const navigate = useNavigate();
+  const { search } = useLocation();
+  // The URL query holds the filter, which has to survive opening a card.
+  const openCard = () => navigate({ pathname: `/b/${view.board.id}/c/${card.id}`, search });
   const labels = view.labels.filter((label) => card.label_ids.includes(label.id));
   const members = view.members.filter((member) => card.member_ids.includes(member.user_id));
 
   return (
-    <Draggable draggableId={card.id} index={index} isDragDisabled={!canEdit}>
+    <Draggable draggableId={card.id} index={index} isDragDisabled={!canEdit || isFiltering}>
       {(provided, snapshot) => (
         <div
           ref={provided.innerRef}
@@ -23,8 +26,9 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
           className={`card-front ${snapshot.isDragging ? "dragging" : ""}`}
           role="button"
           tabIndex={0}
-          onClick={() => navigate(`/b/${view.board.id}/c/${card.id}`)}
-          onKeyDown={(event) => event.key === "Enter" && navigate(`/b/${view.board.id}/c/${card.id}`)}
+          title={canEdit && isFiltering ? "Clear the filter to move cards" : undefined}
+          onClick={openCard}
+          onKeyDown={(event) => event.key === "Enter" && openCard()}
         >
           {card.cover_color && <div className="card-cover" style={{ background: colorValue(card.cover_color) }} />}
           <div className="card-front-body">
