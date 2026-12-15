@@ -27,9 +27,10 @@ test:
 		go test ./...
 
 # Runs the tests against the Postgres that TEST_DATABASE_URL names (the CI service container).
+# The race detector on CI machines needs more than go test's default 10 minutes for pkg/api.
 test-ci:
 	@[ -n "$${TEST_DATABASE_URL:-}" ] || { echo "TEST_DATABASE_URL is not set" >&2; exit 1; }
-	go test -race ./...
+	go test -race -timeout 30m ./...
 
 web/node_modules: web/package-lock.json
 	cd web && npm ci --no-audit --no-fund --silent
