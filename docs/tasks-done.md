@@ -23,3 +23,8 @@
 7. **Chat** (2026-12-15). Side panel with team and board channels (members only), history,
    threads, `#card` and `@person` references resolved per reader, unread and mention counts,
    live events; see "Chat" in docs/design.md.
+8. **Registration modes** (2026-12-15). Server settings page for instance admins with the
+   registration mode (open, invite-only, admin-created; `REGISTRATION_MODE`, old
+   `REGISTRATION_OPEN=false` kept as alias), invite links (expiry, uses, team invites,
+   revocation), admin user management (create, reset password with forced change, deactivate),
+   revocation that closes live streams; see "Registration modes" in docs/design.md.
