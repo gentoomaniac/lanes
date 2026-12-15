@@ -57,6 +57,11 @@ comments(id, card_id, user_id, body, created_at, edited_at)
 activity(id, board_id, card_id NULL, user_id, kind, data jsonb, created_at)
 ```
 
+Planned for notifications (see "Notifications"): `activity.board_id` nullable plus `team_id`,
+`chat_message_id`; `watches(user_id, object_kind: card|list|board, object_id)`;
+`notifications(id, user_id, activity_id, read_at, created_at)`; per-user settings
+`users.watch_created_boards`, `users.watch_created_cards`, `users.watch_cards_added_to`.
+
 - A board with `team_id IS NULL` is a **personal** board of `owner_id`.
 - New boards get the six default label colours (green, yellow, orange, red, purple, blue),
   unnamed, like Trello.
@@ -517,6 +522,44 @@ features, not the look one to one:
 - On phones the dialog is a full screen sheet with these rows; on desktop the existing two
   column layout gains the same sections.
 
+## Notifications
+
+Asked for by the user on 2026-12-15 (with a screenshot of Trello's notification panel):
+notifications for your account about updates in your boards and on cards you work on;
+subscribe to cards or boards, unsubscribe, and a setting to subscribe by default to boards and
+cards you create. Planned, as part of the activity log task. Defaults taken:
+
+- **Panel.** A bell in the top bar with an unread count badge. It opens a panel with "Only show
+  unread" (on by default) and a "..." menu: "Mark all as read", "Notification settings". Each
+  entry shows the actor's avatar, what happened, the card and board title and the time; clicking
+  it opens the card (or board) and marks it read; entries can also be marked read one by one.
+  Empty state with our own small illustration (no Trello artwork).
+- **Watching.** Users watch (subscribe to) cards, lists and boards with a "Watch" toggle in the
+  card dialog, the list menu and the board header; watched cards show an eye badge. Unwatching
+  stops notifications from that object.
+- **Settings** (per user): automatically watch boards I create, cards I create, cards I'm added
+  to as a member (all on by default).
+- **What notifies:** for watched cards (directly, or through a watched list or board): comments,
+  moves between lists, due date changes, description edits, checklist items done, attachments
+  added, archive/restore. For watched boards also: card and list created. Always, whatever is
+  watched: being added to a card, board or team; @mentions in card comments and chat; due date
+  within the next 24 hours on cards you are a member of (once per card and due date). Never for
+  your own actions, and only for things you can still read.
+- **Source.** Built on the activity log, which grows for this task: `activity` gets nullable
+  `board_id`, `team_id`, `card_id` and `chat_message_id`, so team events (added to a team) and
+  chat mentions are recorded too, and every mutation listed above writes a row (new kinds such as
+  `card_moved`, `card_due_changed`, `member_added`, `chat_mentioned`). A fan-out in the same
+  transaction inserts notifications for the watchers and the directly affected users.
+  Due-soon notifications come from a small periodic job in the server. Notifications older than
+  90 days are deleted.
+- **Who can watch.** Only real members (explicit board member, or team member of a
+  team-visible board), the same rule as board chat; outsiders viewing an external board can't
+  watch it. Losing access drops the watches and stops notifications.
+- **Live.** The per-user chat stream `GET /api/chat/events` (built) will be generalised to
+  `GET /api/me/events`, carrying chat and notification events (decided 2026-12-15; one stream
+  per tab instead of two); the chat section describes the stream as it is today.
+- **Email** copies (per-user setting, off by default) come with the SMTP task.
+
 ## Trello import
 
 Asked for by the user on 2026-12-15: an importer to move data over from Trello. Planned.
@@ -526,8 +569,8 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   are needed for the board data. Max upload size as for attachments.
 - **Target:** a new board owned by the importing user, personal or in a team where the user can
   create boards; title, background colour (Trello `prefs.background` colour names mapped to the
-  nearest preset, photos become a gradient) and visibility (private for personal boards, team for team boards; Trello "public" becomes external
-  only if the user ticks it).
+  nearest preset, photos become a gradient) and visibility (private for personal boards, team for
+  team boards; Trello "public" becomes external only if the user ticks it).
 - **Mapping:** lists (order from `pos`, `closed` → archived), cards (order, `closed` → archived,
   name, desc, `start`, `due`, `dueComplete`, cover colour), labels (Trello colours incl.
   `_dark`/`_light` variants mapped to the nearest Lanes colour; unnamed labels kept), checklists
@@ -543,12 +586,12 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   page takes an optional Trello API key and token, used only for that import request and never
   stored, to download the files into Lanes attachments (needs the attachment system).
 - **Card references:** Trello card URLs (matched by the card's `shortLink`) in descriptions and
-  link attachments that point to cards of the same export are rewritten to the imported cards; once card links exist they become
-  "relates to" links.
+  link attachments that point to cards of the same export are rewritten to the imported cards;
+  once card links exist they become "relates to" links.
 - **How it runs:** a two-step API, `POST /api/import/trello/preview` (parse, validate, return
   counts and members) and `POST /api/import/trello` (with the mapping), running in one
   transaction; big boards are fine as a single request at LAN scale. Import errors name the
-  Trello object. An activity row of kind `board.imported` records the import.
+  Trello object. An activity row of kind `board_imported` records the import.
 - **Later:** importing a whole Trello workspace through the Trello API with key and token.
 
 ## Repository layout

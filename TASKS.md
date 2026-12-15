@@ -8,7 +8,9 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    by board members; seeded blocks / is blocked by, relates to, is parent of / is sub-task of.
    "Done list" flag, "Blocked" badge, cycle check, linked cards section, filters. See "Card
    links" in docs/design.md.
-2. **Activity log and notifications.** Board/card activity, @mentions (cards and chat), watch.
+2. **Activity log and notifications** (notifications detailed by the user 2026-12-15). Board and
+   card activity, notification bell and panel, watch/unwatch cards, lists and boards, auto-watch
+   settings, @mentions (cards and chat), due-soon. See "Notifications" in docs/design.md.
 3. **Attachments and the new card view** (asked by the user 2026-12-15, after a screenshot of
    the Trello Android card view). Attachments through a pluggable storage interface, first
    backend files on disk in a bind-mounted host directory (upload, image preview, set as cover,
