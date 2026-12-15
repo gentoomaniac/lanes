@@ -100,7 +100,7 @@ type cardMember struct {
 }
 
 func (s *Server) registerCardRoutes() {
-	s.routeOpen("GET /api/cards/{id}", s.getCard)
+	s.routePublicRead("GET /api/cards/{id}", s.getCard)
 	s.routeAuthed("PATCH /api/cards/{id}", s.patchCard)
 	s.routeAuthed("DELETE /api/cards/{id}", s.deleteCard)
 	s.routeAuthed("POST /api/cards/{id}/move", s.moveCard)

@@ -198,6 +198,14 @@ for the very first account. Sessions last 30 days; the cookie is `lanes_session`
 logged-out visitors of world boards) never get email addresses, neither in `members` nor in
 the card detail's members.
 
+**Logged-out visitors** can read `world` boards and nothing else: `GET /api/boards/{id}`, `.../archived`,
+`GET /api/cards/{id}` (with checklists, comments, attachments and labels), `GET /api/cards/{id}/links`,
+`GET /api/attachments/{id}` and the event stream `GET /api/me/events?board=` (read-only, no chat or
+notifications). These are registered with `routePublicRead`, which accepts GET patterns only
+(it panics on anything else when the server starts) and limits each address to 600 requests per
+minute (`429`); every other endpoint answers `401` without a login. A board that is `members` or
+`instance` answers `401` as well, so a visitor cannot tell it from one that does not exist.
+
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
 member endpoints) include `members: [{user_id, name, email, avatar_color, role}]`. Deleting a team
 deletes its boards. Member add/change returns the whole team.

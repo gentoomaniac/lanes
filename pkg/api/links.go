@@ -40,7 +40,7 @@ type linkedCard struct {
 }
 
 func (s *Server) registerLinkRoutes() {
-	s.routeOpen("GET /api/cards/{id}/links", s.listCardLinks)
+	s.routePublicRead("GET /api/cards/{id}/links", s.listCardLinks)
 	s.routeAuthed("POST /api/cards/{id}/links", s.createCardLink)
 	s.routeAuthed("DELETE /api/card-links/{id}", s.deleteCardLink)
 }

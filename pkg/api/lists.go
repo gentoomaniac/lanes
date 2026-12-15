@@ -27,7 +27,7 @@ func (s *Server) registerListRoutes() {
 	s.routeAuthed("DELETE /api/lists/{id}", s.deleteList)
 	s.routeAuthed("POST /api/lists/{id}/move", s.moveList)
 	s.routeAuthed("POST /api/lists/{id}/cards", s.createCard)
-	s.routeOpen("GET /api/boards/{id}/archived", s.getArchived)
+	s.routePublicRead("GET /api/boards/{id}/archived", s.getArchived)
 }
 
 type createListRequest struct {

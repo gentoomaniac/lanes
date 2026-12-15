@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,6 +28,11 @@ const (
 	csrfValue  = "lanes"
 
 	maxBodyBytes = 1 << 20
+
+	// anonymousReadsPerIPPerMinute is how many requests for world boards one address may make
+	// without logging in: far more than a person opening boards needs (a board view, its cards
+	// and covers), little enough to stop a crawler from walking the instance.
+	anonymousReadsPerIPPerMinute = 600
 )
 
 type Server struct {
@@ -47,6 +54,8 @@ type Server struct {
 	tokenLimit *rateLimiter
 	// resetByUser and resetByIP cap the "forgot password" requests, see password_reset.go.
 	resetByUser, resetByIP, resetAttemptsByIP *rateLimiter
+	// anonymousReadsByIP caps what logged-out visitors read of world boards, see routePublicRead.
+	anonymousReadsByIP *rateLimiter
 	// resetSlots holds a token while a password reset hashes its new password.
 	resetSlots chan struct{}
 	// trelloQueue holds the account imports that wait for a worker, see trello_import.go.
@@ -61,15 +70,16 @@ type Server struct {
 func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
 	s := &Server{
 		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
-		mailLimit:         newRateLimiter(mailsPerUserPerHour, rateWindow),
-		tokenLimit:        newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
-		resetByUser:       newRateLimiter(resetMailsPerUserPerHour, rateWindow),
-		resetByIP:         newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
-		resetAttemptsByIP: newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
-		resetSlots:        make(chan struct{}, maxConcurrentResets),
-		trelloQueue:       make(chan *trelloImportJob, maxQueuedTrelloImports),
-		trelloStartLimit:  newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
-		instanceID:        rand.Text(),
+		mailLimit:          newRateLimiter(mailsPerUserPerHour, rateWindow),
+		tokenLimit:         newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
+		resetByUser:        newRateLimiter(resetMailsPerUserPerHour, rateWindow),
+		resetByIP:          newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
+		resetAttemptsByIP:  newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
+		anonymousReadsByIP: newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
+		resetSlots:         make(chan struct{}, maxConcurrentResets),
+		trelloQueue:        make(chan *trelloImportJob, maxQueuedTrelloImports),
+		trelloStartLimit:   newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
+		instanceID:         rand.Text(),
 	}
 	go s.hub.listen(ctx, pool)
 	go runNotificationJobs(ctx, pool)
@@ -125,6 +135,22 @@ type handler func(w http.ResponseWriter, r *http.Request, me *user) error
 // routeOpen registers an endpoint that also serves logged-out visitors.
 func (s *Server) routeOpen(pattern string, h handler) {
 	s.handle(pattern, true, s.wrap(h, false, fixedLimit(maxBodyBytes)))
+}
+
+// routePublicRead registers a read-only endpoint of board content, which logged-out visitors may
+// call for world boards. Only GET is allowed here, so that nothing can change without a login,
+// and visitors are limited per address, which logged-in users are not.
+func (s *Server) routePublicRead(pattern string, h handler) {
+	if !strings.HasPrefix(pattern, http.MethodGet+" ") {
+		panic("routePublicRead is for GET endpoints only: " + pattern)
+	}
+	limited := func(w http.ResponseWriter, r *http.Request, me *user) error {
+		if me == nil && !s.anonymousReadsByIP.allow(clientAddress(r), 1) {
+			return errTooManyRequests
+		}
+		return h(w, r, me)
+	}
+	s.mux.HandleFunc(pattern, s.wrap(limited, false, fixedLimit(maxBodyBytes)))
 }
 
 // routeAuthed registers an endpoint that needs a logged-in user.

@@ -107,7 +107,7 @@ func (s *Server) registerBoardRoutes() {
 	s.routeAuthed("GET /api/boards", s.listBoards)
 	s.routeAuthed("GET /api/boards/archived", s.listArchivedBoards)
 	s.routeAuthed("POST /api/boards", s.createBoard)
-	s.routeOpen("GET /api/boards/{id}", s.getBoard)
+	s.routePublicRead("GET /api/boards/{id}", s.getBoard)
 	s.routeAuthed("PATCH /api/boards/{id}", s.patchBoard)
 	s.routeAuthed("DELETE /api/boards/{id}", s.deleteBoard)
 	s.routeAuthed("PUT /api/boards/{id}/star", s.starBoard)

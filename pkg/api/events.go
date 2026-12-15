@@ -398,7 +398,7 @@ func clientAddress(r *http.Request) string {
 }
 
 func (s *Server) registerEventRoutes() {
-	s.routeOpen("GET /api/me/events", s.streamEvents)
+	s.routePublicRead("GET /api/me/events", s.streamEvents)
 }
 
 // streamEvents is the one Server-Sent Events stream of a browser tab: the chat events and the

@@ -56,7 +56,7 @@ const attachmentColumns = `id, card_id, filename, content_type, size_bytes, uplo
 func (s *Server) registerAttachmentRoutes() {
 	s.routeUpload("POST /api/cards/{id}/attachments", s.uploadAttachment)
 	s.routeUpload("POST /api/boards/{id}/background-image", s.uploadBackgroundImage)
-	s.routeOpen("GET /api/attachments/{id}", s.downloadAttachment)
+	s.routePublicRead("GET /api/attachments/{id}", s.downloadAttachment)
 	s.routeAuthed("DELETE /api/attachments/{id}", s.deleteAttachment)
 }
 
