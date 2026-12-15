@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test web-check check images up down logs
+.PHONY: build test web-check e2e check images up down logs
 
 build:
 	mkdir -p bin
@@ -33,6 +33,11 @@ web/node_modules: web/package-lock.json
 # Type check and production build of the frontend (the build script runs tsc first).
 web-check: web/node_modules
 	cd web && npm run --silent build
+
+# Browser smoke test (puppeteer, needs Chrome) against a throwaway stack; not part of check.
+# Screenshots go to SHOTS_DIR (default ~/.cache/trello-work/e2e-shots).
+e2e: build web-check
+	web/e2e/run.sh
 
 check:
 	go vet ./...

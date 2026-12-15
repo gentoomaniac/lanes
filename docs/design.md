@@ -221,6 +221,8 @@ buffering off and a one hour read timeout for `/api/boards/{id}/events` (SSE, ta
 user, theme), `types.ts` (API shapes), `components/` (shared widgets: dialog, popover, inline
 edit, composer, avatar), `pages/` (routes) and `board/` (board view and card dialog). State is
 plain React state; the board page holds the board view and applies optimistic updates itself.
+`make e2e` runs a puppeteer smoke test (`web/e2e/`) against a throwaway Postgres, `bin/lanes` and
+the built frontend, and saves screenshots; it needs Chrome and is not part of `make check`.
 For development run `bin/lanes serve` and `npm run dev` in `web/` (the Vite dev server proxies
 `/api` to `LANES_API`, default `http://127.0.0.1:8000`).
 

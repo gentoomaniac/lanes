@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Runs the browser smoke test against a throwaway stack: Postgres container, bin/lanes and the
+# built frontend (vite preview with an /api proxy), all on random localhost ports. Everything
+# is stopped and removed afterwards. Needs `make build` and `npm run build` done before.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+name=lanes-e2e-$$-$(date +%s)
+api_port=$(shuf -i 20000-29999 -n 1)
+web_port=$(shuf -i 30000-39999 -n 1)
+pids=()
+cleanup() {
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  podman rm -f --volumes "$name" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+podman run -d --name "$name" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data \
+  -e POSTGRES_PASSWORD=test "${POSTGRES_IMAGE:-docker.io/library/postgres:17}" -c fsync=off >/dev/null
+for _ in $(seq 120); do
+  podman exec "$name" pg_isready -q -h 127.0.0.1 -U postgres && break
+  sleep 0.5
+done
+db_port=$(podman port "$name" 5432/tcp | sed 's/.*://')
+
+DATABASE_URL="postgres://postgres:test@127.0.0.1:$db_port/postgres?sslmode=disable" \
+  LISTEN_ADDR="127.0.0.1:$api_port" bin/lanes serve >/dev/null 2>&1 &
+pids+=($!)
+(cd web && LANES_API="http://127.0.0.1:$api_port" npx vite preview --host 127.0.0.1 --port "$web_port" >/dev/null 2>&1) &
+pids+=($!)
+
+for _ in $(seq 60); do
+  curl -sf "http://127.0.0.1:$web_port/api/healthz" >/dev/null && break
+  sleep 0.5
+done
+
+BASE_URL="http://127.0.0.1:$web_port" node web/e2e/smoke.mjs

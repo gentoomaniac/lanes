@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import puppeteer from "puppeteer-core";
 
 const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
-const shotsDir = process.env.SHOTS_DIR ?? `${process.env.HOME}/.cache/trello-work/dev-frontend/shots`;
+const shotsDir = process.env.SHOTS_DIR ?? `${process.env.HOME}/.cache/trello-work/e2e-shots`;
 const chrome = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
 mkdirSync(shotsDir, { recursive: true });
 
@@ -231,6 +231,11 @@ try {
   await anonymousPage.screenshot({ path: `${shotsDir}/05e-public.png` });
   await anonymous.close();
 
+  step("home page");
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".tile");
+  await shot("05f-home-light");
+
   step("dark theme");
   await page.click(".topbar .avatar-button");
   await clickText(".popover .menu-item", "Profile");
@@ -238,6 +243,9 @@ try {
   await sleep(300);
   await shot("06-profile-dark");
   await page.keyboard.press("Escape");
+  await shot("06b-home-dark");
+  await page.goto(`${baseUrl}/b/${boardId}`);
+  await page.waitForSelector(".card-front");
   await page.click(".card-front");
   await page.waitForSelector(".card-dialog");
   await shot("07-card-dark");

@@ -346,7 +346,7 @@ label input {
 }
 
 .avatar-more {
-  background: var(--surface-sunken);
+  background: var(--button-hover);
   color: var(--text);
 }
 
@@ -610,7 +610,7 @@ label input {
 .role-badge {
   padding: 2px 8px;
   border-radius: 10px;
-  background: var(--surface-sunken);
+  background: var(--button-bg);
   color: var(--text-muted);
   font-size: 12px;
 }

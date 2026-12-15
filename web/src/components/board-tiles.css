@@ -64,7 +64,7 @@
 }
 
 .tile-create {
-  background: var(--surface-sunken);
+  background: var(--button-bg);
   border: 0;
   color: var(--text-muted);
   cursor: pointer;
@@ -72,5 +72,5 @@
 }
 
 .tile-create:hover {
-  background: var(--border);
+  background: var(--button-hover);
 }

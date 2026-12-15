@@ -47,7 +47,7 @@
   margin: 8px 0 0;
   padding: 8px 12px;
   border-radius: 6px;
-  background: var(--surface-sunken);
+  background: var(--button-bg);
   color: var(--text-muted);
 }
 
@@ -119,7 +119,7 @@ h4 {
   padding: 8px 12px;
   border: 0;
   border-radius: 6px;
-  background: var(--surface-sunken);
+  background: var(--button-bg);
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -157,7 +157,7 @@ h4 {
 
 .markdown pre,
 .markdown code {
-  background: var(--surface-sunken);
+  background: var(--button-bg);
   border-radius: 4px;
   font-size: 13px;
 }
@@ -216,7 +216,7 @@ h4 {
   flex: 1;
   height: 8px;
   border-radius: 4px;
-  background: var(--surface-sunken);
+  background: var(--button-bg);
   overflow: hidden;
 }
 
