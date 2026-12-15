@@ -105,6 +105,9 @@ docker compose up -d --build
 It serves on port 8080 too (`LANES_PORT` changes that). The default database password in
 `docker-compose.yml` is for local testing only; set `POSTGRES_PASSWORD` for anything else.
 
+To install Lanes as an app on Android (Chrome: "Install app"), serve it over HTTPS, for example
+through a reverse proxy; see [Installable app](docs/design.md#installable-app).
+
 ## Documentation
 
 - [Configuration](docs/configuration.md): settings and environment variables

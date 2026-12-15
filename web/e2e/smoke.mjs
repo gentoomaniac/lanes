@@ -21,8 +21,9 @@ const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
 let isForbiddenExpected = false; // the wrong password of the visibility dialog
 page.on("console", (message) => {
-  // The 401 of GET /api/me for logged-out visitors is expected.
-  if (message.type() === "error" && !message.text().includes("401") && !(isForbiddenExpected && message.text().includes("403"))) problems.push(`console: ${message.text()}`);
+  // The 401 of GET /api/me for logged-out visitors is expected, and so is the failure of requests while the test is offline.
+  const isExpected = message.text().includes("401") || message.text().includes("ERR_INTERNET_DISCONNECTED") || (isForbiddenExpected && message.text().includes("403"));
+  if (message.type() === "error" && !isExpected) problems.push(`console: ${message.text()}`);
 });
 page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
 // The app has its own confirm dialogs; a native one means something still calls window.confirm.
@@ -299,6 +300,19 @@ async function trelloAccountScreens(label, viewport) {
   await trelloPage.close();
 }
 
+/**
+ * Cuts or restores the connection of the page and of its service worker; puppeteer's
+ * setOfflineMode only reaches the page, and the worker would still fetch from the network.
+ */
+async function setOffline(isOffline) {
+  await page.setOfflineMode(isOffline);
+  const workerTarget = browser.targets().find((target) => target.type() === "service_worker");
+  const session = await workerTarget.createCDPSession();
+  await session.send("Network.enable");
+  await session.send("Network.emulateNetworkConditions", { offline: isOffline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await session.detach();
+}
+
 try {
   step("web app manifest and icons");
   await page.goto(`${baseUrl}/register`);
@@ -324,6 +338,20 @@ try {
   }
   const appleIconStatus = await page.$eval('link[rel="apple-touch-icon"]', (link) => fetch(link.href).then((response) => response.status));
   if (appleIconStatus !== 200) problems.push(`apple-touch-icon: status ${appleIconStatus}`);
+
+  step("service worker: shell offline, API never from the cache");
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  // The first page load is controlled once the worker has claimed it.
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const fetchStatus = (path) => page.evaluate((path) => fetch(path).then((response) => response.status, () => "network error"), path);
+  const meStatusOnline = await fetchStatus("/api/me");
+  await setOffline(true);
+  const apiStatusOffline = await fetchStatus("/api/me");
+  if (apiStatusOffline !== "network error") problems.push(`offline /api/me answered ${apiStatusOffline} (online ${meStatusOnline}): served from a cache`);
+  await page.goto(`${baseUrl}/login`);
+  await page.waitForSelector('input[type="email"]');
+  await shot("00a-offline-shell");
+  await setOffline(false);
 
   step("register");
   await page.goto(`${baseUrl}/register`);

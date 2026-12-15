@@ -1865,6 +1865,34 @@ sync Trello on updates". Builds on the account import (same connection, same map
    applied and Lanes says that the linked Trello board changed the same thing, showing both
    values to choose from. Other choices: Trello wins, Lanes wins, newest wins.
 3. **Unlink** turns a linked board into a normal Lanes board.
+## Installable app
+
+Lanes is a progressive web app: Chrome on Android offers "Install app" (or "Add to home screen")
+and then runs it standalone, without the browser's address bar. **Installing needs HTTPS** (or
+`localhost`): browsers only offer service workers and installation on secure origins, so a LAN
+setup needs a TLS-terminating reverse proxy in front of nginx.
+
+- `web/public/manifest.webmanifest` names the app and gives its colours (brand blue as theme,
+  the page background as splash), the icons and a "Boards" shortcut. The icons in `web/public/`
+  are rendered from the logo by `make icons` ([brand.md](brand.md)); the maskable one keeps the
+  mark inside the safe zone. `index.html` has `viewport-fit=cover` and a `theme-color` per colour
+  scheme, and the top bar and the chat button respect the safe-area insets.
+- `sw.js` is generated at build time from `web/sw.template.js` by a plugin in `vite.config.ts`,
+  which fills in the files of the build (the hashed `/assets/`, the icons, the manifest).
+  nginx serves `sw.js` and the manifest with `Cache-Control: no-cache`, so a new build is seen at
+  the next visit.
+- **App shell.** The worker precaches `/` (index.html) and the build's files. `/assets/` is
+  answered cache first (file names carry a content hash). Navigations are network first, and
+  the answer is kept as the shell; offline, the cached shell starts the app, and
+  `/offline.html` ("You're offline") is the last fallback if even that is missing.
+- **Update flow.** A new build installs next to the old worker, takes over at once
+  (`skipWaiting` and `clients.claim`) and deletes the old shell cache. An open board is not
+  disturbed: its code is one bundle that is already loaded, so it keeps running; the next
+  navigation fetches the new `index.html` and with it the new assets.
+- The worker only handles same-origin GET requests. Everything else, `/mcp` and the event stream
+  included, goes straight to the network.
+- It is registered in `main.tsx` in production builds only.
+
 ## Repository layout
 
 ```
