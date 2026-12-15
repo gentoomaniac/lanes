@@ -6,7 +6,13 @@ project specifics.
 - Read [docs/design.md](docs/design.md) before changing code; update it in the same commit when
   a decision changes. Questions for the user go to [QUESTIONS.md](QUESTIONS.md) with the default
   taken. The task queue is [TASKS.md](TASKS.md).
-- Workers use git worktrees under `~/git/trello.worktrees/<task>` on branch `claude/<task>`.
+- Workers run in the worktree the agent isolation creates (`.claude/worktrees/agent-<id>`,
+  git-ignored) on branch `claude/<task>`.
+- `TASKS.md`, `docs/tasks-done.md` and `QUESTIONS.md` are owned by the coordinator, who updates
+  them at integration; workers don't touch them. Review findings go back to the worker that
+  wrote the branch.
+- Critical paths (auth, permissions, anything filtering by access) get a GPT 6.1 Sol review on
+  top of the Sonnet review.
 - Scratch output goes to `~/.cache/trello-work/<task>/`, never `/tmp`.
 - Checks: `make check` (Go vet + tests against a throwaway Postgres container, frontend
   type check + build). Test containers use unique names and are removed afterwards. Never touch
