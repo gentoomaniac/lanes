@@ -14,7 +14,7 @@ type cardSummary struct {
 	ID              string     `json:"id"`
 	ListID          string     `json:"list_id"`
 	Title           string     `json:"title"`
-	Position        float64    `json:"position"`
+	Position        float64    `json:"position" doc:"Order in the list; use the move endpoint to change it."`
 	HasDescription  bool       `json:"has_description"`
 	DueAt           *time.Time `json:"due_at"`
 	DueComplete     bool       `json:"due_complete"`
@@ -81,7 +81,7 @@ func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]c
 type cardDetail struct {
 	cardSummary
 	BoardID     string       `json:"board_id"`
-	Description string       `json:"description"`
+	Description string       `json:"description" doc:"Markdown."`
 	CreatedBy   *string      `json:"created_by"`
 	CreatedAt   time.Time    `json:"created_at"`
 	UpdatedAt   time.Time    `json:"updated_at"`
@@ -106,6 +106,10 @@ func (s *Server) registerCardRoutes() {
 	s.routeAuthed("POST /api/cards/{id}/move", s.moveCard)
 }
 
+type createCardRequest struct {
+	Title string `json:"title"`
+}
+
 func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) error {
 	listID, err := pathID(r, "id")
 	if err != nil {
@@ -115,9 +119,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Title string `json:"title"`
-	}
+	var body createCardRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -234,6 +236,18 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 	return nil
 }
 
+type patchCardRequest struct {
+	Title       *string             `json:"title"`
+	Description *string             `json:"description"`
+	DueAt       optional[time.Time] `json:"due_at"`
+	DueComplete *bool               `json:"due_complete"`
+	StartAt     optional[time.Time] `json:"start_at"`
+	CoverColor  optional[string]    `json:"cover_color"`
+	Archived    *bool               `json:"archived"`
+	// CoverAttachmentID must name an image attachment of this card, or be null.
+	CoverAttachmentID optional[string] `json:"cover_attachment_id"`
+}
+
 func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) error {
 	cardID, err := pathID(r, "id")
 	if err != nil {
@@ -243,17 +257,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Title       *string             `json:"title"`
-		Description *string             `json:"description"`
-		DueAt       optional[time.Time] `json:"due_at"`
-		DueComplete *bool               `json:"due_complete"`
-		StartAt     optional[time.Time] `json:"start_at"`
-		CoverColor  optional[string]    `json:"cover_color"`
-		Archived    *bool               `json:"archived"`
-		// CoverAttachmentID must name an image attachment of this card, or be null.
-		CoverAttachmentID optional[string] `json:"cover_attachment_id"`
-	}
+	var body patchCardRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -380,6 +384,11 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 	return nil
 }
 
+type moveCardRequest struct {
+	ListID string `json:"list_id"`
+	Index  int    `json:"index"`
+}
+
 func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) error {
 	cardID, err := pathID(r, "id")
 	if err != nil {
@@ -389,10 +398,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
-	var body struct {
-		ListID string `json:"list_id"`
-		Index  int    `json:"index"`
-	}
+	var body moveCardRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

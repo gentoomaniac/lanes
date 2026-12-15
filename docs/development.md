@@ -26,3 +26,19 @@ gofumpt version is pinned in the Makefile and `tests.yaml`; change both together
 The README badges for Go and the license are static: update the Go badge when `go.mod` moves to
 a new Go version. The tests, release and version badges come from GitHub and shields.io; the
 shields.io release badge only works once the repository is public.
+
+## API
+
+The JSON API is described in OpenAPI 3.1 at `/api/openapi.json` (served without a login; generated
+from the routes and the Go request and response types, descriptions in
+`pkg/api/openapi_operations.go`; a test fails when a route has no description). Create a personal API token in the profile dialog ("API tokens"; the secret is shown
+once) and send it as a bearer token. No CSRF header is needed with a token:
+
+```
+curl -H "Authorization: Bearer lanes_..." http://localhost:8080/api/boards
+curl -H "Authorization: Bearer lanes_..." -H "Content-Type: application/json" \
+     -d '{"title": "Ideas"}' http://localhost:8080/api/boards
+```
+
+A token acts as its user. It cannot manage tokens, change the profile or password, log out or use
+the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `Retry-After`).

@@ -52,7 +52,7 @@ type chatMessage struct {
 	UserID      string     `json:"user_id"`
 	UserName    string     `json:"user_name"`
 	AvatarColor string     `json:"avatar_color"`
-	Body        string     `json:"body"`
+	Body        string     `json:"body" doc:"Markdown with #card:<id> and @user:<id> references; empty when deleted."`
 	CreatedAt   time.Time  `json:"created_at"`
 	EditedAt    *time.Time `json:"edited_at"`
 	Deleted     bool       `json:"deleted"`

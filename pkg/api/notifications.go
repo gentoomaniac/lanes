@@ -30,7 +30,7 @@ type notification struct {
 	// Kind is the activity kind, such as comment_added.
 	Kind string `json:"kind"`
 	// Reason is why the reader got it: mention, added, due or watching.
-	Reason    string              `json:"reason"`
+	Reason    string              `json:"reason" enum:"mention,added,due,watching"`
 	IsRead    bool                `json:"is_read"`
 	CreatedAt time.Time           `json:"created_at"`
 	Actor     *notificationActor  `json:"actor"`
@@ -175,15 +175,21 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
-	page := struct {
-		Notifications []notification `json:"notifications"`
-		HasMore       bool           `json:"has_more"`
-	}{Notifications: notifications, HasMore: len(notifications) > limit}
+	page := notificationPage{Notifications: notifications, HasMore: len(notifications) > limit}
 	if page.HasMore {
 		page.Notifications = notifications[:limit]
 	}
 	writeJSON(w, http.StatusOK, page)
 	return nil
+}
+
+type notificationPage struct {
+	Notifications []notification `json:"notifications"`
+	HasMore       bool           `json:"has_more"`
+}
+
+type unreadCountResponse struct {
+	Unread int `json:"unread"`
 }
 
 // unreadCount counts what the badge shows: unread notifications the user can still read.
@@ -200,7 +206,7 @@ func (s *Server) getUnreadCount(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"unread": count})
+	writeJSON(w, http.StatusOK, unreadCountResponse{Unread: count})
 	return nil
 }
 
@@ -250,12 +256,14 @@ func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request,
 	return nil
 }
 
+type patchNotificationSettingsRequest struct {
+	WatchCreatedBoards *bool `json:"watch_created_boards"`
+	WatchCreatedCards  *bool `json:"watch_created_cards"`
+	WatchCardsAddedTo  *bool `json:"watch_cards_added_to"`
+}
+
 func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		WatchCreatedBoards *bool `json:"watch_created_boards"`
-		WatchCreatedCards  *bool `json:"watch_created_cards"`
-		WatchCardsAddedTo  *bool `json:"watch_cards_added_to"`
-	}
+	var body patchNotificationSettingsRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

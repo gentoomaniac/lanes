@@ -21,7 +21,7 @@ type team struct {
 	Name        string       `json:"name"`
 	Description string       `json:"description"`
 	CreatedAt   time.Time    `json:"created_at"`
-	MyRole      string       `json:"my_role"`
+	MyRole      string       `json:"my_role" enum:"owner,admin,member"`
 	Members     []teamMember `json:"members,omitempty"`
 }
 
@@ -30,7 +30,7 @@ type teamMember struct {
 	Name        string `json:"name"`
 	Email       string `json:"email"`
 	AvatarColor string `json:"avatar_color"`
-	Role        string `json:"role"`
+	Role        string `json:"role" enum:"owner,admin,member"`
 }
 
 func (s *Server) registerTeamRoutes() {
@@ -102,11 +102,13 @@ func (s *Server) listTeamsOf(ctx context.Context, me *user) ([]team, error) {
 	return teams, err
 }
 
+type createTeamRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
 func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	}
+	var body createTeamRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -177,6 +179,11 @@ func (s *Server) writeTeam(w http.ResponseWriter, r *http.Request, status int, t
 	return nil
 }
 
+type patchTeamRequest struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+}
+
 func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) error {
 	teamID, err := pathID(r, "id")
 	if err != nil {
@@ -186,10 +193,7 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Name        *string `json:"name"`
-		Description *string `json:"description"`
-	}
+	var body patchTeamRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -293,6 +297,10 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 	return s.writeTeam(w, r, http.StatusCreated, teamID, actorRole)
 }
 
+type patchTeamMemberRequest struct {
+	Role string `json:"role" enum:"owner,admin,member"`
+}
+
 func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *user) error {
 	teamID, err := pathID(r, "id")
 	if err != nil {
@@ -302,9 +310,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Role string `json:"role"`
-	}
+	var body patchTeamMemberRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -422,7 +428,7 @@ func requireAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID s
 type memberRequest struct {
 	UserID string `json:"user_id"`
 	Email  string `json:"email"`
-	Role   string `json:"role"`
+	Role   string `json:"role" doc:"Board roles: observer, member, admin. Team roles: owner, admin, member."`
 }
 
 func (s *Server) resolveUser(ctx context.Context, req memberRequest) (string, error) {

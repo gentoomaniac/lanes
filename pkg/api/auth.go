@@ -31,7 +31,7 @@ type user struct {
 	Email       string    `json:"email"`
 	Name        string    `json:"name"`
 	AvatarColor string    `json:"avatar_color"`
-	Theme       string    `json:"theme"`
+	Theme       string    `json:"theme" enum:"system,light,dark"`
 	IsAdmin     bool      `json:"is_admin"`
 	CreatedAt   time.Time `json:"created_at"`
 	// MustChangePassword is set for accounts with a password an admin chose; until the user
@@ -60,14 +60,16 @@ func (s *Server) registerAuthRoutes() {
 	s.routeAuthed("GET /api/users", s.searchUsers)
 }
 
+type registerRequest struct {
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+	Password string `json:"password"`
+	// InviteToken is the secret of an invite link, see invites.go.
+	InviteToken string `json:"invite_token"`
+}
+
 func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error {
-	var body struct {
-		Email    string `json:"email"`
-		Name     string `json:"name"`
-		Password string `json:"password"`
-		// InviteToken is the secret of an invite link, see invites.go.
-		InviteToken string `json:"invite_token"`
-	}
+	var body registerRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -126,6 +128,12 @@ func isFirstAccount(ctx context.Context, q rowQuerier) (bool, error) {
 
 var errRegistrationClosed = newError(http.StatusForbidden, "registration is closed")
 
+type registrationInfo struct {
+	Mode           string `json:"mode" enum:"open,invite,admin"`
+	IsFirstAccount bool   `json:"is_first_account"`
+	MailEnabled    bool   `json:"mail_enabled"`
+}
+
 // getRegistration tells the login and register pages how people can sign up and whether the
 // server can send mail (the login page then offers "Forgot password?").
 func (s *Server) getRegistration(w http.ResponseWriter, r *http.Request, _ *user) error {
@@ -141,15 +149,17 @@ func (s *Server) getRegistration(w http.ResponseWriter, r *http.Request, _ *user
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": mode, "is_first_account": isFirst, "mail_enabled": mailConfig.isEnabled()})
+	writeJSON(w, http.StatusOK, registrationInfo{Mode: mode, IsFirstAccount: isFirst, MailEnabled: mailConfig.isEnabled()})
 	return nil
 }
 
+type loginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
-	var body struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}
+	var body loginRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -207,14 +217,16 @@ func (s *Server) getMe(w http.ResponseWriter, _ *http.Request, me *user) error {
 	return nil
 }
 
+type patchMeRequest struct {
+	Name            *string `json:"name"`
+	Theme           *string `json:"theme" enum:"system,light,dark"`
+	AvatarColor     *string `json:"avatar_color"`
+	Password        *string `json:"password"`
+	CurrentPassword string  `json:"current_password"`
+}
+
 func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		Name            *string `json:"name"`
-		Theme           *string `json:"theme"`
-		AvatarColor     *string `json:"avatar_color"`
-		Password        *string `json:"password"`
-		CurrentPassword string  `json:"current_password"`
-	}
+	var body patchMeRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

@@ -73,6 +73,10 @@ func (s *Server) cardChecklists(ctx context.Context, cardID string) ([]checklist
 	return checklists, rows.Err()
 }
 
+type createChecklistRequest struct {
+	Title string `json:"title"`
+}
+
 func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *user) error {
 	cardID, err := pathID(r, "id")
 	if err != nil {
@@ -82,9 +86,7 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Title string `json:"title"`
-	}
+	var body createChecklistRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -107,6 +109,10 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 	return nil
 }
 
+type patchChecklistRequest struct {
+	Title string `json:"title"`
+}
+
 func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user) error {
 	checklistID, err := pathID(r, "id")
 	if err != nil {
@@ -116,9 +122,7 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Title string `json:"title"`
-	}
+	var body patchChecklistRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -163,6 +167,11 @@ func (s *Server) deleteChecklist(w http.ResponseWriter, r *http.Request, me *use
 	return nil
 }
 
+type createChecklistItemRequest struct {
+	Text string `json:"text"`
+	Done bool   `json:"done"`
+}
+
 func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me *user) error {
 	checklistID, err := pathID(r, "id")
 	if err != nil {
@@ -172,10 +181,7 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Text string `json:"text"`
-		Done bool   `json:"done"`
-	}
+	var body createChecklistItemRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -199,6 +205,11 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	return nil
 }
 
+type patchChecklistItemRequest struct {
+	Text *string `json:"text"`
+	Done *bool   `json:"done"`
+}
+
 func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *user) error {
 	itemID, err := pathID(r, "id")
 	if err != nil {
@@ -208,10 +219,7 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Text *string `json:"text"`
-		Done *bool   `json:"done"`
-	}
+	var body patchChecklistItemRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

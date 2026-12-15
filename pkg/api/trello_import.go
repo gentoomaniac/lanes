@@ -212,19 +212,21 @@ func (s *Server) cancelTrelloImport(w http.ResponseWriter, r *http.Request, me *
 	return nil
 }
 
+type startTrelloImportRequest struct {
+	Boards []struct {
+		TrelloID string `json:"trello_id"`
+		// Name is only shown on the progress page until the board is read from Trello.
+		Name string `json:"name"`
+		// TeamID is the team to create the board in; null creates a personal board.
+		TeamID *string `json:"team_id" doc:"The team to create the board in; null for a personal board."`
+	} `json:"boards"`
+	Mapping map[string]*string `json:"mapping" doc:"Trello member id to Lanes user id; null leaves a member unmapped."`
+}
+
 // startTrelloImport records the import and queues it for a worker. Who may create boards in
 // which team is checked again for every board when it is written.
 func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		Boards []struct {
-			TrelloID string `json:"trello_id"`
-			// Name is only shown on the progress page until the board is read from Trello.
-			Name string `json:"name"`
-			// TeamID is the team to create the board in; null creates a personal board.
-			TeamID *string `json:"team_id"`
-		} `json:"boards"`
-		Mapping map[string]*string `json:"mapping"`
-	}
+	var body startTrelloImportRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

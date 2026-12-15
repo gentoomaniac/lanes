@@ -29,6 +29,11 @@ func (s *Server) createLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	return nil
 }
 
+type patchLabelRequest struct {
+	Name  *string `json:"name"`
+	Color *string `json:"color"`
+}
+
 func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) error {
 	labelID, err := pathID(r, "id")
 	if err != nil {
@@ -38,10 +43,7 @@ func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Name  *string `json:"name"`
-		Color *string `json:"color"`
-	}
+	var body patchLabelRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

@@ -59,6 +59,10 @@ type trelloAccountStatus struct {
 	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 }
 
+type connectStateResponse struct {
+	State string `json:"state"`
+}
+
 func (s *Server) registerTrelloAccountRoutes() {
 	s.routeAuthed("GET /api/import/trello/account", s.getTrelloAccount)
 	s.routeAuthed("POST /api/import/trello/connect-state", s.createTrelloConnectState)
@@ -101,8 +105,14 @@ func (s *Server) createTrelloConnectState(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"state": state})
+	writeJSON(w, http.StatusOK, connectStateResponse{State: state})
 	return nil
+}
+
+type connectTrelloRequest struct {
+	APIKey string `json:"api_key"`
+	Token  string `json:"token"`
+	State  string `json:"state"`
 }
 
 // connectTrello checks the token with Trello and keeps it, encrypted, for an hour. The key is the
@@ -110,11 +120,7 @@ func (s *Server) createTrelloConnectState(w http.ResponseWriter, r *http.Request
 // an explicit action on the page. Every other connection must come back from Trello's authorize
 // page with the state that createTrelloConnectState handed out.
 func (s *Server) connectTrello(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		APIKey string `json:"api_key"`
-		Token  string `json:"token"`
-		State  string `json:"state"`
-	}
+	var body connectTrelloRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

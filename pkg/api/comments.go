@@ -128,10 +128,12 @@ func (s *Server) requireOwnComment(r *http.Request, me *user, commentID string) 
 	return boardID, nil
 }
 
+type commentRequest struct {
+	Body string `json:"body"`
+}
+
 func readCommentBody(r *http.Request) (string, error) {
-	var body struct {
-		Body string `json:"body"`
-	}
+	var body commentRequest
 	if err := readJSON(r, &body); err != nil {
 		return "", err
 	}

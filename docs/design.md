@@ -461,8 +461,7 @@ separate user type for those"). Today the JSON API under `/api` is complete for 
 but only usable with a browser session (cookie plus CSRF header) and not documented as a
 contract. Plan, in three steps:
 
-1. **API tokens and API docs.** Built (tokens; the OpenAPI description follows in its own
-   commit). Personal access tokens that act as their user:
+1. **API tokens and API docs.** Built. Personal access tokens that act as their user:
    - Format `lanes_<base64url of 32 random bytes>`, sent as `Authorization: Bearer lanes_...`.
      Only the SHA-256 hash is stored (`api_tokens`), plus the first 10 characters as `prefix`
      to tell tokens apart. The secret is in the creation response only. Name, optional expiry
@@ -492,10 +491,20 @@ contract. Plan, in three steps:
    - Rate limit: 600 requests per minute per token, in memory like the other limiters; 429
      with `Retry-After: 60`. Each token request is logged (info) with token id, method and path,
      never the secret.
-   - Deviation from the plan: none yet. The settings page with a sidebar is still to come, so
+   - Deviation from the plan: none. The settings page with a sidebar is still to come, so
      the tokens are managed in the profile dialog.
-   An OpenAPI description of `/api` served at `/api/openapi.json` and checked in tests against
-   the registered routes is still to do.
+   - **OpenAPI.** `GET /api/openapi.json` (OpenAPI 3.1, no login) is generated at start-up
+     (`pkg/api/openapi.go`) from the registered routes and an operation descriptor per route in
+     `openapi_operations.go`: operationId, a short description written for people and LLM
+     agents, query parameters and the Go types of the request and response. Schemas come from
+     those types by reflection (`json` tags; a pointer is nullable, `omitempty` optional;
+     the `enum:"a,b"` and `doc:"..."` tags refine a field), so they cannot drift from the
+     handlers; request bodies are therefore named types (`createBoardRequest`, ...), not
+     anonymous structs. `openapi_test.go` registers all routes on a bare server and fails when a
+     documented route has no descriptor, a descriptor has no ID or description, an ID repeats,
+     a descriptor names no route, or a reference dangles. The instance admin routes under
+     `/api/admin/` are left out on purpose (tokens cannot use them; `adminPrefix`). Routes are
+     recorded by `Server.handle`, which every route registration goes through.
 2. **Bot accounts** (the separate user type). Owned by a person or by a team, like boards
    (user: "or team, since service accounts for a team owned by a person are bad"). A team bot
    is managed by the team's owners and admins and survives people leaving; a personal bot is

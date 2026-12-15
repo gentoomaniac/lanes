@@ -30,7 +30,7 @@ const (
 // response that creates it: the database keeps just its hash.
 type invite struct {
 	ID            string    `json:"id"`
-	Token         string    `json:"token,omitempty"`
+	Token         string    `json:"token,omitempty" doc:"Only in the response that creates the invite."`
 	TeamID        *string   `json:"team_id"`
 	TeamName      *string   `json:"team_name"`
 	CreatedByName *string   `json:"created_by_name"`
@@ -39,7 +39,7 @@ type invite struct {
 	MaxUses       int       `json:"max_uses"`
 	Uses          int       `json:"uses"`
 	// Status is active, expired, used (all uses taken) or revoked.
-	Status string `json:"status"`
+	Status string `json:"status" enum:"active,expired,used,revoked"`
 }
 
 const inviteSelect = `
@@ -105,14 +105,16 @@ func requireActiveAdminIfUsingAdminRights(r *http.Request, tx pgx.Tx, me *user, 
 	return nil
 }
 
+type createInviteRequest struct {
+	TeamID         *string `json:"team_id"`
+	ExpiresInHours *int    `json:"expires_in_hours"`
+	MaxUses        *int    `json:"max_uses"`
+	// Emails get the link by mail; needs email to be set up.
+	Emails []string `json:"emails"`
+}
+
 func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		TeamID         *string `json:"team_id"`
-		ExpiresInHours *int    `json:"expires_in_hours"`
-		MaxUses        *int    `json:"max_uses"`
-		// Emails get the link by mail; needs email to be set up.
-		Emails []string `json:"emails"`
-	}
+	var body createInviteRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -299,13 +301,15 @@ func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request, me *user) 
 	return nil
 }
 
+type inviteInfo struct {
+	Valid    bool    `json:"valid"`
+	TeamName *string `json:"team_name"`
+}
+
 // getInviteInfo is public: the register page shows where the link leads before the visitor
 // signs up. Unknown, expired, used and revoked links all answer {"valid": false}.
 func (s *Server) getInviteInfo(w http.ResponseWriter, r *http.Request, _ *user) error {
-	var info struct {
-		Valid    bool    `json:"valid"`
-		TeamName *string `json:"team_name"`
-	}
+	var info inviteInfo
 	err := s.db.QueryRow(r.Context(),
 		`SELECT t.name FROM invites i LEFT JOIN teams t ON t.id = i.team_id
 		 WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > now() AND i.uses < i.max_uses`,

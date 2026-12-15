@@ -70,6 +70,10 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 	return s.writeBoardMember(w, http.StatusCreated, r, boardID, userID)
 }
 
+type patchBoardMemberRequest struct {
+	Role string `json:"role" enum:"observer,member,admin"`
+}
+
 func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *user) error {
 	boardID, err := pathID(r, "id")
 	if err != nil {
@@ -82,9 +86,7 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
 		return err
 	}
-	var body struct {
-		Role string `json:"role"`
-	}
+	var body patchBoardMemberRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

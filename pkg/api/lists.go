@@ -15,6 +15,12 @@ type moveResult struct {
 	Renumbered bool    `json:"renumbered"`
 }
 
+// archivedContent is what getArchived returns: the archived lists and cards of a board.
+type archivedContent struct {
+	Lists []list        `json:"lists"`
+	Cards []cardSummary `json:"cards"`
+}
+
 func (s *Server) registerListRoutes() {
 	s.routeAuthed("POST /api/boards/{id}/lists", s.createList)
 	s.routeAuthed("PATCH /api/lists/{id}", s.patchList)
@@ -22,6 +28,10 @@ func (s *Server) registerListRoutes() {
 	s.routeAuthed("POST /api/lists/{id}/move", s.moveList)
 	s.routeAuthed("POST /api/lists/{id}/cards", s.createCard)
 	s.routeOpen("GET /api/boards/{id}/archived", s.getArchived)
+}
+
+type createListRequest struct {
+	Title string `json:"title"`
 }
 
 func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -32,9 +42,7 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleMember); err != nil {
 		return err
 	}
-	var body struct {
-		Title string `json:"title"`
-	}
+	var body createListRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -67,6 +75,12 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 	return nil
 }
 
+type patchListRequest struct {
+	Title    *string `json:"title"`
+	Archived *bool   `json:"archived"`
+	IsDone   *bool   `json:"is_done"`
+}
+
 func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) error {
 	listID, err := pathID(r, "id")
 	if err != nil {
@@ -76,11 +90,7 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Title    *string `json:"title"`
-		Archived *bool   `json:"archived"`
-		IsDone   *bool   `json:"is_done"`
-	}
+	var body patchListRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -138,6 +148,10 @@ func (s *Server) deleteList(w http.ResponseWriter, r *http.Request, me *user) er
 	return nil
 }
 
+type moveListRequest struct {
+	Index int `json:"index"`
+}
+
 func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) error {
 	listID, err := pathID(r, "id")
 	if err != nil {
@@ -147,9 +161,7 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
-	var body struct {
-		Index int `json:"index"`
-	}
+	var body moveListRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -188,6 +200,6 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lists": lists, "cards": cards})
+	writeJSON(w, http.StatusOK, archivedContent{Lists: lists, Cards: cards})
 	return nil
 }

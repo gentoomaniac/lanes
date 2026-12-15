@@ -19,8 +19,8 @@ type board struct {
 	Title      string    `json:"title"`
 	TeamID     *string   `json:"team_id"`
 	OwnerID    string    `json:"owner_id"`
-	Visibility string    `json:"visibility"`
-	Background string    `json:"background"`
+	Visibility string    `json:"visibility" enum:"private,team,public"`
+	Background string    `json:"background" doc:"A colour or gradient key, or an image reference."`
 	Archived   bool      `json:"archived"`
 	CreatedAt  time.Time `json:"created_at"`
 	Starred    bool      `json:"starred"`
@@ -31,10 +31,10 @@ type boardMember struct {
 	Name        string `json:"name"`
 	Email       string `json:"email,omitempty"`
 	AvatarColor string `json:"avatar_color"`
-	Role        string `json:"role"`
+	Role        string `json:"role" enum:"observer,member,admin"`
 	// Source is "board" for an explicit board_members row and "team" for members that only
 	// come from the team's visibility; the latter are managed on the team page.
-	Source string `json:"source"`
+	Source string `json:"source" enum:"board,team" doc:"team: member only through the team (managed on the team page)."`
 }
 
 type label struct {
@@ -46,7 +46,7 @@ type label struct {
 type list struct {
 	ID       string  `json:"id"`
 	Title    string  `json:"title"`
-	Position float64 `json:"position"`
+	Position float64 `json:"position" doc:"Order among the lists; use the move endpoint to change it."`
 	Archived bool    `json:"archived"`
 	// IsDone marks a "Done list": its cards count as done (see "Card links" in docs/design.md).
 	IsDone bool `json:"is_done"`
@@ -57,7 +57,7 @@ type list struct {
 // boardView is everything the board page needs in one response.
 type boardView struct {
 	Board   board         `json:"board"`
-	MyRole  string        `json:"my_role"`
+	MyRole  string        `json:"my_role" enum:"observer,member,admin"`
 	Members []boardMember `json:"members"`
 	// Watching tells whether the viewer watches the board.
 	Watching bool          `json:"watching"`
@@ -209,13 +209,15 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 	return nil
 }
 
+type createBoardRequest struct {
+	Title      string  `json:"title"`
+	TeamID     *string `json:"team_id"`
+	Visibility string  `json:"visibility" enum:"private,team,public"`
+	Background string  `json:"background"`
+}
+
 func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		Title      string  `json:"title"`
-		TeamID     *string `json:"team_id"`
-		Visibility string  `json:"visibility"`
-		Background string  `json:"background"`
-	}
+	var body createBoardRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -425,6 +427,14 @@ func (s *Server) boardLists(ctx context.Context, boardID string, archived bool) 
 	return lists, err
 }
 
+type patchBoardRequest struct {
+	Title      *string          `json:"title"`
+	Visibility *string          `json:"visibility" enum:"private,team,public"`
+	Background *string          `json:"background"`
+	Archived   *bool            `json:"archived"`
+	TeamID     optional[string] `json:"team_id"`
+}
+
 func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) error {
 	boardID, err := pathID(r, "id")
 	if err != nil {
@@ -433,13 +443,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
 		return err
 	}
-	var body struct {
-		Title      *string          `json:"title"`
-		Visibility *string          `json:"visibility"`
-		Background *string          `json:"background"`
-		Archived   *bool            `json:"archived"`
-		TeamID     optional[string] `json:"team_id"`
-	}
+	var body patchBoardRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

@@ -91,12 +91,14 @@ func (s *Server) listTrelloBoards(w http.ResponseWriter, r *http.Request, me *us
 	return nil
 }
 
+type previewTrelloMembersRequest struct {
+	BoardIDs []string `json:"board_ids"`
+}
+
 // previewTrelloMembers lists the people of the chosen boards, once each, with Lanes users that
 // might be them: one mapping serves the whole import.
 func (s *Server) previewTrelloMembers(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		BoardIDs []string `json:"board_ids"`
-	}
+	var body previewTrelloMembersRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

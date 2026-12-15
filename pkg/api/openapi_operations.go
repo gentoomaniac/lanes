@@ -1,0 +1,155 @@
+package api
+
+import "net/http"
+
+// operationDocs describes every documented route, keyed by its mux pattern. The descriptions
+// are read by people and by LLM agents choosing a tool: say what the call does and when to use
+// it. Ids of cards, lists, boards and so on are UUIDs.
+var operationDocs = map[string]operationDoc{
+	// Account and session
+	"GET /api/auth/registration": {ID: "getRegistration", Desc: "Tell how people can sign up (open, invite or admin mode) and whether the server can send mail. Use before showing a sign-up form.", Response: registrationInfo{}},
+	"POST /api/auth/register":    {ID: "register", Desc: "Create an account and log in; sets the session cookie. Needs an invite_token when the server is in invite mode.", Body: registerRequest{}, Required: []string{"email", "name", "password"}, Response: user{}, Status: http.StatusCreated},
+	"POST /api/auth/login":       {ID: "login", Desc: "Log in with email and password; sets the session cookie. Scripts should use an API token instead.", Body: loginRequest{}, Required: []string{"email", "password"}, Response: user{}},
+	"POST /api/auth/logout":      {ID: "logout", Desc: "End the current login session. Not available with an API token."},
+	"POST /api/auth/forgot":      {ID: "requestPasswordReset", Desc: "Mail a password reset link to an address. Answers 202 whether or not the address has an account.", Body: forgotPasswordRequest{}, Required: []string{"email"}, Response: statusResponse{}, Status: http.StatusAccepted},
+	"POST /api/auth/reset":       {ID: "resetPassword", Desc: "Set a new password with the token from a reset mail; ends all sessions and API tokens of the user.", Body: resetPasswordRequest{}, Required: []string{"token", "password"}},
+	"GET /api/me":                {ID: "getMe", Desc: "Get the user the credentials belong to. Use to check that a token works."},
+	"PATCH /api/me":              {ID: "updateMe", Desc: "Change the name, theme or avatar colour, or the password (needs current_password). Not available with an API token.", Body: patchMeRequest{}, Response: user{}},
+	"GET /api/users":             {ID: "searchUsers", Desc: "Find active users by part of their name or email, for example to add them to a card, board or team.", Query: []queryParam{{"q", "string", "Text to look for in name or email."}}, Response: []user{}},
+	"GET /api/me/events": {
+		ID: "streamEvents", Desc: "Open a Server-Sent Events stream of live changes: board events for ?board=<id>, new notifications and chat events. The stream ends when the token or session is revoked.",
+		Query: []queryParam{{"board", "string", "Also stream the changes of this board (id)."}}, RawContentType: "text/event-stream",
+	},
+	"GET /api/me/notification-settings":   {ID: "getNotificationSettings", Desc: "Get which things the user watches automatically.", Response: notificationSettings{}},
+	"PATCH /api/me/notification-settings": {ID: "updateNotificationSettings", Desc: "Change which things the user watches automatically; absent fields stay as they are.", Body: patchNotificationSettingsRequest{}, Response: notificationSettings{}},
+
+	// API tokens
+	"GET /api/me/tokens":         {ID: "listApiTokens", Desc: "List the user's active API tokens (never the secrets). Not available with an API token.", Response: []apiToken{}},
+	"POST /api/me/tokens":        {ID: "createApiToken", Desc: "Create an API token; the secret is in this response only. At most 50 active tokens (409). Not available with an API token.", Body: createAPITokenRequest{}, Required: []string{"name"}, Response: createdAPIToken{}, Status: http.StatusCreated},
+	"DELETE /api/me/tokens/{id}": {ID: "revokeApiToken", Desc: "Revoke an API token at once. Not available with an API token."},
+
+	// Teams
+	"GET /api/teams":                          {ID: "listTeams", Desc: "List the teams the user belongs to.", Response: []team{}},
+	"POST /api/teams":                         {ID: "createTeam", Desc: "Create a team.", Body: createTeamRequest{}, Required: []string{"name"}, Response: team{}, Status: http.StatusCreated},
+	"GET /api/teams/{id}":                     {ID: "getTeam", Desc: "Get a team with its members.", Response: team{}},
+	"PATCH /api/teams/{id}":                   {ID: "updateTeam", Desc: "Rename a team or change its description.", Body: patchTeamRequest{}, Response: team{}},
+	"DELETE /api/teams/{id}":                  {ID: "deleteTeam", Desc: "Delete a team."},
+	"POST /api/teams/{id}/members":            {ID: "addTeamMember", Desc: "Add a user to a team by user_id or email, with a role.", Body: memberRequest{}, Required: []string{"role"}, Response: teamMember{}, Status: http.StatusCreated},
+	"PATCH /api/teams/{id}/members/{userId}":  {ID: "updateTeamMember", Desc: "Change the role of a team member.", Body: patchTeamMemberRequest{}, Required: []string{"role"}, Response: teamMember{}},
+	"DELETE /api/teams/{id}/members/{userId}": {ID: "removeTeamMember", Desc: "Remove a member from a team, or leave it yourself."},
+
+	// Invites
+	"GET /api/invites":         {ID: "listInvites", Desc: "List invite links the user may manage, newest first.", Query: []queryParam{{"team_id", "string", "Only the links of this team."}}, Response: []invite{}},
+	"POST /api/invites":        {ID: "createInvite", Desc: "Create an invite link for the server or a team, optionally mailing it. The token is in this response only.", Body: createInviteRequest{}, Response: createdInvite{}, Status: http.StatusCreated},
+	"DELETE /api/invites/{id}": {ID: "revokeInvite", Desc: "Revoke an invite link."},
+	"GET /api/invites/{token}": {ID: "getInviteInfo", Desc: "Check an invite link and see which team it leads to.", Response: inviteInfo{}},
+
+	// Boards
+	"GET /api/boards":                          {ID: "listBoards", Desc: "List the boards the user can see, grouped into personal, team, shared and starred. Start here to find a board id.", Response: boardListing{}},
+	"POST /api/boards":                         {ID: "createBoard", Desc: "Create a board, personal or in a team.", Body: createBoardRequest{}, Required: []string{"title"}, Response: board{}, Status: http.StatusCreated},
+	"GET /api/boards/archived":                 {ID: "listArchivedBoards", Desc: "List the user's closed boards, for restoring or deleting them.", Response: []archivedBoard{}},
+	"GET /api/boards/{id}":                     {ID: "getBoard", Desc: "Get a whole board in one call: lists, open cards (summaries), labels, members and the caller's role. Use to see what is on a board; open a card for its details.", Response: boardView{}},
+	"PATCH /api/boards/{id}":                   {ID: "updateBoard", Desc: "Change a board's title, visibility, background or team, or archive and restore it.", Body: patchBoardRequest{}, Response: board{}},
+	"DELETE /api/boards/{id}":                  {ID: "deleteBoard", Desc: "Delete a board for good with everything on it. Archive it with updateBoard instead when unsure."},
+	"GET /api/boards/{id}/archived":            {ID: "getArchivedContent", Desc: "List the archived lists and archived cards of a board.", Response: archivedContent{}},
+	"PUT /api/boards/{id}/star":                {ID: "starBoard", Desc: "Star a board for the user."},
+	"DELETE /api/boards/{id}/star":             {ID: "unstarBoard", Desc: "Remove the user's star from a board."},
+	"POST /api/boards/{id}/members":            {ID: "addBoardMember", Desc: "Add a user to a board by user_id or email, with a role.", Body: memberRequest{}, Required: []string{"role"}, Response: boardMember{}, Status: http.StatusCreated},
+	"PATCH /api/boards/{id}/members/{userId}":  {ID: "updateBoardMember", Desc: "Change the role of a board member.", Body: patchBoardMemberRequest{}, Required: []string{"role"}, Response: boardMember{}},
+	"DELETE /api/boards/{id}/members/{userId}": {ID: "removeBoardMember", Desc: "Remove a member from a board, or leave it yourself."},
+	"POST /api/boards/{id}/background-image":   {ID: "uploadBoardBackground", Desc: "Upload an image as the board's background.", Upload: true, Response: board{}, Status: http.StatusCreated},
+
+	// Labels
+	"POST /api/boards/{id}/labels": {ID: "createLabel", Desc: "Create a label on a board; put it on cards with addCardLabel.", Body: label{}, Required: []string{"color"}, Response: label{}, Status: http.StatusCreated},
+	"PATCH /api/labels/{id}":       {ID: "updateLabel", Desc: "Rename a label or change its colour.", Body: patchLabelRequest{}, Response: label{}},
+	"DELETE /api/labels/{id}":      {ID: "deleteLabel", Desc: "Delete a label; it disappears from all cards."},
+
+	// Lists
+	"POST /api/boards/{id}/lists": {ID: "createList", Desc: "Add a list at the end of a board.", Body: createListRequest{}, Required: []string{"title"}, Response: list{}, Status: http.StatusCreated},
+	"PATCH /api/lists/{id}":       {ID: "updateList", Desc: "Rename a list, archive or restore it, or mark it as a Done list (its cards then count as done for blocking links).", Body: patchListRequest{}, Response: list{}},
+	"DELETE /api/lists/{id}":      {ID: "deleteList", Desc: "Delete an archived list for good with its cards; a list that is not archived gives 409."},
+	"POST /api/lists/{id}/move":   {ID: "moveList", Desc: "Move a list to a zero-based position among the board's lists.", Body: moveListRequest{}, Required: []string{"index"}, Response: moveResult{}},
+
+	// Cards
+	"POST /api/lists/{id}/cards":              {ID: "createCard", Desc: "Add a card at the end of a list.", Body: createCardRequest{}, Required: []string{"title"}, Response: cardDetail{}, Status: http.StatusCreated},
+	"GET /api/cards/{id}":                     {ID: "getCard", Desc: "Get a card with its description, labels, members, checklists, comments and attachments.", Response: cardDetail{}},
+	"PATCH /api/cards/{id}":                   {ID: "updateCard", Desc: "Change a card's title, description, dates, cover or archived state; absent fields stay as they are and null clears a nullable one. To change the list or position use moveCard.", Body: patchCardRequest{}, Response: cardDetail{}},
+	"DELETE /api/cards/{id}":                  {ID: "deleteCard", Desc: "Delete a card for good. Archive it with updateCard when unsure."},
+	"POST /api/cards/{id}/move":               {ID: "moveCard", Desc: "Move a card to another list or position; use to progress work, for example into a Done list. The index is zero-based within the target list.", Body: moveCardRequest{}, Required: []string{"list_id", "index"}, Response: moveResult{}},
+	"PUT /api/cards/{id}/labels/{labelId}":    {ID: "addCardLabel", Desc: "Put a board label on a card."},
+	"DELETE /api/cards/{id}/labels/{labelId}": {ID: "removeCardLabel", Desc: "Take a label off a card."},
+	"PUT /api/cards/{id}/members/{userId}":    {ID: "addCardMember", Desc: "Assign a user to a card."},
+	"DELETE /api/cards/{id}/members/{userId}": {ID: "removeCardMember", Desc: "Remove a user from a card."},
+	"PUT /api/boards/{id}/watch":              {ID: "watchBoard", Desc: "Watch a board to get notifications about it."},
+	"DELETE /api/boards/{id}/watch":           {ID: "unwatchBoard", Desc: "Stop watching a board."},
+	"PUT /api/lists/{id}/watch":               {ID: "watchList", Desc: "Watch a list to get notifications about its cards."},
+	"DELETE /api/lists/{id}/watch":            {ID: "unwatchList", Desc: "Stop watching a list."},
+	"PUT /api/cards/{id}/watch":               {ID: "watchCard", Desc: "Watch a card to get notifications about it."},
+	"DELETE /api/cards/{id}/watch":            {ID: "unwatchCard", Desc: "Stop watching a card."},
+
+	// Checklists
+	"POST /api/cards/{id}/checklists":  {ID: "createChecklist", Desc: "Add a checklist to a card.", Body: createChecklistRequest{}, Response: checklist{}, Status: http.StatusCreated},
+	"PATCH /api/checklists/{id}":       {ID: "updateChecklist", Desc: "Rename a checklist.", Body: patchChecklistRequest{}, Required: []string{"title"}, Response: checklist{}},
+	"DELETE /api/checklists/{id}":      {ID: "deleteChecklist", Desc: "Delete a checklist with its items."},
+	"POST /api/checklists/{id}/items":  {ID: "createChecklistItem", Desc: "Add an item to the end of a checklist.", Body: createChecklistItemRequest{}, Required: []string{"text"}, Response: checklistItem{}, Status: http.StatusCreated},
+	"PATCH /api/checklist-items/{id}":  {ID: "updateChecklistItem", Desc: "Change an item's text or tick it off (done: true).", Body: patchChecklistItemRequest{}, Response: checklistItem{}},
+	"DELETE /api/checklist-items/{id}": {ID: "deleteChecklistItem", Desc: "Delete a checklist item."},
+
+	// Comments
+	"POST /api/cards/{id}/comments": {ID: "createComment", Desc: "Comment on a card (Markdown).", Body: commentRequest{}, Required: []string{"body"}, Response: comment{}, Status: http.StatusCreated},
+	"PATCH /api/comments/{id}":      {ID: "updateComment", Desc: "Edit a comment; only its author can.", Body: commentRequest{}, Required: []string{"body"}, Response: comment{}},
+	"DELETE /api/comments/{id}":     {ID: "deleteComment", Desc: "Delete a comment."},
+
+	// Attachments
+	"POST /api/cards/{id}/attachments": {ID: "uploadAttachment", Desc: "Attach a file to a card (multipart/form-data, part \"file\"). The size limit is a server setting.", Upload: true, Response: attachment{}, Status: http.StatusCreated},
+	"GET /api/attachments/{id}":        {ID: "downloadAttachment", Desc: "Download an attachment's file.", RawContentType: "application/octet-stream"},
+	"DELETE /api/attachments/{id}":     {ID: "deleteAttachment", Desc: "Delete an attachment."},
+
+	// Card links
+	"GET /api/link-types":         {ID: "listLinkTypes", Desc: "List the link types for cards (blocks, relates to, ...), server-wide and of a board.", Query: []queryParam{{"board_id", "string", "Also the types made for this board."}}, Response: []linkType{}},
+	"POST /api/link-types":        {ID: "createLinkType", Desc: "Create a link type for a board. Server-wide types (no board_id) need an instance admin with a login session.", Body: createLinkTypeRequest{}, Required: []string{"outward_name"}, Response: linkType{}, Status: http.StatusCreated},
+	"PATCH /api/link-types/{id}":  {ID: "updateLinkType", Desc: "Change the names or behaviour of a link type.", Body: patchLinkTypeRequest{}, Response: linkType{}},
+	"DELETE /api/link-types/{id}": {ID: "deleteLinkType", Desc: "Delete a link type; with move_to its links move to another type, otherwise a type in use gives 409.", Query: []queryParam{{"move_to", "string", "Id of the link type that takes over the existing links."}}},
+	"GET /api/cards/{id}/links":   {ID: "listCardLinks", Desc: "List the links of a card to other cards; cards the caller cannot read show as hidden.", Response: []cardLink{}},
+	"POST /api/cards/{id}/links":  {ID: "createCardLink", Desc: "Link a card to another card with a link type, for example \"blocks\".", Body: createCardLinkRequest{}, Required: []string{"link_type_id", "other_card_id"}, Response: cardLink{}, Status: http.StatusCreated},
+	"DELETE /api/card-links/{id}": {ID: "deleteCardLink", Desc: "Remove a link between two cards."},
+
+	// Search
+	"GET /api/search": {ID: "searchCards", Desc: "Find open cards by title or description on the boards the user belongs to. Use to locate a card when its board is unknown.", Query: []queryParam{{"q", "string", "Text to look for."}}, Response: []searchResult{}},
+
+	// Chat
+	"GET /api/chat/channels":                {ID: "listChatChannels", Desc: "List the chat channels the user can read, with unread counts.", Response: []chatChannel{}},
+	"GET /api/chat/channels/{id}/messages":  {ID: "listChatMessages", Desc: "Read the newest top-level messages of a channel; page back with before.", Query: []queryParam{{"limit", "integer", "Page size."}, {"before", "string", "Only messages older than this message id."}}, Response: messagePage{}},
+	"GET /api/chat/channels/{id}/members":   {ID: "listChatMembers", Desc: "List the people who can read a channel, for @mentions.", Response: []chatMember{}},
+	"POST /api/chat/channels/{id}/messages": {ID: "postChatMessage", Desc: "Post a message to a channel, or a reply with parent_id. Markdown; mention cards as #card:<id> and people as @user:<id>.", Body: chatMessageRequest{}, Required: []string{"body"}, Response: chatMessage{}, Status: http.StatusCreated},
+	"PUT /api/chat/channels/{id}/read":      {ID: "markChatRead", Desc: "Mark a channel as read for the user."},
+	"GET /api/chat/messages/{id}":           {ID: "getChatMessage", Desc: "Get one chat message.", Response: chatMessage{}},
+	"GET /api/chat/messages/{id}/replies":   {ID: "listChatReplies", Desc: "List the replies in a message's thread, oldest first.", Response: []chatMessage{}},
+	"PATCH /api/chat/messages/{id}":         {ID: "updateChatMessage", Desc: "Edit a chat message; only its author can.", Body: chatMessageRequest{}, Required: []string{"body"}, Response: chatMessage{}},
+	"DELETE /api/chat/messages/{id}":        {ID: "deleteChatMessage", Desc: "Delete a chat message."},
+
+	// Notifications
+	"GET /api/notifications":              {ID: "listNotifications", Desc: "List the user's notifications, newest first.", Query: []queryParam{{"limit", "integer", "Page size."}, {"before", "integer", "Only notifications older than this id."}, {"unread", "boolean", "Only unread ones."}}, Response: notificationPage{}},
+	"GET /api/notifications/unread-count": {ID: "getUnreadNotificationCount", Desc: "Count the unread notifications.", Response: unreadCountResponse{}},
+	"POST /api/notifications/{id}/read":   {ID: "markNotificationRead", Desc: "Mark one notification as read."},
+	"POST /api/notifications/read-all":    {ID: "markAllNotificationsRead", Desc: "Mark all notifications as read."},
+
+	// Trello import
+	"POST /api/import/trello/preview": {ID: "previewTrelloImport", Desc: "Read a Trello board JSON export (multipart part \"file\") and report what an import would create, with Lanes users that might match the Trello members.", Upload: true, Response: trelloPreview{}},
+	"POST /api/import/trello":         {ID: "importTrello", Desc: "Import a Trello board JSON export (multipart part \"file\") as a new board owned by the user. Returns the new board.", Upload: true, Response: board{}, Status: http.StatusCreated},
+
+	"GET /api/import/trello/account":              {ID: "getTrelloConnection", Desc: "Tell whether the user's Trello account is connected for importing, and the instance's Trello API key.", Response: trelloAccountStatus{}},
+	"POST /api/import/trello/connect-state":       {ID: "createTrelloConnectState", Desc: "Get the one-time state to send to Trello's authorize page before connecting an account.", Response: connectStateResponse{}},
+	"PUT /api/import/trello/connection":           {ID: "connectTrello", Desc: "Connect a Trello account with the token that Trello's authorize page returned; it is kept encrypted for an hour.", Body: connectTrelloRequest{}, Required: []string{"token"}, Response: trelloAccountStatus{}},
+	"DELETE /api/import/trello/connection":        {ID: "disconnectTrello", Desc: "Forget the connected Trello token."},
+	"GET /api/import/trello/boards":               {ID: "listTrelloBoards", Desc: "List the Trello boards of the connected account that can be imported.", Response: trelloBoardListing{}},
+	"POST /api/import/trello/members":             {ID: "previewTrelloMembers", Desc: "List the people on the chosen Trello boards, once each, with Lanes users that might be them.", Body: previewTrelloMembersRequest{}, Required: []string{"board_ids"}, Response: []trelloMemberPreview{}},
+	"POST /api/import/trello/imports":             {ID: "startTrelloImport", Desc: "Queue the import of the chosen Trello boards with a member mapping; poll the import for progress.", Body: startTrelloImportRequest{}, Required: []string{"boards"}, Response: trelloImportView{}, Status: http.StatusAccepted},
+	"GET /api/import/trello/imports/latest":       {ID: "getLatestTrelloImport", Desc: "Get the user's most recent Trello import, or null when there is none.", Response: &trelloImportView{}},
+	"GET /api/import/trello/imports/{id}":         {ID: "getTrelloImport", Desc: "Get the progress of a Trello import.", Response: trelloImportView{}},
+	"POST /api/import/trello/imports/{id}/cancel": {ID: "cancelTrelloImport", Desc: "Cancel a running Trello import; boards already written stay.", Response: trelloImportView{}},
+
+	// Misc
+	"GET /api/healthz":      {ID: "getHealth", Desc: "Check that the server and its database are up.", Response: statusResponse{}},
+	"GET /api/openapi.json": {ID: "getOpenApi", Desc: "Get this OpenAPI 3.1 description; served without a login.", RawContentType: "application/json"},
+}

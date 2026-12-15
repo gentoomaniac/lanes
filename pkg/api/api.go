@@ -33,6 +33,10 @@ type Server struct {
 	// store keeps the contents of attachments.
 	store storage.Store
 	mux   *http.ServeMux
+	// routes are the registered endpoints, for the OpenAPI description.
+	routes []route
+	// openAPI is the generated description served at /api/openapi.json.
+	openAPI []byte
 	// ctx ends the event streams and the listener when the server shuts down.
 	ctx context.Context
 	hub *hub
@@ -70,7 +74,15 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	go runNotificationJobs(ctx, pool)
 	s.startTrelloImportWorkers(ctx)
 	go s.cleanUpTrello(ctx)
+	s.registerRoutes()
+	return s.mux
+}
+
+// registerRoutes puts every endpoint on the mux and generates the OpenAPI description of them;
+// openapi_test.go calls it on a bare server.
+func (s *Server) registerRoutes() {
 	s.routeOpen("GET /api/healthz", s.health)
+	s.handle("GET /api/openapi.json", true, s.serveOpenAPI)
 	s.registerAuthRoutes()
 	s.registerAPITokenRoutes()
 	s.registerPasswordResetRoutes()
@@ -96,7 +108,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.registerTrelloAccountRoutes()
 	s.registerTrelloBoardRoutes()
 	s.registerTrelloImportJobRoutes()
-	return s.mux
+	var err error
+	if s.openAPI, err = buildOpenAPI(s.routes, operationDocs); err != nil {
+		panic("openapi: " + err.Error())
+	}
 }
 
 // handler is an API endpoint. me is nil for logged-out visitors on open routes.
@@ -104,19 +119,19 @@ type handler func(w http.ResponseWriter, r *http.Request, me *user) error
 
 // routeOpen registers an endpoint that also serves logged-out visitors.
 func (s *Server) routeOpen(pattern string, h handler) {
-	s.mux.HandleFunc(pattern, s.wrap(h, false, fixedLimit(maxBodyBytes)))
+	s.handle(pattern, true, s.wrap(h, false, fixedLimit(maxBodyBytes)))
 }
 
 // routeAuthed registers an endpoint that needs a logged-in user.
 func (s *Server) routeAuthed(pattern string, h handler) {
-	s.mux.HandleFunc(pattern, s.wrap(h, true, fixedLimit(maxBodyBytes)))
+	s.handle(pattern, false, s.wrap(h, true, fixedLimit(maxBodyBytes)))
 }
 
 // routeUpload registers a logged-in endpoint that takes a file upload, so its body may be as
 // large as the upload limit setting allows; the limit is read per request, so an admin's
 // change applies at once.
 func (s *Server) routeUpload(pattern string, h handler) {
-	s.mux.HandleFunc(pattern, s.wrap(h, true, func(r *http.Request) (int64, error) {
+	s.handle(pattern, false, s.wrap(h, true, func(r *http.Request) (int64, error) {
 		maxFileBytes, err := s.maxUploadBytes(r.Context(), s.db)
 		return maxFileBytes + maxBodyBytes, err
 	}))
@@ -125,7 +140,14 @@ func (s *Server) routeUpload(pattern string, h handler) {
 // routeUploadUpTo is routeUpload for a file with its own fixed size limit; the body may exceed it
 // by maxBodyBytes for the rest of the form.
 func (s *Server) routeUploadUpTo(pattern string, h handler, maxFileBytes int64) {
-	s.mux.HandleFunc(pattern, s.wrap(h, true, fixedLimit(maxFileBytes+maxBodyBytes)))
+	s.handle(pattern, false, s.wrap(h, true, fixedLimit(maxFileBytes+maxBodyBytes)))
+}
+
+// handle registers the route and records it for the OpenAPI description. Every route goes
+// through it.
+func (s *Server) handle(pattern string, open bool, h http.HandlerFunc) {
+	s.mux.HandleFunc(pattern, h)
+	s.routes = append(s.routes, route{pattern: pattern, open: open})
 }
 
 // bodyLimit says how many bytes the body of a request may have.
@@ -185,11 +207,15 @@ var allowedWhilePasswordChangeIsDue = map[string]bool{
 	"POST /api/auth/logout": true,
 }
 
+type statusResponse struct {
+	Status string `json:"status"`
+}
+
 func (s *Server) health(w http.ResponseWriter, r *http.Request, _ *user) error {
 	if err := s.db.Ping(r.Context()); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
 	return nil
 }
 

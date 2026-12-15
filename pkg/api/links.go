@@ -21,7 +21,7 @@ type cardLink struct {
 	ID           string     `json:"id"`
 	LinkTypeID   string     `json:"link_type_id"`
 	Name         string     `json:"name"`
-	Direction    string     `json:"direction"`
+	Direction    string     `json:"direction" enum:"outward,inward"`
 	BlocksTarget bool       `json:"blocks_target"`
 	Other        linkedCard `json:"other"`
 }
@@ -108,6 +108,12 @@ func (s *Server) listCardLinks(w http.ResponseWriter, r *http.Request, me *user)
 	return nil
 }
 
+type createCardLinkRequest struct {
+	LinkTypeID  string `json:"link_type_id"`
+	OtherCardID string `json:"other_card_id"`
+	Direction   string `json:"direction" enum:"outward,inward" doc:"Optional; outward is the default."`
+}
+
 func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user) error {
 	cardID, err := pathID(r, "id")
 	if err != nil {
@@ -118,11 +124,7 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	var body struct {
-		LinkTypeID  string `json:"link_type_id"`
-		OtherCardID string `json:"other_card_id"`
-		Direction   string `json:"direction"`
-	}
+	var body createCardLinkRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

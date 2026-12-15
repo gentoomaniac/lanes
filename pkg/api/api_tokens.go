@@ -34,10 +34,16 @@ var errTokenNotAllowed = newError(http.StatusForbidden, "not available with an A
 type apiToken struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
-	Prefix     string     `json:"prefix"`
+	Prefix     string     `json:"prefix" doc:"Start of the token, to tell tokens apart."`
 	CreatedAt  time.Time  `json:"created_at"`
 	ExpiresAt  *time.Time `json:"expires_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
+}
+
+// createdAPIToken is the response that creates a token: the only one with the secret.
+type createdAPIToken struct {
+	apiToken
+	Token string `json:"token" doc:"The secret, lanes_... It cannot be read again."`
 }
 
 const apiTokenColumns = `id, name, prefix, created_at, expires_at, last_used_at`
@@ -144,7 +150,7 @@ func isSessionOnly(pattern string) bool {
 	case "PATCH /api/me", "POST /api/auth/logout":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, "/api/admin/")
+	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, adminPrefix)
 }
 
 func (s *Server) listAPITokens(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -169,12 +175,13 @@ func (s *Server) listAPITokens(w http.ResponseWriter, r *http.Request, me *user)
 	return nil
 }
 
+type createAPITokenRequest struct {
+	Name          string `json:"name" doc:"At most 100 bytes."`
+	ExpiresInDays *int   `json:"expires_in_days" doc:"1 to 3650; null or absent for a token that never expires."`
+}
+
 func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		Name string `json:"name"`
-		// ExpiresInDays is nil for a token that never expires.
-		ExpiresInDays *int `json:"expires_in_days"`
-	}
+	var body createAPITokenRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -238,11 +245,7 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusCreated, struct {
-		apiToken
-		// Token is the secret; this response is the only time it can be read.
-		Token string `json:"token"`
-	}{created, secret})
+	writeJSON(w, http.StatusCreated, createdAPIToken{created, secret})
 	return nil
 }
 

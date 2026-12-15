@@ -48,15 +48,17 @@ func (s *Server) registerPasswordResetRoutes() {
 	s.routeAuthed("POST /api/admin/users/{id}/reset-link", s.sendResetLink)
 }
 
+type forgotPasswordRequest struct {
+	Email string `json:"email"`
+}
+
 // forgotPassword mails a reset link to the account with this address, if there is an active one.
 // It answers 202 with the same body whether or not it found one, and does the lookup and the
 // sending in the background, so neither the answer nor its timing tells whether the address is
 // registered. Only the limit per client address can answer differently, and it does not depend
 // on the address asked about.
 func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request, _ *user) error {
-	var body struct {
-		Email string `json:"email"`
-	}
+	var body forgotPasswordRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -75,7 +77,7 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request, _ *user)
 		return errTooManyRequests
 	}
 	go s.mailPasswordReset(m, email)
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "If an account with this address exists, a reset link is on its way."})
+	writeJSON(w, http.StatusAccepted, statusResponse{Status: "If an account with this address exists, a reset link is on its way."})
 	return nil
 }
 
@@ -162,13 +164,15 @@ func resetMail(m *mailer, to, name, token string) mail.Message {
 	}
 }
 
+type resetPasswordRequest struct {
+	Token    string `json:"token"`
+	Password string `json:"password"`
+}
+
 // resetPassword sets a new password with the token from the mail. The token works once; the new
 // password ends every session, like an admin's reset does.
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) error {
-	var body struct {
-		Token    string `json:"token"`
-		Password string `json:"password"`
-	}
+	var body resetPasswordRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

@@ -119,14 +119,16 @@ func (t *linkType) normalize() error {
 	return nil
 }
 
+type createLinkTypeRequest struct {
+	BoardID      *string `json:"board_id"`
+	OutwardName  string  `json:"outward_name"`
+	InwardName   string  `json:"inward_name"`
+	Symmetric    bool    `json:"symmetric"`
+	BlocksTarget bool    `json:"blocks_target"`
+}
+
 func (s *Server) createLinkType(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body struct {
-		BoardID      *string `json:"board_id"`
-		OutwardName  string  `json:"outward_name"`
-		InwardName   string  `json:"inward_name"`
-		Symmetric    bool    `json:"symmetric"`
-		BlocksTarget bool    `json:"blocks_target"`
-	}
+	var body createLinkTypeRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -168,6 +170,13 @@ func (s *Server) createLinkType(w http.ResponseWriter, r *http.Request, me *user
 	return nil
 }
 
+type patchLinkTypeRequest struct {
+	OutwardName  *string `json:"outward_name"`
+	InwardName   *string `json:"inward_name"`
+	Symmetric    *bool   `json:"symmetric"`
+	BlocksTarget *bool   `json:"blocks_target"`
+}
+
 func (s *Server) patchLinkType(w http.ResponseWriter, r *http.Request, me *user) error {
 	typeID, err := pathID(r, "id")
 	if err != nil {
@@ -177,12 +186,7 @@ func (s *Server) patchLinkType(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	var body struct {
-		OutwardName  *string `json:"outward_name"`
-		InwardName   *string `json:"inward_name"`
-		Symmetric    *bool   `json:"symmetric"`
-		BlocksTarget *bool   `json:"blocks_target"`
-	}
+	var body patchLinkTypeRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
