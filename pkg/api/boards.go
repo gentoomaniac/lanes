@@ -32,6 +32,9 @@ type boardMember struct {
 	Email       string `json:"email,omitempty"`
 	AvatarColor string `json:"avatar_color"`
 	Role        string `json:"role"`
+	// Source is "board" for an explicit board_members row and "team" for members that only
+	// come from the team's visibility; the latter are managed on the team page.
+	Source string `json:"source"`
 }
 
 type label struct {
@@ -287,6 +290,9 @@ func (s *Server) boardMembers(ctx context.Context, b board) ([]boardMember, erro
 	if err != nil {
 		return nil, err
 	}
+	for i := range members {
+		members[i].Source = memberSourceBoard
+	}
 	if b.Visibility == "team" && b.TeamID != nil {
 		rows, err := s.db.Query(ctx,
 			`SELECT u.id, u.name, u.email, u.avatar_color, tm.role
@@ -303,6 +309,11 @@ func (s *Server) boardMembers(ctx context.Context, b board) ([]boardMember, erro
 	sortMembersByName(members)
 	return members, nil
 }
+
+const (
+	memberSourceBoard = "board"
+	memberSourceTeam  = "team"
+)
 
 func scanBoardMember(row pgx.CollectableRow) (boardMember, error) {
 	var m boardMember

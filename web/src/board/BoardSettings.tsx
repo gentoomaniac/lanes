@@ -89,8 +89,9 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
                 <span className="member-name">
                   {member.name}
                   {member.user_id === user?.id && " (you)"}
+                  {member.source === "team" && <span className="hint"> via team</span>}
                 </span>
-                {isAdmin ? (
+                {isAdmin && member.source === "board" ? (
                   <select aria-label={`Role of ${member.name}`} value={member.role} onChange={(e) => void changeRole(member.user_id, e.target.value)}>
                     {ROLES.map((role) => (
                       <option key={role} value={role}>
@@ -101,7 +102,7 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
                 ) : (
                   <span className="role-badge">{member.role}</span>
                 )}
-                {(isAdmin || member.user_id === user?.id) && (
+                {member.source === "board" && (isAdmin || member.user_id === user?.id) && (
                   <button className="button" onClick={() => void removeMember(member.user_id)}>
                     {member.user_id === user?.id ? "Leave" : "Remove"}
                   </button>

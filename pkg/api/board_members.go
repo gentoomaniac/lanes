@@ -20,6 +20,7 @@ func mergeMembers(explicit, fromTeam []boardMember) []boardMember {
 	for _, m := range fromTeam {
 		if !hasRole[m.UserID] {
 			m.Role = teamRoleOnBoard(m.Role).String()
+			m.Source = memberSourceTeam
 			explicit = append(explicit, m)
 		}
 	}
@@ -197,6 +198,7 @@ func (s *Server) writeBoardMember(w http.ResponseWriter, status int, r *http.Req
 	if err != nil {
 		return err
 	}
+	m.Source = memberSourceBoard
 	writeJSON(w, status, m)
 	return nil
 }

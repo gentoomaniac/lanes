@@ -25,6 +25,8 @@ export interface Person {
 
 export interface BoardMember extends Person {
   role: BoardRole;
+  /** "team" members only come from the team's visibility and are managed on the team page. */
+  source: "board" | "team";
 }
 
 export interface TeamMember extends Person {

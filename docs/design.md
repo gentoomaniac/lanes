@@ -148,7 +148,9 @@ blue` labels with empty names.
 
 ```
 { board, my_role: "admin"|"member"|"observer",
-  members: [{user_id, name, email, avatar_color, role}],   // explicit members + team members if visibility=team;
+  members: [{user_id, name, email, avatar_color, role, source}], // explicit members + team members if visibility=team;
+                                                           // source is "board" (explicit row, wins when both) or "team"
+                                                           // (only via team visibility: change it on the team page);
                                                            // email is omitted for logged-out visitors
   labels:  [{id, name, color}],
   lists:   [{id, title, position, archived}],             // not archived, by position
