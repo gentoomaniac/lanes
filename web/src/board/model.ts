@@ -57,6 +57,7 @@ export function toSummary(detail: CardDetail): CardSummary {
     blocked: detail.blocked,
     blocking: detail.blocking,
     link_count: detail.link_count,
+    watching: detail.watching,
   };
 }
 

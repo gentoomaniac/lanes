@@ -11,6 +11,7 @@ import { colorValue, PALETTE } from "../colors";
 import { dueState, formatDateTime, fromInputValue, toInputValue } from "../dates";
 import { LabelList } from "../LabelList";
 import { cardsOfList, sortedLists, toSummary, upsertCard } from "../model";
+import { setWatching } from "../watching";
 import type { CardDetail, Label, MoveResult } from "../../types";
 import { CardAttachments, useAttachmentUploads } from "./CardAttachments";
 import { CardChecklists } from "./CardChecklists";
@@ -48,7 +49,7 @@ function SidebarPopover({ icon, label, children }: { icon: IconName; label: stri
 export function CardModal() {
   const { boardId, cardId } = useParams();
   const navigate = useNavigate();
-  const { view, canEdit, setView, reload, showError, subscribe } = useBoard();
+  const { view, canEdit, canWatch, setView, reload, showError, subscribe } = useBoard();
   const attempt = useAttempt();
   const [card, setCard] = useState<CardDetail | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -139,6 +140,12 @@ export function CardModal() {
       if (result.renumbered || card.link_count > 0) await reload();
     });
 
+  const toggleWatch = () =>
+    attempt(async () => {
+      await setWatching("cards", card.id, !card.watching);
+      setCard({ ...card, watching: !card.watching });
+    });
+
   const deleteCard = () =>
     attempt(async () => {
       if (!window.confirm("Delete this card for good? This cannot be undone.")) return;
@@ -178,6 +185,12 @@ export function CardModal() {
           <p className="hint">
             in list <strong>{list?.title}</strong>
           </p>
+          {canWatch && (
+            <button className={`button ${card.watching ? "active" : ""}`} aria-pressed={card.watching} title="Get notified about changes to this card" onClick={() => void toggleWatch()}>
+              <Icon name="eye" size={16} /> {card.watching ? "Watching" : "Watch"}
+            </button>
+          )}
+          {canWatch && !card.watching && <p className="hint">Watching its list or the board still notifies you about this card.</p>}
           {card.archived && <p className="archived-banner">This card is archived.</p>}
         </div>
 

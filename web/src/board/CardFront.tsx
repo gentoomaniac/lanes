@@ -47,6 +47,11 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
             )}
             <div className="card-title">{card.title}</div>
             <div className="card-footer">
+              {card.watching && (
+                <span className="badge" title="You are watching this card">
+                  <Icon name="eye" />
+                </span>
+              )}
               {card.blocked && (
                 <span className="badge blocked" title="Blocked by a card that is not done yet">
                   Blocked

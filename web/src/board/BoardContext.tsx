@@ -9,6 +9,8 @@ export interface BoardContextValue {
   /** Admins and members may change lists and cards; observers and logged-out visitors may not. */
   canEdit: boolean;
   isAdmin: boolean;
+  /** Only real members of the board can watch it, its lists and cards. */
+  canWatch: boolean;
   setView: Dispatch<SetStateAction<BoardView>>;
   /** Refetches the board, e.g. after the server renumbered positions or a change failed. */
   reload: () => Promise<void>;

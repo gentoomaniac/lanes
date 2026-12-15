@@ -8,9 +8,10 @@ import type { CardDetail, List } from "../types";
 import { useBoard } from "./BoardContext";
 import { CardFront } from "./CardFront";
 import { cardsOfList, toSummary, upsertCard } from "./model";
+import { setWatching } from "./watching";
 
 export function ListColumn({ list, index }: { list: List; index: number }) {
-  const { view, canEdit, setView, reload, showError, isCardShown } = useBoard();
+  const { view, canEdit, canWatch, setView, reload, showError, isCardShown } = useBoard();
   const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
 
   const rename = async (title: string) => {
@@ -31,6 +32,19 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
       await api.patch(`/lists/${list.id}`, { archived: true });
       setView((current) => ({ ...current, lists: current.lists.filter((item) => item.id !== list.id), cards: current.cards.filter((card) => card.list_id !== list.id) }));
     } catch (e) {
+      showError(errorMessage(e));
+    }
+  };
+
+  const toggleWatch = async () => {
+    const setWatchingLocally = (isWatching: boolean) =>
+      setView((current) => ({ ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, watching: isWatching } : item)) }));
+    const isWatching = !list.watching;
+    setWatchingLocally(isWatching);
+    try {
+      await setWatching("lists", list.id, isWatching);
+    } catch (e) {
+      setWatchingLocally(!isWatching);
       showError(errorMessage(e));
     }
   };
@@ -64,28 +78,48 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
                   <Icon name="check" size={16} />
                 </span>
               )}
-              {canEdit && (
+              {list.watching && (
+                <span className="list-watch-mark" title="You are watching this list" aria-label="Watching">
+                  <Icon name="eye" size={16} />
+                </span>
+              )}
+              {(canEdit || canWatch) && (
                 <Popover button={<Icon name="more" size={16} />} buttonClassName="icon-button" buttonTitle="List actions" title="List actions" align="right">
                   {(close) => (
                     <div className="menu">
-                      <button
-                        className="menu-item"
-                        onClick={() => {
-                          close();
-                          void toggleDone();
-                        }}
-                      >
-                        <Icon name="check" /> {list.is_done ? "Remove Done list mark" : "Mark as Done list"}
-                      </button>
-                      <button
-                        className="menu-item"
-                        onClick={() => {
-                          close();
-                          void archive();
-                        }}
-                      >
-                        <Icon name="archive" /> Archive this list
-                      </button>
+                      {canWatch && (
+                        <button
+                          className="menu-item"
+                          onClick={() => {
+                            close();
+                            void toggleWatch();
+                          }}
+                        >
+                          <Icon name="eye" /> {list.watching ? "Stop watching" : "Watch"}
+                        </button>
+                      )}
+                      {canEdit && (
+                        <>
+                          <button
+                            className="menu-item"
+                            onClick={() => {
+                              close();
+                              void toggleDone();
+                            }}
+                          >
+                            <Icon name="check" /> {list.is_done ? "Remove Done list mark" : "Mark as Done list"}
+                          </button>
+                          <button
+                            className="menu-item"
+                            onClick={() => {
+                              close();
+                              void archive();
+                            }}
+                          >
+                            <Icon name="archive" /> Archive this list
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </Popover>

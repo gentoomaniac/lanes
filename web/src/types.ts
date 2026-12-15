@@ -81,6 +81,7 @@ export interface List {
   archived: boolean;
   /** A "Done list": its cards count as done for blocking. */
   is_done: boolean;
+  watching: boolean;
 }
 
 /** A card as the board view shows it. */
@@ -107,12 +108,16 @@ export interface CardSummary {
   /** This card is not done and blocks a card that is not done either. */
   blocking: boolean;
   link_count: number;
+  /** The user watches this card itself. */
+  watching: boolean;
 }
 
 export interface BoardView {
   board: Board;
   my_role: BoardRole;
   members: BoardMember[];
+  /** The user watches the board. */
+  watching: boolean;
   labels: Label[];
   lists: List[];
   cards: CardSummary[];

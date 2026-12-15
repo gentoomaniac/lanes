@@ -109,6 +109,15 @@
   background: var(--surface-hover);
 }
 
+.card-dialog-title .button {
+  margin-top: 8px;
+}
+
+.card-dialog-title .button.active {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+
 .card-dialog-title .hint {
   margin-top: 4px;
 }

@@ -97,6 +97,7 @@ export function BoardPage() {
       view,
       canEdit: view.my_role !== "observer",
       isAdmin: view.my_role === "admin",
+      canWatch: user !== null && view.members.some((member) => member.user_id === user.id),
       // Everything below BoardPage renders only while the view is loaded, so it never sees null.
       setView: setView as BoardContextValue["setView"],
       reload,

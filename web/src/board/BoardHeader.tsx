@@ -8,6 +8,7 @@ import { Popover } from "../components/Popover";
 import { useSession } from "../session";
 import type { Board, Visibility } from "../types";
 import { useBoard } from "./BoardContext";
+import { setWatching } from "./watching";
 import { BoardFilter } from "./BoardFilter";
 import { BoardSettings } from "./BoardSettings";
 
@@ -15,7 +16,7 @@ const VISIBILITY_ICONS: Record<Visibility, "lock" | "team" | "globe"> = { privat
 const VISIBILITY_NAMES: Record<Visibility, string> = { private: "Private", team: "Team", public: "Public" };
 
 export function BoardHeader() {
-  const { view, isAdmin, setView, showError } = useBoard();
+  const { view, isAdmin, canWatch, setView, showError } = useBoard();
   const { user } = useSession();
   const { board } = view;
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -39,6 +40,17 @@ export function BoardHeader() {
     }
   };
 
+  const toggleWatch = async () => {
+    const isWatching = !view.watching;
+    setView((current) => ({ ...current, watching: isWatching }));
+    try {
+      await setWatching("boards", board.id, isWatching);
+    } catch (e) {
+      setView((current) => ({ ...current, watching: !isWatching }));
+      showError(errorMessage(e));
+    }
+  };
+
   const visibilityBadge = (
     <>
       <Icon name={VISIBILITY_ICONS[board.visibility]} /> {VISIBILITY_NAMES[board.visibility]}
@@ -53,6 +65,11 @@ export function BoardHeader() {
       {user && (
         <button className={`board-button icon ${board.starred ? "starred" : ""}`} aria-label={board.starred ? "Unstar board" : "Star board"} title="Star" onClick={() => void toggleStar()}>
           <Icon name="star" size={16} />
+        </button>
+      )}
+      {canWatch && (
+        <button className={`board-button ${view.watching ? "active" : ""}`} aria-pressed={view.watching} title="Get notified about everything on this board" onClick={() => void toggleWatch()}>
+          <Icon name="eye" /> {view.watching ? "Watching" : "Watch"}
         </button>
       )}
       {isAdmin ? (
