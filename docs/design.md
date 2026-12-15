@@ -255,20 +255,26 @@ Tables: `chat_channels(id, kind: team|board|direct, team_id, board_id, created_a
 Asked for by the user on 2026-12-15: link cards to show dependencies, a bit towards Jira.
 Defaults taken (QUESTIONS.md 15-16):
 
-- `card_links(id, from_card_id, to_card_id, kind: blocks|relates, created_by,
-  created_at)`, unique per (from, to, kind). Shown from both ends: "blocks" / "is blocked by",
-  "relates to" (symmetric). No self links. No "duplicates" kind (user, 2026-12-15): a duplicate
-  card is simply closed (archived).
+- Link types are editable (user, 2026-12-15): `link_types(id, outward_name, inward_name,
+  blocking bool, created_at)`, instance-wide, managed by instance admins on a "Link types"
+  settings page. Symmetric types use the same name both ways. Seeded with "blocks" / "is blocked
+  by" (blocking) and "relates to" / "relates to". Renaming a type renames it on every link; a type
+  in use can only be deleted after its links are moved to another type ("move all links to...")
+  or removed.
+- `card_links(id, from_card_id, to_card_id, link_type_id, created_by, created_at)`, unique per
+  (from, to, type). Shown from both ends with the outward / inward name. No self links. No
+  "duplicates" type by default (user, 2026-12-15): a duplicate card is simply closed (archived);
+  admins can still add such a type.
 - Links may cross boards. Creating or removing one needs member rights on the source card's
   board and read access to the target. A reader who can't see the other card gets a
   "hidden card" placeholder (no title).
-- "blocks" links must not form a cycle (checked with a recursive query in the same transaction
+- Links of blocking types must not form a cycle (checked with a recursive query in the same transaction
   under a lock); the API refuses with 409.
 - Lists get an `is_done` flag ("Done list", set in the list menu). A card is done when it is in a
-  done list, archived, or `due_complete`. A card is blocked while any card blocking it is not
-  done; the board view shows a red "Blocked" badge and a link-count badge.
-- Card detail: a "Linked cards" section grouped by kind, each row with title, board / list and a
-  done tick; "Add link" with kind picker and the `#` card search (shared with chat).
+  done list, archived, or `due_complete`. A card is blocked while any card linked to it by a blocking type
+  is not done; the board view shows a red "Blocked" badge and a link-count badge.
+- Card detail: a "Linked cards" section grouped by link type, each row with title, board / list and a
+  done tick; "Add link" with type picker and the `#` card search (shared with chat).
 - Board filter gets "blocked" and "blocking". Link changes emit board events on both boards.
 
 ## Card view
