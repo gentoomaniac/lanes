@@ -438,12 +438,16 @@ contract. Plan, in three steps:
    stored hashed, named, optional expiry, last-used time, revocable in the profile) that act as
    their user; no CSRF for token requests; per-token rate limit. An OpenAPI description of
    `/api` served at `/api/openapi.json` and checked in tests against the registered routes.
-2. **Bot accounts** (the separate user type). Created by a user or an admin, owned by that
-   user; no password and no login page, token only; shown with a "bot" badge; cannot be
+2. **Bot accounts** (the separate user type). Owned by a person or by a team, like boards
+   (user: "or team, since service accounts for a team owned by a person are bad"). A team bot
+   is managed by the team's owners and admins and survives people leaving; a personal bot is
+   managed by its person. Instance admins can manage all bots. No password and no login page,
+   token only; shown with a "bot" badge; cannot be
    instance admin. Added to boards and teams like people (member or viewer), so the board
    decides what a bot may touch. Settings per bot: scopes on its tokens (read, write cards,
    write boards, chat), allowed boards, and whether it may create boards. Activity and
-   notifications name the bot and its owner.
+   notifications name the bot and its owner (person or team). A team bot can only be added to
+   boards and teams it is allowed into by that team's admins.
 3. **MCP server.** `lanes mcp` (stdio, for local agents) and `/mcp` (streamable HTTP, bearer
    token) exposing tools over the same API: list boards, read a board, search cards, create,
    update and move cards, comment, set labels, due dates and members, link cards, post to chat.

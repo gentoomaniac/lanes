@@ -44,7 +44,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    OpenAPI description; see "API tokens, bot accounts and MCP" in docs/design.md. After board
    ownership and access.
 9. **Bot accounts** (user, 2026-12-15: "a separate user type"). Token-only users owned by a
-   person, with scoped tokens and board/team membership. After API tokens.
+   person or a team (team bots managed by team admins), with scoped tokens and board/team membership. After API tokens.
 10. **MCP server** (user, 2026-12-15: "agents use it and move cards"). `lanes mcp` (stdio) and
    `/mcp` (HTTP) over the API with the token's permissions. After bot accounts.
 
