@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/alecthomas/kong"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 
+	"github.com/gentoomaniac/trello/pkg/api"
 	"github.com/gentoomaniac/trello/pkg/cli"
 	"github.com/gentoomaniac/trello/pkg/config"
 	"github.com/gentoomaniac/trello/pkg/db"
@@ -21,6 +26,8 @@ var (
 	builtBy = "unknown"
 	date    = "unknown"
 )
+
+const shutdownTimeout = 10 * time.Second
 
 var args struct {
 	logging.LoggingConfig
@@ -54,6 +61,29 @@ func main() {
 	case "migrate":
 		log.Info().Msg("migrations are up to date")
 	default:
-		log.Info().Msg("serve: not implemented yet")
+		ctx.FatalIfErrorf(serve(runCtx, pool))
 	}
+}
+
+// serve runs the HTTP server until the context is cancelled, then lets requests finish.
+func serve(ctx context.Context, pool *pgxpool.Pool) error {
+	server := &http.Server{
+		Addr:              args.ListenAddr,
+		Handler:           api.New(pool, args.Config),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Error().Err(err).Msg("shutdown")
+		}
+	}()
+
+	log.Info().Str("addr", args.ListenAddr).Msg("listening")
+	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }

@@ -1,0 +1,174 @@
+// Package api implements the JSON HTTP API described in docs/design.md.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog/log"
+
+	"github.com/gentoomaniac/trello/pkg/config"
+)
+
+const (
+	// csrfHeader must be present on every mutating request. Browsers only send custom
+	// headers on same-origin requests (or after a CORS preflight we never grant).
+	csrfHeader = "X-Requested-With"
+	csrfValue  = "lanes"
+
+	maxBodyBytes = 1 << 20
+)
+
+type Server struct {
+	db  *pgxpool.Pool
+	cfg config.Config
+	mux *http.ServeMux
+}
+
+func New(pool *pgxpool.Pool, cfg config.Config) http.Handler {
+	s := &Server{db: pool, cfg: cfg, mux: http.NewServeMux()}
+	s.routeOpen("GET /api/healthz", s.health)
+	s.registerAuthRoutes()
+	return s.mux
+}
+
+// handler is an API endpoint. me is nil for logged-out visitors on open routes.
+type handler func(w http.ResponseWriter, r *http.Request, me *user) error
+
+// routeOpen registers an endpoint that also serves logged-out visitors.
+func (s *Server) routeOpen(pattern string, h handler) {
+	s.mux.HandleFunc(pattern, s.wrap(h, false))
+}
+
+// routeAuthed registers an endpoint that needs a logged-in user.
+func (s *Server) routeAuthed(pattern string, h handler) {
+	s.mux.HandleFunc(pattern, s.wrap(h, true))
+}
+
+func (s *Server) wrap(h handler, loginRequired bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		err := s.serve(w, r, h, loginRequired)
+		if err != nil {
+			writeError(w, r, err)
+		}
+	}
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginRequired bool) error {
+	isMutation := r.Method != http.MethodGet && r.Method != http.MethodHead
+	if isMutation && r.Header.Get(csrfHeader) != csrfValue {
+		return newError(http.StatusForbidden, "missing "+csrfHeader+": "+csrfValue+" header")
+	}
+	me, err := s.currentUser(r)
+	if err != nil {
+		return err
+	}
+	if loginRequired && me == nil {
+		return errUnauthorized
+	}
+	return h(w, r, me)
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request, _ *user) error {
+	if err := s.db.Ping(r.Context()); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	return nil
+}
+
+// apiError is an error with an HTTP status that is safe to show to the client.
+type apiError struct {
+	status  int
+	message string
+}
+
+func (e *apiError) Error() string { return e.message }
+
+func newError(status int, message string) *apiError {
+	return &apiError{status: status, message: message}
+}
+
+var (
+	errUnauthorized = newError(http.StatusUnauthorized, "login required")
+	errForbidden    = newError(http.StatusForbidden, "not allowed")
+	errNotFound     = newError(http.StatusNotFound, "not found")
+)
+
+func badRequest(message string) *apiError {
+	return newError(http.StatusBadRequest, message)
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var apiErr *apiError
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.As(err, &apiErr):
+	case errors.Is(err, pgx.ErrNoRows):
+		apiErr = errNotFound
+	case errors.As(err, &pgErr) && pgErr.Code == "23505":
+		apiErr = newError(http.StatusConflict, "already exists")
+	default:
+		log.Error().Err(err).Str("method", r.Method).Str("path", r.URL.Path).Msg("request failed")
+		apiErr = newError(http.StatusInternalServerError, "internal error")
+	}
+	writeJSON(w, apiErr.status, map[string]string{"error": apiErr.message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		log.Error().Err(err).Msg("write response")
+	}
+}
+
+func readJSON(r *http.Request, into any) error {
+	if err := json.NewDecoder(r.Body).Decode(into); err != nil {
+		return badRequest("invalid JSON body: " + err.Error())
+	}
+	return nil
+}
+
+// pathID returns the UUID in the named path wildcard; anything else is a 404 so that
+// malformed ids never reach the database.
+func pathID(r *http.Request, name string) (string, error) {
+	id := r.PathValue(name)
+	var parsed pgtype.UUID
+	if err := parsed.Scan(id); err != nil {
+		return "", errNotFound
+	}
+	return id, nil
+}
+
+// optional distinguishes a JSON field that is absent (Set false) from one that is null
+// (Set true, Value nil), so PATCH can clear nullable columns.
+type optional[T any] struct {
+	Set   bool
+	Value *T
+}
+
+func (o *optional[T]) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	return json.Unmarshal(data, &o.Value)
+}
+
+// inTx runs fn in a transaction that is rolled back if fn fails.
+func (s *Server) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

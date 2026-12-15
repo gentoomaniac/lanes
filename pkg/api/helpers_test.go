@@ -1,0 +1,130 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gentoomaniac/trello/pkg/api"
+	"github.com/gentoomaniac/trello/pkg/config"
+	"github.com/gentoomaniac/trello/pkg/dbtest"
+)
+
+// obj is a decoded JSON object.
+type obj = map[string]any
+
+// env is a running API on a fresh database.
+type env struct {
+	t   *testing.T
+	url string
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWithConfig(t, config.Config{RegistrationOpen: true})
+}
+
+func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
+	t.Helper()
+	pool := dbtest.New(t)
+	server := httptest.NewServer(api.New(pool, cfg))
+	t.Cleanup(server.Close)
+	return &env{t: t, url: server.URL}
+}
+
+// client is one browser: it keeps its own cookies.
+type client struct {
+	t    *testing.T
+	url  string
+	http *http.Client
+	id   string
+}
+
+func (e *env) newClient() *client {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return &client{t: e.t, url: e.url, http: &http.Client{Jar: jar}}
+}
+
+// register creates the account "<name>@example.com" and returns a logged-in client.
+func (e *env) register(name string) *client {
+	e.t.Helper()
+	c := e.newClient()
+	user := c.expect(http.StatusCreated, "POST", "/api/auth/register",
+		obj{"email": name + "@example.com", "name": name, "password": "password-" + name})
+	c.id = user["id"].(string)
+	return c
+}
+
+// do sends the request with the CSRF header and decodes the JSON response (if any) into out.
+func (c *client) do(method, path string, body any, out any) int {
+	c.t.Helper()
+	status, _ := c.send(method, path, body, true, out)
+	return status
+}
+
+func (c *client) send(method, path string, body any, withCSRF bool, out any) (int, *http.Response) {
+	c.t.Helper()
+	var reader bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&reader).Encode(body); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	req, err := http.NewRequest(method, c.url+path, &reader)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if withCSRF {
+		req.Header.Set("X-Requested-With", "lanes")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if out != nil && resp.StatusCode != http.StatusNoContent {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			c.t.Fatalf("%s %s: decode response: %v", method, path, err)
+		}
+	}
+	return resp.StatusCode, resp
+}
+
+// expect sends the request, fails unless the status matches and returns the JSON object.
+func (c *client) expect(status int, method, path string, body any) obj {
+	c.t.Helper()
+	var out obj
+	if got := c.do(method, path, body, &out); got != status {
+		c.t.Fatalf("%s %s: status %d, want %d (%v)", method, path, got, status, out)
+	}
+	return out
+}
+
+// expectList is expect for endpoints that return a JSON array.
+func (c *client) expectList(status int, method, path string, body any) []obj {
+	c.t.Helper()
+	var out []obj
+	if got := c.do(method, path, body, &out); got != status {
+		c.t.Fatalf("%s %s: status %d, want %d", method, path, got, status)
+	}
+	return out
+}
+
+// expectStatus is expect for responses whose body does not matter.
+func (c *client) expectStatus(status int, method, path string, body any) {
+	c.t.Helper()
+	if got := c.do(method, path, body, nil); got != status {
+		c.t.Fatalf("%s %s: status %d, want %d", method, path, got, status)
+	}
+}
+
+func id(o obj) string { return o["id"].(string) }
+
+func path(format string, args ...any) string { return fmt.Sprintf(format, args...) }
