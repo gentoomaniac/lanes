@@ -116,3 +116,7 @@
    owner, shown as tiles next to the colours: editors upload and pick, the account or the team's
    owners and admins delete (not while in use), 50 per owner, transfers take the photo along.
    Migration 00017. Reviewed by Sonnet and three GPT 6.1 Sol rounds.
+30. **Board layout** (2026-12-15, after the user's Trello screenshot). Slim one-row board header
+   with member avatars and "+N" opening a members popover, icon-only on phones; dark rounded
+   lists with card counts; compact card badges; no overflow from long words; popovers and dialogs
+   return focus to what opened them.
