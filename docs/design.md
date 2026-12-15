@@ -1226,6 +1226,41 @@ Built. Members upload a picture; everywhere a person is shown, the picture repla
   A changed avatar reaches open board views on the next load, like a changed name or colour (no
   live event).
 
+## Link previews
+
+Asked for by the user on 2026-12-15 ("links showed previews in trello"). A card that links to a
+web page shows the page's picture, title, description and site, like Trello does. The server
+fetches the pages, so the browser never contacts the third-party site.
+
+- **Fetcher** (`pkg/linkpreview`). `Fetch` downloads one page and reads `og:title`,
+  `og:description`, `og:site_name`, `og:image`, the `twitter:` equivalents, `<title>`,
+  `<meta name="description">` and the icon links of the head (the body is never parsed; at most
+  1 MB is read). Relative image addresses are resolved against the final page address. The page
+  must be `text/html`. The picture (`og:image`) and the icon (apple-touch-icon, icon,
+  `/favicon.ico`, at most three tries) are downloaded through the same client; the type is sniffed
+  (PNG, JPEG, GIF, WebP, no SVG), at most 5 MB, the dimensions are read from the header and
+  refused above 4096 px a side or 8 megapixels before anything is decoded (a JPEG is also
+  walked marker by marker first: more than 16 scans, more than four components or a sampling
+  factor above four is refused, because those are CPU bombs), and the image is re-encoded: a JPEG of at most 600 px width for the picture, a PNG of at most 64 px for the
+  icon. Decoding runs under the fetch deadline with at most two decodes at once; a decode that
+  overruns is abandoned (it cannot be stopped, so it keeps its slot until it ends). One preview
+  downloads at most 8 MB in all (page and images). A picture or icon that fails is left out; a page with neither title nor picture is an
+  error. `Normalize` makes the cache key: http or https only, no user name or password, host
+  lower case, no fragment.
+- **SSRF guard** (`pkg/safenet`, `pkg/linkpreview/dial.go`). The address comes from users, so the
+  client has its own `DialContext`: only ports 80 and 443; the name is resolved by us and
+  every answer must be public (`safenet.IsPublicAddress`: refuses loopback, private, link-local,
+  CGNAT, multicast, unspecified, reserved, documentation, 6to4 and Teredo space, IPv6 ULA and
+  link-local, and IPv4 in IPv6 forms such as `::ffff:10.0.0.1`), otherwise the name is refused
+  whole; we dial the checked IP (at most four candidates), all within one 5 s deadline for the lookup
+  and the attempts, and the dialer's `Control` hook checks the address of every connection
+  again, so redirects (at most 3, none from https to http, the `Referer` removed, each one dials
+  through the same guard) cannot reach the local network. No proxy, no cookies, no keep-alive,
+  5 s per request, the User-Agent is `Lanes link preview` and nothing about the user is sent.
+  Tests reach local servers only through the option `AllowForTests(func(hostPort) bool)`, which
+  skips the address and port rules for the "ip:port" pairs it accepts; no setting or environment
+  variable of a normal build can turn it on (see the e2e build tag below). `pkg/trello` uses the same address check for the Trello API.
+
 ## Card view
 
 Asked for by the user on 2026-12-15 with a screenshot of the Trello Android card view; take the
