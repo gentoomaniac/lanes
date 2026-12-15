@@ -136,6 +136,9 @@ type registrationInfo struct {
 	Mode           string `json:"mode" enum:"open,invite,admin"`
 	IsFirstAccount bool   `json:"is_first_account"`
 	MailEnabled    bool   `json:"mail_enabled"`
+	// DefaultColorTheme is the instance's colour theme for people who picked none; empty is the
+	// built-in Lanes theme. It is public so that the login page already wears it.
+	DefaultColorTheme string `json:"default_color_theme"`
 }
 
 // getRegistration tells the login and register pages how people can sign up and whether the
@@ -153,7 +156,11 @@ func (s *Server) getRegistration(w http.ResponseWriter, r *http.Request, _ *user
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, registrationInfo{Mode: mode, IsFirstAccount: isFirst, MailEnabled: mailConfig.isEnabled()})
+	defaultColorTheme, err := s.defaultColorTheme(r.Context(), s.db)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, registrationInfo{Mode: mode, IsFirstAccount: isFirst, MailEnabled: mailConfig.isEnabled(), DefaultColorTheme: defaultColorTheme})
 	return nil
 }
 

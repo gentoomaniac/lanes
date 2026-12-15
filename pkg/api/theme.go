@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,4 +30,9 @@ func normalizeColorTheme(raw string) (string, error) {
 		return theme, nil
 	}
 	return "", badRequest("color_theme must be a preset id (" + strings.Join(colorThemePresets, ", ") + ") or two or three #rrggbb colours separated by commas")
+}
+
+// defaultColorTheme is the instance's theme for people who picked none ("" is the built-in one).
+func (s *Server) defaultColorTheme(ctx context.Context, q rowQuerier) (string, error) {
+	return getSetting(ctx, q, settingColorTheme, "")
 }

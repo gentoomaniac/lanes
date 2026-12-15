@@ -20,6 +20,7 @@ const (
 	settingMaxUploadMB      = "max_upload_mb"
 	settingTrelloAPIKey     = "trello_api_key"
 	settingLinkPreviews     = "link_previews_enabled"
+	settingColorTheme       = "default_color_theme"
 
 	settingLinkPreviewCacheMB = "link_preview_cache_mb"
 )
@@ -46,6 +47,8 @@ type serverSettings struct {
 	// LinkPreviewCacheMB is the size the cache of preview pictures may reach before the least
 	// recently used entries are deleted.
 	LinkPreviewCacheMB int `json:"link_preview_cache_mb"`
+	// DefaultColorTheme is the colour theme of everybody who picked none; empty is Lanes.
+	DefaultColorTheme string `json:"default_color_theme"`
 	mailSettings
 	// SMTPPasswordSet tells whether a password is stored; the password itself is never sent.
 	SMTPPasswordSet bool `json:"smtp_password_set"`
@@ -88,8 +91,13 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 	if err != nil {
 		return serverSettings{}, err
 	}
+	defaultColorTheme, err := s.defaultColorTheme(ctx, q)
+	if err != nil {
+		return serverSettings{}, err
+	}
 	mailConfig, err := s.loadMailSettings(ctx, q)
 	return serverSettings{
+		DefaultColorTheme:   defaultColorTheme,
 		LinkPreviewsEnabled: linkPreviews,
 		LinkPreviewCacheMB:  cacheMB,
 		TrelloAPIKey:        trelloAPIKey,
@@ -127,11 +135,12 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	var body struct {
-		RegistrationMode *string `json:"registration_mode"`
-		MaxUploadMB      *int    `json:"max_upload_mb"`
-		TrelloAPIKey     *string `json:"trello_api_key"`
-		LinkPreviews     *bool   `json:"link_previews_enabled"`
-		LinkPreviewCache *int    `json:"link_preview_cache_mb"`
+		RegistrationMode  *string `json:"registration_mode"`
+		MaxUploadMB       *int    `json:"max_upload_mb"`
+		TrelloAPIKey      *string `json:"trello_api_key"`
+		LinkPreviews      *bool   `json:"link_previews_enabled"`
+		LinkPreviewCache  *int    `json:"link_preview_cache_mb"`
+		DefaultColorTheme *string `json:"default_color_theme"`
 		mailPatch
 	}
 	if err := readJSON(r, &body); err != nil {
@@ -145,6 +154,13 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	if mb := body.LinkPreviewCache; mb != nil && (*mb < minLinkPreviewCacheMB || *mb > maxLinkPreviewCacheMB) {
 		return badRequest(fmt.Sprintf("link_preview_cache_mb must be between %d and %d", minLinkPreviewCacheMB, maxLinkPreviewCacheMB))
+	}
+	if body.DefaultColorTheme != nil {
+		colorTheme, err := normalizeColorTheme(*body.DefaultColorTheme)
+		if err != nil {
+			return err
+		}
+		body.DefaultColorTheme = &colorTheme
 	}
 	if key := body.TrelloAPIKey; key != nil {
 		*key = strings.TrimSpace(*key)
@@ -185,6 +201,11 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if body.LinkPreviews != nil {
 			if err := setSetting(r.Context(), tx, settingLinkPreviews, *body.LinkPreviews, me.ID); err != nil {
+				return err
+			}
+		}
+		if body.DefaultColorTheme != nil {
+			if err := setSetting(r.Context(), tx, settingColorTheme, *body.DefaultColorTheme, me.ID); err != nil {
 				return err
 			}
 		}

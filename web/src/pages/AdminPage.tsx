@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
+import { DEFAULT_PRESET_ID, PRESETS, findPreset } from "../theme/presets";
 import { InviteLinks } from "../components/InviteLinks";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { useSession } from "../session";
@@ -45,6 +46,7 @@ export function AdminPage() {
 }
 
 function GeneralTab() {
+  const { setInstanceColorTheme } = useSession();
   const [settings, setSettings] = useState<ServerSettings | null>(null);
   const [error, setError] = useState("");
 
@@ -55,7 +57,9 @@ function GeneralTab() {
   const save = async (change: Partial<ServerSettings>) => {
     setError("");
     try {
-      setSettings(await api.patch<ServerSettings>("/admin/settings", change));
+      const updated = await api.patch<ServerSettings>("/admin/settings", change);
+      setSettings(updated);
+      setInstanceColorTheme(updated.default_color_theme);
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -77,6 +81,8 @@ function GeneralTab() {
         ))}
       </div>
       <p className="hint">The very first account can always register and becomes an instance admin.</p>
+      <h2>Colour theme</h2>
+      <DefaultThemeForm key={settings.default_color_theme} theme={settings.default_color_theme} onSave={(theme) => save({ default_color_theme: theme })} />
       <h2>Uploads</h2>
       <MegabytesForm label="Largest file (MB)" max={1024} key={settings.max_upload_mb} megabytes={settings.max_upload_mb} onSave={(megabytes) => save({ max_upload_mb: megabytes })} />
       <h2>Link previews</h2>
@@ -95,6 +101,34 @@ function GeneralTab() {
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       {error && <p className="form-error">{error}</p>}
     </section>
+  );
+}
+
+/** The colour theme of everybody who has not picked one: a preset, or a theme string. */
+function DefaultThemeForm({ theme, onSave }: { theme: string; onSave: (theme: string) => Promise<void> }) {
+  const [value, setValue] = useState(theme);
+  return (
+    <>
+      <p className="hint">Used by everyone who has not picked a theme of their own. People change theirs in their profile.</p>
+      <form
+        className="invite-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void onSave(value);
+        }}
+      >
+        <select aria-label="Preset theme" value={findPreset(value) ? value : ""} onChange={(e) => void onSave(e.target.value)}>
+          <option value="">Lanes (built in)</option>
+          {PRESETS.filter((preset) => preset.id !== DEFAULT_PRESET_ID).map((preset) => (
+            <option key={preset.id} value={preset.id}>
+              {preset.name}
+            </option>
+          ))}
+        </select>
+        <input aria-label="Theme string" placeholder="or a theme string: #5c5878,#ffffff" value={value} onChange={(e) => setValue(e.target.value)} />
+        <button className="button">Save</button>
+      </form>
+    </>
   );
 }
 

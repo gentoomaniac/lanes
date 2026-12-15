@@ -185,7 +185,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, link_previews_enabled, link_preview_cache_mb, smtp_*, public_url, mail_enabled}`, see "Registration modes" and "Email" |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, link_previews_enabled, link_preview_cache_mb, default_color_theme, smtp_*, public_url, mail_enabled}`, see "Registration modes" and "Email" |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
@@ -195,7 +195,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/admin/boards?q=&owner_team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
 | `GET /api/admin/teams` | instance admins only: `[{id, name}]` of all teams, for the boards panel |
 | `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` (`visibility: world` and a transfer need the password confirmed, see "Confirming the password"; 403 `password_required`) / delete / join as editor |
-| `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled}` for the login and register pages |
+| `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled, default_color_theme}` for the login and register pages (the instance's colour theme, so even the login page wears it) |
 | `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
 | `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
 | `GET /api/healthz` | liveness, checks DB |
@@ -2023,6 +2023,11 @@ never changed by a theme.
   junk is refused or ignored. Opening a link **never applies silently**: the app wears the theme
   for a look, shows a banner with "Apply" and "Dismiss" and removes the parameter from the
   address; only "Apply" stores it (logged-out visitors are offered the log in first).
+- **Instance default:** instance admins pick the default colour theme in the server settings
+  (General tab: a preset or a theme string; setting `default_color_theme`, validated like a user's
+  theme). Everybody who picked none, new accounts included, wears it; a user's own choice wins and
+  "Use the default theme" in the profile goes back to it. It is public through
+  `GET /api/auth/registration`, so the login page already has it.
 - **Top bar tokens:** the bar has its own `--topbar-*` variables (background, text, accent for the
   logo, action button), so a theme can paint it in a colour; they default to the page's.
 

@@ -7,7 +7,7 @@ import "net/http"
 // it. Ids of cards, lists, boards and so on are UUIDs.
 var operationDocs = map[string]operationDoc{
 	// Account and session
-	"GET /api/auth/registration": {ID: "getRegistration", Desc: "Tell how people can sign up (open, invite or admin mode) and whether the server can send mail. Use before showing a sign-up form.", Response: registrationInfo{}},
+	"GET /api/auth/registration": {ID: "getRegistration", Desc: "Tell how people can sign up (open, invite or admin mode), whether the server can send mail and the instance's default colour theme. Use before showing a sign-up form.", Response: registrationInfo{}},
 	"POST /api/auth/register":    {ID: "register", Desc: "Create an account and log in; sets the session cookie. Needs an invite_token when the server is in invite mode.", Body: registerRequest{}, Required: []string{"email", "name", "password"}, Response: user{}, Status: http.StatusCreated},
 	"POST /api/auth/login":       {ID: "login", Desc: "Log in with email and password; sets the session cookie. Scripts should use an API token instead.", Body: loginRequest{}, Required: []string{"email", "password"}, Response: user{}},
 	"POST /api/auth/logout":      {ID: "logout", Desc: "End the current login session. Not available with an API token."},

@@ -258,6 +258,8 @@ export interface RegistrationInfo {
   is_first_account: boolean;
   /** The server can send email: "Forgot password?" works and invites can be mailed. */
   mail_enabled: boolean;
+  /** The instance's colour theme for people who picked none; empty is the built-in one. */
+  default_color_theme: string;
 }
 
 /** Public: what an invite link leads to (GET /invites/{token}). */
@@ -276,6 +278,8 @@ export interface ServerSettings {
   link_preview_cache_mb: number;
   /** Trello API key for the account import; empty while not set. */
   trello_api_key: string;
+  /** The colour theme of everybody who picked none; empty is the built-in one. */
+  default_color_theme: string;
   smtp_host: string;
   smtp_port: number;
   smtp_tls: string;

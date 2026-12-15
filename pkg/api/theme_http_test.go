@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-func TestColorThemeOfAUser(t *testing.T) {
+func TestColorThemeOfAUserAndTheInstanceDefault(t *testing.T) {
 	e := newEnv(t)
+	admin := e.register("ada")
 	bob := e.register("bob")
 
 	if got := bob.expect(http.StatusOK, "GET", "/api/me", nil)["color_theme"]; got != "" {
@@ -28,5 +29,23 @@ func TestColorThemeOfAUser(t *testing.T) {
 	}
 	if got := bob.expect(http.StatusOK, "PATCH", "/api/me", obj{"color_theme": ""})["color_theme"]; got != "" {
 		t.Fatalf("an empty theme goes back to the instance default: %v", got)
+	}
+
+	// The instance default: admins set it, everybody (even logged out) reads it.
+	anonymous := e.newClient()
+	if got := anonymous.expect(http.StatusOK, "GET", "/api/auth/registration", nil)["default_color_theme"]; got != "" {
+		t.Fatalf("default without a setting: %q", got)
+	}
+	bob.expect(http.StatusForbidden, "PATCH", "/api/admin/settings", obj{"default_color_theme": "ocean"})
+	admin.expect(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"default_color_theme": "neon"})
+	set := admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"default_color_theme": "Ocean"})
+	if set["default_color_theme"] != "ocean" {
+		t.Fatalf("settings: %v", set)
+	}
+	if got := anonymous.expect(http.StatusOK, "GET", "/api/auth/registration", nil)["default_color_theme"]; got != "ocean" {
+		t.Fatalf("the public registration info carries the default: %q", got)
+	}
+	if got := admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{})["default_color_theme"]; got != "ocean" {
+		t.Fatalf("an empty patch keeps the default: %q", got)
 	}
 }

@@ -1553,6 +1553,10 @@ try {
   await clickText(".mode-option", "Invite only");
   await sleep(400);
   if ((await api("/admin/settings")).registration_mode !== "invite") problems.push("admin: the registration mode was not saved");
+  // The default colour theme (Ocean) is worn by whoever picked none, here the admin.
+  await page.select('select[aria-label="Preset theme"]', "ocean");
+  await waitForTopbar("rgb(15, 61, 76)");
+  if ((await api("/admin/settings")).default_color_theme !== "ocean") problems.push("admin: the default colour theme was not saved");
   await clickText(".admin-tabs button", "Invites");
   await page.waitForSelector(".invite-form select");
   await page.select(".invite-form select", (await api("/teams"))[0].id);
@@ -1579,10 +1583,16 @@ try {
   await invitedPage.screenshot({ path: `${shotsDir}/05j-register-invited.png` });
   await invitedPage.click("button.primary");
   await invitedPage.waitForSelector(".topbar .avatar");
+  if ((await invitedPage.$eval(".topbar", (bar) => getComputedStyle(bar).backgroundColor)) !== "rgb(15, 61, 76)") problems.push("themes: a new user does not get the instance's default colour theme");
   const invitedTeams = await invitedPage.evaluate(async () => (await fetch("/api/teams")).json());
   if (!invitedTeams.some((team) => team.name === "Platform")) problems.push("the invited user did not join the team");
   await apiSend("POST", "/boards", { title: "Ines private plans" }, invitedPage);
   await invited.close();
+  await clickText(".admin-tabs button", "General");
+  await page.waitForSelector('select[aria-label="Preset theme"]');
+  await page.select('select[aria-label="Preset theme"]', "");
+  await sleep(500);
+  if ((await api("/admin/settings")).default_color_theme !== "") problems.push("admin: the default colour theme was not reset");
 
   step("admin creates a user who must change the password");
   await clickText(".admin-tabs button", "Users");

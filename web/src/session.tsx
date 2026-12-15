@@ -5,7 +5,7 @@ import { useOnline } from "./online";
 import { isLogoutPending, LOGGING_OUT_ERROR, onLogoutPendingChange, setLogoutPending } from "./pendingLogout";
 import { DEFAULT_THEME, applyResolvedTheme, parseTheme, resolveTheme, themeString, usableTheme, type ThemeSpec } from "./theme/engine";
 import { forgetThemeInAddress, themeFromAddress } from "./theme/share";
-import type { Theme, User } from "./types";
+import type { RegistrationInfo, Theme, User } from "./types";
 
 interface Session {
   /** Null when logged out. */
@@ -16,6 +16,9 @@ interface Session {
   logout: () => Promise<void>;
   /** Set when a logout could not be made durable; the login page shows it. */
   logoutNotice: string;
+  /** The colour theme of the instance, for people who picked none ("" is the built-in one). */
+  instanceColorTheme: string;
+  setInstanceColorTheme: (theme: string) => void;
   /** A theme shown for a look (a shared link) that is not saved; null when there is none. */
   previewTheme: ThemeSpec | null;
   setPreviewTheme: (theme: ThemeSpec | null) => void;
@@ -42,9 +45,9 @@ export function useSession(): Session {
   return session;
 }
 
-/** The theme in use: a preview, else the user's own, else the built-in one. */
-export function effectiveTheme(user: User | null, previewTheme: ThemeSpec | null): ThemeSpec {
-  return previewTheme ?? usableTheme(parseTheme(user?.color_theme ?? "")) ?? DEFAULT_THEME;
+/** The theme in use: a preview, else the user's own, else the instance's, else the built-in one. */
+export function effectiveTheme(user: User | null, instanceColorTheme: string, previewTheme: ThemeSpec | null): ThemeSpec {
+  return previewTheme ?? usableTheme(parseTheme(user?.color_theme ?? "")) ?? usableTheme(parseTheme(instanceColorTheme)) ?? DEFAULT_THEME;
 }
 
 /** Sets data-theme and the theme variables on <html>; "system" follows prefers-color-scheme live. */
@@ -66,12 +69,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [logoutNotice, setLogoutNotice] = useState("");
+  const [instanceColorTheme, setInstanceColorTheme] = useState("");
+  const [isInstanceKnown, setIsInstanceKnown] = useState(false);
   const [previewTheme, setPreviewTheme] = useState<ThemeSpec | null>(themeFromAddress);
 
-  useAppliedTheme(user?.theme ?? "system", effectiveTheme(user, previewTheme), !isLoading);
+  useAppliedTheme(user?.theme ?? "system", effectiveTheme(user, instanceColorTheme, previewTheme), !isLoading && isInstanceKnown);
 
   // The first render has read the link, before the router can redirect a logged-out visitor.
   useEffect(forgetThemeInAddress, []);
+
+  useEffect(() => {
+    api.get<RegistrationInfo>("/auth/registration").then(
+      (info) => setInstanceColorTheme(info.default_color_theme),
+      () => {},
+    ).finally(() => setIsInstanceKnown(true));
+  }, []);
 
   useEffect(() => {
     // Any 401, of a read or a change, ends the login and what the device saved of it.
@@ -122,6 +134,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     else if (!isStored) setLogoutNotice(LOGOUT_NOTICE);
   }, []);
 
-  const session = useMemo(() => ({ user, isLoading, setUser, logout, logoutNotice, previewTheme, setPreviewTheme }), [user, isLoading, logout, logoutNotice, previewTheme]);
+  const session = useMemo(() => ({ user, isLoading, setUser, logout, logoutNotice, instanceColorTheme, setInstanceColorTheme, previewTheme, setPreviewTheme }), [user, isLoading, logout, logoutNotice, instanceColorTheme, previewTheme]);
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }

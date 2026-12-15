@@ -2,7 +2,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { isOfflineSavingOn, setOfflineSaving, syncWorker } from "../offlineSaving";
 import { useSession } from "../session";
-import { DEFAULT_THEME } from "../theme/engine";
+import { parseTheme, DEFAULT_THEME } from "../theme/engine";
 import { ThemeSection } from "../theme/ThemeSection";
 import type { Theme, User } from "../types";
 import { NotificationSettingsSection } from "../notifications/NotificationSettingsSection";
@@ -22,7 +22,7 @@ const THEMES: { value: Theme; label: string }[] = [
 ];
 
 export function ProfileDialog({ onClose }: { onClose: () => void }) {
-  const { user, setUser } = useSession();
+  const { user, setUser, instanceColorTheme } = useSession();
   const [name, setName] = useState(user?.name ?? "");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -146,7 +146,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
           </div>
         </fieldset>
 
-        <ThemeSection user={user} instanceTheme={DEFAULT_THEME} save={(colorTheme) => patchProfile({ color_theme: colorTheme })} />
+        <ThemeSection user={user} instanceTheme={parseTheme(instanceColorTheme) ?? DEFAULT_THEME} save={(colorTheme) => patchProfile({ color_theme: colorTheme })} />
 
         <fieldset>
           <legend>Offline reading</legend>
