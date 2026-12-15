@@ -1,0 +1,264 @@
+// Package trello is a small client for the parts of the Trello REST API that the account import
+// uses (docs/design.md, "Account import from Trello"). It talks to one host only and returns the
+// board data in the shape of the JSON export, so that the importer in pkg/trelloimport reads
+// both.
+package trello
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gentoomaniac/lanes/pkg/trelloimport"
+)
+
+// APIBase is where Trello's API lives. Tests point a client at a fake server instead.
+const APIBase = "https://api.trello.com"
+
+const (
+	// requestTimeout bounds a whole request including the body, which for a download can be big.
+	requestTimeout = 10 * time.Minute
+	// headerTimeout bounds the wait for the answer to start.
+	headerTimeout = 30 * time.Second
+
+	// maxRetries is how often a request that Trello answered with 429 is repeated.
+	maxRetries = 3
+	// defaultRetryWait is used when a 429 comes without a usable Retry-After header.
+	defaultRetryWait = 5 * time.Second
+	// maxRetryWait caps what Retry-After can make us wait, so one answer cannot stall a job.
+	maxRetryWait = 30 * time.Second
+
+	maxProfileBytes = 1 << 20
+	maxMembersBytes = 8 << 20
+	maxBoardsBytes  = 8 << 20
+	// maxBoards bounds the board list.
+	maxBoards = 2000
+)
+
+var (
+	// ErrUnauthorized means Trello refused the key or token (wrong, revoked or expired).
+	ErrUnauthorized = errors.New("trello refused the API key or token")
+	// ErrTooLarge means a file is bigger than the limit that was given.
+	ErrTooLarge = errors.New("file too large")
+	// ErrNotFound means Trello does not know the object, or the token cannot see it.
+	ErrNotFound = errors.New("trello does not have it")
+)
+
+// trelloID is the form of Trello's object ids; ids end up in request paths, so they are checked.
+var trelloID = regexp.MustCompile(`^[0-9a-f]{24}$`)
+
+// Client calls Trello with one person's key and token. The credentials travel in the
+// Authorization header, never in URLs, so they cannot end up in logs or error messages.
+type Client struct {
+	base       *url.URL
+	authHeader string
+	http       *http.Client
+}
+
+// New returns a client for the API at base (APIBase, or a fake server in tests). Requests and
+// redirects only go to the base host and to trello.com and its subdomains.
+func New(base, apiKey, token string) (*Client, error) {
+	baseURL, err := url.Parse(base)
+	if err != nil || baseURL.Host == "" {
+		return nil, fmt.Errorf("trello base address %q is not valid", base)
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = headerTimeout
+	client := &Client{
+		base:       baseURL,
+		authHeader: fmt.Sprintf(`OAuth oauth_consumer_key=%q, oauth_token=%q`, apiKey, token),
+	}
+	client.http = &http.Client{
+		Transport: transport,
+		Timeout:   requestTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			if !client.isTrelloAddress(req.URL) {
+				return fmt.Errorf("refusing to follow a redirect to %s", req.URL.Host)
+			}
+			return nil
+		},
+	}
+	return client, nil
+}
+
+// isTrelloAddress says whether the client may talk to the address: same scheme as the base and
+// the base host, or Trello's own domain.
+func (c *Client) isTrelloAddress(address *url.URL) bool {
+	if address.Scheme != c.base.Scheme {
+		return false
+	}
+	host := address.Hostname()
+	return address.Host == c.base.Host || host == "trello.com" || strings.HasSuffix(host, ".trello.com")
+}
+
+// get sends an authorized GET and returns the open response for a 200; other statuses become
+// errors. A 429 is repeated after the wait Trello asks for.
+func (c *Client) get(ctx context.Context, path string, query url.Values) (*http.Response, error) {
+	address := c.base.JoinPath(path)
+	address.RawQuery = query.Encode()
+	for attempt := 0; ; attempt++ {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		request.Header.Set("Authorization", c.authHeader)
+		response, err := c.http.Do(request)
+		if err != nil {
+			return nil, withoutAddress(err)
+		}
+		if response.StatusCode == http.StatusOK {
+			return response, nil
+		}
+		response.Body.Close()
+		switch {
+		case response.StatusCode == http.StatusTooManyRequests && attempt < maxRetries:
+			select {
+			case <-time.After(retryWait(response.Header.Get("Retry-After"))):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		case response.StatusCode == http.StatusUnauthorized:
+			return nil, ErrUnauthorized
+		case response.StatusCode == http.StatusNotFound:
+			return nil, ErrNotFound
+		default:
+			return nil, fmt.Errorf("trello answered %s", response.Status)
+		}
+	}
+}
+
+// withoutAddress drops the request address from a transport error: addresses of files do not
+// belong in logs.
+func withoutAddress(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("trello request failed: %w", urlErr.Err)
+	}
+	return err
+}
+
+func retryWait(header string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || seconds < 0 {
+		return defaultRetryWait
+	}
+	return min(time.Duration(seconds)*time.Second, maxRetryWait)
+}
+
+// getJSON fetches the path and decodes the answer, which may have at most limit bytes.
+func (c *Client) getJSON(ctx context.Context, path string, query url.Values, limit int64, into any) error {
+	response, err := c.get(ctx, path, query)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) > limit {
+		return fmt.Errorf("trello answer is larger than %d bytes", limit)
+	}
+	return json.Unmarshal(data, into)
+}
+
+// Board is a board of the connected person, as listed for the selection.
+type Board struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Closed       bool       `json:"closed"`
+	LastActivity *time.Time `json:"dateLastActivity"`
+	// Workspace is nil for boards outside workspaces.
+	Workspace *Workspace `json:"organization"`
+}
+
+// Workspace is what Trello calls an organization.
+type Workspace struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+}
+
+// Boards lists the boards the person is a member of, closed ones included.
+func (c *Client) Boards(ctx context.Context) ([]Board, error) {
+	var boards []Board
+	err := c.getJSON(ctx, "/1/members/me/boards", url.Values{
+		"filter":              {"all"},
+		"fields":              {"id,name,closed,dateLastActivity"},
+		"organization":        {"true"},
+		"organization_fields": {"id,displayName"},
+	}, maxBoardsBytes, &boards)
+	if err == nil && len(boards) > maxBoards {
+		err = fmt.Errorf("trello returned more than %d boards", maxBoards)
+	}
+	return boards, err
+}
+
+// BoardMembers lists the members of a board, for the mapping to Lanes users.
+func (c *Client) BoardMembers(ctx context.Context, boardID string) ([]trelloimport.Member, error) {
+	if !trelloID.MatchString(boardID) {
+		return nil, ErrNotFound
+	}
+	var members []trelloimport.Member
+	err := c.getJSON(ctx, "/1/boards/"+boardID+"/members", url.Values{"fields": {"id,fullName,username"}}, maxMembersBytes, &members)
+	return members, err
+}
+
+// Me returns the person the token belongs to; it doubles as a check that key and token work.
+func (c *Client) Me(ctx context.Context) (trelloimport.Member, error) {
+	var me trelloimport.Member
+	err := c.getJSON(ctx, "/1/members/me", url.Values{"fields": {"id,fullName,username"}}, maxProfileBytes, &me)
+	return me, err
+}
+
+// Export fetches a board with everything the importer reads and returns it as if it had been
+// uploaded as a JSON export, including its size budgets.
+func (c *Client) Export(ctx context.Context, boardID string) (*trelloimport.Export, error) {
+	if !trelloID.MatchString(boardID) {
+		return nil, ErrNotFound
+	}
+	response, err := c.get(ctx, "/1/boards/"+boardID, url.Values{
+		"fields":           {"id,name,prefs"},
+		"labels":           {"all"},
+		"lists":            {"all"},
+		"cards":            {"all"},
+		"card_attachments": {"true"},
+		"checklists":       {"all"},
+		"members":          {"all"},
+		"member_fields":    {"id,fullName,username"},
+		"actions":          {"commentCard"},
+		"actions_limit":    {"1000"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	return trelloimport.Parse(response.Body)
+}
+
+// Download opens the content of a file attached to a card. A file that Trello announces as
+// larger than maxBytes is refused; the caller limits the read too. The caller closes the body.
+func (c *Client) Download(ctx context.Context, cardID, attachmentID, filename string, maxBytes int64) (io.ReadCloser, error) {
+	if !trelloID.MatchString(cardID) || !trelloID.MatchString(attachmentID) {
+		return nil, ErrNotFound
+	}
+	response, err := c.get(ctx, "/1/cards/"+cardID+"/attachments/"+attachmentID+"/download/"+url.PathEscape(filename), nil)
+	if err != nil {
+		return nil, err
+	}
+	if response.ContentLength > maxBytes {
+		response.Body.Close()
+		return nil, ErrTooLarge
+	}
+	return response.Body, nil
+}

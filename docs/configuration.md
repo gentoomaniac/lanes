@@ -16,6 +16,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
 | `SMTP_TLS` | `starttls` | Connection security: `none`, `starttls` or `tls` (TLS from the start, usually port 465) |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | empty | SMTP login; no username means no authentication |
 | `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
+| `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail |
 
 The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the

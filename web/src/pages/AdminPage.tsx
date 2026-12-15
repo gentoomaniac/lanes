@@ -79,8 +79,35 @@ function GeneralTab() {
       <p className="hint">The very first account can always register and becomes an instance admin.</p>
       <h2>Uploads</h2>
       <UploadLimitForm key={settings.max_upload_mb} megabytes={settings.max_upload_mb} onSave={(megabytes) => save({ max_upload_mb: megabytes })} />
+      <h2>Integrations</h2>
+      <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       {error && <p className="form-error">{error}</p>}
     </section>
+  );
+}
+
+function TrelloKeyForm({ apiKey, onSave }: { apiKey: string; onSave: (apiKey: string) => Promise<void> }) {
+  const [value, setValue] = useState(apiKey);
+  return (
+    <form
+      className="invite-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSave(value);
+      }}
+    >
+      <label>
+        Trello API key
+        <input value={value} onChange={(e) => setValue(e.target.value)} maxLength={128} autoComplete="off" spellCheck={false} />
+      </label>
+      <button type="submit" className="button primary" disabled={value.trim() === apiKey}>
+        Save
+      </button>
+      <p className="hint">
+        With a key, people can import their Trello account: they log in at Trello and pick boards. Create a Power-Up at trello.com/power-ups/admin, add your Lanes address as an
+        allowed origin and paste its API key here. Without a key, people paste their own key and token.
+      </p>
+    </form>
   );
 }
 

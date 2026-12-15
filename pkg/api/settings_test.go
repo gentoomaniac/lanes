@@ -68,3 +68,17 @@ func TestUploadLimitSettingApplies(t *testing.T) {
 	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"max_upload_mb": 1024})
 	admin.uploadOK(uploadPath, "fits-again.bin", oneAndAHalfMB)
 }
+
+func TestTrelloAPIKeySettingOverridesConfig(t *testing.T) {
+	e := newEnvWithConfig(t, config.Config{TrelloAPIKey: "env-key"})
+	admin := e.register("ada")
+
+	if key := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)["trello_api_key"]; key != "env-key" {
+		t.Fatalf("initial key should come from the config: %v", key)
+	}
+	admin.expect(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"trello_api_key": "a\"b"})
+	patched := admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"trello_api_key": "  stored-key "})
+	if patched["trello_api_key"] != "stored-key" {
+		t.Fatalf("patched key: %v", patched["trello_api_key"])
+	}
+}

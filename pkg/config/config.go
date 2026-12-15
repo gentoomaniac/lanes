@@ -24,7 +24,9 @@ type Config struct {
 	SMTPFromAddress string `help:"Sender address of outgoing mail." env:"SMTP_FROM_ADDRESS"`
 	SMTPFromName    string `help:"Sender name of outgoing mail." env:"SMTP_FROM_NAME" default:"Lanes"`
 	SMTPTLS         string `help:"Connection security: none, starttls or tls (TLS from the start, usually port 465)." env:"SMTP_TLS" enum:"none,starttls,tls" default:"starttls"`
-	PublicURL       string `help:"Address people reach Lanes at, used in links in emails, e.g. https://lanes.example.com." env:"PUBLIC_URL"`
+	// TrelloAPIKey is an initial value too; the stored setting wins.
+	TrelloAPIKey string `help:"Trello API key (a Power-Up key) for importing whole accounts from Trello." env:"TRELLO_API_KEY"`
+	PublicURL    string `help:"Address people reach Lanes at, used in links in emails, e.g. https://lanes.example.com." env:"PUBLIC_URL"`
 	// RegistrationOpen is the old switch: false means mode "admin". REGISTRATION_MODE wins.
 	RegistrationOpen bool `help:"Deprecated, use --registration-mode. False means --registration-mode=admin." env:"REGISTRATION_OPEN" default:"true" negatable:""`
 }

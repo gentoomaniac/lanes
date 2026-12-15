@@ -213,6 +213,8 @@ export interface ServerSettings {
   registration_mode: RegistrationMode;
   /** Largest accepted upload in megabytes. */
   max_upload_mb: number;
+  /** Trello API key for the account import; empty while not set. */
+  trello_api_key: string;
   smtp_host: string;
   smtp_port: number;
   smtp_tls: string;

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -17,7 +18,11 @@ import (
 const (
 	settingRegistrationMode = "registration_mode"
 	settingMaxUploadMB      = "max_upload_mb"
+	settingTrelloAPIKey     = "trello_api_key"
 )
+
+// maxTrelloAPIKeyBytes is generous: Trello keys have 32 characters.
+const maxTrelloAPIKeyBytes = 128
 
 // Range of the upload limit setting. nginx has to allow the maximum, see deploy/nginx.conf.
 const (
@@ -30,6 +35,9 @@ const (
 type serverSettings struct {
 	RegistrationMode string `json:"registration_mode"`
 	MaxUploadMB      int    `json:"max_upload_mb"`
+	// TrelloAPIKey lets people import their Trello account. It is not a secret (it is part of
+	// the address of Trello's authorize page), so it is sent back as it is.
+	TrelloAPIKey string `json:"trello_api_key"`
 	mailSettings
 	// SMTPPasswordSet tells whether a password is stored; the password itself is never sent.
 	SMTPPasswordSet bool `json:"smtp_password_set"`
@@ -60,14 +68,24 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 	if err != nil {
 		return serverSettings{}, err
 	}
+	trelloAPIKey, err := s.trelloAPIKey(ctx, q)
+	if err != nil {
+		return serverSettings{}, err
+	}
 	mailConfig, err := s.loadMailSettings(ctx, q)
 	return serverSettings{
+		TrelloAPIKey:     trelloAPIKey,
 		RegistrationMode: mode,
 		MaxUploadMB:      maxUploadMB,
 		mailSettings:     mailConfig,
 		SMTPPasswordSet:  mailConfig.Password != "",
 		MailEnabled:      mailConfig.isEnabled(),
 	}, err
+}
+
+// trelloAPIKey is the key the Trello import uses: the stored setting, or TRELLO_API_KEY.
+func (s *Server) trelloAPIKey(ctx context.Context, q rowQuerier) (string, error) {
+	return getSetting(ctx, q, settingTrelloAPIKey, s.cfg.TrelloAPIKey)
 }
 
 func (s *Server) registrationMode(ctx context.Context, q rowQuerier) (string, error) {
@@ -93,6 +111,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	var body struct {
 		RegistrationMode *string `json:"registration_mode"`
 		MaxUploadMB      *int    `json:"max_upload_mb"`
+		TrelloAPIKey     *string `json:"trello_api_key"`
 		mailPatch
 	}
 	if err := readJSON(r, &body); err != nil {
@@ -103,6 +122,12 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	if mb := body.MaxUploadMB; mb != nil && (*mb < minUploadMB || *mb > maxUploadMB) {
 		return badRequest(fmt.Sprintf("max_upload_mb must be between %d and %d", minUploadMB, maxUploadMB))
+	}
+	if key := body.TrelloAPIKey; key != nil {
+		*key = strings.TrimSpace(*key)
+		if len(*key) > maxTrelloAPIKeyBytes || strings.ContainsAny(*key, "\r\n\"") {
+			return badRequest("the Trello API key is not valid")
+		}
 	}
 	if err := body.mailPatch.validate(); err != nil {
 		return err
@@ -120,6 +145,11 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if body.MaxUploadMB != nil {
 			if err := setSetting(r.Context(), tx, settingMaxUploadMB, *body.MaxUploadMB, me.ID); err != nil {
+				return err
+			}
+		}
+		if body.TrelloAPIKey != nil {
+			if err := setSetting(r.Context(), tx, settingTrelloAPIKey, *body.TrelloAPIKey, me.ID); err != nil {
 				return err
 			}
 		}
