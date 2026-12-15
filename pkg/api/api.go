@@ -54,6 +54,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 		resetSlots:        make(chan struct{}, maxConcurrentResets),
 	}
 	go s.hub.listen(ctx, pool)
+	go runNotificationJobs(ctx, pool)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
 	s.registerPasswordResetRoutes()

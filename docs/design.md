@@ -1060,6 +1060,19 @@ cards you create. Planned, as part of the activity log task. Defaults taken:
 - **Access loss.** Removing a board member, a team member, or changing a board's visibility or
   team deletes the watches of users who are no longer members of that board
   (`dropWatchesWithoutMembership`). Deleting a card, list or board deletes its watches (triggers).
+- **Jobs** (`pkg/api/notification_jobs.go`). Every server process runs them at start and then
+  every 5 minutes, under the session advisory lock `NotificationJobsLockID` (a process that does
+  not get it skips the round). A run is capped at 30 s and works in batches of their own
+  transactions (1000 cards or 10,000 rows each, `statement_timeout` 10 s), so the `pg_notify`s
+  of one transaction are bounded; what is left waits for the next run (so does a batch that
+  lost a deadlock). A batch locks the boards and then the cards it reminds of (`FOR KEY SHARE`, id
+  order), the order board deletion uses. Due-soon: cards due
+  within the next 24 hours, not completed, not archived, on an open board, notify their members
+  (`card_due_soon`, no actor) once per card and due date; `due_reminders` holds every
+  (card, due date) reminded, so a due date that comes back (A, B, A) is not reminded again, and
+  a new one is. Cards that are already overdue are not reminded. Cleanup: notifications older
+  than 90 days and reminders of due dates more than a day past are deleted (the activity rows
+  stay).
 - **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
   tokens; the comment composer has no picker for them yet.
 
