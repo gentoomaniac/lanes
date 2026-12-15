@@ -47,3 +47,8 @@
 12. **Go module path** (2026-12-15). `github.com/gentoomaniac/trello` renamed to
     `github.com/gentoomaniac/lanes`; with it, `make check` runs the CI's pinned gofumpt, which
     had been failing CI since the chat merge.
+13. **Live update connections** (2026-12-15). One stream per tab, `GET /api/me/events?board=`,
+    replacing the board and chat streams; hidden and back/forward-cached pages close it and
+    resync when shown; caps per user, address and process, write deadlines, board-indexed
+    fanout. Lifts the stall with three tabs open; HTTP/2 with TLS lifts the remaining
+    one-connection-per-tab limit.
