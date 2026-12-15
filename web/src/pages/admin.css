@@ -173,7 +173,7 @@
     color: var(--text-muted);
   }
 
-  .board-actions-cell {
+  .admin-boards td.board-actions-cell {
     justify-content: flex-end;
   }
 }
