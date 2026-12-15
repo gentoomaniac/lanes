@@ -1,0 +1,71 @@
+// Package db opens the connection pool and applies the embedded schema migrations.
+package db
+
+import (
+	"context"
+	"embed"
+	"fmt"
+	"io/fs"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/rs/zerolog/log"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+const (
+	connectRetryDelay = 2 * time.Second
+	connectTimeout    = 2 * time.Minute
+)
+
+// Connect opens a pool and waits for the database to answer, so the server can start before
+// Postgres is ready (as in a pod where all containers start at once).
+func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	for {
+		err = pool.Ping(ctx)
+		if err == nil {
+			return pool, nil
+		}
+		log.Warn().Err(err).Msg("database not reachable yet, retrying")
+		select {
+		case <-ctx.Done():
+			pool.Close()
+			return nil, fmt.Errorf("database not reachable: %w", err)
+		case <-time.After(connectRetryDelay):
+		}
+	}
+}
+
+// Migrate applies all pending migrations.
+func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close() // does not close the pool
+
+	sub, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return err
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, sub)
+	if err != nil {
+		return fmt.Errorf("create migration provider: %w", err)
+	}
+	results, err := provider.Up(ctx)
+	if err != nil {
+		return fmt.Errorf("apply migrations: %w", err)
+	}
+	for _, result := range results {
+		log.Info().Str("migration", result.Source.Path).Msg("applied migration")
+	}
+	return nil
+}
