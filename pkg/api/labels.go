@@ -33,7 +33,7 @@ func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "label", labelID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleMember); err != nil {
 		return err
 	}
 	var body struct {
@@ -62,7 +62,7 @@ func (s *Server) deleteLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "label", labelID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleMember); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM labels WHERE id = $1`, labelID); err != nil {

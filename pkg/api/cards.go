@@ -86,7 +86,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, "list", listID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleObserver); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleObserver); err != nil {
 		return err
 	}
 	return s.writeCard(w, r, me, http.StatusOK, cardID)
@@ -190,7 +190,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
 	if err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember); err != nil {
 		return err
 	}
 	tag, err := s.db.Exec(r.Context(), `DELETE FROM cards WHERE id = $1 AND archived`, cardID)
@@ -254,7 +254,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
 	if err != nil {
 		return err
 	}

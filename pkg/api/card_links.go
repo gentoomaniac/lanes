@@ -16,7 +16,7 @@ func (s *Server) addCardLabel(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
 	if err != nil {
 		return err
 	}
@@ -43,7 +43,7 @@ func (s *Server) removeCardLabel(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM card_labels WHERE card_id = $1 AND label_id = $2`, cardID, labelID); err != nil {
@@ -58,7 +58,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func (s *Server) removeCardMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM card_members WHERE card_id = $1 AND user_id = $2`, cardID, userID); err != nil {

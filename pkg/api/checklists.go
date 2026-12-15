@@ -78,7 +78,7 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember); err != nil {
 		return err
 	}
 	var body struct {
@@ -110,7 +110,7 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "checklist", checklistID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember); err != nil {
 		return err
 	}
 	var body struct {
@@ -147,7 +147,7 @@ func (s *Server) deleteChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "checklist", checklistID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM checklists WHERE id = $1`, checklistID); err != nil {
@@ -162,7 +162,7 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "checklist", checklistID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember); err != nil {
 		return err
 	}
 	var body struct {
@@ -196,7 +196,7 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "item", itemID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindItem, itemID, roleMember); err != nil {
 		return err
 	}
 	var body struct {
@@ -226,7 +226,7 @@ func (s *Server) deleteChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "item", itemID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindItem, itemID, roleMember); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM checklist_items WHERE id = $1`, itemID); err != nil {

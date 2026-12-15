@@ -46,7 +46,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user)
 
 // requireOwnComment allows only the author, and only while they can still comment on the board.
 func (s *Server) requireOwnComment(r *http.Request, me *user, commentID string) error {
-	if _, err := s.requireRoleFor(r.Context(), me, "comment", commentID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindComment, commentID, roleMember); err != nil {
 		return err
 	}
 	var authorID string

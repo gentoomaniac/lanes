@@ -92,20 +92,33 @@ func (s *Server) requireBoardRole(ctx context.Context, me *user, boardID string,
 	}
 }
 
-// Queries that find the board a child object belongs to.
-var boardIDQueries = map[string]string{
-	"list":      `SELECT board_id FROM lists WHERE id = $1`,
-	"card":      `SELECT board_id FROM cards WHERE id = $1`,
-	"label":     `SELECT board_id FROM labels WHERE id = $1`,
-	"checklist": `SELECT c.board_id FROM checklists cl JOIN cards c ON c.id = cl.card_id WHERE cl.id = $1`,
-	"item": `SELECT c.board_id FROM checklist_items ci
-	         JOIN checklists cl ON cl.id = ci.checklist_id JOIN cards c ON c.id = cl.card_id WHERE ci.id = $1`,
-	"comment": `SELECT c.board_id FROM comments co JOIN cards c ON c.id = co.card_id WHERE co.id = $1`,
+// objectKind names the kinds of child objects that requireRoleFor can resolve to a board.
+// It is not a string, so that a typo cannot compile into a query-less lookup.
+type objectKind int
+
+const (
+	kindList objectKind = iota
+	kindCard
+	kindLabel
+	kindChecklist
+	kindItem
+	kindComment
+)
+
+// boardIDQueries finds the board a child object belongs to, indexed by objectKind.
+var boardIDQueries = [...]string{
+	kindList:      `SELECT board_id FROM lists WHERE id = $1`,
+	kindCard:      `SELECT board_id FROM cards WHERE id = $1`,
+	kindLabel:     `SELECT board_id FROM labels WHERE id = $1`,
+	kindChecklist: `SELECT c.board_id FROM checklists cl JOIN cards c ON c.id = cl.card_id WHERE cl.id = $1`,
+	kindItem: `SELECT c.board_id FROM checklist_items ci
+	           JOIN checklists cl ON cl.id = ci.checklist_id JOIN cards c ON c.id = cl.card_id WHERE ci.id = $1`,
+	kindComment: `SELECT c.board_id FROM comments co JOIN cards c ON c.id = co.card_id WHERE co.id = $1`,
 }
 
 // requireRoleFor is requireBoardRole for the board that owns the list, card, label, checklist,
 // item or comment with the given id. It returns that board's id.
-func (s *Server) requireRoleFor(ctx context.Context, me *user, kind, objectID string, minRole boardRole) (string, error) {
+func (s *Server) requireRoleFor(ctx context.Context, me *user, kind objectKind, objectID string, minRole boardRole) (string, error) {
 	var boardID string
 	if err := s.db.QueryRow(ctx, boardIDQueries[kind], objectID).Scan(&boardID); err != nil {
 		return "", err

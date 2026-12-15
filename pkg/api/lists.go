@@ -62,7 +62,7 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, "list", listID, roleMember); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember); err != nil {
 		return err
 	}
 	var body struct {
@@ -92,7 +92,7 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, "list", listID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember)
 	if err != nil {
 		return err
 	}
