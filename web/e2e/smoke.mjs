@@ -1,6 +1,7 @@
 // Browser smoke test: walks through the main flows against a running Lanes (BASE_URL), reports
 // console errors and saves screenshots to SHOTS_DIR. Run it with `make e2e`.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 
 const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
@@ -8,6 +9,7 @@ const shotsDir = process.env.SHOTS_DIR ?? `${process.env.HOME}/.cache/trello-wor
 const chrome = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
 mkdirSync(shotsDir, { recursive: true });
 
+const fixture = fileURLToPath(new URL("../../testdata/trello/board.json", import.meta.url));
 const problems = [];
 const unique = Date.now().toString(36);
 const email = `e2e-${unique}@example.com`;
@@ -76,6 +78,21 @@ async function apiSend(method, path, body) {
     path,
     body,
   );
+}
+
+/** Opens the import page from the Create menu and uploads the fixture export. */
+async function openTrelloImport() {
+  await page.waitForSelector(".topbar .button.primary");
+  await clickText(".topbar button", "Create");
+  await clickText(".popover .menu-item", "Import from Trello");
+  const input = await page.waitForSelector(".import-drop input");
+  await input.uploadFile(fixture);
+  await page.waitForSelector(".import-members");
+}
+
+async function mapFirstTrelloMemberToErin() {
+  const erinOption = await page.$$eval(".import-members tbody tr:first-child option", (options) => options.find((o) => o.textContent.includes("Erin E2E"))?.value);
+  await page.select(".import-members tbody tr:first-child select", erinOption);
 }
 
 try {
@@ -523,6 +540,13 @@ try {
   await page.keyboard.press("Escape");
   await page.setViewport({ width: 1280, height: 800 });
 
+  step("import page in light");
+  await openTrelloImport();
+  await mapFirstTrelloMemberToErin();
+  await shot("06a-import-trello-light");
+  await page.goto(`${baseUrl}/b/${boardId}`);
+  await page.waitForSelector(".card-front");
+
   step("dark theme");
   await page.waitForSelector(".topbar .avatar-button");
   await page.click(".topbar .avatar-button");
@@ -549,6 +573,30 @@ try {
   await shot("08b-filter-dark");
   await page.keyboard.press("Escape");
   await clickText(".filter-status button", "Clear");
+
+  step("import a Trello board");
+  await openTrelloImport();
+  await mapFirstTrelloMemberToErin();
+  await shot("08c-import-trello-mapped-dark");
+  await clickText(".import-target button", "Import board");
+  await page.waitForSelector(".board-page .list");
+  await sleep(500);
+  const importedLists = await page.$$eval(".list", (lists) => lists.map((list) => list.getAttribute("aria-label")));
+  if (importedLists.join() !== "Backlog,Doing,Done") problems.push(`imported lists: ${importedLists}`);
+  const importedTitles = await page.$$eval(".card-title", (titles) => titles.map((title) => title.textContent));
+  if (!importedTitles.includes("Write launch plan") || importedTitles.length !== 3) problems.push(`imported cards: ${importedTitles}`);
+  const importedLabels = await page.$$eval(".label-chip", (chips) => chips.length);
+  if (importedLabels < 3) problems.push(`imported labels on cards: ${importedLabels}`);
+  await shot("08d-imported-board-dark");
+  await clickText(".card-front", "Write launch plan");
+  await page.waitForSelector(".card-dialog .comment");
+  const importedChecklists = await page.$$eval(".checklist", (lists) => lists.length);
+  const importedComments = await page.$$eval(".comment", (comments) => comments.map((comment) => comment.textContent));
+  if (importedChecklists !== 2) problems.push(`imported checklists: ${importedChecklists}`);
+  if (importedComments.length !== 2 || !importedComments.some((text) => text.includes("Originally by Carol Unmapped"))) problems.push(`imported comments: ${importedComments}`);
+  await shot("08e-imported-card-dark");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".card-dialog", { hidden: true });
 
   step("phone width");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
