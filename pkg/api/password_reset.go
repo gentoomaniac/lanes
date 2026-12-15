@@ -71,7 +71,7 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request, _ *user)
 	if !s.resetByIP.allow(s.clientIP(r), 1) {
 		return errTooManyRequests
 	}
-	go s.mailPasswordReset(m, email)
+	s.workers.start("password reset mail", func() { s.mailPasswordReset(m, email) })
 	writeJSON(w, http.StatusAccepted, statusResponse{Status: "If an account with this address exists, a reset link is on its way."})
 	return nil
 }

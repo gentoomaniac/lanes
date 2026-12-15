@@ -37,6 +37,10 @@ const (
 	// trelloImportDeadline ends an import that takes longer; the token lasts an hour anyway.
 	trelloImportDeadline = 2 * time.Hour
 
+	// importFinishTimeout bounds recording the end of an import, which runs even when the
+	// server is stopping.
+	importFinishTimeout = 5 * time.Second
+
 	// trelloHeartbeatInterval is how often a server says that its jobs are alive, and how often
 	// it looks for jobs whose server is gone.
 	trelloHeartbeatInterval = 30 * time.Second
@@ -346,7 +350,7 @@ func (s *Server) releaseStagedFiles(ctx context.Context, importID string) {
 func (s *Server) startTrelloImportWorkers(ctx context.Context) {
 	s.reapAbandonedTrelloImports(ctx)
 	for range maxRunningTrelloImports {
-		go func() {
+		s.workers.start("Trello import", func() {
 			for {
 				select {
 				case job := <-s.trelloQueue:
@@ -355,9 +359,9 @@ func (s *Server) startTrelloImportWorkers(ctx context.Context) {
 					return
 				}
 			}
-		}()
+		})
 	}
-	go func() {
+	s.workers.start("Trello import heartbeat", func() {
 		ticker := time.NewTicker(trelloHeartbeatInterval)
 		defer ticker.Stop()
 		for {
@@ -372,7 +376,7 @@ func (s *Server) startTrelloImportWorkers(ctx context.Context) {
 				return
 			}
 		}
-	}()
+	})
 }
 
 // reapAbandonedTrelloImports fails the imports whose server stopped sending heartbeats. Jobs of
@@ -515,6 +519,9 @@ func (j *trelloImportJob) save(ctx context.Context) {
 
 // finish ends the import and drops the stored token: it has served its purpose.
 func (j *trelloImportJob) finish(ctx context.Context, status, message string) {
+	// ctx has often outlived the server's context, so it needs a deadline of its own.
+	ctx, cancel := context.WithTimeout(ctx, importFinishTimeout)
+	defer cancel()
 	j.save(ctx)
 	_, err := j.s.db.Exec(ctx,
 		`WITH ended AS (UPDATE trello_imports SET status = $2, error = $3, finished_at = now() WHERE id = $1)
