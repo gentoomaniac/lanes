@@ -15,8 +15,15 @@ func TestToolsWorkflow(t *testing.T) {
 	boardID := str(board, "id")
 	tools.call("create_list", obj{"board": "Roadmap", "title": "To do"})
 	doing := tools.call("create_list", obj{"board": boardID, "title": "Doing"})
-	// Labels have no tool; the board owner makes one in the web app.
-	ada.session("POST", "/api/boards/"+boardID+"/labels", obj{"name": "urgent", "color": "red"})
+	tools.call("update_board", obj{"board": "Roadmap", "title": "Roadmap 2027"})
+	tools.call("update_board", obj{"board": boardID, "title": "Roadmap"})
+	label := tools.call("create_label", obj{"board": "Roadmap", "name": "urgnt", "color": "red"})
+	tools.call("update_label", obj{"board": "Roadmap", "label": str(label, "id"), "name": "urgent", "color": "pink"})
+	if failure := tools.fails("create_label", obj{"board": "Roadmap", "name": "x", "color": "#ff0000"}); !strings.Contains(failure, "not one of") {
+		t.Fatalf("bad colour: %q", failure)
+	}
+	// New boards come with unnamed labels, which are known by their colour.
+	tools.call("create_card", obj{"board": "Roadmap", "list": "To do", "title": "Coloured", "labels": []string{"green"}})
 
 	boards := tools.call("list_boards", nil)
 	if got := list(boards, "boards"); len(got) != 1 || str(got[0], "title") != "Roadmap" {
@@ -40,10 +47,13 @@ func TestToolsWorkflow(t *testing.T) {
 
 	view := tools.call("get_board", obj{"board": "Roadmap"})
 	lists := list(view, "lists")
-	if len(lists) != 2 || len(list(lists[0], "cards")) != 0 {
+	if len(lists) != 2 {
 		t.Fatalf("get_board lists: %v", lists)
 	}
 	cards := list(lists[1], "cards")
+	if len(list(lists[0], "cards")) != 1 {
+		t.Fatalf("the coloured card is missing: %v", lists[0])
+	}
 	if len(cards) != 2 || str(cards[0], "title") != "Review" || str(cards[1], "title") != "Write the MCP docs" {
 		t.Fatalf("get_board cards after move: %v", cards)
 	}
@@ -93,8 +103,8 @@ func TestToolsWorkflow(t *testing.T) {
 	if len(found) != 1 || str(found[0], "id") != cardID {
 		t.Fatalf("search_cards: %v", found)
 	}
-	if got := list(tools.call("search_cards", obj{"query": "mcp docs", "board": "Elsewhere"}), "cards"); len(got) != 0 {
-		t.Fatalf("search_cards on another board: %v", got)
+	if failure := tools.fails("search_cards", obj{"query": "mcp docs", "board": "Elsewhere"}); !strings.Contains(failure, "no board titled") {
+		t.Fatalf("search_cards on an unknown board: %q", failure)
 	}
 
 	tools.call("post_chat_message", obj{"board": "Roadmap", "body": "Docs are in progress"})
@@ -186,5 +196,8 @@ func TestListNamesAreResolvedWithClearErrors(t *testing.T) {
 	}
 	if failure := tools.fails("get_card", obj{"card_id": "not-an-id"}); !strings.Contains(failure, "not a card id") {
 		t.Errorf("bad card id: %q", failure)
+	}
+	if failure := tools.fails("add_comment", obj{"card_id": "../boards", "body": "x"}); !strings.Contains(failure, "not an id") {
+		t.Errorf("a path in place of an id: %q", failure)
 	}
 }

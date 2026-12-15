@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"net/url"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -59,6 +58,14 @@ type searchCardsOut struct {
 }
 
 func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsOut, error) {
+	query := url.Values{"q": {in.Query}}
+	if in.Board != "" {
+		boardID, err := c.resolveBoard(ctx, in.Board)
+		if err != nil {
+			return searchCardsOut{}, err
+		}
+		query.Set("board_id", boardID)
+	}
 	var found []struct {
 		ID         string     `json:"id"`
 		Title      string     `json:"title"`
@@ -67,7 +74,7 @@ func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsO
 		ListTitle  string     `json:"list_title"`
 		Labels     []apiLabel `json:"labels"`
 	}
-	if err := c.get(ctx, "/api/search", url.Values{"q": {in.Query}}, &found); err != nil {
+	if err := c.get(ctx, "/api/search", query, &found); err != nil {
 		return searchCardsOut{}, err
 	}
 	limit := in.Limit
@@ -76,9 +83,6 @@ func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsO
 	}
 	out := searchCardsOut{Cards: []foundCardOut{}}
 	for _, card := range found {
-		if in.Board != "" && card.BoardID != in.Board && !strings.EqualFold(card.BoardTitle, in.Board) {
-			continue
-		}
 		if len(out.Cards) == limit {
 			break
 		}
@@ -435,6 +439,9 @@ type idOut struct {
 }
 
 func addComment(ctx context.Context, c *Client, in addCommentIn) (idOut, error) {
+	if err := requireID("card_id", in.CardID); err != nil {
+		return idOut{}, err
+	}
 	var comment idOut
 	err := c.post(ctx, "/api/cards/"+in.CardID+"/comments", map[string]string{"body": in.Body}, &comment)
 	return comment, err

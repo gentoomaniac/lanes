@@ -534,10 +534,15 @@ contract. Plan, in three steps:
      and the server trusts a bearer token, not the network.
    - Tools take boards and lists by id or title (ambiguity is an error), cards by id, labels and
      members by name; outputs are compact. API errors become tool errors with the API's message.
-   - Limits of the API show through: moving a card to another board is not possible, search has
-     no board filter (the tool filters), and the board view carries `has_description` instead
-     of a description excerpt. Not built: MCP resources and prompts, creating labels, bot
-     accounts and scopes (step 2).
+   - Limits of the API show through: moving a card to another board is not possible, the board
+     view carries `has_description` instead of a description excerpt, and boards have no
+     description to set. Not built: MCP resources and prompts, bot accounts and scopes (step 2).
+   - Hardening: each tool call has a 30 s deadline; `/mcp` bodies are capped at 1 MiB (nginx
+     4 MB, streamed) and requests time out after 60 s; in-process answers are capped at 16 MiB
+     while they are written; ids that go into API paths are checked to be UUIDs. Every MCP
+     request makes one `GET /api/me` to check the token (401 for a bad one, 429 with
+     `Retry-After` passed on, 502 for a backend failure), then each tool call is an API call
+     of its own and counts against the token's rate limit.
 
 ## Registration modes
 

@@ -241,12 +241,12 @@ func (v *apiBoardView) labelIDs(refs []string) ([]string, error) {
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		i := slices.IndexFunc(v.Labels, func(l apiLabel) bool {
-			return l.ID == ref || strings.EqualFold(l.Name, ref)
+			return l.ID == ref || strings.EqualFold(l.Name, ref) || (l.Name == "" && strings.EqualFold(l.Color, ref))
 		})
 		if i < 0 {
 			names := make([]string, len(v.Labels))
 			for j, l := range v.Labels {
-				names[j] = l.Name
+				names[j] = labelText(l)
 			}
 			return nil, fmt.Errorf("no label %q on this board (labels: %s)", ref, strings.Join(names, ", "))
 		}

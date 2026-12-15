@@ -49,6 +49,9 @@ type addChecklistOut struct {
 }
 
 func addChecklist(ctx context.Context, c *Client, in addChecklistIn) (addChecklistOut, error) {
+	if err := requireID("card_id", in.CardID); err != nil {
+		return addChecklistOut{}, err
+	}
 	var list apiChecklist
 	if err := c.post(ctx, "/api/cards/"+in.CardID+"/checklists", map[string]string{"title": in.Title}, &list); err != nil {
 		return addChecklistOut{}, err
@@ -188,6 +191,9 @@ func linkCards(ctx context.Context, c *Client, in linkCardsIn) (linkCardsOut, er
 	if err != nil {
 		return linkCardsOut{}, err
 	}
+	if err := requireID("other_card_id", in.OtherCardID); err != nil {
+		return linkCardsOut{}, err
+	}
 	types, err := fetchLinkTypes(ctx, c, card.BoardID)
 	if err != nil {
 		return linkCardsOut{}, err
@@ -245,6 +251,9 @@ func postChatMessage(ctx context.Context, c *Client, in postChatMessageIn) (idOu
 		}
 		body := map[string]any{"body": in.Body}
 		if in.ReplyTo != "" {
+			if err := requireID("reply_to", in.ReplyTo); err != nil {
+				return idOut{}, err
+			}
 			body["parent_id"] = in.ReplyTo
 		}
 		var message idOut

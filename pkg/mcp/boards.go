@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,6 +26,15 @@ func registerBoardTools(server *mcp.Server, clients ClientSource) {
 		"Read one board: its lists in order, each with its cards (id, title, labels, due date, members), plus the board's labels and members. "+
 			"Use it to find card ids and to see what is where. Long lists are cut at max_cards_per_list; pass `list` to read only one list in full.",
 		true, getBoard)
+	addTool(server, clients, "update_board",
+		"Rename a board. (Boards have no description field; record a project's purpose on a card instead.)",
+		false, updateBoard)
+	addTool(server, clients, "create_label",
+		"Add a label to a board. Colours: "+labelColors+". Labels without a name show as their colour.",
+		false, createLabel)
+	addTool(server, clients, "update_label",
+		"Rename or recolour a board's label. Give the label by id, name or colour, with its board.",
+		false, updateLabel)
 	addTool(server, clients, "create_board",
 		"Create a board. Without team_id it is a personal board; visibility is optional and defaults to the server's default.",
 		false, createBoard)
@@ -231,4 +242,91 @@ func createBoard(ctx context.Context, c *Client, in createBoardIn) (createBoardO
 		return createBoardOut{}, err
 	}
 	return createBoardOut{ID: board.ID, Title: board.Title, Visibility: board.Visibility}, nil
+}
+
+type updateBoardIn struct {
+	Board string `json:"board" jsonschema:"board id or title"`
+	Title string `json:"title" jsonschema:"the new title"`
+}
+
+func updateBoard(ctx context.Context, c *Client, in updateBoardIn) (createBoardOut, error) {
+	boardID, err := c.resolveBoard(ctx, in.Board)
+	if err != nil {
+		return createBoardOut{}, err
+	}
+	var board apiBoard
+	if err := c.patch(ctx, "/api/boards/"+boardID, map[string]string{"title": in.Title}, &board); err != nil {
+		return createBoardOut{}, err
+	}
+	return createBoardOut{ID: board.ID, Title: board.Title, Visibility: board.Visibility}, nil
+}
+
+// labelPalette are the colours the web app offers for labels; the API accepts any text.
+var labelPalette = []string{"green", "yellow", "orange", "red", "purple", "blue", "sky", "lime", "pink", "gray"}
+
+var labelColors = strings.Join(labelPalette, ", ")
+
+func checkLabelColor(color string) error {
+	if !slices.Contains(labelPalette, color) {
+		return fmt.Errorf("color %q is not one of: %s", color, labelColors)
+	}
+	return nil
+}
+
+type createLabelIn struct {
+	Board string `json:"board" jsonschema:"board id or title"`
+	Name  string `json:"name,omitempty" jsonschema:"label name; may be empty"`
+	Color string `json:"color" jsonschema:"one of green, yellow, orange, red, purple, blue, sky, lime, pink, gray"`
+}
+
+func createLabel(ctx context.Context, c *Client, in createLabelIn) (labelOut, error) {
+	if err := checkLabelColor(in.Color); err != nil {
+		return labelOut{}, err
+	}
+	boardID, err := c.resolveBoard(ctx, in.Board)
+	if err != nil {
+		return labelOut{}, err
+	}
+	var label apiLabel
+	if err := c.post(ctx, "/api/boards/"+boardID+"/labels", map[string]string{"name": in.Name, "color": in.Color}, &label); err != nil {
+		return labelOut{}, err
+	}
+	return labelOut(label), nil
+}
+
+type updateLabelIn struct {
+	Board string  `json:"board" jsonschema:"board id or title"`
+	Label string  `json:"label" jsonschema:"label id, name or (for unnamed labels) colour"`
+	Name  *string `json:"name,omitempty" jsonschema:"new name"`
+	Color *string `json:"color,omitempty" jsonschema:"new colour: green, yellow, orange, red, purple, blue, sky, lime, pink or gray"`
+}
+
+func updateLabel(ctx context.Context, c *Client, in updateLabelIn) (labelOut, error) {
+	patch := map[string]string{}
+	if in.Name != nil {
+		patch["name"] = *in.Name
+	}
+	if in.Color != nil {
+		if err := checkLabelColor(*in.Color); err != nil {
+			return labelOut{}, err
+		}
+		patch["color"] = *in.Color
+	}
+	boardID, err := c.resolveBoard(ctx, in.Board)
+	if err != nil {
+		return labelOut{}, err
+	}
+	view, err := c.board(ctx, boardID)
+	if err != nil {
+		return labelOut{}, err
+	}
+	ids, err := view.labelIDs([]string{in.Label})
+	if err != nil {
+		return labelOut{}, err
+	}
+	var label apiLabel
+	if err := c.patch(ctx, "/api/labels/"+ids[0], patch, &label); err != nil {
+		return labelOut{}, err
+	}
+	return labelOut(label), nil
 }

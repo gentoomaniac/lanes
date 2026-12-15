@@ -3,9 +3,11 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -36,6 +38,9 @@ func bearerToken(header http.Header) (string, bool) {
 	return token, ok && token != ""
 }
 
+// toolTimeout bounds one tool call, with all the API calls it makes.
+const toolTimeout = 30 * time.Second
+
 const instructions = `Lanes is a Trello-like board tool. Boards hold lists, lists hold cards.
 Start with list_boards, then get_board to see lists and cards. Boards and lists can be named by
 title instead of id; cards are always addressed by id (from get_board or search_cards).
@@ -61,6 +66,8 @@ func addTool[In, Out any](server *mcp.Server, clients ClientSource, name, descri
 	tool := &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly}}
 	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		var out Out
+		ctx, cancel := context.WithTimeout(ctx, toolTimeout)
+		defer cancel()
 		c, err := clients(req)
 		if err != nil {
 			return nil, out, err
@@ -73,3 +80,11 @@ func addTool[In, Out any](server *mcp.Server, clients ClientSource, name, descri
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func isID(ref string) bool { return uuidPattern.MatchString(ref) }
+
+// requireID makes sure a value that goes into an API path is an id, so that it cannot change the path.
+func requireID(name, value string) error {
+	if !isID(value) {
+		return fmt.Errorf("%s %q is not an id", name, value)
+	}
+	return nil
+}

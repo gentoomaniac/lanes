@@ -21,14 +21,14 @@ claude mcp add --transport http lanes https://lanes.example.com/mcp \
 ```
 
 **stdio** (`lanes mcp` runs on the agent's machine and calls the Lanes API; it needs no
-database):
+database). Prefer the environment variables `LANES_URL` and `LANES_TOKEN` over `--url` and
+`--token`: process arguments are visible to other users of the machine.
 
 ```
-claude mcp add lanes -- lanes mcp --url https://lanes.example.com --token lanes_...
+claude mcp add lanes --env LANES_URL=https://lanes.example.com --env LANES_TOKEN=lanes_... -- lanes mcp
 ```
 
-`--url` and `--token` can also be given as `LANES_URL` and `LANES_TOKEN`, which keeps the token
-out of the process list:
+The same as a JSON configuration:
 
 ```json
 {
@@ -41,6 +41,8 @@ out of the process list:
   }
 }
 ```
+
+(`lanes mcp --url https://lanes.example.com --token lanes_...` works too, for a quick try.)
 
 The container image contains the binary, so no install is needed there either:
 `podman run -i --rm -e LANES_URL=... -e LANES_TOKEN=... ghcr.io/gentoomaniac/lanes-server:latest mcp`
@@ -57,7 +59,8 @@ is an error that asks for the id). Cards are addressed by id, which `get_board` 
 |------|--------------|
 | `list_boards` | Boards you can see: id, title, visibility, team (paged) |
 | `get_board` | Lists with their cards (id, title, labels, due date, members), the board's labels and members; long lists are cut |
-| `create_board` | New board, optionally for a team and with a visibility |
+| `create_board`, `update_board` | New board, optionally for a team and with a visibility; rename a board |
+| `create_label`, `update_label` | Labels of a board: name and colour (green, yellow, orange, red, purple, blue, sky, lime, pink, gray) |
 | `search_cards` | Cards by words in title or description, optionally on one board |
 | `get_card` | One card in full: description, checklists, latest comments, links, attachment metadata |
 | `create_card` | Card at the bottom of a list, with description, labels, due date, members |
@@ -70,8 +73,9 @@ is an error that asks for the id). Cards are addressed by id, which `get_board` 
 | `post_chat_message` | Message in a board's chat channel |
 | `list_notifications` | Your unread notifications |
 
-Labels are chosen by name from those the board has; creating labels and moving cards between
-boards are not offered.
+Labels are chosen by name (unnamed labels by colour). Moving cards between boards is not
+offered, because the API does not. Boards have no description field, so a project's purpose
+belongs on a card (for example the first one in the first list) until they get one.
 
 ## Example: track your projects
 

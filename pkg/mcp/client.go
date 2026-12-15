@@ -7,10 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"time"
@@ -30,6 +30,8 @@ type Client struct {
 type APIError struct {
 	Status  int
 	Message string
+	// RetryAfter is the API's Retry-After header, set with 429.
+	RetryAfter string
 }
 
 func (e *APIError) Error() string {
@@ -55,13 +57,42 @@ func NewInProcessClient(api http.Handler, token string) *Client {
 	}
 }
 
+// maxResponseBytes bounds what one API answer may weigh, whichever transport carries it.
+const maxResponseBytes = 16 << 20
+
 // handlerTransport serves requests with a handler instead of the network.
 type handlerTransport struct{ handler http.Handler }
 
 func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	recorder := httptest.NewRecorder()
+	recorder := &boundedRecorder{header: http.Header{}, status: http.StatusOK}
 	t.handler.ServeHTTP(recorder, r)
-	return recorder.Result(), nil
+	if recorder.tooBig {
+		return nil, fmt.Errorf("the API answer is larger than %d MiB", maxResponseBytes>>20)
+	}
+	return &http.Response{
+		StatusCode: recorder.status, Status: http.StatusText(recorder.status), Header: recorder.header,
+		Body: io.NopCloser(&recorder.body), Request: r, ContentLength: int64(recorder.body.Len()),
+	}, nil
+}
+
+// boundedRecorder collects a handler's answer, refusing to hold more than maxResponseBytes.
+type boundedRecorder struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+	tooBig bool
+}
+
+func (b *boundedRecorder) Header() http.Header { return b.header }
+
+func (b *boundedRecorder) WriteHeader(status int) { b.status = status }
+
+func (b *boundedRecorder) Write(data []byte) (int, error) {
+	if b.body.Len()+len(data) > maxResponseBytes {
+		b.tooBig = true
+		return 0, errors.New("response too large")
+	}
+	return b.body.Write(data)
 }
 
 // call sends one request. body, when not nil, is sent as JSON; the JSON response is decoded into
@@ -93,12 +124,14 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		return fmt.Errorf("cannot reach Lanes: %w", err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		return apiError(resp.StatusCode, data)
+		apiErr := apiError(resp.StatusCode, data)
+		apiErr.RetryAfter = resp.Header.Get("Retry-After")
+		return apiErr
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
