@@ -172,7 +172,9 @@ deletes its boards. Member add/change returns the whole team.
 starred}`. `GET /api/boards` returns `{personal, teams: [{team, boards}], shared, starred}`:
 `personal` are my own boards without a team, `teams` has every team I am in (also with no boards),
 `shared` are boards of others where I am an explicit board member, `starred` repeats starred
-boards from the other groups. Archived boards are not listed there; `GET /api/boards/archived`
+boards from the other groups (the home page shows "(team name)" after the title of starred team
+boards whose team I am in; a team board shared with me from a team I am not in shows no name).
+Archived boards are not listed there; `GET /api/boards/archived`
 lists them (the home page shows them under "Archived boards", with restore and delete for
 admins). Public boards of others are not part of either list. `PATCH /api/boards/{id}` takes
 `team_id: null` to turn a team board into a personal one. Label `color` and card `cover_color` are

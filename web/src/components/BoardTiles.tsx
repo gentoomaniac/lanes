@@ -10,9 +10,11 @@ interface BoardTilesProps {
   onChanged: () => void;
   /** Shows a trailing "Create new board" tile. */
   onCreate?: () => void;
+  /** Team names by team id: team boards then show "(team name)" after their title. */
+  teamNames?: Map<string, string>;
 }
 
-export function BoardTiles({ boards, onChanged, onCreate }: BoardTilesProps) {
+export function BoardTiles({ boards, onChanged, onCreate, teamNames }: BoardTilesProps) {
   const toggleStar = async (board: Board) => {
     await (board.starred ? api.delete(`/boards/${board.id}/star`) : api.put(`/boards/${board.id}/star`));
     onChanged();
@@ -23,7 +25,12 @@ export function BoardTiles({ boards, onChanged, onCreate }: BoardTilesProps) {
       {boards.map((board) => (
         <div key={board.id} className="tile" style={backgroundStyle(board.background)}>
           <Link to={`/b/${board.id}`} className="tile-link">
-            <span className="tile-title">{board.title}</span>
+            <span className="tile-title">
+              {board.title}
+              {board.team_id && teamNames?.has(board.team_id) && (
+                <span className="tile-team"> ({teamNames.get(board.team_id)})</span>
+              )}
+            </span>
           </Link>
           <button className={`tile-star ${board.starred ? "starred" : ""}`} aria-label={board.starred ? "Unstar board" : "Star board"} onClick={() => void toggleStar(board)}>
             {board.starred ? "★" : "☆"}

@@ -32,13 +32,14 @@ export function HomePage() {
 
   if (error) return <p className="page-message form-error">{error}</p>;
   if (!groups) return <p className="page-message">Loading…</p>;
+  const teamNames = new Map(groups.teams.map(({ team }) => [team.id, team.name]));
 
   return (
     <main className="page">
       {notice && <p className="home-notice">{notice}</p>}
       {groups.starred.length > 0 && (
         <Section title="★ Starred boards">
-          <BoardTiles boards={groups.starred} onChanged={load} />
+          <BoardTiles boards={groups.starred} onChanged={load} teamNames={teamNames} />
         </Section>
       )}
       <Section title="Personal boards">
