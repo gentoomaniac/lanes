@@ -157,6 +157,27 @@ func (s *Server) listAdminBoards(w http.ResponseWriter, r *http.Request, me *use
 	default:
 		return badRequest("visibility must be private, team or public")
 	}
+	if userID := query.Get("user_id"); userID != "" {
+		userID, err := parseID(userID)
+		if err != nil {
+			return err
+		}
+		// The same access rule as member_count: explicit members, plus the team's members on
+		// team-visible boards.
+		const isOwner = `b.owner_id = ?`
+		const isMember = `(EXISTS (SELECT 1 FROM board_members m WHERE m.board_id = b.id AND m.user_id = ?)
+			OR (b.visibility = 'team' AND EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = b.team_id AND t.user_id = ?)))`
+		switch relation := query.Get("relation"); relation {
+		case "owner":
+			filter.add(isOwner, userID)
+		case "member":
+			filter.add(isMember, userID)
+		case "":
+			filter.add(`(`+isOwner+` OR `+isMember+`)`, userID)
+		default:
+			return badRequest("relation must be owner or member")
+		}
+	}
 	switch archived := query.Get("archived"); archived {
 	case "":
 	case "true", "false":

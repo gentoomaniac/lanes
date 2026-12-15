@@ -152,7 +152,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
 | `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
-| `GET /api/admin/boards?q=&team_id=&visibility=&archived=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
+| `GET /api/admin/boards?q=&team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
 | `GET /api/admin/teams` | instance admins only: `[{id, name}]` of all teams, for the boards panel |
 | `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, team_id, owner_id}` / delete / join as board admin |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled}` for the login and register pages |
@@ -637,7 +637,10 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
   team-visible boards. `last_activity` is the newest of the board's creation, its activity rows
   and its cards' `updated_at`; `card_count` ignores archived cards. Pages hold 50 boards ordered
   by `(last_activity, id)` descending; `next_cursor` is `<last_activity in microseconds>.<id>`.
-  Filters: `q` (title substring), `team_id` (an id or `personal`), `visibility`, `archived`.
+  Filters: `q` (title substring), `team_id` (an id or `personal`), `visibility`, `archived`,
+  `user_id` (boards the user owns, is an explicit member of, or reaches through the team on
+  team-visible boards, like `member_count`; `relation=owner` or `member` narrows it; an unknown
+  user gives an empty list).
 - **Join.** `POST /api/admin/boards/{id}/join` makes the admin explicit board admin (also lifting
   a lower board role) and inserts an `activity` row of kind `admin_joined`; a `members.changed`
   event and `channels.changed` for the admin follow. An admin who already administers the board changes nothing. Leaving is the

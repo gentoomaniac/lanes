@@ -99,6 +99,48 @@ func TestAdminBoardListShowsMetadataOnly(t *testing.T) {
 	f.ada.expect(http.StatusNotFound, "GET", "/api/cards/"+f.cardID, nil)
 }
 
+func TestAdminBoardListFiltersByUser(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
+	f.bob.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": f.eve.id, "role": "member"})
+	const teamBoards = 52
+	for range teamBoards {
+		createBoard(f.bob, obj{"title": "Shared", "team_id": team, "visibility": "team"})
+	}
+	// Eve is in the team but cannot reach a private board of it.
+	createBoard(f.bob, obj{"title": "Hidden", "team_id": team, "visibility": "private"})
+	f.bob.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "eve@example.com", "role": "member"})
+	adaBoard := createBoard(f.ada, obj{"title": "Ada's"})
+
+	count := func(query string) int { return len(f.listed(query)) }
+	for query, want := range map[string]int{
+		"?user_id=" + f.bob.id: 50, // owner of 54 boards, one page
+		"?user_id=" + f.bob.id + "&relation=owner&team_id=personal": 1,
+		"?user_id=" + f.eve.id + "&relation=owner":                  0,
+		"?user_id=" + f.eve.id + "&relation=member&q=secret":        1,
+		"?user_id=" + f.eve.id + "&visibility=private":              1,
+		"?user_id=" + f.eve.id + "&q=hidden":                        0,
+		"?user_id=" + f.ada.id + "&relation=member":                 1,
+		"?user_id=" + missingID:                                     0,
+	} {
+		if got := count(query); got != want {
+			t.Errorf("%s: %d boards, want %d", query, got, want)
+		}
+	}
+	if got := f.listed("?user_id=" + f.ada.id); id(got[0].(obj)) != adaBoard || len(got) != 1 {
+		t.Errorf("ada's boards: %v", got)
+	}
+
+	// Eve reaches the secret board and the team's shared boards: two pages.
+	first := f.ada.expect(http.StatusOK, "GET", f.listPath+"?user_id="+f.eve.id, nil)
+	second := f.ada.expect(http.StatusOK, "GET", f.listPath+"?user_id="+f.eve.id+"&cursor="+first["next_cursor"].(string), nil)
+	if len(first["boards"].([]any)) != 50 || len(second["boards"].([]any)) != teamBoards+1-50 || second["next_cursor"] != nil {
+		t.Errorf("pages of eve's boards: %d and %d", len(first["boards"].([]any)), len(second["boards"].([]any)))
+	}
+	f.ada.expect(http.StatusNotFound, "GET", f.listPath+"?user_id=junk", nil)
+	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?user_id="+f.eve.id+"&relation=boss", nil)
+}
+
 func TestAdminBoardListFiltersAndPages(t *testing.T) {
 	f := newAdminBoardsFixture(t)
 	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
