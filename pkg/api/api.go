@@ -67,6 +67,8 @@ type Server struct {
 	// loginByAddress and loginByAccount count the failed logins, see login_throttle.go.
 	loginByAddress, loginByAccount *rateLimiter
 	throttleLog                    *throttleLogger
+	// registrationsByAddress caps the sign-ups, see register.
+	registrationsByAddress *rateLimiter
 	// loginLocks serialise the logins of one email.
 	loginLocks *emailLocks
 	// hashSlots holds a token while a bcrypt hash or compare runs, see hash_slots.go.
@@ -96,26 +98,27 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, fetcher *linkpreview.Fetcher, lim limits) http.Handler {
 	s := &Server{
 		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
-		mailLimit:          newRateLimiter(mailsPerUserPerHour, rateWindow),
-		tokenLimit:         newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
-		resetByUser:        newRateLimiter(resetMailsPerUserPerHour, rateWindow),
-		resetByIP:          newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
-		passwordChecks:     newRateLimiter(passwordChecksPerUserPerHour, rateWindow),
-		resetAttemptsByIP:  newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
-		anonymousReadsByIP: newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
-		loginByAddress:     newKeepingRateLimiter(lim.LoginFailuresPerAddress, lim.LoginWindow),
-		loginByAccount:     newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
-		throttleLog:        newThrottleLogger(log.Logger, lim.LoginWindow),
-		loginLocks:         newEmailLocks(),
-		hashSlots:          make(chan struct{}, lim.HashSlots),
-		hashSlotWait:       lim.HashSlotWait,
-		avatarSlots:        make(chan struct{}, maxConcurrentAvatarUploads),
-		avatarSlotWait:     avatarSlotWait,
-		avatarLimit:        newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),
-		trelloQueue:        make(chan *trelloImportJob, maxQueuedTrelloImports),
-		trelloStartLimit:   newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
-		instanceID:         rand.Text(),
-		trustedProxies:     cfg.TrustedProxies,
+		mailLimit:              newRateLimiter(mailsPerUserPerHour, rateWindow),
+		tokenLimit:             newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
+		resetByUser:            newRateLimiter(resetMailsPerUserPerHour, rateWindow),
+		resetByIP:              newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
+		passwordChecks:         newRateLimiter(passwordChecksPerUserPerHour, rateWindow),
+		resetAttemptsByIP:      newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
+		anonymousReadsByIP:     newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
+		loginByAddress:         newKeepingRateLimiter(lim.LoginFailuresPerAddress, lim.LoginWindow),
+		loginByAccount:         newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
+		throttleLog:            newThrottleLogger(log.Logger, lim.LoginWindow),
+		loginLocks:             newEmailLocks(),
+		registrationsByAddress: newKeepingRateLimiter(lim.RegistrationsPerAddress, rateWindow),
+		hashSlots:              make(chan struct{}, lim.HashSlots),
+		hashSlotWait:           lim.HashSlotWait,
+		avatarSlots:            make(chan struct{}, maxConcurrentAvatarUploads),
+		avatarSlotWait:         avatarSlotWait,
+		avatarLimit:            newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),
+		trelloQueue:            make(chan *trelloImportJob, maxQueuedTrelloImports),
+		trelloStartLimit:       newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
+		instanceID:             rand.Text(),
+		trustedProxies:         cfg.TrustedProxies,
 	}
 	s.previews = newLinkPreviewJobs(fetcher)
 	go s.hub.listen(ctx, pool)

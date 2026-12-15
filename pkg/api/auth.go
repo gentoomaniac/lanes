@@ -64,6 +64,8 @@ func (s *Server) registerAuthRoutes() {
 	s.routeAuthed("GET /api/users", s.searchUsers)
 }
 
+var errTooManyRegistrations = newError(http.StatusTooManyRequests, "too many sign-ups from this address, try again later")
+
 type registerRequest struct {
 	Email    string `json:"email"`
 	Name     string `json:"name"`
@@ -76,6 +78,14 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 	var body registerRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
+	}
+	// Counted before the validation and the hash, which costs a bcrypt run.
+	attempt, isAllowed, _ := s.registrationsByAddress.reserve(addressBucket(s.clientIP(r)))
+	if !isAllowed {
+		return errTooManyRegistrations
+	}
+	if !attempt.isTracked() {
+		s.throttleLog.warnLimiterFull("sign-up address")
 	}
 	signup, err := s.newAccount(r.Context(), body.Email, body.Name, body.Password)
 	if err != nil {

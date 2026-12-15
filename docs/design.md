@@ -2118,6 +2118,10 @@ counted by `Server.clientIP`, see "Client address" below.
   limit key and window, at most 20 lines per minute in all, and then one line per minute that
   says how many were left out, so an attacker cannot flood the log.
 
+- **Sign-up:** 10 attempts per client address (IPv6 by /64) and hour on `POST
+  /api/auth/register`, counted before validation and hashing, answering `429`. The limiter keeps live
+  keys like the login ones. Admins creating accounts are not limited this way.
+
 ## Client address
 
 `Server.clientIP` (pkg/api/client_ip.go) is the one place that decides which address a request
