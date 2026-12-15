@@ -7,7 +7,7 @@ GitHub Actions, workflows in `.github/workflows/`.
 | Workflow | Trigger | Jobs |
 | --- | --- | --- |
 | `tests.yaml` | push to any branch (not `v*` tags), pull requests, `workflow_call` | `tests`: gofumpt (pinned, same version as `make fmt-check`), `go vet`, `go build ./cmd/...`, `make test-ci` (`go test -race ./...`) against a `postgres:17` service container. `web`: `npm ci`, type check, build. |
-| `releases.yaml` | push of a `v*` tag | `tests` (the workflow above, reused), then in parallel `release` (goreleaser) and `images` (ghcr). |
+| `releases.yaml` | push of a `v*` tag | `tested` checks for a green "Run Tests" run of the tagged commit; only without one does `tests` (the workflow above, reused) run. Then in parallel `release` (goreleaser) and `images` (ghcr). |
 
 `make test-ci` is `make test` without the throwaway podman container: it uses the Postgres that
 `TEST_DATABASE_URL` points at and fails if the variable is unset (without it the integration
