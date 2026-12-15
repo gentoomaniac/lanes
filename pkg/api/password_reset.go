@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 )
@@ -23,8 +22,6 @@ const (
 	resetRequestsPerIPPerHour = 20
 	// resetAttemptsPerIPPerHour limits POST /api/auth/reset, which costs a bcrypt hash.
 	resetAttemptsPerIPPerHour = 20
-	// maxConcurrentResets bounds the bcrypt hashes that /api/auth/reset runs at the same time.
-	maxConcurrentResets = 4
 
 	// maxEmailBytes is the longest email address (RFC 5321); longer input is refused before it
 	// becomes a map key.
@@ -178,13 +175,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 	if !isKnown {
 		return errInvalidReset
 	}
-	select {
-	case s.resetSlots <- struct{}{}:
-		defer func() { <-s.resetSlots }()
-	case <-r.Context().Done():
-		return r.Context().Err()
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
+	hash, err := s.hashPassword(r.Context(), body.Password)
 	if err != nil {
 		return err
 	}

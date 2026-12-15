@@ -44,17 +44,31 @@ func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
 // newEnvWithFetcher is newEnvWithConfig with the link preview fetcher given (nil: the server's own).
 func newEnvWithFetcher(t *testing.T, cfg config.Config, fetcher *linkpreview.Fetcher) *env {
 	t.Helper()
+	return newEnvWithHandler(t, func(pool *pgxpool.Pool, store storage.Store) http.Handler {
+		if fetcher != nil {
+			return api.NewWithFetcher(t.Context(), pool, cfg, store, fetcher)
+		}
+		return api.New(t.Context(), pool, cfg, store)
+	})
+}
+
+// newEnvWithLimits is newEnvWithConfig with the abuse limits given.
+func newEnvWithLimits(t *testing.T, cfg config.Config, lim api.Limits) *env {
+	t.Helper()
+	return newEnvWithHandler(t, func(pool *pgxpool.Pool, store storage.Store) http.Handler {
+		return api.NewWithLimits(t.Context(), pool, cfg, store, lim)
+	})
+}
+
+func newEnvWithHandler(t *testing.T, newHandler func(*pgxpool.Pool, storage.Store) http.Handler) *env {
+	t.Helper()
 	pool := dbtest.New(t)
 	filesDir := t.TempDir()
 	store, err := storage.NewFilesystem(filesDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := api.New(t.Context(), pool, cfg, store)
-	if fetcher != nil {
-		handler = api.NewWithFetcher(t.Context(), pool, cfg, store, fetcher)
-	}
-	server := httptest.NewServer(handler)
+	server := httptest.NewServer(newHandler(pool, store))
 	t.Cleanup(server.Close)
 	return &env{t: t, url: server.URL, pool: pool, filesDir: filesDir}
 }

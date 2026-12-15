@@ -1,0 +1,21 @@
+package api
+
+import "time"
+
+// limits are the brakes on the routes anyone can reach and on password hashing. They live in
+// memory (a restart resets them, fine for one server process) and are a struct so that tests
+// can shrink them for one server instead of changing globals. The avatar and link preview limits
+// are still constants of their own files.
+type limits struct {
+	// HashSlots bounds the bcrypt hashes and compares that run at once, so that a burst of
+	// logins cannot pin every CPU. A request waits HashSlotWait for a slot, then gets a 503.
+	HashSlots    int
+	HashSlotWait time.Duration
+}
+
+func defaultLimits() limits {
+	return limits{
+		HashSlots:    4,
+		HashSlotWait: 2 * time.Second,
+	}
+}

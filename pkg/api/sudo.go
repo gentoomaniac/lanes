@@ -50,6 +50,11 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 	if err := s.takePasswordCheck(me.ID); err != nil {
 		return err
 	}
+	release, err := s.acquireHashSlot(r.Context())
+	if err != nil {
+		return err
+	}
+	defer release()
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return errUnauthorized

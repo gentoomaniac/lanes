@@ -35,8 +35,10 @@ The SMTP variables and `PUBLIC_URL` are initial values: instance admins change t
 The SMTP password is write-only there (never shown again) and stored in plain text in the
 database. Every user may make the server send 50 emails per hour (test mails, invite mails and admin
 reset links), "Forgot password?" sends at most 3 mails per address and takes 20 requests per
-client address and hour; the counts are kept in memory (a restart resets them). The client
-address is explained below.
+client address and hour; the counts are kept in memory (a restart resets them). At most 4
+password hashes run at once; more requests wait 2 seconds and then get a `503`. These limits are
+fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
+below.
 
 **Client address.** Rate limits and the request log count clients by address. nginx adds the
 address it sees to `X-Forwarded-For`; behind another reverse proxy (Traefik, Caddy, ...) that
