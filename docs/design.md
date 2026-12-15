@@ -257,18 +257,58 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   `board.deleted` or a lost stream with `401`/`404` on refetch sends the user home with a toast.
   After a reconnect the board is refetched once.
 
+## User decisions
+
+Answers from the user (2026-12-15 question form):
+
+- Name stays **Lanes**.
+- **Account creation** supports all three modes, chosen by an instance admin in server settings:
+  open sign-up, invite-only (invite links), and admin-created accounts. See "Registration modes".
+- **Git remote:** the coordinator creates a deploy key; the user sets up the repos and gives the
+  remotes. Until then nothing is pushed.
+- **Parallel work:** independent tasks may run in parallel worktrees.
+- **Repo presentation:** a design for the repo with artwork and a README showing the state of the
+  project (task in TASKS.md).
+- **Chat channels:** team and board channels only, no direct messages.
+- **Link types:** global types are defined by instance admins; board-specific types are defined
+  by the board's members and are only visible on that board.
+- **Done** means: in a list flagged "Done list", archived, or due date completed (no status
+  field).
+- **Parent / sub-task** is simply a link type ("is parent of" / "is sub-task of"); sub-tasks are
+  normal cards in the lanes, no special card kind.
+- **Later extras wanted:** chat reactions, chat attachments, typing indicators.
+- Not answered, defaults kept: local accounts only, no SMTP, public boards readable without
+  login, plain HTTP on `0.0.0.0:8080`, React frontend.
+
+## Registration modes
+
+Planned. An instance-wide setting (stored in the database, editable by instance admins on a
+"Server settings" page; `REGISTRATION_MODE` sets the initial value, replacing
+`REGISTRATION_OPEN`):
+
+- `open`: anyone can register (today's behaviour).
+- `invite`: registration needs an invite link. Instance admins create links for the instance;
+  team admins create links that also add the new user to their team. A link has an expiry
+  (default 7 days) and a use limit (default 1), and can be revoked.
+- `admin`: only instance admins create accounts (name, email, initial password the user must
+  change on first login).
+
+The very first account can always register and becomes instance admin, whatever the mode.
+Instance admins can also reset a user's password and deactivate users.
+
 ## Chat
 
 Asked for by the user on 2026-12-15: a chat with history and threads in a side panel that is
 collapsed by default, where `#` links cards and `@` mentions people. Defaults taken (see
-QUESTIONS.md 12-14). Planned, not built yet.
+"User decisions"). Planned, not built yet. Reactions, attachments and typing
+indicators come in a later round.
 
 - **Panel.** A narrow rail on the right edge of every logged-in page with a chat icon and an
   unread badge. Clicking it opens a ~360 px side panel that pushes the page content aside (the
   board stays usable); on phones it covers the screen. Open/closed and the last channel are
   remembered per browser (localStorage).
-- **Channels.** Every team has a channel (team members), every board has one (everyone with
-  access to the board), and any two users can have a direct message channel. Reading follows
+- **Channels.** Every team has a channel (team members) and every board has one (everyone with
+  access to the board). No direct messages (user, 2026-12-15). Reading follows
   read access to the team or board; writing needs board member (observers and public visitors
   read only, as in Permissions) or team membership. The panel lists the channels with unread
   counts; on a board page the board's channel is preselected.
@@ -290,19 +330,17 @@ QUESTIONS.md 12-14). Planned, not built yet.
   `chat_events`, payload `{channel_id, type: message.created|message.updated|message.deleted,
   message_id, parent_id?, client_id?}`. The hub keeps chat subscribers per user: on connect the
   server loads the channel ids the user can read and forwards matching events, rechecking access
-  per event like the board stream; membership changes (team, board, new direct channel) send
+  per event like the board stream; membership changes (team, board) send
   `channels.changed` so the client reloads its channel list.
 
 Data model:
 ```
-chat_channels(id, kind: team|board|direct, team_id NULL, board_id NULL, created_at)
-chat_channel_members(channel_id, user_id)          -- direct channels only
+chat_channels(id, kind: team|board, team_id NULL, board_id NULL, created_at)
 chat_messages(id, channel_id, parent_id NULL, user_id, body, created_at, edited_at, deleted_at)
 chat_reads(channel_id, user_id, last_read_at)
 ```
 
-Planned API: `GET /api/chat/channels` (with unread counts), `POST /api/chat/direct
-{user_id}` (get or create), `GET /api/chat/channels/{id}/messages?before=&limit=`,
+Planned API: `GET /api/chat/channels` (with unread counts), `GET /api/chat/channels/{id}/messages?before=&limit=`,
 `GET /api/chat/messages/{id}/replies`, `POST /api/chat/channels/{id}/messages {body,
 parent_id?}`, `PATCH/DELETE /api/chat/messages/{id}` (own only), `PUT
 /api/chat/channels/{id}/read`, `GET /api/chat/events` (SSE, per user).
@@ -310,13 +348,16 @@ parent_id?}`, `PATCH/DELETE /api/chat/messages/{id}` (own only), `PUT
 ## Card links
 
 Asked for by the user on 2026-12-15: link cards to show dependencies, a bit towards Jira.
-Defaults taken (QUESTIONS.md 15-16). Planned, not built yet.
+Decisions in "User decisions". Planned, not built yet.
 
-- **Link types are editable** (user, 2026-12-15), instance-wide, managed by instance admins on a
-  "Link types" settings page. Each type has an outward and an inward name and two flags:
+- **Link types are editable** (user, 2026-12-15). Global types are managed by instance admins
+  on a "Link types" settings page; board-specific types are managed by the board's members in
+  board settings and are only visible on that board, so they can only link two cards of that
+  board. Each type has an outward and an inward name and two flags:
   `symmetric` (one name both ways, e.g. "relates to") and `blocks_target` (the card at the
   outward end must be done before the card at the inward end can go on). Seeded with
-  "blocks" / "is blocked by" (`blocks_target`) and "relates to" (`symmetric`). Renaming a type
+  "blocks" / "is blocked by" (`blocks_target`), "relates to" (`symmetric`) and "is parent of" /
+  "is sub-task of" (plain; parent and sub-tasks are normal cards in the lanes). Renaming a type
   renames it on every link; a type in use can only be deleted after its links are moved to
   another type ("move all links to...") or removed. No "duplicates" type by default (user,
   2026-12-15): a duplicate card is simply closed (archived); admins can still add one.
@@ -345,14 +386,16 @@ Defaults taken (QUESTIONS.md 15-16). Planned, not built yet.
 
 Data model:
 ```
-link_types(id, outward_name, inward_name, symmetric bool, blocks_target bool, created_at)
+link_types(id, board_id NULL, outward_name, inward_name, symmetric bool, blocks_target bool,
+           created_at)                       -- board_id NULL: global
 card_links(id, from_card_id, to_card_id, link_type_id, created_by, created_at,
            unique(from_card_id, to_card_id, link_type_id), check(from_card_id <> to_card_id))
 lists.is_done bool not null default false
 ```
 
-Planned API: `GET /api/link-types`; `POST /api/link-types`, `PATCH/DELETE
-/api/link-types/{id}` (instance admin; delete takes `?move_to=`); `GET /api/cards/{id}/links`;
+Planned API: `GET /api/link-types?board_id=` (global plus that board's); `POST
+/api/link-types {board_id?, ...}`, `PATCH/DELETE /api/link-types/{id}` (instance admin for
+global, board member for board types; delete takes `?move_to=`); `GET /api/cards/{id}/links`;
 `POST /api/cards/{id}/links {link_type_id, other_card_id, direction: outward|inward}`;
 `DELETE /api/card-links/{id}`; `PATCH /api/lists/{id}` gains `is_done`. Board and card
 responses gain `blocked` and `link_count` per card.
