@@ -31,6 +31,8 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-lanes}:${POSTGRES_PASSWORD:-lanes}@postgres:5432/${POSTGRES_DB:-lanes}?sslmode=disable
       LISTEN_ADDR: ":8000"
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # Empty mode: the server falls back to the old REGISTRATION_OPEN switch, then to open.
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-}
       REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
     depends_on:
       postgres:

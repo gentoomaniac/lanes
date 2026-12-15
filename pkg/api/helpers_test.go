@@ -28,7 +28,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	return newEnvWithConfig(t, config.Config{RegistrationOpen: true})
+	return newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen})
 }
 
 func newEnvWithConfig(t *testing.T, cfg config.Config) *env {

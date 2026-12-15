@@ -40,6 +40,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) http.Handle
 	go s.hub.listen(ctx, pool)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
+	s.registerAdminRoutes()
 	s.registerTeamRoutes()
 	s.registerBoardRoutes()
 	s.registerListRoutes()

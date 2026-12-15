@@ -1,0 +1,111 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/gentoomaniac/trello/pkg/config"
+)
+
+// Keys of the server_settings table. A setting that is not stored has the default given where
+// it is read, so a fresh database needs no seed rows.
+const settingRegistrationMode = "registration_mode"
+
+// serverSettings is what GET/PATCH /api/admin/settings exchange. New settings (OIDC, SMTP, ...)
+// become more fields here, each with its key and default in loadSettings and patchSettings.
+type serverSettings struct {
+	RegistrationMode string `json:"registration_mode"`
+}
+
+func (s *Server) registerAdminRoutes() {
+	s.routeAuthed("GET /api/admin/settings", s.getSettings)
+	s.routeAuthed("PATCH /api/admin/settings", s.patchSettings)
+}
+
+// requireInstanceAdmin fails with 403 unless me administers the whole instance.
+func requireInstanceAdmin(me *user) error {
+	if !me.IsAdmin {
+		return errForbidden
+	}
+	return nil
+}
+
+func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings, error) {
+	mode, err := getSetting(ctx, q, settingRegistrationMode, s.cfg.InitialRegistrationMode())
+	return serverSettings{RegistrationMode: mode}, err
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, me *user) error {
+	if err := requireInstanceAdmin(me); err != nil {
+		return err
+	}
+	settings, err := s.loadSettings(r.Context(), s.db)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, settings)
+	return nil
+}
+
+func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user) error {
+	if err := requireInstanceAdmin(me); err != nil {
+		return err
+	}
+	var body struct {
+		RegistrationMode *string `json:"registration_mode"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if m := body.RegistrationMode; m != nil && *m != config.RegistrationOpen && *m != config.RegistrationInvite && *m != config.RegistrationAdmin {
+		return badRequest("registration_mode must be open, invite or admin")
+	}
+
+	var updated serverSettings
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if body.RegistrationMode != nil {
+			if err := setSetting(r.Context(), tx, settingRegistrationMode, *body.RegistrationMode, me.ID); err != nil {
+				return err
+			}
+		}
+		var err error
+		updated, err = s.loadSettings(r.Context(), tx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, updated)
+	return nil
+}
+
+// getSetting reads one setting, or returns fallback when it was never stored.
+func getSetting[T any](ctx context.Context, q rowQuerier, key string, fallback T) (T, error) {
+	var raw []byte
+	err := q.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, key).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fallback, nil
+	}
+	if err != nil {
+		return fallback, err
+	}
+	value := fallback
+	err = json.Unmarshal(raw, &value)
+	return value, err
+}
+
+func setSetting(ctx context.Context, tx pgx.Tx, key string, value any, userID string) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx,
+		`INSERT INTO server_settings (key, value, updated_by) VALUES ($1, $2, $3)
+		 ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now(), updated_by = $3`,
+		key, raw, userID)
+	return err
+}

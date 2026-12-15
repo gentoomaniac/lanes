@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/gentoomaniac/trello/pkg/config"
 )
 
 const (
@@ -87,12 +89,16 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 		if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock($1)`, registrationLockID); err != nil {
 			return err
 		}
+		settings, err := s.loadSettings(r.Context(), tx)
+		if err != nil {
+			return err
+		}
 		created, err = scanUser(tx.QueryRow(r.Context(),
 			`WITH first AS (SELECT NOT EXISTS (SELECT 1 FROM users) AS is_first)
 			 INSERT INTO users (email, name, password_hash, is_admin)
 			 SELECT $1, $2, $3, is_first FROM first WHERE is_first OR $4
 			 RETURNING `+userColumns,
-			email, name, string(hash), s.cfg.RegistrationOpen))
+			email, name, string(hash), settings.RegistrationMode == config.RegistrationOpen))
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

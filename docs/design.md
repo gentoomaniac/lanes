@@ -55,6 +55,7 @@ checklists(id, card_id, title, position)
 checklist_items(id, checklist_id, text, done, position)
 comments(id, card_id, user_id, body, created_at, edited_at)
 activity(id, board_id, card_id NULL, user_id, kind, data jsonb, created_at)
+server_settings(key pk, value jsonb, updated_at, updated_by)
 ```
 
 Planned for notifications (see "Notifications"): `activity.board_id` nullable plus `team_id`,
@@ -122,6 +123,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/boards/{id}/events` | SSE stream of change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads, read markers and `GET /api/chat/events`, see Chat |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode}`, see "Registration modes" |
 | `GET /api/healthz` | liveness, checks DB |
 
 ### API details
@@ -135,8 +137,8 @@ of boards/teams you cannot see are not revealed), `409` conflict (duplicate emai
 last owner/admin, deleting a card or list that is not archived).
 
 **Users** are `{id, email, name, avatar_color, theme, is_admin, created_at}`. Passwords are 8 to
-72 bytes. Registration returns 403 when `REGISTRATION_OPEN=false`, except for the very first
-account. Sessions last 30 days; the cookie is `lanes_session`. Logged-out visitors of public
+72 bytes. Registration returns 403 unless the registration mode is `open`, except for the very
+first account. Sessions last 30 days; the cookie is `lanes_session`. Logged-out visitors of public
 boards never get email addresses, neither in `members` nor in the card detail's members.
 
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
@@ -625,7 +627,6 @@ Design notes behind them:
   as a template): in the pod everything shares localhost, in compose the server is its own host.
   nginx resolves the name once at start, so `web` needs a restart after `server` is recreated.
   The SSE location has buffering off and a one hour read timeout.
-- `REGISTRATION_OPEN` is to be replaced by the registration mode setting.
 
 ## Known limitations
 

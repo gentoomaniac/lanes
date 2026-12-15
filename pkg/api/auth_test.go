@@ -40,7 +40,7 @@ func TestRegisterLoginLogout(t *testing.T) {
 }
 
 func TestSessionCookieAttributes(t *testing.T) {
-	e := newEnvWithConfig(t, config.Config{RegistrationOpen: true, CookieSecure: true})
+	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, CookieSecure: true})
 	c := e.newClient()
 
 	var user obj
@@ -60,7 +60,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 }
 
 func TestRegistrationClosedStillAllowsFirstUser(t *testing.T) {
-	e := newEnvWithConfig(t, config.Config{RegistrationOpen: false})
+	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationAdmin})
 
 	e.newClient().expect(http.StatusCreated, "POST", "/api/auth/register",
 		obj{"email": "ada@example.com", "name": "Ada", "password": "correct horse"})
