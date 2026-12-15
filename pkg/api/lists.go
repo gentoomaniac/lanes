@@ -48,8 +48,8 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 	}
 	var created list
 	err = s.db.QueryRow(r.Context(),
-		`INSERT INTO lists (board_id, title, position) VALUES ($1, $2, $3) RETURNING id, title, position, archived`,
-		boardID, title, position).Scan(&created.ID, &created.Title, &created.Position, &created.Archived)
+		`INSERT INTO lists (board_id, title, position) VALUES ($1, $2, $3) RETURNING id, title, position, archived, is_done`,
+		boardID, title, position).Scan(&created.ID, &created.Title, &created.Position, &created.Archived, &created.IsDone)
 	if err != nil {
 		return err
 	}
@@ -71,6 +71,7 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	var body struct {
 		Title    *string `json:"title"`
 		Archived *bool   `json:"archived"`
+		IsDone   *bool   `json:"is_done"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -80,9 +81,9 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 	var updated list
 	err = s.db.QueryRow(r.Context(),
-		`UPDATE lists SET title = coalesce($2, title), archived = coalesce($3, archived) WHERE id = $1
-		 RETURNING id, title, position, archived`, listID, body.Title, body.Archived).
-		Scan(&updated.ID, &updated.Title, &updated.Position, &updated.Archived)
+		`UPDATE lists SET title = coalesce($2, title), archived = coalesce($3, archived), is_done = coalesce($4, is_done) WHERE id = $1
+		 RETURNING id, title, position, archived, is_done`, listID, body.Title, body.Archived, body.IsDone).
+		Scan(&updated.ID, &updated.Title, &updated.Position, &updated.Archived, &updated.IsDone)
 	if err != nil {
 		return err
 	}

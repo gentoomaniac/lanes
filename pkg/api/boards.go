@@ -48,6 +48,8 @@ type list struct {
 	Title    string  `json:"title"`
 	Position float64 `json:"position"`
 	Archived bool    `json:"archived"`
+	// IsDone marks a "Done list": its cards count as done (see "Card links" in docs/design.md).
+	IsDone bool `json:"is_done"`
 }
 
 // boardView is everything the board page needs in one response.
@@ -394,7 +396,7 @@ func (s *Server) boardLabels(ctx context.Context, boardID string) ([]label, erro
 
 func (s *Server) boardLists(ctx context.Context, boardID string, archived bool) ([]list, error) {
 	rows, err := s.db.Query(ctx,
-		`SELECT id, title, position, archived FROM lists WHERE board_id = $1 AND archived = $2 ORDER BY position`,
+		`SELECT id, title, position, archived, is_done FROM lists WHERE board_id = $1 AND archived = $2 ORDER BY position`,
 		boardID, archived)
 	if err != nil {
 		return nil, err
