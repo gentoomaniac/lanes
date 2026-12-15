@@ -34,6 +34,9 @@ type user struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+// registrationLockID is the key of the advisory lock that serializes registrations.
+const registrationLockID = 7_368_201
+
 const userColumns = `id, email, name, avatar_color, theme, is_admin, created_at`
 
 func scanUser(row pgx.Row) (*user, error) {
@@ -77,13 +80,21 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 	}
 
 	// The first account becomes the instance admin and may register even when registration
-	// is closed, so a fresh install is never locked out.
-	created, err := scanUser(s.db.QueryRow(r.Context(),
-		`WITH first AS (SELECT NOT EXISTS (SELECT 1 FROM users) AS is_first)
-		 INSERT INTO users (email, name, password_hash, is_admin)
-		 SELECT $1, $2, $3, is_first FROM first WHERE is_first OR $4
-		 RETURNING `+userColumns,
-		email, name, string(hash), s.cfg.RegistrationOpen))
+	// is closed, so a fresh install is never locked out. The advisory lock makes concurrent
+	// requests on an empty instance take turns, so only one of them is the first.
+	var created *user
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock($1)`, registrationLockID); err != nil {
+			return err
+		}
+		created, err = scanUser(tx.QueryRow(r.Context(),
+			`WITH first AS (SELECT NOT EXISTS (SELECT 1 FROM users) AS is_first)
+			 INSERT INTO users (email, name, password_hash, is_admin)
+			 SELECT $1, $2, $3, is_first FROM first WHERE is_first OR $4
+			 RETURNING `+userColumns,
+			email, name, string(hash), s.cfg.RegistrationOpen))
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return newError(http.StatusForbidden, "registration is closed")
 	}
