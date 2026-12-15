@@ -10,11 +10,18 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    rename should roll back when the PATCH fails.
 2. **Chat** (asked by the user 2026-12-15). Collapsible chat side panel with channels, history,
    threads, `#card` links and `@mentions`; see "Chat" in docs/design.md.
-3. **Activity log and notifications.** Board/card activity, @mentions (cards and chat), watch.
+3. **Card dependencies** (asked by the user 2026-12-15, "definitely needed"). Jira-like links
+   between cards: blocks / is blocked by, relates to, duplicates; "Done lane" flag, "Blocked"
+   badge, cycle check, linked cards section, filters. See "Card links" in docs/design.md.
+4. **Activity log and notifications.** Board/card activity, @mentions (cards and chat), watch.
+5. **Attachments and the new card view** (asked by the user 2026-12-15, after a screenshot of
+   the Trello Android card view). Attachments (upload, image preview, set as cover), card
+   activity section, quick actions row, compact header with board/list and Move, phone layout
+   with full-width rows. See "Card view" in docs/design.md.
 
 ## Later
 
-- Attachments and board background photos
+- Board background photos
 - Calendar and table views, workspace-wide views
 - Board and card templates
 - Personal inbox, automation rules

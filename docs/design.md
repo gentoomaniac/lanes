@@ -250,6 +250,42 @@ Tables: `chat_channels(id, kind: team|board|direct, team_id, board_id, created_a
 `chat_messages(id, channel_id, parent_id NULL, user_id, body, created_at, edited_at, deleted_at)`,
 `chat_reads(channel_id, user_id, last_read_at)`.
 
+## Card links
+
+Asked for by the user on 2026-12-15: link cards to show dependencies, a bit towards Jira.
+Defaults taken (QUESTIONS.md 15-16):
+
+- `card_links(id, from_card_id, to_card_id, kind: blocks|relates|duplicates, created_by,
+  created_at)`, unique per (from, to, kind). Shown from both ends: "blocks" / "is blocked by",
+  "relates to" (symmetric), "duplicates" / "is duplicated by". No self links.
+- Links may cross boards. Creating or removing one needs member rights on the source card's
+  board and read access to the target. A reader who can't see the other card gets a
+  "hidden card" placeholder (no title).
+- "blocks" links must not form a cycle (checked with a recursive query in the same transaction
+  under a lock); the API refuses with 409.
+- Lists get an `is_done` flag ("Done list", set in the list menu). A card is done when it is in a
+  done list, archived, or `due_complete`. A card is blocked while any card blocking it is not
+  done; the board view shows a red "Blocked" badge and a link-count badge.
+- Card detail: a "Linked cards" section grouped by kind, each row with title, board / list and a
+  done tick; "Add link" with kind picker and the `#` card search (shared with chat).
+- Board filter gets "blocked" and "blocking". Link changes emit board events on both boards.
+
+## Card view
+
+Asked for by the user on 2026-12-15 with a screenshot of the Trello Android card view; take the
+features, not the look one to one:
+
+- Compact header: cover, title, "board · list" with a Move button.
+- Quick actions row (collapsible): add checklist, add attachment, members, labels, dates, link.
+- Full-width rows that open pickers: description, labels, members, start date, due date.
+- Attachments section with "+": upload files (podman volume `lanes-files`, 25 MB per file,
+  served through the API with access checks), image thumbnails, "make cover", delete.
+- Checklists section with "+".
+- Activity at the bottom: comments and the card's change history, with a toggle to show only
+  comments.
+- On phones the dialog is a full screen sheet with these rows; on desktop the existing two
+  column layout gains the same sections.
+
 ## Repository layout
 
 ```

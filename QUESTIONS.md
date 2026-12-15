@@ -32,3 +32,9 @@ to [docs/design.md](docs/design.md).
     before activity/notifications. Should it come first?
 14. **Chat editing.** Own messages can be edited and deleted (shown as "edited" / "deleted");
     no reactions, attachments or typing indicators yet. Want any of those?
+15. **Card link types.** blocks / is blocked by, relates to, duplicates / is duplicated by. Need
+    others (e.g. "parent / sub-task", epics, custom types)?
+16. **When is a card done?** In a list flagged "Done list", archived, or due date marked complete.
+    Want a real status field per card instead (more Jira-like, e.g. To do / In progress / Done)?
+17. **Attachments storage and limits.** Podman volume `lanes-files`, 25 MB per file, any type.
+    Different limit, or S3/MinIO?
