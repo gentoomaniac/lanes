@@ -214,3 +214,14 @@ buffering off and a one hour read timeout for `/api/boards/{id}/events` (SSE, ta
 
 `deploy/Containerfile.web` currently copies the placeholder `web/index.html`; task 2 adds a node
 build stage there and serves `web/dist`.
+
+## Known limitations
+
+Accepted for now (low impact, found in review 2026-12-15):
+- A login that checked the old password just before a password change can still create a
+  session afterwards.
+- A list archived at the same moment a card is moved into or created in it can end up holding
+  that card; it shows up again when the list is restored.
+- A team role change is not serialized with board member changes (only the board row is
+  locked), so a team admin demoted at that moment may still change board members once.
+- No concurrency tests for the locking around team/board member changes and first registration.
