@@ -100,6 +100,13 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if title == "" {
 		return badRequest("title is required")
 	}
+	var listArchived bool
+	if err := s.db.QueryRow(r.Context(), `SELECT archived FROM lists WHERE id = $1`, listID).Scan(&listArchived); err != nil {
+		return err
+	}
+	if listArchived {
+		return badRequest("the list is archived")
+	}
 	position, err := s.nextPosition(r.Context(), "cards", "list_id", listID)
 	if err != nil {
 		return err
@@ -252,9 +259,14 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return err
 	}
 	var targetBoardID string
-	err = s.db.QueryRow(r.Context(), `SELECT board_id FROM lists WHERE id::text = $1`, body.ListID).Scan(&targetBoardID)
+	var targetArchived bool
+	err = s.db.QueryRow(r.Context(), `SELECT board_id, archived FROM lists WHERE id::text = $1`, body.ListID).
+		Scan(&targetBoardID, &targetArchived)
 	if err != nil || targetBoardID != boardID {
 		return badRequest("list_id must be a list of the same board")
+	}
+	if targetArchived {
+		return badRequest("list_id is an archived list")
 	}
 
 	result := moveResult{ID: cardID, ListID: body.ListID}
