@@ -4,3 +4,7 @@ dist/
 /web/dist/
 # Agent worktrees and local Claude state
 /.claude/
+
+# Deploy key for pushing (never commit)
+/deploy_key
+/deploy_key.pub

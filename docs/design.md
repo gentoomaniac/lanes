@@ -190,7 +190,8 @@ title or description contains `q` (case-insensitive substring; `%` and `_` are l
 cards in non-archived lists on non-archived boards are searched, and only on boards the user
 *belongs to*: an explicit board member, or a team member of a team-visible board (the same
 rule as the home listing). Public boards of others are readable by link but not searched,
-so that search does not turn them into a browsable index (QUESTIONS.md 15). Migration 2 adds
+so that search does not turn them into a browsable index. Planned (user, 2026-12-15): a search
+option "include external boards" (off by default) that adds them. Migration 2 adds
 `pg_trgm` GIN indexes on `cards.title` and `cards.description`, which ILIKE uses for 3+
 characters. The top bar search box (`/` focuses it, arrows and Enter pick, Esc closes) opens a
 result at `/b/{board}/c/{card}`.
@@ -277,8 +278,19 @@ Answers from the user (2026-12-15 question form):
 - **Parent / sub-task** is simply a link type ("is parent of" / "is sub-task of"); sub-tasks are
   normal cards in the lanes, no special card kind.
 - **Later extras wanted:** chat reactions, chat attachments, typing indicators.
-- Not answered, defaults kept: local accounts only, no SMTP, public boards readable without
-  login, plain HTTP on `0.0.0.0:8080`, React frontend.
+- **Search** gets an option to include other people's external (public) boards; off by default.
+- **Attachments** use a pluggable storage interface; the first backend is files on disk, in a
+  host directory bind-mounted into the server container. Other backends (S3/MinIO) may come
+  later depending on performance. Board background photos come with attachments.
+- **External boards** (replaces "public" visibility): a board setting marks a board as external,
+  which makes it visible read-only without login to anyone with the link. Planned: rename the
+  `public` visibility to `external` in API, database and UI.
+- **Login and email:** add OIDC / SSO (local accounts stay as fallback) and SMTP email (invites,
+  password reset, notifications), both configured in server settings.
+- **Reverse proxy / TLS:** support running behind a reverse proxy under a hostname with HTTPS
+  (public URL setting, secure cookies, trusted proxy headers), and optionally TLS in nginx with a
+  provided certificate.
+- React frontend stays (not asked again; it is built).
 
 ## Registration modes
 
