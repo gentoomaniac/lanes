@@ -21,11 +21,19 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 4. **External boards** (user, 2026-12-15). Rename "public" visibility to "external" (API,
    migration, UI, docs); search option "include external boards".
 5. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server
-   settings; local accounts as fallback; link accounts by email.
+   settings; local accounts as fallback; link accounts by email. Then Google, then GitHub
+   (OAuth2 adapter), in that order (user, 2026-12-15).
 6. **SMTP email** (user, 2026-12-15). Server settings for SMTP; invite mails, password reset,
    notification mails.
 7. **Reverse proxy / TLS** (user, 2026-12-15). Public URL setting, secure cookies, trusted proxy
-   headers; optional TLS in nginx with a provided certificate.
+   headers. With a command-line flag Lanes serves TLS itself with a self-signed certificate
+   (user, 2026-12-15), which also brings HTTP/2.
+8. **Hidden blockers show Blocked** (user decision 2026-12-15). A card blocked by a card the
+   viewer cannot read shows Blocked (and matches the blocked filter); the placeholder keeps
+   hiding title, board and ids. See "Card links" in docs/design.md.
+9. **Upload limit in server settings** (user, 2026-12-15). Instance admins change the
+   attachment size limit (default 25 MB) on the server settings page; `MAX_UPLOAD_MB` is the
+   initial value. nginx must allow the largest configurable size.
 
 ## Later
 

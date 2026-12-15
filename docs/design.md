@@ -325,6 +325,25 @@ Answers from the user (2026-12-15 question form):
   provided certificate.
 - React frontend stays (not asked again; it is built).
 
+Answers from the user (2026-12-15, second question form):
+
+- **Upload limit:** 25 MB per file by default, changeable by instance admins in server settings
+  (`MAX_UPLOAD_MB` stays the initial value until a setting is stored).
+- **Attachment files:** a host directory bind-mounted into the container; the path inside the
+  container is the project's choice (`/var/lib/lanes/files`).
+- **Hostname / TLS:** Lanes runs behind a reverse proxy; with a command-line flag it serves TLS
+  itself with a self-signed certificate (also gives HTTP/2, which lifts the per-tab connection
+  limit).
+- **OIDC providers:** generic OIDC first, then Google, then GitHub (GitHub is OAuth2, not OIDC,
+  so it needs its own adapter).
+- **SMTP:** configurable (host, port, user, password, sender, TLS mode); mail stays off until set.
+- **Unmapped Trello members** are dropped from cards; their comments keep the "Originally by"
+  note (unchanged).
+- **Blocked by a hidden card:** a card blocked by a card the viewer cannot see still shows
+  Blocked, accepting that the viewer learns when that hidden card is done (planned change, see
+  "Card links").
+- **Global link types** can be deleted while boards have same-named types (unchanged).
+
 ## Registration modes
 
 Built. An instance-wide setting stored in `server_settings`
@@ -587,6 +606,8 @@ API (all need a login except the card's links, which follow the card's read acce
   `blocked`, `blocking` (so also the board filter) are computed only from linked cards the
   viewer can read: a card that is blocked only by cards on boards the reader cannot see does not
   show Blocked to that reader. `link_count` still counts every link.
+  Planned change (user decision 2026-12-15): hidden blockers count for `blocked` again, so such a
+  card shows Blocked; the placeholder still has no title, board or ids.
 - **Cycles.** For `blocks_target` types the API follows blocking links from the new link's inward
   card; if that reaches the outward card the request is a 409. The walk has a budget of 10,000
   cards: a longer chain is refused with 409 "dependency chain too long" rather than checked in
