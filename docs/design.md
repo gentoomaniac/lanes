@@ -255,9 +255,10 @@ Tables: `chat_channels(id, kind: team|board|direct, team_id, board_id, created_a
 Asked for by the user on 2026-12-15: link cards to show dependencies, a bit towards Jira.
 Defaults taken (QUESTIONS.md 15-16):
 
-- `card_links(id, from_card_id, to_card_id, kind: blocks|relates|duplicates, created_by,
+- `card_links(id, from_card_id, to_card_id, kind: blocks|relates, created_by,
   created_at)`, unique per (from, to, kind). Shown from both ends: "blocks" / "is blocked by",
-  "relates to" (symmetric), "duplicates" / "is duplicated by". No self links.
+  "relates to" (symmetric). No self links. No "duplicates" kind (user, 2026-12-15): a duplicate
+  card is simply closed (archived).
 - Links may cross boards. Creating or removing one needs member rights on the source card's
   board and read access to the target. A reader who can't see the other card gets a
   "hidden card" placeholder (no title).
