@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"math"
 	mathrand "math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,6 +64,11 @@ type Server struct {
 	passwordChecks *rateLimiter
 	// anonymousReadsByIP caps what logged-out visitors read of world boards, see routePublicRead.
 	anonymousReadsByIP *rateLimiter
+	// loginByAddress and loginByAccount count the failed logins, see login_throttle.go.
+	loginByAddress, loginByAccount *rateLimiter
+	throttleLog                    *throttleLogger
+	// loginLocks serialise the logins of one email.
+	loginLocks *emailLocks
 	// hashSlots holds a token while a bcrypt hash or compare runs, see hash_slots.go.
 	hashSlots    chan struct{}
 	hashSlotWait time.Duration
@@ -96,6 +103,10 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		passwordChecks:     newRateLimiter(passwordChecksPerUserPerHour, rateWindow),
 		resetAttemptsByIP:  newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
 		anonymousReadsByIP: newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
+		loginByAddress:     newKeepingRateLimiter(lim.LoginFailuresPerAddress, lim.LoginWindow),
+		loginByAccount:     newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
+		throttleLog:        newThrottleLogger(log.Logger, lim.LoginWindow),
+		loginLocks:         newEmailLocks(),
 		hashSlots:          make(chan struct{}, lim.HashSlots),
 		hashSlotWait:       lim.HashSlotWait,
 		avatarSlots:        make(chan struct{}, maxConcurrentAvatarUploads),
@@ -292,6 +303,8 @@ type apiError struct {
 	message string
 	// code is a stable name for errors a client acts on, empty for the others.
 	code string
+	// retryAfter is sent as Retry-After when it is set.
+	retryAfter time.Duration
 }
 
 func (e *apiError) Error() string { return e.message }
@@ -331,6 +344,9 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	body := map[string]string{"error": apiErr.message}
 	if apiErr.code != "" {
 		body["code"] = apiErr.code
+	}
+	if apiErr.retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(apiErr.retryAfter.Seconds()))))
 	}
 	writeJSON(w, apiErr.status, body)
 }

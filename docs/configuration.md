@@ -36,8 +36,9 @@ The SMTP password is write-only there (never shown again) and stored in plain te
 database. Every user may make the server send 50 emails per hour (test mails, invite mails and admin
 reset links), "Forgot password?" sends at most 3 mails per address and takes 20 requests per
 client address and hour; the counts are kept in memory (a restart resets them). At most 4
-password hashes run at once; more requests wait 2 seconds and then get a `503`. These limits are
-fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
+password hashes run at once; more requests wait 2 seconds and then get a `503`. Login allows 10
+failed attempts per account and 30 per client address (per /64 for IPv6) in 15 minutes; a
+password reset lets a locked-out owner back in at once. These limits are fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
 below.
 
 **Client address.** Rate limits and the request log count clients by address. nginx adds the

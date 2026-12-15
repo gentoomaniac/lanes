@@ -565,7 +565,9 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     changes and with the session on logout.
   - Every check of the current password (`PATCH /api/me`, `/api/me/sudo`) counts against one
     limit of 10 per account and hour (429; an empty password is a 400 that does not count);
-    login keeps its own handling.
+    login has its own budget, see "Abuse limits". They stay apart because this one is keyed by
+    the user id of a logged-in session and counts every check, while a login is keyed by the
+    typed email (an account may not exist) and counts only failures.
   - The web app handles `password_required` once, in `api.ts`: a "Confirm your password" dialog
     calls `/api/me/sudo` and retries the request (Escape cancels only that dialog). The
     make-public dialog has its own password field and calls `/api/me/sudo` first.
@@ -918,7 +920,9 @@ Built: the mailer and settings, invite mails, password reset links.
   `POST /api/auth/reset {token, password}`: a too short password is refused before the token is
   used; then, in one transaction (user row locked first, like every other writer), the token is
   consumed, the password set, `must_change_password` cleared, all sessions deleted and
-  `user.revoked` sent, like the admin reset. The token also dies with a password change, an admin
+  `user.revoked` sent, like the admin reset. A successful reset also clears the account's failed
+  logins (see "Abuse limits"), so "reset your password" gets a locked-out owner back in at once;
+  it does not log in. The token also dies with a password change, an admin
   password reset, deactivation or reactivation, and is refused for a deactivated user. Issuing a
   token locks and rechecks the user row first (`FOR NO KEY UPDATE`, like login), so a request that
   waited cannot issue one for an account deactivated meanwhile; a token issued right after a
@@ -2078,6 +2082,41 @@ counted by `Server.clientIP`, see "Client address" below.
   (`Server.acquireHashSlot`, pkg/api/hash_slots.go). A request waits 2 seconds for a slot, then
   gets `503 busy, try again`, so a burst cannot pin every CPU. Cheap checks (limits, validation)
   run before the wait.
+
+- **Login throttling:** 10 failed logins per account and 30 per client address within 15
+  minutes; beyond that `429` "Too many attempts. Try again in N minutes." with `Retry-After`, also
+  for the right password until the window frees. The attempt is reserved before the password is
+  checked (so concurrent guesses cannot all slip under the limit) and refunded, by its exact
+  reservation id, when the password was right or no slot was free; a late refund after the
+  event left the window is a no-op, and a bucket that becomes empty is deleted. A success neither
+  counts nor resets the address count, so logging in to an own account buys no more guesses.
+  Trade-off: someone who knows an email can lock that account out for the window by failing on
+  purpose. The way back is the password reset mail (it clears the account's count), or waiting.
+  Without mail, an admin sets a password, which does not clear it, so waiting is the way.
+- **Address key:** IPv4 addresses count each by themselves, IPv6 addresses by their /64 (one
+  subscriber usually holds a whole /64 and could otherwise pick a new address per try). Logs
+  keep the full address.
+- **Limiter order and bounds:** the address is reserved first, and a throttled address stops
+  there, so it cannot churn made-up emails through the account limiter. The two login limiters
+  keep live keys (`newKeepingRateLimiter`): at 50,000 keys only expired keys are evicted, so a
+  flood of made-up emails cannot push real counters out. When all keys are live, a new key is let
+  through untracked (its limit is off, the other limit still applies, and a warning is logged
+  once a minute): failing closed would let the same flood, about 1,700 addresses or /64s, lock
+  every login out, including correct passwords and the reset path. (Other limiters evict an
+  arbitrary key when full, which favours availability too.)
+- **No account enumeration:** the account key is the SHA-256 of the normalised email, whether or
+  not the account exists. An unknown email gets the same `401 wrong email or password` after a
+  compare with a fixed dummy bcrypt hash of the default cost, and the same `429`. Timing under
+  concurrency: a wrong password for an account waits on the user row lock, a made-up email has no
+  row, so concurrent requests would tell them apart. Both paths therefore take a per-email lock
+  first (`emailLocks`: 256 striped locks keyed by the first byte of the email hash, so memory is
+  fixed; waiting longer than the hash slot wait gives `503`), and logins of one email run one
+  after the other whether or not the account exists. A deactivated account's `403` needs the
+  right password, as before.
+- **Log:** a throttled login logs a warning with the limit hit, the client address and the first
+  12 hex characters of the email hash (never the email or the password). At most one line per
+  limit key and window, at most 20 lines per minute in all, and then one line per minute that
+  says how many were left out, so an attacker cannot flood the log.
 
 ## Client address
 

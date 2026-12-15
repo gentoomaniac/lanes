@@ -42,6 +42,17 @@ walk:
 	return hop.String()
 }
 
+// addressBucket is what the per-address limits of login and sign-up count by: an IPv4 address
+// by itself, an IPv6 address by its /64, because one subscriber usually holds a whole /64 and
+// could otherwise pick a new address for every try. Logs keep the full address.
+func addressBucket(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || addr.Is4() {
+		return ip
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
+}
+
 func (s *Server) isTrustedProxy(addr netip.Addr) bool {
 	for _, prefix := range s.trustedProxies {
 		if prefix.Contains(addr) {

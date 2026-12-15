@@ -32,7 +32,7 @@ func TestBusyHashingAnswersQuicklyWith503(t *testing.T) {
 	start := time.Now()
 	for i := range attempts {
 		wg.Go(func() {
-			statuses[i] = e.newClient().do("POST", "/api/auth/login", obj{"email": "ada@example.com", "password": "wrong-password"}, nil)
+			statuses[i] = e.newClient().do("POST", "/api/auth/login", obj{"email": path("nobody%d@example.com", i), "password": "wrong-password"}, nil)
 		})
 	}
 	wg.Wait()
