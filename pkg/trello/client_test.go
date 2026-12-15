@@ -53,8 +53,10 @@ func TestUnauthorizedAndNotFound(t *testing.T) {
 		}
 		http.Error(w, "invalid token", http.StatusUnauthorized)
 	}))
-	if _, err := client.Boards(t.Context()); !errors.Is(err, trello.ErrUnauthorized) {
-		t.Errorf("boards: %v", err)
+	_, err := client.Boards(t.Context())
+	var refused *trello.RefusedError
+	if !errors.Is(err, trello.ErrUnauthorized) || !errors.As(err, &refused) || refused.Reason != "invalid token" {
+		t.Errorf("boards: want a refusal with Trello's reason, got %v", err)
 	}
 	if _, err := client.Export(t.Context(), boardID); !errors.Is(err, trello.ErrNotFound) {
 		t.Errorf("export: %v", err)
@@ -136,5 +138,26 @@ func TestRedirectsStayOnTrelloHosts(t *testing.T) {
 	_, err := client.Download(t.Context(), cardID, attachmentID, "a.txt", 100)
 	if err == nil || !strings.Contains(err.Error(), "refusing to follow a redirect") {
 		t.Fatalf("redirect to another host: %v", err)
+	}
+}
+
+func TestRefusalReasonKeepsOnlyShortPlainText(t *testing.T) {
+	for body, want := range map[string]string{
+		"invalid key":                      "invalid key",
+		"  invalid\ntoken  ":               "invalid token",
+		"<html><body>denied</body></html>": "",
+		`{"message":"no"}`:                 "",
+		strings.Repeat("x", 150):           "",
+		"":                                 "",
+	} {
+		client := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(body))
+		}))
+		_, err := client.Boards(t.Context())
+		var refused *trello.RefusedError
+		if !errors.As(err, &refused) || refused.Reason != want {
+			t.Errorf("body %q: want reason %q, got %v", body, want, err)
+		}
 	}
 }

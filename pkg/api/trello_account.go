@@ -149,7 +149,7 @@ func (s *Server) connectTrello(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	trelloMe, err := client.Me(r.Context())
 	if errors.Is(err, trello.ErrUnauthorized) {
-		return badRequest("Trello did not accept the key and token")
+		return badRequest(trelloRefusal(err))
 	}
 	if err != nil {
 		log.Warn().Err(err).Msg("check the Trello token")
@@ -291,4 +291,23 @@ func (s *Server) cleanUpTrello(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// trelloRefusal explains why Trello refused a key and token, with Trello's own reason and a hint
+// for the usual causes.
+func trelloRefusal(err error) string {
+	var refused *trello.RefusedError
+	reason := ""
+	if errors.As(err, &refused) {
+		reason = refused.Reason
+	}
+	switch reason {
+	case "invalid key":
+		return "Trello says: invalid key. Copy the API key again from the Power-Up's API key tab."
+	case "invalid token", "expired token":
+		return "Trello says: " + reason + ". Click \"Get a token\" again with this key; a token only works with the key it was made for."
+	case "":
+		return "Trello did not accept the key and token."
+	}
+	return "Trello did not accept the key and token (Trello says: " + reason + ")."
 }

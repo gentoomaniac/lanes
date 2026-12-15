@@ -52,6 +52,35 @@ var (
 	ErrNotFound = errors.New("trello does not have it")
 )
 
+// RefusedError is ErrUnauthorized with Trello's own reason ("invalid key", "invalid token",
+// "unauthorized permission requested", ...), which tells people what to fix. The reason is
+// Trello's short text answer; it never contains the key or token.
+type RefusedError struct{ Reason string }
+
+func (e *RefusedError) Error() string {
+	if e.Reason == "" {
+		return ErrUnauthorized.Error()
+	}
+	return ErrUnauthorized.Error() + ": " + e.Reason
+}
+
+func (e *RefusedError) Unwrap() error { return ErrUnauthorized }
+
+// refusalReason reads the start of a 401 answer as a short, printable reason.
+func refusalReason(body io.Reader) string {
+	text, _ := io.ReadAll(io.LimitReader(body, 200))
+	reason := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(string(text)))
+	if len(reason) > 100 || strings.ContainsAny(reason, "<{") { // not Trello's plain text answer
+		return ""
+	}
+	return reason
+}
+
 // trelloID is the form of Trello's object ids; ids end up in request paths, so they are checked.
 var trelloID = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
@@ -137,6 +166,10 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) (*http.
 		if response.StatusCode == http.StatusOK {
 			return response, nil
 		}
+		var reason string
+		if response.StatusCode == http.StatusUnauthorized {
+			reason = refusalReason(response.Body)
+		}
 		response.Body.Close()
 		switch {
 		case response.StatusCode == http.StatusTooManyRequests && attempt < maxRetries:
@@ -146,7 +179,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) (*http.
 				return nil, ctx.Err()
 			}
 		case response.StatusCode == http.StatusUnauthorized:
-			return nil, ErrUnauthorized
+			return nil, &RefusedError{Reason: reason}
 		case response.StatusCode == http.StatusNotFound:
 			return nil, ErrNotFound
 		default:
