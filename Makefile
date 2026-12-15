@@ -53,9 +53,16 @@ images:
 	podman build -t localhost/lanes-server:latest -f deploy/Containerfile.server .
 	podman build -t localhost/lanes-web:latest -f deploy/Containerfile.web .
 
+# The server image runs as user 65532, which rootless podman maps to a sub-uid; the files
+# directory has to belong to it (podman unshare runs chown inside the user namespace).
+# Keep it equal to the hostPath in deploy/pod.yaml.
+FILES_DIR := $(HOME)/.local/share/lanes/files
+
 # pasta because rootless netavark cannot create veth pairs on this host ("Netlink error:
 # Operation not supported").
 up: images
+	mkdir -p "$(FILES_DIR)"
+	podman unshare chown 65532:65532 "$(FILES_DIR)"
 	podman kube play --replace --network pasta deploy/pod.yaml
 
 # Keeps the lanes-pgdata volume (no --force).

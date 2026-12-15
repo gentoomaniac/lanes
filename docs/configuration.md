@@ -25,5 +25,14 @@ applies the database migrations.
   `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` (default `lanes`), `COOKIE_SECURE`,
   `REGISTRATION_MODE` (empty: falls back to `REGISTRATION_OPEN`, then `open`). Set a real `POSTGRES_PASSWORD` before the first start and
   `COOKIE_SECURE=true` behind HTTPS. Data lives in the named volume `pgdata`.
+- **Files volume**: the server stores uploads in `ATTACHMENTS_DIR`. The pod mounts the host
+  directory `~/.local/share/lanes/files` there (`DirectoryOrCreate`). The image runs as user
+  65532, which rootless podman maps to a sub-uid that cannot write to a directory owned by the
+  host user, so `make up` creates the directory and runs
+  `podman unshare chown 65532:65532` on it (idempotent; `FILES_DIR` in the `Makefile` has to
+  equal the `hostPath` in `deploy/pod.yaml`). Compose mounts the named volume `files`; the
+  image's directory belongs to 65532, so a new named volume is writable. For a bind mount
+  instead, make the host directory belong to uid 65532.
 - **nginx** proxies to `LANES_SERVER_ADDR` (default `127.0.0.1:8000`, the pod; compose sets
-  `server:8000`). Restart `web` after recreating `server` in compose.
+  `server:8000`). Restart `web` after recreating `server` in compose. It allows request bodies
+  of 26 MB (`client_max_body_size`): raise it together with `MAX_UPLOAD_MB`.

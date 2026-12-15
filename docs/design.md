@@ -48,13 +48,15 @@ board_members(board_id, user_id, role: admin|member|observer)
 board_stars(board_id, user_id)
 lists(id, board_id, title, position, archived)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
-      start_at, cover_color, archived, created_by, created_at, updated_at)
+      start_at, cover_color, cover_attachment_id NULL, archived, created_by, created_at, updated_at)
 labels(id, board_id, name, color)
 card_labels(card_id, label_id)
 card_members(card_id, user_id)
 checklists(id, card_id, title, position)
 checklist_items(id, checklist_id, text, done, position)
 comments(id, card_id, user_id, body, created_at, edited_at)
+attachments(id, board_id, card_id NULL, filename, content_type, size_bytes, storage_key,
+            uploaded_by NULL, created_at)
 activity(id, board_id, card_id NULL, user_id, kind, data jsonb, created_at)
 server_settings(key pk, value jsonb, updated_at, updated_by)
 invites(id, token_hash unique, team_id NULL, created_by, created_at, expires_at, max_uses, uses,
@@ -69,7 +71,8 @@ Planned for notifications (see "Notifications"): `activity.board_id` nullable pl
 - A board with `team_id IS NULL` is a **personal** board of `owner_id`.
 - New boards get the six default label colours (green, yellow, orange, red, purple, blue),
   unnamed, like Trello.
-- `background` is a string: `color:#0079bf` or `gradient:<preset name>`. Image uploads later.
+- `background` is a string: `color:#0079bf` or `gradient:<preset name>` or `image:<attachment id>` (an uploaded
+  board photo, see "Attachments").
 - `theme` on users: `system|light|dark`.
 
 ### Permissions
@@ -114,7 +117,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/lists/{id}/move` | `{index}` |
 | `POST /api/lists/{id}/cards` | `{title}` (appended) |
 | `GET /api/cards/{id}` | card with checklists, comments, labels, members |
-| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, archived}` |
+| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, archived}` |
 | `DELETE /api/cards/{id}` | delete for good (only archived cards) |
 | `POST /api/cards/{id}/move` | `{list_id, index}` |
 | `PUT/DELETE /api/cards/{id}/labels/{labelId}` | add/remove label |
@@ -122,6 +125,9 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/cards/{id}/checklists`, `PATCH/DELETE /api/checklists/{id}` | checklists |
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
+| `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
+| `GET/DELETE /api/attachments/{id}` | download (observer role) / delete (uploader or board admin) |
+| `POST /api/boards/{id}/background-image` | multipart upload of a board photo (board admin) → board |
 | `GET /api/search?q=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/boards/{id}/events` | SSE stream of change events, see Live updates |
@@ -555,6 +561,61 @@ global, board member for board types; delete takes `?move_to=`); `GET /api/cards
 `DELETE /api/card-links/{id}`; `PATCH /api/lists/{id}` gains `is_done`. Board and card
 responses gain `blocked` and `link_count` per card.
 
+## Attachments
+
+Built. Files of cards and photos for board backgrounds.
+
+- **Storage** (`pkg/storage`). The small `Store` interface (`Put` with a size limit, `Open`
+  returning a seekable file with size and modification time, `Delete`) hides the backend; the
+  database keeps only the key the store returned. The only backend is `Filesystem`, rooted at
+  `ATTACHMENTS_DIR` (default `/var/lib/lanes/files`): keys are 32 random hex characters, files
+  live at `<root>/<first two characters>/<key>`, and a key that does not match that pattern is
+  never turned into a path. Uploads are written to `<root>/tmp` and renamed into place, so
+  readers never see partial files. An S3 backend would be another `Store` picked in
+  `cmd/lanes/main.go`; nothing else changes.
+- **Upload.** `POST /api/cards/{id}/attachments` (member role), multipart with a `file` field,
+  streamed to the store; `MAX_UPLOAD_MB` (default 25) is enforced while streaming and answered
+  with `413`. The request body limit of this route is the upload limit plus 1 MB for the
+  multipart framing. Response: `{id, card_id, filename, content_type, size_bytes, uploaded_by,
+  created_at}`; the card detail has them as `attachments`, the card summaries on the board have
+  `attachment_count` and `cover_attachment_id`.
+- **Download.** `GET /api/attachments/{id}` needs the observer role of the board, so public
+  boards work logged out. It uses `http.ServeContent` (Range, `If-None-Match`; the ETag is the
+  attachment id, `Cache-Control: private, no-cache`). The type is **sniffed from the first 512
+  bytes** (`http.DetectContentType`) when the file is uploaded; the filename and the client's
+  `Content-Type` are not trusted. Every response has `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: sandbox`; only PNG, JPEG, GIF and WebP are `Content-Disposition:
+  inline`, everything else (SVG, HTML, text, ...) is `attachment`, so uploaded files cannot run
+  script on the app's origin.
+- **Delete.** `DELETE /api/attachments/{id}`: the uploader or a board admin (a member may
+  delete only their own files). Deleting a card, list, board or team deletes its attachment rows
+  in the same transaction and the files after the commit; a failure there is logged and leaves
+  an orphan file, which is harmless.
+- **Cover.** `PATCH /api/cards/{id}` with `cover_attachment_id` (an image attachment of that
+  card, or `null`); deleting the attachment clears it (`ON DELETE SET NULL`). The card front shows the
+  image above the colour cover.
+- **Board photo.** `POST /api/boards/{id}/background-image` (board admin, images only) stores the
+  photo with `card_id NULL` and sets `background` to `image:<id>`; the previous photo is
+  deleted, as is the photo when the background is changed to a colour or gradient. `image:`
+  cannot be set through `PATCH`/`POST /api/boards`.
+- **Live.** Card attachment changes send `card.detail` with the card id, board photo changes send
+  `board.updated`.
+- **Deployment.** `deploy/pod.yaml` mounts the host directory
+  `/home/marco/.local/share/lanes/files` (`DirectoryOrCreate`) at `/var/lib/lanes/files` in the
+  server container, which keeps the image's non-root user 65532. Rootless podman maps that
+  user to a sub-uid that cannot write to a directory owned by the host user, so `make up`
+  creates the directory if missing and runs `podman unshare chown 65532:65532` on it (idempotent;
+  the path is fixed in the Makefile and `pod.yaml`). nginx allows
+  bodies of 26 MB (`client_max_body_size`); raise it together with `MAX_UPLOAD_MB`.
+  **docker-compose:** the `server` service sets `ATTACHMENTS_DIR` and mounts the named volume
+  `files` at `/var/lib/lanes/files`; the server image contains that directory owned by 65532,
+  so a new named volume is writable. A bind mount instead needs the host directory to belong
+  to uid 65532 (`chown 65532 ./files`).
+- **Frontend.** The card dialog has an Attachments section (upload button, drag and drop onto
+  the dialog, progress, thumbnails, download, make/remove cover, delete); the card front shows
+  the cover and a count badge; the board settings background picker has "Upload photo". The full
+  card view redesign (below) reuses the section.
+
 ## Card view
 
 Asked for by the user on 2026-12-15 with a screenshot of the Trello Android card view; take the
@@ -679,6 +740,10 @@ Design notes behind them:
 ## Known limitations
 
 Accepted for now (low impact, found in review 2026-12-15):
+- There is no storage quota: any board member can fill the disk by uploading many files (each
+  at most `MAX_UPLOAD_MB`). A per-user or instance quota comes with the server settings.
+- nginx streams request bodies to the server (`proxy_request_buffering off`) and has no
+  `limit_req` on uploads; rate limiting is left to a front proxy.
 - A login that checked the old password just before a password change can still create a
   session afterwards.
 - A list archived at the same moment a card is moved into or created in it can end up holding

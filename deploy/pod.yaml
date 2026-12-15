@@ -47,6 +47,14 @@ spec:
           value: "false"
         - name: REGISTRATION_OPEN
           value: "true"
+        - name: ATTACHMENTS_DIR
+          value: /var/lib/lanes/files
+        - name: MAX_UPLOAD_MB
+          value: "25"
+      # `make up` creates the host directory and gives it to the image's user (65532).
+      volumeMounts:
+        - name: files
+          mountPath: /var/lib/lanes/files
     - name: web
       image: localhost/lanes-web:latest
       imagePullPolicy: Never
@@ -55,6 +63,10 @@ spec:
           hostPort: 8080
           hostIP: 0.0.0.0
   volumes:
+    - name: files
+      hostPath:
+        path: /home/marco/.local/share/lanes/files
+        type: DirectoryOrCreate
     - name: pgdata
       persistentVolumeClaim:
         claimName: lanes-pgdata

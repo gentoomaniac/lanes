@@ -34,6 +34,11 @@ services:
       # Empty mode: the server falls back to the old REGISTRATION_OPEN switch, then to open.
       REGISTRATION_MODE: ${REGISTRATION_MODE:-}
       REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
+      ATTACHMENTS_DIR: /var/lib/lanes/files
+    volumes:
+      # A named volume takes over the ownership of the image's directory; for a bind mount
+      # instead, make the host directory belong to uid 65532.
+      - files:/var/lib/lanes/files
     depends_on:
       postgres:
         condition: service_healthy
@@ -54,3 +59,4 @@ services:
 
 volumes:
   pgdata:
+  files:
