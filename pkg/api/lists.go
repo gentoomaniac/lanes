@@ -1,0 +1,141 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// moveResult is the response of the move endpoints. ListID is only set for cards.
+type moveResult struct {
+	ID         string  `json:"id"`
+	ListID     string  `json:"list_id,omitempty"`
+	Position   float64 `json:"position"`
+	Renumbered bool    `json:"renumbered"`
+}
+
+func (s *Server) registerListRoutes() {
+	s.routeAuthed("POST /api/boards/{id}/lists", s.createList)
+	s.routeAuthed("PATCH /api/lists/{id}", s.patchList)
+	s.routeAuthed("POST /api/lists/{id}/move", s.moveList)
+	s.routeAuthed("POST /api/lists/{id}/cards", s.createCard)
+	s.routeOpen("GET /api/boards/{id}/archived", s.getArchived)
+}
+
+func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) error {
+	boardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleMember); err != nil {
+		return err
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	title := strings.TrimSpace(body.Title)
+	if title == "" {
+		return badRequest("title is required")
+	}
+	position, err := s.nextPosition(r.Context(), "lists", "board_id", boardID)
+	if err != nil {
+		return err
+	}
+	var created list
+	err = s.db.QueryRow(r.Context(),
+		`INSERT INTO lists (board_id, title, position) VALUES ($1, $2, $3) RETURNING id, title, position, archived`,
+		boardID, title, position).Scan(&created.ID, &created.Title, &created.Position, &created.Archived)
+	if err != nil {
+		return err
+	}
+	s.logActivity(r.Context(), boardID, nil, me, "list_created", map[string]any{"list_id": created.ID, "title": title})
+	writeJSON(w, http.StatusCreated, created)
+	return nil
+}
+
+func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) error {
+	listID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireRoleFor(r.Context(), me, "list", listID, roleMember); err != nil {
+		return err
+	}
+	var body struct {
+		Title    *string `json:"title"`
+		Archived *bool   `json:"archived"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if body.Title != nil && strings.TrimSpace(*body.Title) == "" {
+		return badRequest("title must not be empty")
+	}
+	var updated list
+	err = s.db.QueryRow(r.Context(),
+		`UPDATE lists SET title = coalesce($2, title), archived = coalesce($3, archived) WHERE id = $1
+		 RETURNING id, title, position, archived`, listID, body.Title, body.Archived).
+		Scan(&updated.ID, &updated.Title, &updated.Position, &updated.Archived)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, updated)
+	return nil
+}
+
+func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) error {
+	listID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	boardID, err := s.requireRoleFor(r.Context(), me, "list", listID, roleMember)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Index int `json:"index"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+
+	result := moveResult{ID: listID}
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		var err error
+		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "lists", "board_id", boardID, listID, body.Index)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, result)
+	return nil
+}
+
+// getArchived returns the archived lists and cards of a board, for the "restore" view.
+func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) error {
+	boardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleObserver); err != nil {
+		return err
+	}
+	lists, err := s.boardLists(r.Context(), boardID, true)
+	if err != nil {
+		return err
+	}
+	cards, err := s.queryCards(r.Context(), `c.board_id = $1 AND (c.archived OR l.archived)`, boardID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lists": lists, "cards": cards})
+	return nil
+}

@@ -37,6 +37,11 @@ func New(pool *pgxpool.Pool, cfg config.Config) http.Handler {
 	s.registerAuthRoutes()
 	s.registerTeamRoutes()
 	s.registerBoardRoutes()
+	s.registerListRoutes()
+	s.registerCardRoutes()
+	s.registerCardLinkRoutes()
+	s.registerChecklistRoutes()
+	s.registerCommentRoutes()
 	return s.mux
 }
 

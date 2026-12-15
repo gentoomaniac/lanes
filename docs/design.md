@@ -159,13 +159,17 @@ place the item at `index` (0 based, clamped) among the non-archived siblings and
 `{id, position, renumbered}` (cards also `list_id`). When `renumbered` is true the server had to
 respace all siblings; refetch the board then. Target list must be on the same board.
 
-**`GET /api/cards/{id}`**: the card columns (`id, board_id, list_id, title, description, position,
-due_at, due_complete, start_at, cover_color, archived, created_by, created_at, updated_at`) plus
-`labels: [{id, name, color}]`, `members: [{user_id, name, email, avatar_color}]`,
+**Card detail** is returned by `GET /api/cards/{id}`, `POST /api/lists/{id}/cards` (201) and
+`PATCH /api/cards/{id}`: all fields of the board-view card summary plus `board_id, description,
+created_by, created_at, updated_at`, `labels: [{id, name, color}]`,
+`members: [{user_id, name, email, avatar_color}]`,
 `checklists: [{id, title, position, items: [{id, text, done, position}]}]` and
 `comments: [{id, user_id, user_name, avatar_color, body, created_at, edited_at}]` (oldest first).
-Checklist/comment create and PATCH endpoints return the created or changed object in that shape.
-`PATCH /api/cards/{id}` accepts `null` for `due_at`, `start_at` and `cover_color` to clear them.
+Checklist create/PATCH return the checklist (with items), item create/PATCH the item, comment
+create/PATCH the comment. `PATCH /api/cards/{id}` accepts `null` for `due_at`, `start_at` and
+`cover_color` to clear them. Adding a label needs a label of the card's board; adding a member
+needs a user with access to the board. Only comment authors can edit or delete their comments,
+and commenting needs the `member` role.
 
 **`GET /api/boards/{id}/archived`**: `{lists: [...], cards: [...]}` with the same shapes as in the
 board view (cards: archived ones, including those in archived lists).

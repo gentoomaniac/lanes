@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -49,4 +51,230 @@ func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]c
 		cards = []cardSummary{}
 	}
 	return cards, err
+}
+
+// cardDetail is a card as shown in the card dialog: the summary plus everything on the card.
+type cardDetail struct {
+	cardSummary
+	BoardID     string       `json:"board_id"`
+	Description string       `json:"description"`
+	CreatedBy   *string      `json:"created_by"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
+	Labels      []label      `json:"labels"`
+	Members     []cardMember `json:"members"`
+	Checklists  []checklist  `json:"checklists"`
+	Comments    []comment    `json:"comments"`
+}
+
+type cardMember struct {
+	UserID      string `json:"user_id"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	AvatarColor string `json:"avatar_color"`
+}
+
+func (s *Server) registerCardRoutes() {
+	s.routeOpen("GET /api/cards/{id}", s.getCard)
+	s.routeAuthed("PATCH /api/cards/{id}", s.patchCard)
+	s.routeAuthed("DELETE /api/cards/{id}", s.deleteCard)
+	s.routeAuthed("POST /api/cards/{id}/move", s.moveCard)
+}
+
+func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) error {
+	listID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	boardID, err := s.requireRoleFor(r.Context(), me, "list", listID, roleMember)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	title := strings.TrimSpace(body.Title)
+	if title == "" {
+		return badRequest("title is required")
+	}
+	position, err := s.nextPosition(r.Context(), "cards", "list_id", listID)
+	if err != nil {
+		return err
+	}
+	var cardID string
+	err = s.db.QueryRow(r.Context(),
+		`INSERT INTO cards (list_id, board_id, title, position, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		listID, boardID, title, position, me.ID).Scan(&cardID)
+	if err != nil {
+		return err
+	}
+	s.logActivity(r.Context(), boardID, &cardID, me, "card_created", map[string]any{"list_id": listID, "title": title})
+	return s.writeCard(w, r, http.StatusCreated, cardID)
+}
+
+func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error {
+	cardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleObserver); err != nil {
+		return err
+	}
+	return s.writeCard(w, r, http.StatusOK, cardID)
+}
+
+func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, status int, cardID string) error {
+	ctx := r.Context()
+	summaries, err := s.queryCards(ctx, `c.id = $1`, cardID)
+	if err != nil {
+		return err
+	}
+	if len(summaries) == 0 {
+		return errNotFound
+	}
+	card := cardDetail{cardSummary: summaries[0]}
+	err = s.db.QueryRow(ctx,
+		`SELECT board_id, description, created_by, created_at, updated_at FROM cards WHERE id = $1`, cardID).
+		Scan(&card.BoardID, &card.Description, &card.CreatedBy, &card.CreatedAt, &card.UpdatedAt)
+	if err != nil {
+		return err
+	}
+
+	rows, err := s.db.Query(ctx,
+		`SELECT l.id, l.name, l.color FROM card_labels cl JOIN labels l ON l.id = cl.label_id
+		 WHERE cl.card_id = $1 ORDER BY l.color, l.id`, cardID)
+	if err != nil {
+		return err
+	}
+	if card.Labels, err = pgx.CollectRows(rows, pgx.RowToStructByPos[label]); err != nil {
+		return err
+	}
+	rows, err = s.db.Query(ctx,
+		`SELECT u.id, u.name, u.email, u.avatar_color FROM card_members cm JOIN users u ON u.id = cm.user_id
+		 WHERE cm.card_id = $1 ORDER BY lower(u.name)`, cardID)
+	if err != nil {
+		return err
+	}
+	if card.Members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[cardMember]); err != nil {
+		return err
+	}
+	if card.Checklists, err = s.cardChecklists(ctx, cardID); err != nil {
+		return err
+	}
+	if card.Comments, err = s.cardComments(ctx, cardID); err != nil {
+		return err
+	}
+	writeJSON(w, status, card)
+	return nil
+}
+
+func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) error {
+	cardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	boardID, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Title       *string             `json:"title"`
+		Description *string             `json:"description"`
+		DueAt       optional[time.Time] `json:"due_at"`
+		DueComplete *bool               `json:"due_complete"`
+		StartAt     optional[time.Time] `json:"start_at"`
+		CoverColor  optional[string]    `json:"cover_color"`
+		Archived    *bool               `json:"archived"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if body.Title != nil && strings.TrimSpace(*body.Title) == "" {
+		return badRequest("title must not be empty")
+	}
+	_, err = s.db.Exec(r.Context(),
+		`UPDATE cards SET title = coalesce($2, title), description = coalesce($3, description),
+		        due_at = CASE WHEN $4 THEN $5::timestamptz ELSE due_at END,
+		        due_complete = coalesce($6, due_complete),
+		        start_at = CASE WHEN $7 THEN $8::timestamptz ELSE start_at END,
+		        cover_color = CASE WHEN $9 THEN $10::text ELSE cover_color END,
+		        archived = coalesce($11, archived), updated_at = now()
+		 WHERE id = $1`,
+		cardID, body.Title, body.Description, body.DueAt.Set, body.DueAt.Value, body.DueComplete,
+		body.StartAt.Set, body.StartAt.Value, body.CoverColor.Set, body.CoverColor.Value, body.Archived)
+	if err != nil {
+		return err
+	}
+	if body.Archived != nil && *body.Archived {
+		s.logActivity(r.Context(), boardID, &cardID, me, "card_archived", map[string]any{})
+	}
+	return s.writeCard(w, r, http.StatusOK, cardID)
+}
+
+// deleteCard deletes for good; cards have to be archived first so that a stray click cannot
+// destroy work.
+func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) error {
+	cardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember); err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(r.Context(), `DELETE FROM cards WHERE id = $1 AND archived`, cardID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return newError(http.StatusConflict, "only archived cards can be deleted")
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) error {
+	cardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	boardID, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		ListID string `json:"list_id"`
+		Index  int    `json:"index"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	var targetBoardID string
+	err = s.db.QueryRow(r.Context(), `SELECT board_id FROM lists WHERE id::text = $1`, body.ListID).Scan(&targetBoardID)
+	if err != nil || targetBoardID != boardID {
+		return badRequest("list_id must be a list of the same board")
+	}
+
+	result := moveResult{ID: cardID, ListID: body.ListID}
+	var fromListID string
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(r.Context(), `SELECT list_id FROM cards WHERE id = $1`, cardID).Scan(&fromListID); err != nil {
+			return err
+		}
+		var err error
+		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "cards", "list_id", body.ListID, cardID, body.Index)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.logActivity(r.Context(), boardID, &cardID, me, "card_moved",
+		map[string]any{"from_list_id": fromListID, "to_list_id": body.ListID})
+	writeJSON(w, http.StatusOK, result)
+	return nil
 }

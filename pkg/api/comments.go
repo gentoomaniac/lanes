@@ -1,0 +1,140 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type comment struct {
+	ID          string     `json:"id"`
+	UserID      string     `json:"user_id"`
+	UserName    string     `json:"user_name"`
+	AvatarColor string     `json:"avatar_color"`
+	Body        string     `json:"body"`
+	CreatedAt   time.Time  `json:"created_at"`
+	EditedAt    *time.Time `json:"edited_at"`
+}
+
+const commentQuery = `SELECT co.id, co.user_id, u.name, u.avatar_color, co.body, co.created_at, co.edited_at
+	FROM comments co JOIN users u ON u.id = co.user_id`
+
+func (s *Server) registerCommentRoutes() {
+	s.routeAuthed("POST /api/cards/{id}/comments", s.createComment)
+	s.routeAuthed("PATCH /api/comments/{id}", s.patchComment)
+	s.routeAuthed("DELETE /api/comments/{id}", s.deleteComment)
+}
+
+// cardComments returns the comments of a card, oldest first.
+func (s *Server) cardComments(ctx context.Context, cardID string) ([]comment, error) {
+	rows, err := s.db.Query(ctx, commentQuery+` WHERE co.card_id = $1 ORDER BY co.created_at, co.id`, cardID)
+	if err != nil {
+		return nil, err
+	}
+	comments, err := pgx.CollectRows(rows, pgx.RowToStructByPos[comment])
+	if comments == nil {
+		comments = []comment{}
+	}
+	return comments, err
+}
+
+func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user) error {
+	cardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	boardID, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleMember)
+	if err != nil {
+		return err
+	}
+	body, err := readCommentBody(r)
+	if err != nil {
+		return err
+	}
+	var commentID string
+	err = s.db.QueryRow(r.Context(), `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, $3) RETURNING id`,
+		cardID, me.ID, body).Scan(&commentID)
+	if err != nil {
+		return err
+	}
+	s.logActivity(r.Context(), boardID, &cardID, me, "comment_added", map[string]any{"comment_id": commentID})
+	return s.writeComment(w, r, http.StatusCreated, commentID)
+}
+
+func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) error {
+	commentID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := s.requireOwnComment(r, me, commentID); err != nil {
+		return err
+	}
+	body, err := readCommentBody(r)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(r.Context(), `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1`,
+		commentID, body); err != nil {
+		return err
+	}
+	return s.writeComment(w, r, http.StatusOK, commentID)
+}
+
+func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user) error {
+	commentID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := s.requireOwnComment(r, me, commentID); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(r.Context(), `DELETE FROM comments WHERE id = $1`, commentID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// requireOwnComment allows only the author, and only while they can still comment on the board.
+func (s *Server) requireOwnComment(r *http.Request, me *user, commentID string) error {
+	if _, err := s.requireRoleFor(r.Context(), me, "comment", commentID, roleMember); err != nil {
+		return err
+	}
+	var authorID string
+	if err := s.db.QueryRow(r.Context(), `SELECT user_id FROM comments WHERE id = $1`, commentID).Scan(&authorID); err != nil {
+		return err
+	}
+	if authorID != me.ID {
+		return newError(http.StatusForbidden, "only the author can change a comment")
+	}
+	return nil
+}
+
+func readCommentBody(r *http.Request) (string, error) {
+	var body struct {
+		Body string `json:"body"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(body.Body) == "" {
+		return "", badRequest("body is required")
+	}
+	return body.Body, nil
+}
+
+func (s *Server) writeComment(w http.ResponseWriter, r *http.Request, status int, commentID string) error {
+	rows, err := s.db.Query(r.Context(), commentQuery+` WHERE co.id = $1`, commentID)
+	if err != nil {
+		return err
+	}
+	saved, err := pgx.CollectOneRow(rows, pgx.RowToStructByPos[comment])
+	if err != nil {
+		return err
+	}
+	writeJSON(w, status, saved)
+	return nil
+}

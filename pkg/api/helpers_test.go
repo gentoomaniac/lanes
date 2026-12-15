@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/gentoomaniac/trello/pkg/api"
 	"github.com/gentoomaniac/trello/pkg/config"
 	"github.com/gentoomaniac/trello/pkg/dbtest"
@@ -19,8 +21,9 @@ type obj = map[string]any
 
 // env is a running API on a fresh database.
 type env struct {
-	t   *testing.T
-	url string
+	t    *testing.T
+	url  string
+	pool *pgxpool.Pool
 }
 
 func newEnv(t *testing.T) *env {
@@ -33,7 +36,7 @@ func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
 	pool := dbtest.New(t)
 	server := httptest.NewServer(api.New(pool, cfg))
 	t.Cleanup(server.Close)
-	return &env{t: t, url: server.URL}
+	return &env{t: t, url: server.URL, pool: pool}
 }
 
 // client is one browser: it keeps its own cookies.
