@@ -20,10 +20,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 6. **Reverse proxy / TLS** (user, 2026-12-15). Public URL setting, secure cookies, trusted proxy
    headers. With a command-line flag Lanes serves TLS itself with a self-signed certificate
    (user, 2026-12-15), which also brings HTTP/2.
-7. **Hidden blockers show Blocked** (user decision 2026-12-15). A card blocked by a card the
-   viewer cannot read shows Blocked (and matches the blocked filter); the placeholder keeps
-   hiding title, board and ids. See "Card links" in docs/design.md.
-8. **Upload limit in server settings** (user, 2026-12-15). Instance admins change the
+7. **Upload limit in server settings** (user, 2026-12-15). Instance admins change the
    attachment size limit (default 25 MB) on the server settings page; `MAX_UPLOAD_MB` is the
    initial value. nginx must allow the largest configurable size.
 

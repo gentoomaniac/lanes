@@ -52,3 +52,6 @@
     resync when shown; caps per user, address and process, write deadlines, board-indexed
     fanout. Lifts the stall with three tabs open; HTTP/2 with TLS lifts the remaining
     one-connection-per-tab limit.
+14. **Hidden blockers show Blocked** (2026-12-15, user decision). A card blocked by (or
+    blocking) a card the viewer cannot read shows Blocked (or blocking); the placeholder still
+    hides everything else.
