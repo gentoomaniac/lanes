@@ -376,6 +376,13 @@ Answers from the user (2026-12-15, second question form):
   links").
 - **Global link types** can be deleted while boards have same-named types (unchanged).
 
+Later on 2026-12-15:
+
+- **Team boards:** being in a team lets a member create the team's boards as private, team or
+  public (built: the create dialog offers all three when a team is chosen).
+- **Team admins** (team owners and admins) see and manage all of the team's boards, private ones
+  included (planned: "Team boards and team admins" in TASKS.md).
+
 ## Registration modes
 
 Built. An instance-wide setting stored in `server_settings`
