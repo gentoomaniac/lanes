@@ -445,7 +445,7 @@ contract. Plan, in three steps:
    (user: "or team, since service accounts for a team owned by a person are bad"). A team bot
    is managed by the team's owners and admins and survives people leaving; a personal bot is
    managed by its person. Instance admins can manage all bots. No password and no login page,
-   token only; shown with a "bot" badge; cannot be
+   token only; instance admins and the bot's owner can disable it; shown with a "bot" badge; cannot be
    instance admin. Added to boards and teams like people (member or viewer), so the board
    decides what a bot may touch. Settings per bot: scopes on its tokens (read, write cards,
    write boards, chat), allowed boards, and whether it may create boards. Activity and

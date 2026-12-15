@@ -47,6 +47,16 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    person or a team (team bots managed by team admins), with scoped tokens and board/team membership. After API tokens.
 10. **MCP server** (user, 2026-12-15: "agents use it and move cards"). `lanes mcp` (stdio) and
    `/mcp` (HTTP) over the API with the token's permissions. After bot accounts.
+11. **User activity for admins** (user, 2026-12-15). "Last active" next to last login in the
+   Users tab, sorting, "inactive for more than N days" filter. Small; any time.
+12. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
+   activity"). Security and admin events, admin tab, retention setting. After the admin boards
+   panel (its admin_* activity rows move here).
+13. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
+   whom"). Activity panel per board and card, visibility per editors / viewers / world set by
+   the owner. After notifications and board ownership and access.
+14. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
+   Overview tab with a few numbers.
 
 ## Later
 
