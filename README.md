@@ -14,49 +14,73 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-Lanes is a self-hosted kanban board for teams that want their boards on their own hardware.
-Boards hold lists (lanes) of cards you drag around; cards carry labels, members, checklists,
-due dates, Markdown descriptions and comments. Teams, personal and shared boards, light and
-dark themes, a phone layout and live updates (everybody on a board sees changes at once) come
-built in. It is one podman pod: Go, PostgreSQL and a React frontend behind nginx.
+<p align="center">
+  <b>Kanban boards on your own hardware.</b><br>
+  Lists of cards you drag around, live for everyone on the board, with teams, chat, an API and an
+  MCP server for agents. One podman pod: Go, PostgreSQL and React.
+</p>
 
-| Home | Board |
-|------|-------|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/home-dark.png"><img alt="Home with personal and team boards" src="docs/assets/screenshots/home-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/board-dark.png"><img alt="A board with three lists" src="docs/assets/screenshots/board-light.png"></picture> |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/board-dark.png">
+    <img alt="A board with lists of cards" src="docs/assets/screenshots/board-light.png">
+  </picture>
+</p>
 
-| Card | Phone |
-|------|-------|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/card-dark.png"><img alt="Card dialog with checklist and comments" src="docs/assets/screenshots/card-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/phone-dark.png"><img alt="The board on a phone" src="docs/assets/screenshots/phone-light.png" width="260"></picture> <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/phone-card-dark.png"><img alt="A card on a phone" src="docs/assets/screenshots/phone-card-light.png" width="260"></picture> |
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/card-dark.png"><img alt="A card with checklist and comments" src="docs/assets/screenshots/card-light.png" width="49%"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/home-dark.png"><img alt="Home with personal and team boards" src="docs/assets/screenshots/home-light.png" width="49%"></picture>
+</p>
 
-The screenshots follow your GitHub theme. They were taken with `make e2e`.
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/phone-dark.png"><img alt="The board on a phone" src="docs/assets/screenshots/phone-light.png" width="24%"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/phone-card-dark.png"><img alt="A card on a phone" src="docs/assets/screenshots/phone-card-light.png" width="24%"></picture>
+</p>
 
-## Status
+<p align="center"><sub>Screenshots follow your GitHub theme; <code>make e2e</code> takes them.</sub></p>
 
-Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
+## What you get
 
-| Feature | Status |
-|---------|--------|
-| Accounts, teams, personal and team boards, roles and permissions | Done |
-| Lists and cards with drag and drop, labels, members, checklists, comments, due dates, covers | Done |
-| Light and dark themes, board backgrounds, phone layout | Done |
-| Live updates (Server-Sent Events fed by Postgres `LISTEN/NOTIFY`) | Done |
-| Archive and restore, card search, board filter by label, member and due date | Done |
-| Chat side panel with channels, threads, `#card` links and `@mentions` | Done |
-| Card dependencies (blocks, relates to, parent of, with editable link types) | Done |
-| Activity log and notifications | Done |
-| Attachments (files, image previews, covers, board background photos) | Done |
-| New card view (quick actions, activity, phone layout) | Planned |
-| Registration modes (open, invite-only, admin-created) and server settings | Done |
-| Board owners (account or team), editors and viewers, member teams, public and world-readable boards | Done |
-| Login via OIDC / SSO | Planned |
-| SMTP email (invites, password reset; notification mails planned) | Done |
-| Reverse proxy and TLS settings | Planned |
-| Trello importer (board JSON export or a whole account via the Trello API, with member mapping) | Done |
-| API tokens and an OpenAPI description of the JSON API (`/api/openapi.json`) | Done |
-| MCP server for agents (API tokens, `lanes mcp`, `/mcp`) | Done |
-| Bot accounts | Planned |
-| CI: tests on every push, releases with binaries and ghcr images on `v*` tags | Done |
-| Calendar and table views, templates, automation rules | Later |
+**Boards and cards**
+- Lists and cards with drag and drop, labels, members, checklists, due dates, covers and
+  Markdown descriptions
+- Comments, attachments with image previews, and link previews that Lanes fetches itself, so
+  your browser never contacts the linked site
+- Card links (blocks, relates to, parent of) with your own link types
+- Card search, a filter by label, member and due date, and an archive to restore from
+
+**People and access**
+- Personal and team boards: every board has an owner, an account or a team
+- Members edit, viewers read; visibility is members only, everyone on the instance, or anyone
+  with the link, no login needed
+- Avatars, invitations, registration modes (open, invite-only, admin-created), password reset
+  by email
+
+**Working together**
+- Live updates: everybody on a board sees changes at once
+- A chat side panel with channels, threads, `#card` links and `@mentions`
+- Activity log and notifications
+
+**Getting data in and out**
+- Trello import, from a board's JSON export or a whole account through the Trello API, with
+  photos and member mapping
+- A JSON API with personal API tokens and an OpenAPI description at `/api/openapi.json`
+- An [MCP server](docs/mcp.md) so agents can read and move your cards, over HTTP (`/mcp`) or
+  stdio (`lanes mcp`)
+
+**Look and feel**
+- Light and dark themes, board photos and gradients, a phone layout
+
+**Running it**
+- An admin area for users, boards, invites and server settings
+- Tests on every push; tagged releases ship binaries and images on ghcr.io
+
+## What's next
+
+Lanes is under active development. Next up: a searchable archive lane, bot accounts, a per-user
+storage quota, a new card view, login through OIDC, reverse proxy and TLS settings, browser
+notifications, user activity for admins, an audit log, a board activity view, server metrics and
+settings pages. The full queue is in [TASKS.md](TASKS.md).
 
 ## Quick start
 
@@ -83,11 +107,11 @@ It serves on port 8080 too (`LANES_PORT` changes that). The default database pas
 
 ## Documentation
 
-More in [docs/](docs/README.md): [architecture](docs/architecture.md),
-[configuration](docs/configuration.md), [agents through MCP](docs/mcp.md),
-[development](docs/development.md),
-[CI and releases](docs/ci.md), [design and decisions](docs/design.md). The task queue is in
-[TASKS.md](TASKS.md), open questions in [QUESTIONS.md](QUESTIONS.md).
+- [Configuration](docs/configuration.md): settings and environment variables
+- [Agents through MCP](docs/mcp.md)
+- [Architecture](docs/architecture.md) and [design decisions](docs/design.md)
+- [Development](docs/development.md) and [CI and releases](docs/ci.md)
+- [Everything in docs/](docs/README.md); open questions are in [QUESTIONS.md](QUESTIONS.md)
 
 ## License
 
