@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import { useSession } from "../session";
 import type { Theme, User } from "../types";
 import { NotificationSettingsSection } from "../notifications/NotificationSettingsSection";
+import { ApiTokensSection } from "./ApiTokensSection";
 import { Avatar } from "./Avatar";
 import { Dialog, DialogHeader } from "./Dialog";
 
@@ -87,6 +88,8 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
         </fieldset>
 
         <NotificationSettingsSection />
+
+        <ApiTokensSection />
 
         <form className="stack" onSubmit={savePassword}>
           <h3>Change password</h3>

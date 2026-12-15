@@ -970,6 +970,46 @@ try {
   await page.goto(`${baseUrl}/b/${boardId}`);
   await page.waitForSelector(".card-front");
 
+  step("API tokens: create in the profile, use with fetch, revoke, 401");
+  const openProfile = async () => {
+    await page.waitForSelector(".topbar .avatar-button");
+    await page.click(".topbar .avatar-button");
+    await clickText(".popover .menu-item", "Profile");
+    await page.waitForSelector("#api-tokens");
+  };
+  const showTokens = () => page.$eval("#api-tokens", (el) => el.scrollIntoView({ block: "end" }));
+  const apiStatus = async (token) => (await fetch(`${baseUrl}/api/boards`, { headers: { Authorization: `Bearer ${token}` } })).status;
+  await openProfile();
+  await typeInto('#api-tokens input[aria-label="Token name"]', "e2e agent");
+  await page.click("#api-tokens form .button");
+  await page.waitForSelector('#api-tokens input[aria-label="New API token"]');
+  const apiToken = await page.$eval('#api-tokens input[aria-label="New API token"]', (input) => input.value);
+  if (!apiToken.startsWith("lanes_")) problems.push(`API token has a wrong format: ${apiToken}`);
+  await page.waitForSelector("#api-tokens .member-row");
+  await showTokens();
+  await shot("06c-api-tokens-light");
+  if ((await apiStatus(apiToken)) !== 200) problems.push("API token did not work against /api/boards");
+  await page.keyboard.press("Escape");
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".topbar .avatar-button");
+  await openProfile();
+  await showTokens();
+  await shot("06c-api-tokens-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.waitForSelector(".topbar .avatar-button");
+  await openProfile();
+  await clickText(".dialog .segmented button", "Dark");
+  await sleep(300);
+  await showTokens();
+  await shot("06c-api-tokens-dark");
+  await clickText(".dialog .segmented button", "Light");
+  await sleep(300);
+  await clickText("#api-tokens .member-row button", "Revoke");
+  await answerConfirm("Revoke token");
+  await page.waitForSelector("#api-tokens .member-row", { hidden: true });
+  if ((await apiStatus(apiToken)) !== 401) problems.push("revoked API token still works");
+  await page.keyboard.press("Escape");
+
   step("dark theme");
   await page.waitForSelector(".topbar .avatar-button");
   await page.click(".topbar .avatar-button");

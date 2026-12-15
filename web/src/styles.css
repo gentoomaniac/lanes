@@ -257,6 +257,17 @@ label input {
   flex: 1;
 }
 
+.api-token-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.api-token-form input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
 .stack {
   display: flex;
   flex-direction: column;
@@ -675,6 +686,14 @@ label input {
   color: var(--primary);
   cursor: pointer;
   padding: 0;
+}
+
+.warning-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border-left: 4px solid var(--warning);
+  background: var(--surface-sunken);
 }
 
 .invite-banner {
