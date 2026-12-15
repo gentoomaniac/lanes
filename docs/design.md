@@ -1052,6 +1052,34 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   - An activity row of kind `board_imported` records the import (`data` has the summary).
 - **Later:** importing a whole Trello workspace through the Trello API with key and token.
 
+### Account import from Trello (planned)
+
+Asked by the user on 2026-12-15: "a user can fill their account by providing an API token to
+log in to Trello, then select which boards to import".
+
+- **Connect.** The instance admin sets a Trello API key once in server settings (a Trello
+  Power-Up key; `LANES_TRELLO_API_KEY` as alternative). "Import from Trello" then offers
+  "Connect Trello account": Trello's authorize page (`scope=read`, `expiration=1hour`,
+  `name=Lanes`) returns a token to `/import/trello/connect`. Without an admin key the user
+  can paste their own key and token. The JSON file upload stays as it is.
+- **Token handling.** The token is kept server-side only for the import (encrypted with a
+  server key, never returned to the browser, never logged), deleted when the import finishes,
+  on "Disconnect" and after one hour at the latest. Requests to Trello go only to
+  `api.trello.com` over HTTPS, with timeouts, rate limit handling (429 backoff) and the
+  existing size budgets.
+- **Select.** Lanes lists the user's Trello boards and workspaces (name, workspace, last
+  activity, card count, closed) with checkboxes, "select all" and a target per board
+  (personal or one of the user's teams; a Trello workspace can map to a team).
+- **Map members once.** One member mapping across all selected boards, matched by email and
+  name like the file import; unmatched members are dropped with a note, as before.
+- **Import.** A background job per account import with a progress view (board n of m, cards,
+  attachments), each board in its own transaction so one failing board does not undo the
+  others; a summary at the end with links to the new boards and per-board warnings. Re-running
+  marks boards already imported from the same Trello id and offers to skip them.
+- **Extras the token allows:** attachment files are downloaded (within the upload limit; larger
+  ones stay links), and card references between imported boards become "relates to" links.
+
+
 ## Repository layout
 
 ```

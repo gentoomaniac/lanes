@@ -59,6 +59,11 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    the owner. After notifications and board ownership and access.
 14. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
    Overview tab with a few numbers.
+15. **Trello account import** (user, 2026-12-15: "fill their account by providing an API
+   token to log in to Trello, then select which boards to import"). Connect a Trello account,
+   pick boards and target per board, one member mapping, background import with progress,
+   attachment files and cross-board card links. See "Account import from Trello" in
+   docs/design.md. Can start any time (builds on the existing importer).
 
 ## Later
 
