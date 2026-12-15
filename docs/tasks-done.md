@@ -11,8 +11,7 @@
    reload: Postgres NOTIFY from the handlers, one LISTEN connection and in-process hub per
    server, SSE endpoint `GET /api/boards/{id}/events`, frontend refetch; see "Live updates" in
    docs/design.md.
-4. **Archive, search and filters** (2026-12-15). Archived items view, global card search, board filter by
-   label/member/due. Also the gaps found while building the frontend: delete for good
-   for archived lists, a list of archived boards to restore, board members should say whether
-   they are explicit or come from the team (the UI can't change team-derived roles), and the list
-   rename should roll back when the PATCH fails.
+4. **Archive, search and filters** (2026-12-15). Archived items view, global card search,
+   board filter by label/member/due. Also the gaps found while building the frontend: delete
+   for good for archived lists, a list of archived boards to restore, board members say whether
+   they are explicit or come from the team, and the list rename rolls back when the PATCH fails.

@@ -2,7 +2,7 @@
 
 Living design document. Each decision lists why; open points are in
 [QUESTIONS.md](../QUESTIONS.md). Working name of the app: **Lanes** (we don't use the Trello
-name or branding; see Q1).
+name or branding; confirmed by the user, see "User decisions").
 
 ## Architecture
 
@@ -25,9 +25,9 @@ browser ──HTTP :8080──▶ nginx (web container)
 | HTTP | stdlib `net/http` ServeMux (Go 1.22+ patterns) | No framework needed |
 | DB access | `pgx/v5` + `pgxpool`, hand-written SQL | Simple, fast, explicit |
 | Migrations | `pressly/goose/v3`, SQL files embedded with `embed`, run on server start and by `lanes migrate` | Well known, no extra binary |
-| Auth | email + password (bcrypt), random session token in an HttpOnly, SameSite=Lax cookie; only its SHA-256 hash is stored | No external IdP needed for a LAN app (Q4) |
+| Auth | email + password (bcrypt), random session token in an HttpOnly, SameSite=Lax cookie; only its SHA-256 hash is stored | No external IdP needed to start; OIDC is planned as an addition (see "User decisions") |
 | CSRF | SameSite=Lax cookie plus a required `X-Requested-With: lanes` header on mutating requests | Cheap and sufficient for a same-origin SPA |
-| Frontend | React 18 + TypeScript + Vite, `react-router`, `@hello-pangea/dnd` for drag and drop | Mature drag and drop with the exact list/card feel, touch support (Q3) |
+| Frontend | React 18 + TypeScript + Vite, `react-router`, `@hello-pangea/dnd` for drag and drop | Mature drag and drop with the exact list/card feel, touch support |
 | Styling | Plain CSS with CSS custom properties for themes | Theming = swapping variables, no build-time CSS framework |
 | Markdown | `marked` + `DOMPurify` | Card descriptions and comments |
 | Live updates | Server-Sent Events per board, fed by Postgres `LISTEN/NOTIFY` | One-way push is enough; works with several backend instances |
@@ -73,7 +73,7 @@ Effective board role = the highest of:
 Observers read only. Members edit lists/cards/labels/comments. Board admins also change board
 settings, visibility, members and delete the board. Team owners/admins manage team members.
 The board creator becomes its admin. The first registered user becomes instance admin
-(`is_admin`); instance admins can switch off open registration later (Q5).
+(`is_admin`); instance admins choose the registration mode (see "Registration modes", planned).
 
 ## API
 
@@ -321,7 +321,7 @@ indicators come in a later round.
   remembered per browser (localStorage).
 - **Channels.** Every team has a channel (team members) and every board has one (everyone with
   access to the board). No direct messages (user, 2026-12-15). Reading follows
-  read access to the team or board; writing needs board member (observers and public visitors
+  read access to the team or board; writing needs board member (observers and external visitors
   read only, as in Permissions) or team membership. The panel lists the channels with unread
   counts; on a board page the board's channel is preselected.
 - **Messages and history.** Stored in Postgres, loaded newest first in pages of 50 with
@@ -420,8 +420,9 @@ features, not the look one to one:
 - Compact header: cover, title, "board · list" with a Move button.
 - Quick actions row (collapsible): add checklist, add attachment, members, labels, dates, link.
 - Full-width rows that open pickers: description, labels, members, start date, due date.
-- Attachments section with "+": upload files (podman volume `lanes-files`, 25 MB per file,
-  served through the API with access checks), image thumbnails, "make cover", delete.
+- Attachments section with "+": upload files (pluggable storage, first backend a bind-mounted
+  host directory, 25 MB per file by default, served through the API with access checks), image
+  thumbnails, "make cover", delete.
 - Checklists section with "+".
 - Activity at the bottom: comments and the card's change history, with a toggle to show only
   comments.
@@ -452,7 +453,8 @@ the frontend (`make web-check`).
 
 Configuration (flags or environment variables of `lanes serve`): `DATABASE_URL` (required),
 `LISTEN_ADDR` (default `:8000`), `COOKIE_SECURE` (default `false`; set `true` behind HTTPS),
-`REGISTRATION_OPEN` (default `true`; the first account can always register). Use `-v`/`-vv` for
+`REGISTRATION_OPEN` (default `true`; the first account can always register; to be replaced by
+the registration mode setting). Use `-v`/`-vv` for
 more log output (the pod runs the server with `-vv`).
 
 The Postgres password (`lanes`) is written in `deploy/pod.yaml`: Postgres is only reachable
