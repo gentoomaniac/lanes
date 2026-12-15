@@ -137,7 +137,7 @@ export function TrelloAccountImport() {
       <h2>Import your Trello account</h2>
       {error && <p className="form-error" role="alert">{error}</p>}
 
-      {importView && <ImportProgress view={importView} teams={teams} isBusy={isBusy} onCancel={() => void cancelImport(importView)} onDismiss={() => setImportView(null)} />}
+      {importView && <ImportProgress view={importView} teams={teams} connectionExpiresAt={account.expires_at} isBusy={isBusy} onCancel={() => void cancelImport(importView)} onDismiss={() => setImportView(null)} />}
 
       {!importView && !isConnected && (
         <ConnectForm
@@ -324,12 +324,14 @@ function BoardPicker({ boards, teams, choices, onChange }: BoardPickerProps) {
 interface ImportProgressProps {
   view: TrelloImport;
   teams: Team[];
+  /** When the stored Trello token expires; a queued import that has not started by then fails. */
+  connectionExpiresAt?: string;
   isBusy: boolean;
   onCancel: () => void;
   onDismiss: () => void;
 }
 
-function ImportProgress({ view, teams, isBusy, onCancel, onDismiss }: ImportProgressProps) {
+function ImportProgress({ view, teams, connectionExpiresAt, isBusy, onCancel, onDismiss }: ImportProgressProps) {
   const isActive = view.status === "running" || view.status === "queued";
   const teamName = (teamId: string | null) => teams.find((team) => team.id === teamId)?.name;
   const stateText = (board: TrelloImportBoard) => {
@@ -343,6 +345,7 @@ function ImportProgress({ view, teams, isBusy, onCancel, onDismiss }: ImportProg
       {view.status === "queued" && (
         <p>
           Waiting for its turn: {view.queue_position === 1 ? "this import starts next" : `${view.queue_position} imports are ahead, this one is number ${view.queue_position}`}. Other imports are running on this server.
+          {connectionExpiresAt && ` Your Trello connection lasts until ${new Date(connectionExpiresAt).toLocaleTimeString()}: if the import has not started by then, connect again.`}
         </p>
       )}
       {view.status === "running" && (

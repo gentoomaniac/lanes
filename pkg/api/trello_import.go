@@ -269,7 +269,7 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 	select {
 	case s.trelloQueue <- job:
 	default:
-		s.failTrelloImport(r.Context(), importID, me.ID, "The server has too many imports waiting.")
+		s.failTrelloImport(r.Context(), importID, "The server has too many imports waiting.", false)
 		return newError(http.StatusServiceUnavailable, "busy, try again later")
 	}
 	view, err := s.loadTrelloImport(r.Context(), me.ID, importID)
@@ -280,19 +280,43 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 	return nil
 }
 
-// failTrelloImport ends an import that never ran or whose server is gone: it deletes the staged
-// files and the token like a normal end would.
-func (s *Server) failTrelloImport(ctx context.Context, importID, userID, reason string) {
+// failTrelloImport ends an import that is queued or running, deletes the staged files and the
+// token like a normal end would, and says whether it did. With onlyIfAbandoned the heartbeat is
+// checked in the same statement that fails the job, so a job whose server is alive is never
+// failed by another server that looked a moment too early.
+func (s *Server) failTrelloImport(ctx context.Context, importID, reason string, onlyIfAbandoned bool) bool {
+	var userID string
 	var staged []string
 	err := s.db.QueryRow(ctx,
-		`UPDATE trello_imports SET status = 'failed', error = $2, finished_at = now(), staged_keys = '{}'
-		 WHERE id = $1 AND status IN ('queued', 'running')
-		 RETURNING (SELECT staged_keys FROM trello_imports WHERE id = $1)`, importID, reason).Scan(&staged)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		`WITH old AS (SELECT staged_keys FROM trello_imports WHERE id = $1 FOR UPDATE)
+		 UPDATE trello_imports t SET status = 'failed', error = $2, finished_at = now(), staged_keys = '{}'
+		 FROM old
+		 WHERE t.id = $1 AND t.status IN ('queued', 'running')
+		   AND (NOT $3 OR t.heartbeat_at < now() - make_interval(secs => $4))
+		 RETURNING t.user_id, old.staged_keys`, importID, reason, onlyIfAbandoned, trelloHeartbeatTimeout.Seconds()).Scan(&userID, &staged)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false
+	}
+	if err != nil {
 		log.Error().Err(err).Str("import", importID).Msg("fail a Trello import")
+		return false
 	}
 	s.removeFiles(ctx, staged)
 	s.dropTrelloConnection(ctx, userID)
+	return true
+}
+
+// releaseStagedFiles deletes the files that no board took over, whatever way the job ended.
+func (s *Server) releaseStagedFiles(ctx context.Context, importID string) {
+	var staged []string
+	err := s.db.QueryRow(ctx,
+		`WITH old AS (SELECT staged_keys FROM trello_imports WHERE id = $1 FOR UPDATE)
+		 UPDATE trello_imports t SET staged_keys = '{}' FROM old WHERE t.id = $1 RETURNING old.staged_keys`, importID).Scan(&staged)
+	if err != nil {
+		log.Error().Err(err).Str("import", importID).Msg("release staged Trello files")
+		return
+	}
+	s.removeFiles(ctx, staged)
 }
 
 // startTrelloImportWorkers runs the workers that take imports from the queue, and the heartbeat
@@ -333,23 +357,19 @@ func (s *Server) startTrelloImportWorkers(ctx context.Context) {
 // a server that is alive are left alone, so several servers can share one database.
 func (s *Server) reapAbandonedTrelloImports(ctx context.Context) {
 	rows, err := s.db.Query(ctx,
-		`SELECT id, user_id FROM trello_imports
+		`SELECT id FROM trello_imports
 		 WHERE status IN ('queued', 'running') AND heartbeat_at < now() - make_interval(secs => $1)`, trelloHeartbeatTimeout.Seconds())
 	if err != nil {
 		log.Error().Err(err).Msg("look for abandoned Trello imports")
 		return
 	}
-	type abandoned struct{ importID, userID string }
-	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (abandoned, error) {
-		var a abandoned
-		return a, row.Scan(&a.importID, &a.userID)
-	})
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		log.Error().Err(err).Msg("look for abandoned Trello imports")
 		return
 	}
-	for _, a := range found {
-		s.failTrelloImport(ctx, a.importID, a.userID, "The server stopped during the import.")
+	for _, importID := range ids {
+		s.failTrelloImport(ctx, importID, "The server stopped during the import.", true)
 	}
 }
 
@@ -376,6 +396,10 @@ func (j *trelloImportJob) run(serverCtx context.Context) {
 	}
 	ctx, cancel := context.WithTimeoutCause(serverCtx, trelloImportDeadline, errImportDeadline)
 	defer cancel()
+	if _, err := j.client(ctx); errors.Is(err, errTrelloNotConnected) {
+		j.finish(context.WithoutCancel(serverCtx), importFailed, "The Trello connection expired while the import was waiting: connect again.")
+		return
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			log.Error().Any("panic", recovered).Msg("Trello import crashed")
@@ -476,6 +500,7 @@ func (j *trelloImportJob) finish(ctx context.Context, status, message string) {
 	if err != nil {
 		log.Error().Err(err).Str("import", j.id).Msg("finish Trello import")
 	}
+	j.s.releaseStagedFiles(ctx, j.id) // a crash or a stop mid-board may have left some
 }
 
 // importBoard imports one board. A board that fails is recorded and the import goes on; the
@@ -624,15 +649,28 @@ func restrictMapping(ctx context.Context, tx pgx.Tx, importerID string, teamID *
 	return restricted, len(userIDs) - len(allowed), nil
 }
 
-// downloadAllowance is how many bytes the next download may read: the upload limit, capped by
-// what is left of the import's and of the instance's daily budget.
-func (j *trelloImportJob) downloadAllowance(ctx context.Context, maxFileBytes int64) (int64, error) {
-	var usedToday int64
-	err := j.s.db.QueryRow(ctx, `SELECT COALESCE(sum(bytes_downloaded), 0) FROM trello_imports WHERE started_at > now() - interval '24 hours'`).Scan(&usedToday)
-	if err != nil {
-		return 0, err
+// reserveDailyBytes takes bytes from the instance's budget of the day before they are read, in
+// one statement, so imports running at the same time cannot overspend it together. It returns
+// the day it took them from, for refunding what is not used.
+func (j *trelloImportJob) reserveDailyBytes(ctx context.Context, bytes int64) (day time.Time, isReserved bool, err error) {
+	err = j.s.db.QueryRow(ctx,
+		`INSERT INTO trello_download_budget (day, used) SELECT (now() AT TIME ZONE 'utc')::date, $1::bigint WHERE $1::bigint <= $2::bigint
+		 ON CONFLICT (day) DO UPDATE SET used = trello_download_budget.used + $1 WHERE trello_download_budget.used + $1 <= $2
+		 RETURNING day`, bytes, maxDownloadBytesPerDay).Scan(&day)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return day, false, nil
 	}
-	return max(0, min(maxFileBytes, maxDownloadBytesPerImport-j.bytesDownloaded, maxDownloadBytesPerDay-usedToday)), nil
+	return day, err == nil, err
+}
+
+// refundDailyBytes gives back what a download reserved but did not read.
+func (j *trelloImportJob) refundDailyBytes(ctx context.Context, day time.Time, bytes int64) {
+	if bytes <= 0 {
+		return
+	}
+	if _, err := j.s.db.Exec(ctx, `UPDATE trello_download_budget SET used = greatest(0, used - $2) WHERE day = $1`, day, bytes); err != nil {
+		log.Error().Err(err).Str("import", j.id).Msg("refund Trello download budget")
+	}
 }
 
 // downloadFiles fetches the files attached to the cards that will be imported and stores them.
@@ -662,15 +700,31 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 			if cause := context.Cause(ctx); cause != nil {
 				return files, nil, cause
 			}
-			allowance, err := j.downloadAllowance(ctx, maxFileBytes)
-			if err != nil {
-				return files, nil, err
-			}
+			// The file may take what Trello announces for it (what it may take at most, when Trello
+			// does not say); reading stops there, so a file that lies about its size is cut.
+			allowance := min(maxFileBytes, maxDownloadBytesPerImport-j.bytesDownloaded)
 			if attachment.Bytes > allowance {
 				tooLarge++
 				continue
 			}
+			if attachment.Bytes > 0 {
+				allowance = attachment.Bytes
+			}
+			if allowance <= 0 {
+				tooLarge++
+				continue
+			}
+			day, isReserved, err := j.reserveDailyBytes(ctx, allowance)
+			if err != nil {
+				return files, nil, err
+			}
+			if !isReserved {
+				tooLarge++
+				continue
+			}
+			bytesBefore := j.bytesDownloaded
 			stored, err := j.downloadFile(ctx, card.ID, attachment, allowance)
+			j.refundDailyBytes(context.WithoutCancel(ctx), day, allowance-(j.bytesDownloaded-bytesBefore))
 			j.save(ctx) // the bytes count even when the download failed
 			switch {
 			case errors.Is(err, errTrelloNotConnected) || context.Cause(ctx) != nil:

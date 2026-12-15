@@ -1267,16 +1267,25 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
 - **Instance limits.** Imports are expensive for the whole instance, so: two workers per server
   take imports from a first-in-first-out queue (at most 100 waiting, then 503), the page shows
   the queue position; a user may start 5 imports per hour (429; in memory, like the mail limits);
-  and attachment downloads share budgets: 2 GiB per import and 20 GiB per 24 hours for the
-  instance (constants `maxDownloadBytesPerImport` and `maxDownloadBytesPerDay`). Every download
-  is cut at the smallest of the upload limit and what is left of both budgets, and every byte
-  read counts, also of failed or cut downloads. An import ends after 2 hours.
+  attachment downloads share budgets: 2 GiB per import and 20 GiB per UTC day for the instance
+  (constants `maxDownloadBytesPerImport` and `maxDownloadBytesPerDay`). Before a file is read, its
+  size (as Trello announces it, or the most it may take) is reserved from the day's counter in
+  `trello_download_budget` with one atomic statement, so imports running at the same time cannot
+  overspend it; reading stops at the reserved size, unused bytes are refunded, and every byte
+  read counts towards the import's budget, also of failed or cut downloads. An import ends
+  after 2 hours. Lanes runs as one instance (one pod): the queue and the per-user rate limit
+  live in that process's memory (a restart empties the queue, the reaper fails those rows),
+  while the daily budget, the heartbeat and the single active import per user are in the
+  database.
 - **Cancel, disconnect, expiry.** `POST .../imports/{id}/cancel` stops a queued import at once
   and a running one after the board it is on (the remaining boards stay pending). The job reads
   the token from the database before every request batch (a board, a download), so it stops
   when the person disconnects or the token expires. The token lasts one hour, which also bounds
   an import that is still running: a longer import fails at its next board with "The Trello
-  connection ended" (the boards done so far stay). Pasted tokens have the same expiry as the
+  connection ended" (the boards done so far stay), and an import that is still queued when the
+  token expires fails when its turn comes ("The Trello connection expired while the import was
+  waiting"; the page shows when the connection ends). A user has one queued or running import at
+  a time. Pasted tokens have the same expiry as the
   ones from the authorize page.
 - **Several servers, crashes.** A job row names its server (`owner`) and carries a heartbeat
   that the server refreshes every 30 seconds; every server fails jobs whose heartbeat is older

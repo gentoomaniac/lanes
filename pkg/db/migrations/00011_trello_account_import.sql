@@ -63,7 +63,16 @@ CREATE UNIQUE INDEX trello_imports_one_active_idx ON trello_imports (user_id) WH
 CREATE INDEX trello_imports_user_idx ON trello_imports (user_id, started_at DESC);
 CREATE INDEX trello_imports_started_idx ON trello_imports (started_at);
 
+-- Bytes of attachment files that the imports of one (UTC) day may still read from Trello are
+-- reserved here before the download, atomically, so the day's budget holds for imports that run
+-- at the same time.
+CREATE TABLE trello_download_budget (
+    day  date PRIMARY KEY,
+    used bigint NOT NULL
+);
+
 -- +goose Down
+DROP TABLE trello_download_budget;
 DROP TABLE trello_imports;
 DROP TABLE trello_connect_states;
 DROP TABLE trello_objects;

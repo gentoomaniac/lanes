@@ -136,23 +136,77 @@ func TestImportStopsWhenTheConnectionEnds(t *testing.T) {
 	}
 }
 
-func TestDownloadsStopAtTheImportBudgetAndCountPartialFiles(t *testing.T) {
+func TestDownloadsStopAtTheImportBudget(t *testing.T) {
 	e, fake, ada := connectedFixture(t)
-	api.LimitTrelloDownloads(t, 100, 1<<30)
+	api.LimitTrelloDownloads(t, 12, 1<<30)
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
 
 	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})
 	view := waitForImport(t, ada)
 	if view["files_done"] != 1.0 || storedFiles(e) != 1 {
-		t.Fatalf("only the 5 byte file fits the budget: %v, %d stored", view, storedFiles(e))
+		t.Fatalf("only the 5 byte file fits the budget of 12 bytes: %v, %d stored", view, storedFiles(e))
 	}
 	var bytesRead int64
 	if err := e.pool.QueryRow(context.Background(), `SELECT bytes_downloaded FROM trello_imports`).Scan(&bytesRead); err != nil {
 		t.Fatal(err)
 	}
-	// 5 bytes of the small file, and the failed 2 MB download counts up to where it was cut.
-	if bytesRead < 5+95 || bytesRead > 5+96 {
+	if bytesRead != 5 {
 		t.Errorf("bytes counted: %d", bytesRead)
+	}
+}
+
+func TestAFileThatLiesAboutItsSizeIsCutAndCounted(t *testing.T) {
+	e, fake, ada := connectedFixture(t)
+	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
+
+	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})
+	waitForImport(t, ada)
+	// The small file (5 bytes) and the 2 MB file that announced 10 bytes: read up to one byte
+	// beyond the announcement, which shows that it is too large.
+	var bytesRead, reserved int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT bytes_downloaded, (SELECT sum(used) FROM trello_download_budget) FROM trello_imports`).Scan(&bytesRead, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if bytesRead != 5+11 || reserved < 5+10 || reserved > 5+11 {
+		t.Errorf("bytes counted %d, reserved from the day %d", bytesRead, reserved)
+	}
+}
+
+func TestTheDailyBudgetIsSharedByImportsAtTheSameTime(t *testing.T) {
+	e, fake, ada := connectedFixture(t)
+	api.LimitTrelloDownloads(t, 1<<30, 8)
+	serveBoard(t, fake, fakeBoard(fakeBoardOne, "One"), "http://127.0.0.1:1")
+	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Two"), "http://127.0.0.1:1")
+
+	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}, {"trello_id": fakeBoardTwo}}})
+	view := waitForImport(t, ada)
+	if view["files_done"] != 1.0 || storedFiles(e) != 1 {
+		t.Fatalf("5 + 5 bytes do not fit a day's budget of 8: %v, %d stored", view, storedFiles(e))
+	}
+}
+
+func TestQueuedImportFailsWhenItsConnectionExpiredWhileWaiting(t *testing.T) {
+	e, fake, ada := connectedFixture(t)
+	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "Slow board"))
+	request := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
+	bob, cy := e.register("bob"), e.register("cy")
+	bob.connectTrello()
+	cy.connectTrello()
+
+	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
+	bob.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
+	waitForStatus(t, ada, "running")
+	waitForStatus(t, bob, "running")
+	cy.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
+	cy.expect(http.StatusConflict, "POST", "/api/import/trello/imports", request) // one waiting import per user
+
+	if _, err := e.pool.Exec(context.Background(), `UPDATE trello_connections SET expires_at = now() - interval '1 second' WHERE user_id = $1`, cy.id); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	view := waitForImport(t, cy)
+	if view["status"] != "failed" || !strings.Contains(view["error"].(string), "while the import was waiting") {
+		t.Fatalf("queued import with an expired connection: %v", view)
 	}
 }
 

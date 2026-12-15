@@ -34,7 +34,9 @@ own key and token. To get a key, create a Power-Up at trello.com/power-ups/admin
 Lanes is served from as an allowed origin and copy its API key. The server calls `api.trello.com`
 only. Tokens are kept encrypted for at most an hour and deleted when the import ends; the
 encryption key is generated on first use and stored in the `server_settings` table. Attachment
-files are downloaded within the upload limit (`MAX_UPLOAD_MB`).
+files are downloaded within the upload limit (`MAX_UPLOAD_MB`). The import limits (two imports at
+a time, five starts per user and hour, 2 GiB of downloads per import and 20 GiB per day) are
+constants and assume one server process; the queue and the rate limit are kept in memory.
 
 `-v` / `-vv` give more log output (the pod runs the server with `-vv`). `lanes migrate` only
 applies the database migrations.

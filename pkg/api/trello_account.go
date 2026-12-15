@@ -282,7 +282,7 @@ func (s *Server) cleanUpTrello(ctx context.Context) {
 	ticker := time.NewTicker(trelloCleanupInterval)
 	defer ticker.Stop()
 	for {
-		if _, err := s.db.Exec(ctx, `WITH old AS (DELETE FROM trello_connect_states WHERE expires_at <= now()) DELETE FROM trello_connections WHERE expires_at <= now()`); err != nil && ctx.Err() == nil {
+		if _, err := s.db.Exec(ctx, `WITH old AS (DELETE FROM trello_connect_states WHERE expires_at <= now()), budget AS (DELETE FROM trello_download_budget WHERE day < (now() AT TIME ZONE 'utc')::date - 1) DELETE FROM trello_connections WHERE expires_at <= now()`); err != nil && ctx.Err() == nil {
 			log.Error().Err(err).Msg("delete expired Trello connections")
 		}
 		select {
