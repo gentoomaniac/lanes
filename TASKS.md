@@ -23,6 +23,16 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 7. **Upload limit in server settings** (user, 2026-12-15). Instance admins change the
    attachment size limit (default 25 MB) on the server settings page; `MAX_UPLOAD_MB` is the
    initial value. nginx must allow the largest configurable size.
+8. **Admin boards panel** (user, 2026-12-15: "admin panel needs a way to see and manage
+   boards"). A "Boards" tab in /admin listing every board (title, team or owner, visibility,
+   members, cards, last activity, archived) with search and filters; instance admins archive,
+   restore, delete, change visibility, move to a team or transfer ownership. Reading a board's
+   content still needs adding yourself as a member (one click, recorded in the activity log).
+9. **Team boards and team admins** (user, 2026-12-15: "boards visible in the team, team admin
+   that can manage the team's internal boards"). The team page lists the team's boards; team
+   owners/admins get board admin on every board of the team, private ones included, and manage
+   them from the team page (rename, archive, delete, visibility, members). After notifications
+   (it changes the board role rule that watching relies on).
 
 ## Later
 
