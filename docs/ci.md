@@ -6,8 +6,25 @@ GitHub Actions, workflows in `.github/workflows/`.
 
 | Workflow | Trigger | Jobs |
 | --- | --- | --- |
-| `tests.yaml` | push to any branch (not `v*` tags), pull requests, `workflow_call` | `tests`: gofumpt (pinned, same version as `make fmt-check`), `go vet`, `go build ./cmd/...`, `make test-ci` (`go test -race ./...`) against a `postgres:17` service container. `web`: `npm ci`, type check, build. |
-| `releases.yaml` | push of a `v*` tag | `tested` checks for a green "Run Tests" run of the tagged commit; only without one does `tests` (the workflow above, reused) run. Then in parallel `release` (goreleaser) and `images` (ghcr). |
+| `tests.yaml` | pull requests (not when they touch only `*.md`, `docs/` or `LICENSE`), by hand (`workflow_dispatch`) | `tests`: gofumpt (pinned, same version as `make fmt-check`), `go vet`, `go build ./cmd/...`, `make test-ci` (`go test -race ./...`) against a `postgres:17` service container. `web`: `npm ci`, type check, unit tests, build. A new push to a PR cancels the run of its old head. |
+| `releases.yaml` | push of a `v*` tag | `release` (goreleaser) and `images` (ghcr) in parallel. No tests. |
+
+## Pull requests
+
+The Go tests take about 15 minutes under race, so they run once per change, not on every push
+and not again at release:
+
+1. A change goes to GitHub as a branch with a pull request against `main`.
+2. `tests.yaml` runs on the PR. When the PR is behind `main`, it is rebased first, so the tested
+   head is exactly what lands. Branches are never force-pushed: the rebased branch goes up
+   under a new name with a new PR, and the old PR is closed.
+3. `main` is fast-forwarded to the PR head (`git merge --ff-only`) and pushed; GitHub then marks
+   the PR as merged. No merge or squash commits, so atomic commits stay as they are.
+4. Bookkeeping that only touches docs (TASKS.md, `docs/`) goes on the PR branch before it is
+   opened, so `main` doesn't move under the next PR.
+
+A tag therefore points at a commit whose PR passed, and the release only builds. To test `main`
+or any branch by hand: `gh workflow run tests.yaml --ref <branch>`.
 
 `make test-ci` is `make test` without the throwaway podman container: it uses the Postgres that
 `TEST_DATABASE_URL` points at and fails if the variable is unset (without it the integration

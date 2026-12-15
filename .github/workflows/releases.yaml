@@ -9,33 +9,12 @@ on:
 permissions:
   contents: write
   packages: write
-  actions: read
 
+# The release does not run the tests: every commit on main came through a pull request whose
+# tests passed (see docs/ci.md), and the Go tests take long enough to hold up the images.
 jobs:
-  # A tag usually points at a main commit whose "Run Tests" already passed; the Go tests take
-  # about 10 minutes, so they only run again when there is no green run for the commit.
-  tested:
-    runs-on: ubuntu-latest
-    outputs:
-      green: ${{ steps.check.outputs.green }}
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow tests.yaml --commit "$GITHUB_SHA" \
-            --status success --json databaseId --jq length)
-          echo "green=$([ "$runs" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-  tests:
-    needs: tested
-    if: needs.tested.outputs.green != 'true'
-    uses: ./.github/workflows/tests.yaml
-
   release:
     runs-on: ubuntu-latest
-    needs: [tested, tests]
-    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,8 +36,6 @@ jobs:
 
   images:
     runs-on: ubuntu-latest
-    needs: [tested, tests]
-    if: ${{ !cancelled() && needs.tested.result == 'success' && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}
     strategy:
       matrix:
         include:

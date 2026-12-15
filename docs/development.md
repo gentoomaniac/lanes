@@ -33,7 +33,7 @@ DATABASE_URL=postgres://user:pass@localhost:5433/lanes bin/lanes -vv serve
 `lanes migrate` only applies the database migrations. Project rules for contributors and agents
 are in [AGENTS.md](../AGENTS.md).
 
-CI runs the same checks on every push (with `go test -race`); see [ci.md](ci.md). The
+CI runs the same checks on every pull request (with `go test -race`); see [ci.md](ci.md). The
 gofumpt version is pinned in the Makefile and `tests.yaml`; change both together.
 
 The README badges for Go and the license are static: update the Go badge when `go.mod` moves to
