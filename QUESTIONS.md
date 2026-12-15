@@ -16,10 +16,10 @@ to [docs/design.md](docs/design.md).
    notification mails. Is there an SMTP server to use?
 7. **Public boards.** Supported as read-only for anyone with the link, including logged-out
    visitors. Keep that, or LAN users only?
-8. **Attachments / board photos.** Not in the first version. If wanted: store files on a podman
-   volume (default) or S3/MinIO?
-9. **Priorities after the MVP.** Proposed order in [TASKS.md](TASKS.md): live updates, search
-   and filters, activity and notifications, attachments, calendar/table views, templates.
+8. **Board photos.** Board backgrounds are colours and gradients only; photo upload is under
+   "Later" in TASKS.md. Attachments are now planned, see 17.
+9. **Priorities.** The order in [TASKS.md](TASKS.md) follows your requests: search and
+   filters, chat, card links, activity and notifications, attachments and the new card view.
 10. **Repo hosting and pushing.** The repo has no remote yet. Push to
     `github.com/gentoomaniac/trello` (the Go module path assumes that)? Until told, nothing is
     pushed.
