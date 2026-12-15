@@ -4,6 +4,16 @@ Living design document. Each decision lists why; open points are in
 [QUESTIONS.md](../QUESTIONS.md). Working name of the app: **Lanes** (we don't use the Trello
 name or branding; confirmed by the user, see "User decisions").
 
+## Scale target
+
+Set by the user on 2026-12-15. Lanes is for homelabs up to company instances: **at most about a
+thousand users** (a few hundred active at once), thousands of boards, a single server process
+and a single PostgreSQL, run by one person. It is not a multi-tenant SaaS for millions.
+Decisions follow from that: in-memory state (rate limiters, event hub, job queues) in the one
+process is fine and needs no Redis or broker; no sharding, no horizontal scaling of the server;
+queries must stay fast at that size (indexes, paging, no per-request scans of all boards), and
+simplicity and easy operation win over throughput beyond it.
+
 ## Architecture
 
 ```
