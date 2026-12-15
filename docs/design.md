@@ -410,6 +410,10 @@ Later on 2026-12-15:
   "public" becomes the separate external setting).
 - **Team admins** (team owners and admins) see and manage all of the team's boards, private ones
   included (planned, now part of "Board ownership and access").
+- **Archive** (2026-12-15): archived cards and lists leave the board settings. They live in an
+  "Archive" lane at the end of the board, hidden by default and switched on for the whole board
+  in board settings (a board setting, not a personal one), and in a searchable "Archive" side
+  panel any member can open from the board menu, like Trello's activity panel.
 
 ## Board ownership and access (planned)
 
