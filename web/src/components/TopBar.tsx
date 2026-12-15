@@ -58,7 +58,7 @@ export function TopBar() {
           <span className="spacer" />
           <SearchBox />
           <NotificationBell onOpenSettings={() => setIsProfileOpen(true)} />
-          <Popover button={<Avatar name={user.name} color={user.avatar_color} />} buttonClassName="avatar-button" buttonTitle="Account" align="right" title={user.name}>
+          <Popover button={<Avatar name={user.name} color={user.avatar_color} url={user.avatar_url} />} buttonClassName="avatar-button" buttonTitle="Account" align="right" title={user.name}>
             {(close) => (
               <div className="menu">
                 <div className="menu-note">{user.email}</div>

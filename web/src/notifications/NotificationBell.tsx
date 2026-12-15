@@ -39,7 +39,7 @@ function Entry({ entry, onOpen, onMarkRead }: { entry: NotificationEntry; onOpen
     <li className={`notification-entry ${entry.is_read ? "" : "unread"}`}>
       <button className="notification-main" onClick={onOpen}>
         {entry.actor ? (
-          <Avatar name={entry.actor.name} color={entry.actor.avatar_color} />
+          <Avatar name={entry.actor.name} color={entry.actor.avatar_color} url={entry.actor.avatar_url} />
         ) : (
           <span className="avatar avatar-md notification-system">
             <Icon name="clock" size={16} />

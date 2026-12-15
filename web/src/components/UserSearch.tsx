@@ -42,7 +42,7 @@ export function UserSearch({ excludedUserIds, onPick }: UserSearchProps) {
                   setQuery("");
                 }}
               >
-                <Avatar name={user.name} color={user.avatar_color} size="sm" />
+                <Avatar name={user.name} color={user.avatar_color} url={user.avatar_url} size="sm" />
                 <span>
                   {user.name} <span className="hint">{user.email}</span>
                 </span>

@@ -123,7 +123,7 @@ export function TeamPage() {
         <ul className="member-list">
           {members.map((member) => (
             <li key={member.user_id} className="member-row">
-              <Avatar name={member.name} color={member.avatar_color} />
+              <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} />
               <span className="member-name">
                 {member.name}
                 {member.user_id === user.id && " (you)"}

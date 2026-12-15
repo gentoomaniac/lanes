@@ -351,6 +351,7 @@
 }
 
 .card-members {
+  --avatar-ring: var(--card-bg);
   margin-left: auto;
 }
 

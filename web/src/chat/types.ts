@@ -17,7 +17,7 @@ export interface ChatChannel {
 /** What the reader may know about the ids in a message body; a card they cannot read is null. */
 export interface ChatRefs {
   cards: Record<string, { title: string; board_id: string } | null>;
-  users: Record<string, { name: string; avatar_color: string }>;
+  users: Record<string, { name: string; avatar_color: string; avatar_url: string | null }>;
 }
 
 export interface ChatMessage {
@@ -27,6 +27,7 @@ export interface ChatMessage {
   user_id: string;
   user_name: string;
   avatar_color: string;
+  avatar_url: string | null;
   body: string;
   created_at: string;
   edited_at: string | null;
@@ -40,6 +41,7 @@ export interface ChatMember {
   id: string;
   name: string;
   avatar_color: string;
+  avatar_url: string | null;
 }
 
 export interface ChatEvent {

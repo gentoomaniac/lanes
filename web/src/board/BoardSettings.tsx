@@ -212,7 +212,7 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
           <ul className="member-list">
             {view.members.map((member) => (
               <li key={member.user_id} className="member-row">
-                <Avatar name={member.name} color={member.avatar_color} size="sm" />
+                <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" />
                 <span className="member-name">
                   {member.name}
                   {member.user_id === user?.id && " (you)"}

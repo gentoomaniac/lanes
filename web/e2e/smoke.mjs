@@ -389,6 +389,41 @@ try {
   if (!(await page.$(".card-front .card-cover-image"))) problems.push("card front does not show the cover image");
   await shot("05-board-with-badges");
 
+  step("avatar: upload in the profile, see it in the top bar and on the card, remove it");
+  const avatarImage = (selector) => page.$eval(`${selector} img`, (img) => img.complete && img.naturalWidth > 0).catch(() => false);
+  await page.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Profile");
+  await page.waitForSelector('input[aria-label="Avatar picture"]', { hidden: true });
+  await (await page.$('input[aria-label="Avatar picture"]')).uploadFile(photoPath);
+  // "Remove" is only offered once the upload is done.
+  await page.waitForFunction(() => [...document.querySelectorAll(".dialog button")].some((button) => button.textContent === "Remove"));
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".dialog", { hidden: true });
+  // The board view loads the members once, like their names and colours: a reload shows the change.
+  await page.reload();
+  await page.waitForSelector(".card-front .card-members .avatar");
+  if (!(await avatarImage(".topbar .avatar"))) problems.push("avatar: the top bar does not show the uploaded picture");
+  if (!(await avatarImage(".card-front .card-members .avatar"))) problems.push("avatar: the card front does not show the member's picture");
+  await shot("05-avatar-board-light");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await shot("05-avatar-board-dark");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(300);
+  await shot("05-avatar-board-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Profile");
+  await shot("05-avatar-profile-light");
+  await clickText(".dialog button", "Remove");
+  await page.waitForFunction(() => !document.querySelector(".dialog .avatar img"));
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page.waitForSelector(".card-front .card-members .avatar");
+  if (await avatarImage(".topbar .avatar")) problems.push("avatar: the top bar still shows the picture after removing it");
+  if (await avatarImage(".card-front .card-members .avatar")) problems.push("avatar: the card front still shows the picture after removing it");
+
   step("search finds a card and opens it");
   await page.keyboard.press("/");
   await page.keyboard.type("write the SPEC");

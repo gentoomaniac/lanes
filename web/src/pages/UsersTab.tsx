@@ -84,7 +84,7 @@ export function UsersTab() {
         {users.map((target) => (
           <li key={target.id} className="user-row">
             <div className="row">
-              <Avatar name={target.name} color={target.avatar_color} />
+              <Avatar name={target.name} color={target.avatar_color} url={target.avatar_url} />
               <span className="member-name">
                 {target.name}
                 {target.id === me?.id && " (you)"}
@@ -99,6 +99,11 @@ export function UsersTab() {
               {target.must_change_password && <span className="role-badge">password change pending</span>}
             </div>
             <div className="row user-actions">
+              {target.avatar_url && (
+                <button className="button" onClick={() => void run(() => api.delete(`/admin/users/${target.id}/avatar`))}>
+                  Remove avatar
+                </button>
+              )}
               <button className="button" onClick={() => void run(() => api.patch(`/admin/users/${target.id}`, { is_admin: !target.is_admin }))}>
                 {target.is_admin ? "Remove admin" : "Make admin"}
               </button>

@@ -44,10 +44,10 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
 }
 
 /** Uploads the file as multipart form data. fetch cannot report upload progress, XHR can. */
-function upload<T>(path: string, file: File, onProgress: (fraction: number) => void): Promise<T> {
+function upload<T>(path: string, file: File, onProgress: (fraction: number) => void, method: "POST" | "PUT" = "POST"): Promise<T> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("POST", "/api" + path);
+    request.open(method, "/api" + path);
     request.setRequestHeader("X-Requested-With", "lanes");
     request.setRequestHeader("X-Client-Id", clientId);
     request.upload.onprogress = (event) => event.lengthComputable && onProgress(event.loaded / event.total);
@@ -78,7 +78,7 @@ export const api = {
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
   put: <T = void>(path: string, body?: unknown) => request<T>("PUT", path, body),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
-  delete: (path: string) => request<void>("DELETE", path),
+  delete: <T = void>(path: string) => request<T>("DELETE", path),
 };
 
 export function errorMessage(error: unknown): string {

@@ -71,7 +71,7 @@ export function BoardFilter() {
                 .map((member) => (
                   <label key={member.user_id} className="picker-row">
                     <input type="checkbox" checked={filter.members.includes(member.user_id)} onChange={() => setFilter({ ...filter, members: toggled(filter.members, member.user_id) })} />
-                    <Avatar name={member.name} color={member.avatar_color} size="sm" /> {member.name}
+                    <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" /> {member.name}
                   </label>
                 ))}
             </fieldset>

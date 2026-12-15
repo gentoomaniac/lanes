@@ -14,7 +14,7 @@ export interface NotificationEntry {
   is_read: boolean;
   created_at: string;
   /** Null for system notifications such as a due date coming up. */
-  actor: { id: string; name: string; avatar_color: string } | null;
+  actor: { id: string; name: string; avatar_color: string; avatar_url: string | null } | null;
   card: NotificationTarget | null;
   board: NotificationTarget | null;
   team: NotificationTarget | null;

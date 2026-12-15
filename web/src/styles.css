@@ -346,6 +346,13 @@ label input {
   font-weight: 600;
   flex: none;
   user-select: none;
+  overflow: hidden;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .avatar-sm {
@@ -371,9 +378,15 @@ label input {
   color: var(--text);
 }
 
+/* Overlapping circles; the ring in the surface colour keeps neighbours apart. */
 .avatar-stack {
   display: inline-flex;
-  gap: 4px;
+  padding-left: 6px;
+}
+
+.avatar-stack .avatar {
+  margin-left: -6px;
+  box-shadow: 0 0 0 2px var(--avatar-ring, var(--surface));
 }
 
 /* Auth */

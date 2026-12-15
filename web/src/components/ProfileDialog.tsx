@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { useSession } from "../session";
 import type { Theme, User } from "../types";
@@ -6,6 +6,9 @@ import { NotificationSettingsSection } from "../notifications/NotificationSettin
 import { ApiTokensSection } from "./ApiTokensSection";
 import { Avatar } from "./Avatar";
 import { Dialog, DialogHeader } from "./Dialog";
+
+const AVATAR_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const AVATAR_MAX_BYTES = 5 << 20;
 
 export const AVATAR_COLORS = ["#0c66e4", "#1f845a", "#c9372c", "#a54800", "#6e5dc6", "#206a83", "#cd519d", "#505f79"];
 
@@ -22,6 +25,9 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const [newPassword, setNewPassword] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  // While a picture uploads, it is shown as the avatar already.
+  const [uploading, setUploading] = useState<{ previewUrl: string; progress: number } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   if (!user) return null;
 
   const patchProfile = async (patch: Record<string, string>) => {
@@ -33,6 +39,36 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
     } catch (e) {
       setError(errorMessage(e));
       return false;
+    }
+  };
+
+  const chooseAvatar = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError("");
+    setMessage("");
+    if (!AVATAR_TYPES.includes(file.type)) return setError("The picture must be a PNG, JPEG, GIF or WebP image.");
+    if (file.size > AVATAR_MAX_BYTES) return setError("The picture is larger than 5 MB.");
+    const previewUrl = URL.createObjectURL(file);
+    setUploading({ previewUrl, progress: 0 });
+    try {
+      setUser(await api.upload<User>("/me/avatar", file, (progress) => setUploading({ previewUrl, progress }), "PUT"));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      URL.revokeObjectURL(previewUrl);
+      setUploading(null);
+    }
+  };
+
+  const removeAvatar = async () => {
+    setError("");
+    setMessage("");
+    try {
+      setUser(await api.delete<User>("/me/avatar"));
+    } catch (e) {
+      setError(errorMessage(e));
     }
   };
 
@@ -55,14 +91,27 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
       <DialogHeader title="Profile" onClose={onClose} />
       <div className="dialog-body stack">
         <form className="row" onSubmit={saveName}>
-          <Avatar name={user.name} color={user.avatar_color} size="lg" />
           <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} required />
           <button className="button">Save</button>
         </form>
         <p className="hint">{user.email}</p>
 
         <fieldset>
-          <legend>Avatar colour</legend>
+          <legend>Avatar</legend>
+          <div className="row">
+            <Avatar name={user.name} color={user.avatar_color} url={uploading?.previewUrl ?? user.avatar_url} size="lg" />
+            <button className="button" disabled={uploading !== null} onClick={() => fileInput.current?.click()}>
+              Change avatar
+            </button>
+            <input ref={fileInput} type="file" accept={AVATAR_TYPES.join(",")} hidden aria-label="Avatar picture" onChange={(e) => void chooseAvatar(e)} />
+            {user.avatar_url && !uploading && (
+              <button className="button" onClick={() => void removeAvatar()}>
+                Remove
+              </button>
+            )}
+            {uploading && <progress value={uploading.progress} max={1} aria-label="Uploading the avatar" />}
+          </div>
+          <p className="hint">PNG, JPEG, GIF or WebP (not animated), up to 5 MB. The picture is cropped to a square. Colour for the initials:</p>
           <div className="swatches">
             {AVATAR_COLORS.map((color) => (
               <button

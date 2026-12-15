@@ -1217,6 +1217,14 @@ Built. Members upload a picture; everywhere a person is shown, the picture repla
   picture at once. `v` only makes a replaced picture a new URL. `404` without an avatar.
 - **JSON.** Every user shape has `avatar_url` next to `avatar_color`: the versioned path, or
   `null` without an avatar. It is built in SQL (`avatarURLColumn`).
+- **Frontend.** One `Avatar` component (`size`: sm 24 px, md 32 px, lg 48 px) shows the image
+  with the user's name as `alt` text, and falls back to the initials on the colour when there is
+  no `avatar_url` or the image fails to load. `AvatarStack` shows overlapping circles with a
+  ring in the surface colour, at most `max` of them and a "+N" circle. The profile dialog
+  has "Change avatar" (file picker, preview, upload progress, "Remove", errors for a wrong type
+  or a file over 5 MB), next to the colour swatches, which stay as the fallback.
+  A changed avatar reaches open board views on the next load, like a changed name or colour (no
+  live event).
 
 ## Card view
 

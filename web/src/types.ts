@@ -14,6 +14,7 @@ export interface User {
   email: string;
   name: string;
   avatar_color: string;
+  avatar_url: string | null;
   theme: Theme;
   is_admin: boolean;
   created_at: string;
@@ -27,6 +28,7 @@ export interface Person {
   name: string;
   email?: string;
   avatar_color: string;
+  avatar_url: string | null;
 }
 
 export interface BoardMember extends Person {
@@ -161,6 +163,7 @@ export interface Comment {
   user_id: string;
   user_name: string;
   avatar_color: string;
+  avatar_url: string | null;
   body: string;
   created_at: string;
   edited_at: string | null;

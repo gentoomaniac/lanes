@@ -40,7 +40,7 @@ export function MessageItem({ message, members, canWrite, onOpenThread, onChange
 
   return (
     <div className="chat-message">
-      <Avatar name={message.user_name} color={message.avatar_color} size="sm" />
+      <Avatar name={message.user_name} color={message.avatar_color} url={message.avatar_url} size="sm" />
       <div className="chat-message-main">
         <div className="chat-message-head">
           <strong>{message.user_name}</strong>

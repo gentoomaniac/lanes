@@ -54,7 +54,7 @@ export function CardComments({ card, setCard }: CardCommentsProps) {
     <div className="stack">
       {canEdit && user && (
         <div className="comment-new">
-          <Avatar name={user.name} color={user.avatar_color} />
+          <Avatar name={user.name} color={user.avatar_color} url={user.avatar_url} />
           <div className="stack grow">
             <textarea aria-label="Write a comment" placeholder="Write a comment…" rows={2} value={newBody} onChange={(e) => setNewBody(e.target.value)} />
             {newBody.trim() && (
@@ -69,7 +69,7 @@ export function CardComments({ card, setCard }: CardCommentsProps) {
       )}
       {[...card.comments].reverse().map((comment) => (
         <div key={comment.id} className="comment">
-          <Avatar name={comment.user_name} color={comment.avatar_color} />
+          <Avatar name={comment.user_name} color={comment.avatar_color} url={comment.avatar_url} />
           <div className="grow">
             <div className="comment-meta">
               <strong>{comment.user_name}</strong> <span className="hint">{formatDateTime(comment.created_at)}</span>
