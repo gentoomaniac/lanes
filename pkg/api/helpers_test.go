@@ -66,6 +66,8 @@ type client struct {
 	id   string
 	// clientID is sent as X-Client-Id when set, like a browser tab does.
 	clientID string
+	// forwardedFor is sent as X-Forwarded-For when set, like a reverse proxy does.
+	forwardedFor string
 }
 
 func (e *env) newClient() *client {
@@ -107,6 +109,9 @@ func (c *client) send(method, path string, body any, withCSRF bool, out any) (in
 	}
 	if c.clientID != "" {
 		req.Header.Set("X-Client-Id", c.clientID)
+	}
+	if c.forwardedFor != "" {
+		req.Header.Set("X-Forwarded-For", c.forwardedFor)
 	}
 	if withCSRF {
 		req.Header.Set("X-Requested-With", "lanes")

@@ -50,6 +50,8 @@ type Server struct {
 	// ctx ends the event streams and the listener when the server shuts down.
 	ctx context.Context
 	hub *hub
+	// trustedProxies are the proxies whose X-Forwarded-For is believed, see client_ip.go.
+	trustedProxies config.TrustedProxies
 	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
 	mailLimit *rateLimiter
 	// tokenLimit caps the requests of one API token, see api_tokens.go.
@@ -97,6 +99,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		trelloQueue:        make(chan *trelloImportJob, maxQueuedTrelloImports),
 		trelloStartLimit:   newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
 		instanceID:         rand.Text(),
+		trustedProxies:     cfg.TrustedProxies,
 	}
 	s.previews = newLinkPreviewJobs(fetcher)
 	go s.hub.listen(ctx, pool)
@@ -167,7 +170,7 @@ func (s *Server) routePublicRead(pattern string, h handler) {
 		panic("routePublicRead is for GET endpoints only: " + pattern)
 	}
 	limited := func(w http.ResponseWriter, r *http.Request, me *user) error {
-		if me == nil && !s.anonymousReadsByIP.allow(clientAddress(r), 1) {
+		if me == nil && !s.anonymousReadsByIP.allow(s.clientIP(r), 1) {
 			return errTooManyRequests
 		}
 		return h(w, r, me)

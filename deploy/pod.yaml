@@ -45,6 +45,11 @@ spec:
           value: 127.0.0.1:8000
         - name: COOKIE_SECURE
           value: "false"
+        # Reverse proxies whose X-Forwarded-For is believed, comma separated. The first two are
+        # this pod's own nginx; add the address of a proxy in front of the pod (as nginx sees
+        # it, see docs/configuration.md) behind them. Nothing is trusted by default.
+        - name: TRUSTED_PROXIES
+          value: 127.0.0.1/32,::1/128
         - name: REGISTRATION_OPEN
           value: "true"
         - name: ATTACHMENTS_DIR

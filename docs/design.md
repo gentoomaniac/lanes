@@ -848,8 +848,7 @@ Built: the mailer and settings, invite mails, password reset links.
   or expired token is refused first, and at most 4 password hashes run at once. Limits: 3
   mails per account and hour (counted in the background after the account is found, so made-up
   addresses use up only the per-client budget), 20 requests per client address and hour. A full
-  limiter (50,000 keys) evicts an arbitrary old key instead of refusing new ones. The client address is the last entry of `X-Forwarded-For` (the one nginx
-  adds) or the peer address; a client without a proxy can fake it and so dodge only its own limit.
+  limiter (50,000 keys) evicts an arbitrary old key instead of refusing new ones. The client address is `Server.clientIP`, see "Client address" below.
 - **Admin reset:** while email is on, the Users tab sends a reset link
   (`POST /api/admin/users/{id}/reset-link`, counted in the admin's 50 mails per hour) instead of
   an admin-chosen password, so nobody else learns it. With email off the temporary password flow
@@ -1831,6 +1830,34 @@ Design notes behind them:
   as a template): in the pod everything shares localhost, in compose the server is its own host.
   nginx resolves the name once at start, so `web` needs a restart after `server` is recreated.
   The SSE location (`/api/me/events`) has buffering off and a one hour read timeout.
+
+## Client address
+
+`Server.clientIP` (pkg/api/client_ip.go) is the one place that decides which address a request
+comes from; the rate limits and the log use it. It starts at the peer address and walks
+`X-Forwarded-For` from right to left while the current hop is trusted: an entry of
+`TRUSTED_PROXIES` (IPs and CIDRs, comma separated, spaces and empty entries skipped; empty by default,
+loopback is not special). The first untrusted hop is the client, the
+leftmost entry when all are trusted; a malformed entry ends the walk at the last good hop. IPv4-mapped
+addresses and zones are normalised. An untrusted peer's header is ignored completely, so a client
+cannot pick its bucket by sending its own `X-Forwarded-For`.
+
+Decision: implemented in Go, not with nginx `set_real_ip_from`. The Go server also ships as a
+standalone binary (GitHub release) that may sit behind Traefik without our nginx, and one
+implementation with table tests beats a config template whose result is hard to test. The
+trade-off is that nginx must still append its peer to `X-Forwarded-For` (it does,
+`$proxy_add_x_forwarded_for`), and that the server must trust the nginx hop:
+- pod: nginx and server share loopback; `deploy/pod.yaml` lists `127.0.0.1/32,::1/128`. The
+  server listens on 127.0.0.1 only. Loopback is not trusted in Go by default, because local
+  processes or a TCP relay on the host would otherwise pick their own bucket.
+- compose: nginx is a container; `docker-compose.yml` pins the network (10.254.77.0/24, an
+  uncommon range) and gives `web` the fixed address 10.254.77.10, the only address trusted by
+  default (not the subnet: other containers and the bridge gateway, which can be the peer of
+  forwarded connections, stay untrusted). The server port is not published.
+- standalone: nothing is trusted until the admin lists the proxy.
+
+The old `X-Real-IP` header (used for the logged-out event streams) is no longer read: it is
+the proxy's address behind Traefik and can be set by any client that reaches the server directly.
 
 ## Known limitations
 

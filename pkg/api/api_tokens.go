@@ -137,7 +137,7 @@ func (s *Server) admitToken(w http.ResponseWriter, r *http.Request, tokenID stri
 		return err
 	}
 	// Never the secret: the token id is enough to find the token in the list.
-	log.Info().Str("token", tokenID).Str("method", r.Method).Str("path", r.URL.Path).Msg("api token request")
+	log.Info().Str("token", tokenID).Str("ip", s.clientIP(r)).Str("method", r.Method).Str("path", r.URL.Path).Msg("api token request")
 	return nil
 }
 

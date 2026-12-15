@@ -22,7 +22,12 @@ type mailEnv struct {
 
 func newMailEnv(t *testing.T) mailEnv {
 	t.Helper()
-	e := newEnv(t)
+	return newMailEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1})
+}
+
+func newMailEnvWithConfig(t *testing.T, cfg config.Config) mailEnv {
+	t.Helper()
+	e := newEnvWithConfig(t, cfg)
 	m := mailEnv{env: e, admin: e.register("ada"), smtp: mailtest.New(t, mail.TLSNone)}
 	m.admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{
 		"smtp_host": "127.0.0.1", "smtp_port": m.smtp.Port, "smtp_tls": "none",

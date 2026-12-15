@@ -1,6 +1,12 @@
 // Package config holds the server settings; kong fills them from flags or environment variables.
 package config
 
+import (
+	"fmt"
+	"net/netip"
+	"strings"
+)
+
 // Registration modes; instance admins can change the mode at runtime, see docs/design.md.
 const (
 	RegistrationOpen   = "open"
@@ -17,13 +23,14 @@ type Config struct {
 	RegistrationMode string `help:"Registration mode until an instance admin changes it in the server settings: open, invite or admin. The first account can always register." env:"REGISTRATION_MODE" enum:"open,invite,admin," default:""`
 	// The SMTP settings and PublicURL are initial values: an instance admin can store others in the
 	// server settings, which then win. Mail is off while the host, sender address or public URL is empty.
-	SMTPHost        string `help:"SMTP server for outgoing mail." env:"SMTP_HOST"`
-	SMTPPort        int    `help:"SMTP server port." env:"SMTP_PORT" default:"587"`
-	SMTPUsername    string `help:"SMTP user; empty means no authentication." env:"SMTP_USERNAME"`
-	SMTPPassword    string `help:"SMTP password." env:"SMTP_PASSWORD"`
-	SMTPFromAddress string `help:"Sender address of outgoing mail." env:"SMTP_FROM_ADDRESS"`
-	SMTPFromName    string `help:"Sender name of outgoing mail." env:"SMTP_FROM_NAME" default:"Lanes"`
-	SMTPTLS         string `help:"Connection security: none, starttls or tls (TLS from the start, usually port 465)." env:"SMTP_TLS" enum:"none,starttls,tls" default:"starttls"`
+	SMTPHost        string         `help:"SMTP server for outgoing mail." env:"SMTP_HOST"`
+	SMTPPort        int            `help:"SMTP server port." env:"SMTP_PORT" default:"587"`
+	SMTPUsername    string         `help:"SMTP user; empty means no authentication." env:"SMTP_USERNAME"`
+	SMTPPassword    string         `help:"SMTP password." env:"SMTP_PASSWORD"`
+	SMTPFromAddress string         `help:"Sender address of outgoing mail." env:"SMTP_FROM_ADDRESS"`
+	SMTPFromName    string         `help:"Sender name of outgoing mail." env:"SMTP_FROM_NAME" default:"Lanes"`
+	SMTPTLS         string         `help:"Connection security: none, starttls or tls (TLS from the start, usually port 465)." env:"SMTP_TLS" enum:"none,starttls,tls" default:"starttls"`
+	TrustedProxies  TrustedProxies `help:"Addresses or CIDR ranges of the reverse proxies in front of Lanes, comma separated. Their X-Forwarded-For header is believed; nothing is trusted by default." env:"TRUSTED_PROXIES"`
 	// TrelloAPIKey is an initial value too; the stored setting wins.
 	TrelloAPIKey string `help:"Trello API key (a Power-Up key) for importing whole accounts from Trello." env:"TRELLO_API_KEY"`
 	PublicURL    string `help:"Address people reach Lanes at, used in links in emails, e.g. https://lanes.example.com." env:"PUBLIC_URL"`
@@ -43,4 +50,38 @@ func (c Config) InitialRegistrationMode() string {
 	default:
 		return RegistrationOpen
 	}
+}
+
+// TrustedProxies are proxy addresses and CIDR ranges, stored unmapped: an IPv4-mapped IPv6 address
+// (::ffff:10.0.0.1) is the same proxy as 10.0.0.1.
+type TrustedProxies []netip.Prefix
+
+// UnmarshalText reads a comma separated list such as "10.0.0.1, 172.18.0.0/16, fd00::/8"; kong
+// calls it for the flag and the environment variable. Spaces and empty entries are skipped, so
+// that a list assembled from variables (a,${B}) works when B is empty.
+func (p *TrustedProxies) UnmarshalText(text []byte) error {
+	var proxies TrustedProxies
+	for _, entry := range strings.Split(string(text), ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			addr, addrErr := netip.ParseAddr(entry)
+			if addrErr != nil {
+				return fmt.Errorf("trusted proxy %q is neither an IP address nor a CIDR range", entry)
+			}
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		if prefix.Addr().Is4In6() {
+			if prefix.Bits() < 96 {
+				return fmt.Errorf("trusted proxy %q: an IPv4-mapped range needs at least 96 bits", entry)
+			}
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+		}
+		proxies = append(proxies, prefix.Masked())
+	}
+	*p = proxies
+	return nil
 }

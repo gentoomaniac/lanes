@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -373,19 +372,6 @@ func (s *Server) startStream(w http.ResponseWriter, r *http.Request) (write func
 		return nil
 	}
 	return write
-}
-
-// clientAddress is the address that the streams of logged-out viewers are counted by. nginx
-// passes the client's address as X-Real-IP; the server is only reachable through nginx.
-func clientAddress(r *http.Request) string {
-	if address := r.Header.Get("X-Real-IP"); address != "" {
-		return address
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func (s *Server) registerEventRoutes() {

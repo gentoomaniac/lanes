@@ -31,6 +31,9 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-lanes}:${POSTGRES_PASSWORD:-lanes}@postgres:5432/${POSTGRES_DB:-lanes}?sslmode=disable
       LISTEN_ADDR: ":8000"
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # The web container (nginx, fixed address below) is a trusted proxy; your own reverse
+      # proxy's address goes into TRUSTED_PROXIES (see docs/configuration.md).
+      TRUSTED_PROXIES: 10.254.77.10,${TRUSTED_PROXIES:-}
       # Empty mode: the server falls back to the old REGISTRATION_OPEN switch, then to open.
       REGISTRATION_MODE: ${REGISTRATION_MODE:-}
       REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
@@ -51,11 +54,23 @@ services:
       dockerfile: deploy/Containerfile.web
     environment:
       LANES_SERVER_ADDR: server:8000
+    networks:
+      default:
+        ipv4_address: 10.254.77.10
     ports:
       - "${LANES_PORT:-8080}:80"
     depends_on:
       - server
     restart: unless-stopped
+
+# A fixed subnet gives the web container an address the server can trust (and nothing else on
+# the network). Change both the subnet and the address, and the address in the server's
+# TRUSTED_PROXIES above, if they clash with a network of yours.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.254.77.0/24
 
 volumes:
   pgdata:

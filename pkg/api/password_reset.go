@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -73,26 +72,12 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request, _ *user)
 	if m == nil {
 		return errNotFound
 	}
-	if !s.resetByIP.allow(clientIP(r), 1) {
+	if !s.resetByIP.allow(s.clientIP(r), 1) {
 		return errTooManyRequests
 	}
 	go s.mailPasswordReset(m, email)
 	writeJSON(w, http.StatusAccepted, statusResponse{Status: "If an account with this address exists, a reset link is on its way."})
 	return nil
-}
-
-// clientIP is the address of the client. Behind the nginx of the deployment the last entry of
-// X-Forwarded-For is the one nginx added; without a proxy a client can fake it, which only lets it
-// dodge its own limit (the limit per email address still holds).
-func clientIP(r *http.Request) string {
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-		return strings.TrimSpace(forwarded[strings.LastIndex(forwarded, ",")+1:])
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func (s *Server) mailPasswordReset(m *mailer, email string) {
@@ -181,7 +166,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 	if !isTokenShaped(body.Token) {
 		return errInvalidReset
 	}
-	if !s.resetAttemptsByIP.allow(clientIP(r), 1) {
+	if !s.resetAttemptsByIP.allow(s.clientIP(r), 1) {
 		return errTooManyRequests
 	}
 	// Checked before the token is used, so a too short password does not burn the link.

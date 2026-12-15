@@ -18,6 +18,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
 | `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail |
+| `TRUSTED_PROXIES` | empty (the pod sets loopback) | Comma separated IP addresses and CIDR ranges of the reverse proxies in front of Lanes; their `X-Forwarded-For` is believed, so rate limits and logs see the real client; see [Client address](#client-address) |
 | `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
 
 **Link previews.** A card whose title or description holds web addresses shows a preview (picture,
@@ -35,8 +36,34 @@ The SMTP password is write-only there (never shown again) and stored in plain te
 database. Every user may make the server send 50 emails per hour (test mails, invite mails and admin
 reset links), "Forgot password?" sends at most 3 mails per address and takes 20 requests per
 client address and hour; the counts are kept in memory (a restart resets them). The client
-address comes from the `X-Forwarded-For` header that nginx sets, so the server port must only be
-reachable through the proxy (trusted-proxy settings come with the reverse proxy task).
+address is explained below.
+
+**Client address.** Rate limits and the request log count clients by address. nginx adds the
+address it sees to `X-Forwarded-For`; behind another reverse proxy (Traefik, Caddy, ...) that
+address is the proxy's, so all users would share one limit. `TRUSTED_PROXIES` lists the
+addresses and CIDR ranges whose `X-Forwarded-For` the server believes. It walks the header from
+the right and skips trusted proxies; the first other address is the client. A peer that is not
+listed cannot choose its client address with its own header, and nothing is trusted by default.
+The nginx of the deployment must be listed, so each deployment sets it for you:
+
+- **pod**: `deploy/pod.yaml` sets `TRUSTED_PROXIES=127.0.0.1/32,::1/128`, the pod's own nginx.
+  Setting the variable replaces that default, so keep both loopback entries and add the proxy after them.
+- **compose**: `docker-compose.yml` puts the fixed address of the `web` container first and
+  appends your `TRUSTED_PROXIES`.
+- **standalone binary**: list the proxy in front of it.
+
+The value to add is the address the outer proxy has as nginx sees it, which is the address on the
+network it shares with `web`. For Traefik, Traefik must join that network. In compose that is the
+compose network (`10.254.77.0/24`, change it in the file if it clashes), and your `.env` gets:
+
+```
+TRUSTED_PROXIES=10.254.77.5
+```
+
+For the pod, edit `value` of `TRUSTED_PROXIES` in `deploy/pod.yaml`:
+`127.0.0.1/32,::1/128,192.168.1.10`. Without the entry, the address of the proxy is the client.
+Never list a range that clients themselves can connect from. `docker network inspect` shows the
+address of the proxy container.
 
 **Trello account import.** With `TRELLO_API_KEY` (or the key in the server settings) people connect
 their Trello account on "Import from Trello" and choose boards; without a key they paste their
@@ -63,7 +90,9 @@ also serves MCP over HTTP at `/mcp` (bearer token); see [mcp.md](mcp.md).
   (see [ci.md](ci.md)); `docker compose up -d --build` builds them from the checkout. Settings
   come from the environment or an `.env` file: `LANES_PORT` (default 8080),
   `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` (default `lanes`), `COOKIE_SECURE`,
-  `REGISTRATION_MODE` (empty: falls back to `REGISTRATION_OPEN`, then `open`). Set a real `POSTGRES_PASSWORD` before the first start and
+  `REGISTRATION_MODE` (empty: falls back to `REGISTRATION_OPEN`, then `open`), `TRUSTED_PROXIES`
+  (added to the web container's fixed address, `10.254.77.10` in the subnet `10.254.77.0/24`,
+  which `docker-compose.yml` pins so that the server trusts nginx). Set a real `POSTGRES_PASSWORD` before the first start and
   `COOKIE_SECURE=true` behind HTTPS. Data lives in the named volume `pgdata`.
 - **Files volume**: the server stores uploads in `ATTACHMENTS_DIR`. The pod mounts the host
   directory `~/.local/share/lanes/files` there (`DirectoryOrCreate`). The image runs as user

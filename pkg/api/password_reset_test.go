@@ -2,11 +2,13 @@ package api_test
 
 import (
 	"net/http"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/mail/mailtest"
 )
 
@@ -188,6 +190,27 @@ func TestForgotPasswordIsRateLimited(t *testing.T) {
 		anonymous.expect(http.StatusAccepted, "POST", "/api/auth/forgot", obj{"email": path("nobody%d@example.com", i)})
 	}
 	anonymous.expect(http.StatusTooManyRequests, "POST", "/api/auth/forgot", obj{"email": "nobody-else@example.com"})
+}
+
+// The test server is reached over loopback, which this test trusts like the pod does, so the
+// last X-Forwarded-For entry is the client.
+func TestForgotPasswordLimitIsPerClientBehindAProxy(t *testing.T) {
+	m := newMailEnvWithConfig(t, config.Config{
+		RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1,
+		TrustedProxies: config.TrustedProxies{netip.MustParsePrefix("127.0.0.1/32")},
+	})
+	first, second := m.newClient(), m.newClient()
+	first.forwardedFor, second.forwardedFor = "203.0.113.1", "203.0.113.2"
+
+	for i := range 20 {
+		first.expect(http.StatusAccepted, "POST", "/api/auth/forgot", obj{"email": path("nobody%d@example.com", i)})
+	}
+	first.expect(http.StatusTooManyRequests, "POST", "/api/auth/forgot", obj{"email": "nobody-else@example.com"})
+	second.expect(http.StatusAccepted, "POST", "/api/auth/forgot", obj{"email": "nobody@example.com"})
+
+	// A made-up first entry does not give the first client a fresh limit.
+	first.forwardedFor = "198.51.100.9, 203.0.113.1"
+	first.expect(http.StatusTooManyRequests, "POST", "/api/auth/forgot", obj{"email": "nobody-else@example.com"})
 }
 
 func TestForgotPasswordHidesSMTPFailures(t *testing.T) {
