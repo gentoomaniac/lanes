@@ -540,6 +540,12 @@ Decisions in "User decisions". Built.
   badge.
 - **No cycles.** `blocks_target` links must not form a cycle (checked with a recursive query in
   the same transaction, under an advisory lock for link changes); the API refuses with 409.
+  The walk follows blocking links from the new link's target and stops after 10,000 cards,
+  refusing a longer chain with 409 rather than checking it in part. It looks up each card's
+  next cards in a correlated subquery, so that every step is one lookup in the
+  `(from_card_id, ...)` unique index: as a join, the planner hash-joins all of `card_links` on
+  every step while the table has no statistics, which made a 10,000-card walk take seconds
+  under the instance-wide lock. A 5 s statement timeout stays as a safety net.
 - **Card detail.** A "Linked cards" section grouped by the name seen from this card, each row
   with title, board / list and a done tick; "Add link" with the type picker and the `#` card
   search (shared with chat).

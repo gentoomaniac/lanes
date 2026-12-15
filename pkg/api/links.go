@@ -215,14 +215,20 @@ const maxChainCards = 10000
 func refuseCycle(ctx context.Context, tx pgx.Tx, from, to string) error {
 	var visited int
 	var isCycle bool
-	// The LIMIT stops the recursive walk once the budget is spent.
+	// The LIMIT stops the recursive walk once the budget is spent. The next cards are looked up
+	// in a subquery per card rather than a join: a join lets the planner pick a hash join that
+	// scans all of card_links on every step, which it does until card_links has statistics
+	// (say, right after a bulk insert), and that walk is quadratic. A subquery per card
+	// cannot be turned into a join, so every step is one lookup in the from_card_id index.
 	err := tx.QueryRow(ctx,
 		`WITH RECURSIVE downstream(card_id) AS (
 		   SELECT $1::uuid
 		   UNION
-		   SELECT k.to_card_id FROM card_links k
-		   JOIN link_types t ON t.id = k.link_type_id AND t.blocks_target
-		   JOIN downstream d ON d.card_id = k.from_card_id),
+		   SELECT unnest(ARRAY(
+		     SELECT k.to_card_id FROM card_links k
+		     JOIN link_types t ON t.id = k.link_type_id AND t.blocks_target
+		     WHERE k.from_card_id = d.card_id))
+		   FROM downstream d),
 		 walked AS (SELECT card_id FROM downstream LIMIT $3)
 		 SELECT count(*), coalesce(bool_or(card_id = $2::uuid), false) FROM walked`,
 		to, from, maxChainCards+1).Scan(&visited, &isCycle)

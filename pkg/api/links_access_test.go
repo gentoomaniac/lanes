@@ -3,6 +3,7 @@ package api_test
 import (
 	"net/http"
 	"testing"
+	"time"
 )
 
 // secretFixture: ada owns a private board with a card that blocks a card on a board bob is a
@@ -122,8 +123,14 @@ func TestTooLongBlockingChainIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// head blocks a long chain: making tail block head means walking all of it.
+	// head blocks a long chain: making tail block head means walking all of it. The walk holds
+	// the instance-wide link lock, so it has to stay fast; the chain has no planner statistics
+	// yet, which is when a quadratic plan would show.
+	started := time.Now()
 	f.owner.expectStatus(http.StatusConflict, "POST", "/api/cards/"+tail+"/links", f.linkBody("blocks", head, "outward"))
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("walking the chain took %v", elapsed)
+	}
 	// Links that do not need that walk are fine.
 	f.owner.expectStatus(http.StatusCreated, "POST", "/api/cards/"+tail+"/links", f.linkBody("relates to", head, "outward"))
 }
