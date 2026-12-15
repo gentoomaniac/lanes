@@ -79,6 +79,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.registerChatRoutes()
 	s.registerTrelloImportRoutes()
 	s.registerTrelloAccountRoutes()
+	s.registerTrelloBoardRoutes()
 	return s.mux
 }
 

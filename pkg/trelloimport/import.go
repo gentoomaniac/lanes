@@ -31,11 +31,17 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 			return err
 		}
 	}
+	if err := recordTrelloID(ctx, tx, plan.BoardID, "board", plan.BoardID, plan.TrelloID); err != nil {
+		return err
+	}
 	for _, label := range plan.Labels {
 		err := exec(ctx, tx, `INSERT INTO labels (id, board_id, name, color) VALUES ($1, $2, $3, $4)`,
 			label.ID, plan.BoardID, label.Name, label.Color)
 		if err != nil {
 			return fmt.Errorf("import label %q: %w", label.Name, err)
+		}
+		if err := recordTrelloID(ctx, tx, plan.BoardID, "label", label.ID, label.TrelloID); err != nil {
+			return err
 		}
 	}
 
@@ -45,6 +51,9 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 			plan.BoardID, list.Title, list.Position, list.Archived).Scan(&listID)
 		if err != nil {
 			return fmt.Errorf("import list %q: %w", list.Title, err)
+		}
+		if err := recordTrelloID(ctx, tx, plan.BoardID, "list", listID, list.TrelloID); err != nil {
+			return err
 		}
 		for _, card := range list.Cards {
 			if err := insertCard(ctx, tx, plan.BoardID, listID, target.OwnerID, card); err != nil {
@@ -71,6 +80,9 @@ func insertCard(ctx context.Context, tx pgx.Tx, boardID, listID, importerID stri
 	if err != nil {
 		return err
 	}
+	if err := recordTrelloID(ctx, tx, boardID, "card", card.ID, card.TrelloID); err != nil {
+		return err
+	}
 	for _, labelID := range card.LabelIDs {
 		if err := exec(ctx, tx, `INSERT INTO card_labels (card_id, label_id) VALUES ($1, $2)`, card.ID, labelID); err != nil {
 			return err
@@ -88,6 +100,9 @@ func insertCard(ctx context.Context, tx pgx.Tx, boardID, listID, importerID stri
 		if err != nil {
 			return err
 		}
+		if err := recordTrelloID(ctx, tx, boardID, "checklist", checklistID, checklist.TrelloID); err != nil {
+			return err
+		}
 		for _, item := range checklist.Items {
 			err := exec(ctx, tx, `INSERT INTO checklist_items (checklist_id, text, done, position) VALUES ($1, $2, $3, $4)`,
 				checklistID, item.Text, item.Done, item.Position)
@@ -97,13 +112,33 @@ func insertCard(ctx context.Context, tx pgx.Tx, boardID, listID, importerID stri
 		}
 	}
 	for _, comment := range card.Comments {
-		err := exec(ctx, tx, `INSERT INTO comments (card_id, user_id, body, created_at) VALUES ($1, $2, $3, $4)`,
-			card.ID, comment.UserID, comment.Body, comment.CreatedAt)
+		var commentID string
+		err := tx.QueryRow(ctx, `INSERT INTO comments (card_id, user_id, body, created_at) VALUES ($1, $2, $3, $4) RETURNING id`,
+			card.ID, comment.UserID, comment.Body, comment.CreatedAt).Scan(&commentID)
 		if err != nil {
+			return err
+		}
+		if err := recordTrelloID(ctx, tx, boardID, "comment", commentID, comment.TrelloID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// maxTrelloIDBytes cuts ids of an export, which are 24 characters in real ones.
+const maxTrelloIDBytes = 64
+
+// recordTrelloID remembers which Trello object a Lanes object came from, so that a later import
+// recognises the board and a future sync can update instead of duplicating. Objects without an id
+// (older exports) are not recorded.
+func recordTrelloID(ctx context.Context, tx pgx.Tx, boardID, kind, lanesID, trelloID string) error {
+	if trelloID == "" {
+		return nil
+	}
+	// Two objects of one kind with the same id (comments of an odd export) keep the first.
+	return exec(ctx, tx,
+		`INSERT INTO trello_objects (board_id, kind, lanes_id, trello_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+		boardID, kind, lanesID, clip(trelloID, maxTrelloIDBytes))
 }
 
 func exec(ctx context.Context, tx pgx.Tx, sql string, args ...any) error {

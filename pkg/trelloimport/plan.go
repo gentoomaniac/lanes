@@ -32,7 +32,10 @@ const exportedActionLimit = 1000
 // Plan is everything Import writes. Ids are chosen here, so that links between imported cards
 // can be written into the descriptions before anything is stored.
 type Plan struct {
-	BoardID    string
+	BoardID string
+	// TrelloID and the TrelloIDs of the parts below tie the Lanes objects to their Trello origin
+	// (table trello_objects), so that a board is recognised as imported already.
+	TrelloID   string
 	Title      string
 	Background string
 	// BoardMemberIDs are the mapped Lanes users to add as board members (not the importer).
@@ -43,12 +46,14 @@ type Plan struct {
 }
 
 type PlannedLabel struct {
-	ID    string
-	Name  string
-	Color string
+	TrelloID string
+	ID       string
+	Name     string
+	Color    string
 }
 
 type PlannedList struct {
+	TrelloID string
 	Title    string
 	Position float64
 	Archived bool
@@ -56,6 +61,7 @@ type PlannedList struct {
 }
 
 type PlannedCard struct {
+	TrelloID    string
 	ID          string
 	Title       string
 	Description string
@@ -71,6 +77,7 @@ type PlannedCard struct {
 }
 
 type PlannedChecklist struct {
+	TrelloID string
 	Title    string
 	Position float64
 	Items    []PlannedItem
@@ -83,6 +90,7 @@ type PlannedItem struct {
 }
 
 type PlannedComment struct {
+	TrelloID  string
 	UserID    string
 	Body      string
 	CreatedAt time.Time
@@ -121,7 +129,7 @@ func (p *Plan) Summary() Summary {
 // members that are absent or mapped to "" are skipped. Comments of skipped members are kept
 // under importerID with an "Originally by" line.
 func BuildPlan(export *Export, memberMapping map[string]string, importerID string) *Plan {
-	plan := &Plan{BoardID: newUUID(), Title: clip(strings.TrimSpace(export.Name), maxNameBytes)}
+	plan := &Plan{BoardID: newUUID(), TrelloID: export.ID, Title: clip(strings.TrimSpace(export.Name), maxNameBytes)}
 	warn := func(format string, args ...any) { plan.Warnings = append(plan.Warnings, fmt.Sprintf(format, args...)) }
 
 	var isPhoto bool
@@ -139,7 +147,7 @@ func BuildPlan(export *Export, memberMapping map[string]string, importerID strin
 		if !isKnown {
 			warn("Label %q has the colour %q, which Lanes does not have; it is gray.", clip(trelloLabel.Name, maxLinkLabelBytes), clip(trelloLabel.Color, maxLinkLabelBytes))
 		}
-		label := PlannedLabel{ID: newUUID(), Name: clip(trelloLabel.Name, maxNameBytes), Color: color}
+		label := PlannedLabel{ID: newUUID(), TrelloID: trelloLabel.ID, Name: clip(trelloLabel.Name, maxNameBytes), Color: color}
 		labelIDs[trelloLabel.ID] = label.ID
 		plan.Labels = append(plan.Labels, label)
 	}
@@ -155,7 +163,7 @@ func BuildPlan(export *Export, memberMapping map[string]string, importerID strin
 	cardsByTrelloID := make(map[string]*PlannedCard)
 	listsByTrelloID := make(map[string]*PlannedList)
 	for _, list := range sortedByPosition(export.Lists, func(l List) float64 { return l.Pos }) {
-		planned := &PlannedList{Title: clip(strings.TrimSpace(list.Name), maxNameBytes), Position: float64(len(plan.Lists)+1) * positionStep, Archived: list.Closed}
+		planned := &PlannedList{TrelloID: list.ID, Title: clip(strings.TrimSpace(list.Name), maxNameBytes), Position: float64(len(plan.Lists)+1) * positionStep, Archived: list.Closed}
 		plan.Lists = append(plan.Lists, planned)
 		listsByTrelloID[list.ID] = planned
 	}
@@ -182,6 +190,7 @@ func BuildPlan(export *Export, memberMapping map[string]string, importerID strin
 		}
 		cardID := cardIDs[card.ID]
 		planned := &PlannedCard{
+			TrelloID:    card.ID,
 			ID:          cardID,
 			Title:       clip(strings.TrimSpace(card.Name), maxNameBytes),
 			Position:    float64(len(list.Cards)+1) * positionStep,
@@ -219,7 +228,7 @@ func BuildPlan(export *Export, memberMapping map[string]string, importerID strin
 		if !ok {
 			continue
 		}
-		planned := PlannedChecklist{Title: clip(strings.TrimSpace(checklist.Name), maxNameBytes), Position: float64(len(card.Checklists)+1) * positionStep}
+		planned := PlannedChecklist{TrelloID: checklist.ID, Title: clip(strings.TrimSpace(checklist.Name), maxNameBytes), Position: float64(len(card.Checklists)+1) * positionStep}
 		for _, item := range sortedByPosition(checklist.CheckItems, func(i ChecklistItem) float64 { return i.Pos }) {
 			planned.Items = append(planned.Items, PlannedItem{
 				Text: clip(strings.TrimSpace(item.Name), maxNameBytes), Done: item.State == "complete", Position: float64(len(planned.Items)+1) * positionStep,
@@ -233,7 +242,7 @@ func BuildPlan(export *Export, memberMapping map[string]string, importerID strin
 		if action.Type != "commentCard" || !ok || strings.TrimSpace(action.Data.Text) == "" {
 			continue
 		}
-		comment := PlannedComment{UserID: lanesUserOf(action.MemberCreator.ID), CreatedAt: action.Date}
+		comment := PlannedComment{TrelloID: action.ID, UserID: lanesUserOf(action.MemberCreator.ID), CreatedAt: action.Date}
 		body := clip(action.Data.Text, maxDescriptionBytes)
 		if comment.UserID == "" {
 			comment.UserID = importerID

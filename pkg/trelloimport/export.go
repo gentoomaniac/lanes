@@ -96,6 +96,7 @@ type Member struct {
 
 // Action is an entry of the board's history; only commentCard actions are used.
 type Action struct {
+	ID            string    `json:"id"`
 	Type          string    `json:"type"`
 	Date          time.Time `json:"date"`
 	MemberCreator Member    `json:"memberCreator"`
