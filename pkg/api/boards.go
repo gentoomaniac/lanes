@@ -76,6 +76,16 @@ type teamBoards struct {
 const boardColumns = `b.id, b.title, b.team_id, b.owner_id, b.visibility, b.background, b.archived, b.created_at,
 	EXISTS (SELECT 1 FROM board_stars bs WHERE bs.board_id = b.id AND bs.user_id = $1::uuid)`
 
+// memberOfBoardJoin and isMemberOfBoard select the boards a user belongs to: explicit board
+// members and, for team-visible boards, team members. Public boards are readable by everybody
+// but do not "belong" to anyone, so they are not part of it. Needs the board as b and the user
+// id as $1.
+const memberOfBoardJoin = `
+	LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $1::uuid
+	LEFT JOIN team_members tm ON tm.team_id = b.team_id AND tm.user_id = $1::uuid`
+
+const isMemberOfBoard = `(bm.user_id IS NOT NULL OR (tm.user_id IS NOT NULL AND b.visibility = 'team'))`
+
 func scanBoard(row pgx.Row) (board, error) {
 	var b board
 	err := row.Scan(&b.ID, &b.Title, &b.TeamID, &b.OwnerID, &b.Visibility, &b.Background, &b.Archived, &b.CreatedAt, &b.Starred)
@@ -84,6 +94,7 @@ func scanBoard(row pgx.Row) (board, error) {
 
 func (s *Server) registerBoardRoutes() {
 	s.routeAuthed("GET /api/boards", s.listBoards)
+	s.routeAuthed("GET /api/boards/archived", s.listArchivedBoards)
 	s.routeAuthed("POST /api/boards", s.createBoard)
 	s.routeOpen("GET /api/boards/{id}", s.getBoard)
 	s.routeAuthed("PATCH /api/boards/{id}", s.patchBoard)
@@ -113,10 +124,8 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 
 	rows, err := s.db.Query(r.Context(),
 		`SELECT `+boardColumns+`
-		 FROM boards b
-		 LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $1::uuid
-		 LEFT JOIN team_members tm ON tm.team_id = b.team_id AND tm.user_id = $1::uuid
-		 WHERE NOT b.archived AND (bm.user_id IS NOT NULL OR (tm.user_id IS NOT NULL AND b.visibility = 'team'))
+		 FROM boards b `+memberOfBoardJoin+`
+		 WHERE NOT b.archived AND `+isMemberOfBoard+`
 		 ORDER BY lower(b.title)`, me.ID)
 	if err != nil {
 		return err
@@ -154,6 +163,43 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 		listing.Teams = append(listing.Teams, teamBoards{Team: t, Boards: boards})
 	}
 	writeJSON(w, http.StatusOK, listing)
+	return nil
+}
+
+// archivedBoard is a closed board with what the caller may do to it (only admins can restore
+// or delete it).
+type archivedBoard struct {
+	board
+	MyRole string `json:"my_role"`
+}
+
+// listArchivedBoards returns the closed boards the user belongs to, for restoring or deleting.
+func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *user) error {
+	rows, err := s.db.Query(r.Context(),
+		`SELECT `+boardColumns+`, coalesce(bm.role, ''), coalesce(tm.role, '')
+		 FROM boards b `+memberOfBoardJoin+`
+		 WHERE b.archived AND `+isMemberOfBoard+`
+		 ORDER BY lower(b.title)`, me.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	boards := []archivedBoard{}
+	for rows.Next() {
+		var b archivedBoard
+		var boardRoleName, teamRoleName string
+		err := rows.Scan(&b.ID, &b.Title, &b.TeamID, &b.OwnerID, &b.Visibility, &b.Background, &b.Archived, &b.CreatedAt, &b.Starred,
+			&boardRoleName, &teamRoleName)
+		if err != nil {
+			return err
+		}
+		b.MyRole = effectiveBoardRole(b.Visibility, boardRoleName, teamRoleName).String()
+		boards = append(boards, b)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, boards)
 	return nil
 }
 

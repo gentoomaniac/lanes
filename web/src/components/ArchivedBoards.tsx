@@ -1,0 +1,68 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router";
+import { api, errorMessage } from "../api";
+import type { ArchivedBoard } from "../types";
+
+/** The closed boards of the user, to open, restore or (for admins) delete for good. */
+export function ArchivedBoards({ onRestored }: { onRestored: () => void }) {
+  const [boards, setBoards] = useState<ArchivedBoard[] | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api.get<ArchivedBoard[]>("/boards/archived").then(setBoards, (e) => setError(errorMessage(e)));
+  }, []);
+
+  const attempt = async (action: () => Promise<unknown>) => {
+    try {
+      await action();
+      setError("");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  const restore = (board: ArchivedBoard) =>
+    attempt(async () => {
+      await api.patch(`/boards/${board.id}`, { archived: false });
+      setBoards((current) => current && current.filter((other) => other.id !== board.id));
+      onRestored();
+    });
+
+  const remove = (board: ArchivedBoard) =>
+    attempt(async () => {
+      if (!window.confirm(`Delete "${board.title}" with all its lists and cards for good?`)) return;
+      await api.delete(`/boards/${board.id}`);
+      setBoards((current) => current && current.filter((other) => other.id !== board.id));
+    });
+
+  return (
+    <>
+      {error && <p className="form-error">{error}</p>}
+      {!boards ? (
+        <p className="hint">Loading…</p>
+      ) : boards.length === 0 ? (
+        <p className="hint">No archived boards.</p>
+      ) : (
+        <ul className="archived-list">
+          {boards.map((board) => (
+            <li key={board.id} className="archived-row">
+              <Link to={`/b/${board.id}`} className="archived-title">
+                {board.title}
+              </Link>
+              {board.my_role === "admin" && (
+                <>
+                  <button className="button" onClick={() => void restore(board)}>
+                    Restore
+                  </button>
+                  <button className="button danger" onClick={() => void remove(board)}>
+                    Delete
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

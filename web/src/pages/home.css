@@ -21,3 +21,7 @@
 .home-section h2 a:hover {
   text-decoration: underline;
 }
+
+.home-section .archived-list {
+  max-width: 560px;
+}

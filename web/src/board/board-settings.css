@@ -10,26 +10,3 @@
 .settings-section .label-list {
   min-width: 0;
 }
-
-.archived-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.archived-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-}
-
-.archived-row + .archived-row {
-  border-top: 1px solid var(--border);
-}
-
-.archived-title {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}

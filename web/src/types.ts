@@ -54,6 +54,11 @@ export interface Board {
   starred: boolean;
 }
 
+/** A closed board; only its admins can restore or delete it. */
+export interface ArchivedBoard extends Board {
+  my_role: BoardRole;
+}
+
 export interface BoardGroups {
   personal: Board[];
   teams: { team: Team; boards: Board[] }[];

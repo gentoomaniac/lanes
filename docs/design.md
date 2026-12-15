@@ -92,6 +92,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/teams/{id}/members` | `{user_id or email, role}` |
 | `PATCH/DELETE /api/teams/{id}/members/{userId}` | change role / remove (also leave) |
 | `GET /api/boards` | boards I can see: `{personal: [...], teams: [{team, boards}], starred: [...]}` |
+| `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}`, delete with `DELETE` (board admin) |
 | `POST /api/boards` | `{title, team_id?, visibility, background}` |
 | `GET /api/boards/{id}` | full board: board, my role, members, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
 | `PATCH/DELETE /api/boards/{id}` | `{title, visibility, background, archived, team_id}` |
@@ -139,7 +140,9 @@ deletes its boards. Member add/change returns the whole team.
 starred}`. `GET /api/boards` returns `{personal, teams: [{team, boards}], shared, starred}`:
 `personal` are my own boards without a team, `teams` has every team I am in (also with no boards),
 `shared` are boards of others where I am an explicit board member, `starred` repeats starred
-boards from the other groups. Archived boards are not listed. `PATCH /api/boards/{id}` takes
+boards from the other groups. Archived boards are not listed there; `GET /api/boards/archived`
+lists them (the home page shows them under "Archived boards", with restore and delete for
+admins). Public boards of others are not part of either list. `PATCH /api/boards/{id}` takes
 `team_id: null` to turn a team board into a personal one. Label `color` and card `cover_color` are
 palette names or CSS colours chosen by the frontend; new boards get `green yellow orange red purple
 blue` labels with empty names.

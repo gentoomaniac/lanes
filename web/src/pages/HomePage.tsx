@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { api, errorMessage } from "../api";
+import { ArchivedBoards } from "../components/ArchivedBoards";
 import { BoardTiles } from "../components/BoardTiles";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
 import type { BoardGroups } from "../types";
@@ -20,6 +21,7 @@ export function HomePage() {
   const notice = (useLocation().state as { notice?: string } | null)?.notice;
   const [groups, setGroups] = useState<BoardGroups | null>(null);
   const [error, setError] = useState("");
+  const [isArchiveShown, setIsArchiveShown] = useState(false);
   /** Set while the create dialog is open: the preselected team, null for personal. */
   const [createForTeam, setCreateForTeam] = useState<{ id: string | null } | null>(null);
 
@@ -52,6 +54,15 @@ export function HomePage() {
           <BoardTiles boards={boards} onChanged={load} onCreate={() => setCreateForTeam({ id: team.id })} />
         </Section>
       ))}
+      <Section title="Archived boards">
+        {isArchiveShown ? (
+          <ArchivedBoards onRestored={load} />
+        ) : (
+          <button className="button" onClick={() => setIsArchiveShown(true)}>
+            Show archived boards
+          </button>
+        )}
+      </Section>
       {createForTeam && <CreateBoardDialog initialTeamId={createForTeam.id} onClose={() => setCreateForTeam(null)} />}
     </main>
   );

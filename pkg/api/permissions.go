@@ -55,7 +55,11 @@ func boardRoleOf(ctx context.Context, db rowQuerier, userID, boardID string) (bo
 	if err != nil {
 		return roleNone, err
 	}
+	return effectiveBoardRole(visibility, boardMemberRole, teamMemberRole), nil
+}
 
+// effectiveBoardRole is the highest role the board row, the team and the visibility give.
+func effectiveBoardRole(visibility, boardMemberRole, teamMemberRole string) boardRole {
 	role := parseBoardRole(boardMemberRole)
 	if visibility == "team" && teamMemberRole != "" {
 		role = max(role, teamRoleOnBoard(teamMemberRole))
@@ -63,7 +67,7 @@ func boardRoleOf(ctx context.Context, db rowQuerier, userID, boardID string) (bo
 	if visibility == "public" {
 		role = max(role, roleObserver)
 	}
-	return role, nil
+	return role
 }
 
 // teamRoleOnBoard is what a team member may do on the team's boards that are visible to the team.
