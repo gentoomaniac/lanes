@@ -120,3 +120,7 @@
    with member avatars and "+N" opening a members popover, icon-only on phones; dark rounded
    lists with card counts; compact card badges; no overflow from long words; popovers and dialogs
    return focus to what opened them.
+31. **Archive lane and panel** (2026-12-15). Archived items left the board settings; a board
+   setting (off by default) shows a read-only "Archive" lane at the end of the board, and a
+   searchable Archive side panel (Cards and Lists tabs, paged) opens from the lane or settings.
+   Restore falls back to the first open list when the card's list is archived.
