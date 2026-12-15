@@ -9,10 +9,9 @@ import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { UserSearch } from "../components/UserSearch";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
 import { useSession } from "../session";
-import type { ArchivedItems, BackgroundPhoto, Board, BoardTeam, CardDetail, MemberRole, Team, Visibility } from "../types";
+import type { BackgroundPhoto, Board, BoardTeam, MemberRole, Team, Visibility } from "../types";
 import { useAttempt, useBoard } from "./BoardContext";
 import { LabelList } from "./LabelList";
-import { toSummary, upsertCard } from "./model";
 import { TransferBoardDialog } from "./TransferBoardDialog";
 import "./board-settings.css";
 
@@ -29,7 +28,7 @@ function Section({ title, sectionRef, children }: { title: string; sectionRef?: 
 
 /** `section` names the part to scroll to when the dialog opens. */
 export function BoardSettings({ section, onClose }: { section?: "people"; onClose: () => void }) {
-  const { view, isOwner, canEdit, setView, reload } = useBoard();
+  const { view, isOwner, canEdit, setView, reload, setArchiveOrigin } = useBoard();
   const { user } = useSession();
   const attempt = useAttempt();
   const confirm = useConfirm();
@@ -72,6 +71,12 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
     attempt(async () => {
       await api.delete(`/background-photos/${photo.id}`);
       await loadPhotos();
+    });
+
+  const changeArchiveLane = (showArchiveLane: boolean) =>
+    attempt(async () => {
+      const updated = await api.patch<Board>(`/boards/${boardId}`, { show_archive_lane: showArchiveLane });
+      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
     });
 
   const changeVisibility = (visibility: Visibility) =>
@@ -308,7 +313,24 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
           </Section>
         )}
 
-        {view.my_role !== "reader" && <ArchivedSection />}
+        <Section title="Archive">
+          <label className="switch-row">
+            <input type="checkbox" checked={view.board.show_archive_lane} disabled={!canEdit} onChange={(e) => void changeArchiveLane(e.target.checked)} />
+            Show archive lane
+          </label>
+          <p className="hint">Adds a read-only last lane with the archived cards and lists, for everybody on the board.</p>
+          <div className="row">
+            <button
+              className="button"
+              onClick={() => {
+                setArchiveOrigin("settings");
+                onClose();
+              }}
+            >
+              Open archive
+            </button>
+          </div>
+        </Section>
 
         {view.my_role !== "reader" && (
           <Section title="Danger zone">
@@ -384,105 +406,5 @@ function AddTeam({ teams, onAdd }: { teams: Team[]; onAdd: (teamId: string, role
         Add team
       </button>
     </div>
-  );
-}
-
-function ArchivedSection() {
-  const { view, canEdit, setView } = useBoard();
-  const attempt = useAttempt();
-  const confirm = useConfirm();
-  const [archived, setArchived] = useState<ArchivedItems | null>(null);
-
-  useEffect(() => {
-    api.get<ArchivedItems>(`/boards/${view.board.id}/archived`).then(setArchived);
-  }, [view.board.id]);
-
-  const restoreList = (listId: string) =>
-    attempt(async () => {
-      const restored = await api.patch<ArchivedItems["lists"][number]>(`/lists/${listId}`, { archived: false });
-      setArchived((current) => current && { ...current, lists: current.lists.filter((list) => list.id !== listId) });
-      setView((current) => ({ ...current, lists: [...current.lists, restored] }));
-    });
-
-  const deleteList = (list: ArchivedItems["lists"][number]) =>
-    attempt(async () => {
-      const confirmed = await confirm({
-        title: "Delete list?",
-        message: `This deletes the list "${list.title}" and all its cards for good.`,
-        confirmLabel: "Delete list",
-        danger: true,
-      });
-      if (!confirmed) return;
-      await api.delete(`/lists/${list.id}`);
-      setArchived((current) => current && { ...current, lists: current.lists.filter((other) => other.id !== list.id), cards: current.cards.filter((card) => card.list_id !== list.id) });
-    });
-
-  const restoreCard = (cardId: string) =>
-    attempt(async () => {
-      const restored = await api.patch<CardDetail>(`/cards/${cardId}`, { archived: false });
-      setArchived((current) => current && { ...current, cards: current.cards.filter((card) => card.id !== cardId) });
-      setView((current) => ({ ...current, cards: upsertCard(current.cards, toSummary(restored)) }));
-    });
-
-  const deleteCard = (cardId: string) =>
-    attempt(async () => {
-      const confirmed = await confirm({
-        title: "Delete card?",
-        message: "This deletes the card for good.",
-        confirmLabel: "Delete card",
-        danger: true,
-      });
-      if (!confirmed) return;
-      await api.delete(`/cards/${cardId}`);
-      setArchived((current) => current && { ...current, cards: current.cards.filter((card) => card.id !== cardId) });
-    });
-
-  return (
-    <Section title="Archived items">
-      {!archived ? (
-        <p className="hint">Loading…</p>
-      ) : archived.lists.length + archived.cards.length === 0 ? (
-        <p className="hint">Nothing is archived.</p>
-      ) : (
-        <ul className="archived-list">
-          {archived.lists.map((list) => (
-            <li key={list.id} className="archived-row">
-              <span className="archived-title">
-                <span className="role-badge">List</span> {list.title}
-              </span>
-              {canEdit && (
-                <>
-                  <button className="button" onClick={() => void restoreList(list.id)}>
-                    Restore
-                  </button>
-                  <button className="button danger" onClick={() => void deleteList(list)}>
-                    Delete
-                  </button>
-                </>
-              )}
-            </li>
-          ))}
-          {archived.cards.map((card) => (
-            <li key={card.id} className="archived-row">
-              <span className="archived-title">
-                <span className="role-badge">Card</span> {card.title}
-              </span>
-              {canEdit && (
-                <>
-                  <button className="button" onClick={() => void restoreCard(card.id)}>
-                    Restore
-                  </button>
-                  {card.archived && (
-                    <button className="button danger" onClick={() => void deleteCard(card.id)}>
-                      Delete
-                    </button>
-                  )}
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </Section>
   );
 }

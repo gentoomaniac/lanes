@@ -466,6 +466,19 @@ Later on 2026-12-15:
   panel any member can open from the board menu, like Trello's activity panel.
   `boards.show_archive_lane` (default false) is the board setting; any editor changes it with
   `PATCH /api/boards/{id}` and the usual `board.updated` event updates open boards.
+  The lane (`ArchiveLane`) lists archived lists (with their card counts) and then archived cards
+  (with their list), 50 at a time with "Show more"; it is read-only (no drag, no add card), cards
+  open read-only in the card dialog, and editors restore or delete for good (in-app confirm). The
+  panel (`ArchivePanel`, opened from "Open archive" in the board settings or from the lane's
+  search button) is built on the reusable `SidePanel` shell (header with optional back arrow and
+  close, tabs, scrolling body; overlays the right 360 px of the board, full width on phones; Esc
+  closes it unless a dialog is open) that the board activity view will use too. Opened from the
+  settings' "Open archive" it has a back arrow that returns to the settings; opened from the
+  lane's header it only has the close button. Archiving, restoring and deleting in this tab
+  (lane, panel, card dialog, list menu) tell the board context (`archiveChanged`), which makes
+  the lane and the panel refetch; other tabs' changes arrive as live events. Tabs Cards and
+  Lists share a title search, which the server does. The board menu is the settings dialog, so
+  its "Archive" entry is that dialog's Archive section.
 
 ## Board ownership and access
 

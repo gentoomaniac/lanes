@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { api, errorMessage } from "../api";
 import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
@@ -13,11 +12,9 @@ import { BoardMembers } from "./BoardMembers";
 import { BoardSettings } from "./BoardSettings";
 
 export function BoardHeader() {
-  const { view, canEdit, isOwner, canWatch, setView, showError } = useBoard();
+  const { view, canEdit, isOwner, canWatch, setView, showError, settings, setSettings } = useBoard();
   const { user } = useSession();
   const { board } = view;
-  // null while the board settings are closed; `section` scrolls them to the members.
-  const [settings, setSettings] = useState<{ section?: "people" } | null>(null);
 
   const patchBoard = async (patch: Partial<Pick<Board, "title" | "visibility">>) => {
     try {

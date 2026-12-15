@@ -8,6 +8,8 @@ import { useSession } from "../session";
 import type { BoardView, CardSummary, List, MoveResult } from "../types";
 import { BoardContext, type BoardContextValue } from "./BoardContext";
 import { BoardHeader } from "./BoardHeader";
+import { ArchiveLane } from "./ArchiveLane";
+import { ArchivePanel } from "./ArchivePanel";
 import { ListColumn } from "./ListColumn";
 import { filterToParams, isFilterActive, matchesFilter, parseFilter, type CardFilter } from "./filter";
 import { useBoardEvents, type BoardEvent } from "./liveUpdates";
@@ -26,6 +28,10 @@ export function BoardPage() {
   const [view, setView] = useState<BoardView | null>(null);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [toast, setToast] = useState("");
+  const [settings, setSettings] = useState<BoardContextValue["settings"]>(null);
+  const [archiveOrigin, setArchiveOrigin] = useState<BoardContextValue["archiveOrigin"]>(null);
+  const [archiveVersion, setArchiveVersion] = useState(0);
+  const archiveChanged = useCallback(() => setArchiveVersion((version) => version + 1), []);
   const [searchParams, setSearchParams] = useSearchParams();
   const filter = useMemo(() => parseFilter(searchParams), [searchParams]);
   const setFilter = useCallback((next: CardFilter) => setSearchParams(filterToParams(next), { replace: true }), [setSearchParams]);
@@ -41,6 +47,7 @@ export function BoardPage() {
 
   useEffect(() => {
     setView(null);
+    setArchiveOrigin(null);
     void reload();
   }, [reload, user?.id]);
 
@@ -104,12 +111,18 @@ export function BoardPage() {
       reload,
       showError: setToast,
       subscribe,
+      settings,
+      setSettings,
+      archiveOrigin,
+      setArchiveOrigin,
+      archiveVersion,
+      archiveChanged,
       filter,
       setFilter,
       isFiltering,
       isCardShown: (card: CardSummary) => !isFiltering || matchesFilter(card, filter, filterContext),
     };
-  }, [view, reload, subscribe, filter, setFilter, user?.id]);
+  }, [view, reload, subscribe, settings, archiveOrigin, archiveVersion, archiveChanged, filter, setFilter, user?.id]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;
@@ -183,10 +196,12 @@ export function BoardPage() {
                     </div>
                   </div>
                 )}
+                {view.board.show_archive_lane && <ArchiveLane />}
               </div>
             )}
           </Droppable>
         </DragDropContext>
+        {archiveOrigin && <ArchivePanel />}
         {!isLive && <div className="live-status">Reconnecting…</div>}
         {toast && (
           <div className="toast" role="alert">

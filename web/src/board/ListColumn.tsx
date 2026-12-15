@@ -11,7 +11,7 @@ import { cardsOfList, toSummary, upsertCard } from "./model";
 import { setWatching } from "./watching";
 
 export function ListColumn({ list, index }: { list: List; index: number }) {
-  const { view, canEdit, canWatch, setView, reload, showError, isCardShown, isFiltering } = useBoard();
+  const { view, canEdit, canWatch, setView, reload, showError, isCardShown, isFiltering, archiveChanged } = useBoard();
   const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
 
   const rename = async (title: string) => {
@@ -30,6 +30,7 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
   const archive = async () => {
     try {
       await api.patch(`/lists/${list.id}`, { archived: true });
+      archiveChanged();
       setView((current) => ({ ...current, lists: current.lists.filter((item) => item.id !== list.id), cards: current.cards.filter((card) => card.list_id !== list.id) }));
     } catch (e) {
       showError(errorMessage(e));

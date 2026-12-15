@@ -21,6 +21,15 @@ export interface BoardContextValue {
   setFilter: (filter: CardFilter) => void;
   isFiltering: boolean;
   isCardShown: (card: CardSummary) => boolean;
+  /** The board settings dialog: null while closed; `section` scrolls it to the members. */
+  settings: { section?: "people" } | null;
+  setSettings: (settings: { section?: "people" } | null) => void;
+  /** Where the open archive panel was opened from, null while it is closed. The panel from the settings can go back there. */
+  archiveOrigin: "settings" | "lane" | null;
+  setArchiveOrigin: (origin: "settings" | "lane" | null) => void;
+  /** Bumps when archived cards or lists came or went in this tab (not told by the live stream); the archive lane and panel refetch. */
+  archiveVersion: number;
+  archiveChanged: () => void;
   /** Calls listener with every live event (and resyncs) until the returned function is called. */
   subscribe: (listener: (event: BoardEvent) => void) => () => void;
 }

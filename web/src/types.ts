@@ -72,6 +72,8 @@ export interface Board {
   visibility: Visibility;
   background: string;
   archived: boolean;
+  /** The board shows its archived cards and lists as a last lane. */
+  show_archive_lane: boolean;
   created_at: string;
   starred: boolean;
 }
@@ -225,9 +227,25 @@ export interface SearchResult {
   labels: Label[];
 }
 
-export interface ArchivedItems {
-  lists: List[];
-  cards: CardSummary[];
+export type ArchiveKind = "cards" | "lists";
+
+/** An archived card with where it came from and who archived it, as far as the activity log knows. */
+export interface ArchivedCard extends CardSummary {
+  list_title: string;
+  archived_at: string;
+  archived_by: { user_id: string; name: string; avatar_color: string; avatar_url: string | null } | null;
+}
+
+/** card_count counts all cards of the list. */
+export interface ArchivedList extends List {
+  card_count: number;
+}
+
+/** One page of archived cards or lists; only the kind asked for is filled. `next` is the cursor of the following page. */
+export interface ArchivedPage {
+  cards: ArchivedCard[];
+  lists: ArchivedList[];
+  next: string | null;
 }
 
 export type RegistrationMode = "open" | "invite" | "admin";

@@ -597,31 +597,130 @@ try {
   await page.click(".settings-dialog .swatch-photo .swatch-remove");
   await page.waitForFunction(() => document.querySelectorAll(".settings-dialog .swatch-photo").length === 1);
   await page.keyboard.press("Escape");
+  // The archive lane is a board setting, off until an editor switches it on.
+  if (await page.$(".archive-lane")) problems.push("archive lane: shown before it was switched on");
+  await openBoardMenu();
+  await page.waitForSelector(".settings-dialog");
+  await page.click(".settings-dialog .switch-row input");
+  await page.waitForSelector(".archive-lane");
+  await page.keyboard.press("Escape");
+  const openLists = async () => (await page.$$(".list:not(.archive)")).length;
   await page.click(".list-slot:nth-child(3) .icon-button");
   await clickText(".popover .menu-item", "Archive this list");
-  await sleep(500);
-  if ((await page.$$(".list")).length !== 2) problems.push("archiving the third list did not remove it");
-  await openBoardMenu();
-  await page.waitForSelector(".archived-row");
+  await page.waitForSelector(".archive-lane .archive-lane-list");
+  if ((await openLists()) !== 2) problems.push("archiving the third list did not remove it");
   await shot("05c-archived");
-  await clickText(".archived-row button", "Restore");
-  await sleep(500);
-  await page.keyboard.press("Escape");
-  if ((await page.$$(".list")).length !== 3) problems.push("restoring the list did not bring it back");
+  await clickText(".archive-lane .archive-lane-list button", "Restore");
+  await page.waitForFunction(() => document.querySelectorAll(".list:not(.archive)").length === 3);
 
-  step("delete an archived list for good");
+  step("delete an archived list for good from the archive lane");
   await page.click(".list-slot:nth-child(3) .icon-button");
   await clickText(".popover .menu-item", "Archive this list");
-  await sleep(500);
-  await openBoardMenu();
-  await page.waitForSelector(".archived-row");
-  await clickText(".archived-row button", "Delete");
+  await page.waitForSelector(".archive-lane .archive-lane-list");
+  await clickText(".archive-lane .archive-lane-list button", "Delete for good");
   await answerConfirm("Delete list");
-  await sleep(500);
-  if (await page.$(".archived-row")) problems.push("deleting the archived list left it in the archived items");
+  await page.waitForFunction(() => !document.querySelector(".archive-lane .archive-lane-list"));
+  if ((await api(`/boards/${boardId}`)).lists.length !== 2) problems.push("deleted list is still on the board");
+
+  step("archive lane and panel: a card moves into the lane, restore it and delete one for good from the panel");
+  const firstListId = (await api(`/boards/${boardId}`)).lists[0].id;
+  for (const title of ["Archive me", "Delete me"]) {
+    await apiSend("POST", `/lists/${firstListId}/cards`, { title });
+    await (await page.waitForFunction((title) => [...document.querySelectorAll(".card-front")].find((card) => card.textContent.includes(title)), {}, title)).asElement().click();
+    await page.waitForSelector(".card-dialog");
+    await clickText(".card-sidebar button", "Archive");
+    await page.waitForSelector(".card-dialog .archived-banner");
+    if (await page.$(".card-dialog .composer-open")) problems.push("archived card dialog: still editable");
+    if (title === "Archive me") await shot("05c2-archived-card");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".card-dialog", { hidden: true });
+  }
+  await page.waitForFunction(() => document.querySelectorAll(".archive-lane .archive-lane-item:not(.archive-lane-list)").length === 2);
+  await shot("05d-archive-lane-light");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await shot("05e-archive-lane-dark");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+
+  // Restoring and deleting in the card dialog keep the lane in step without a reload.
+  for (const title of ["Dialog restore", "Dialog delete"]) {
+    await apiSend("POST", `/lists/${firstListId}/cards`, { title });
+    await (await page.waitForFunction((title) => [...document.querySelectorAll(".card-front")].find((card) => card.textContent.includes(title)), {}, title)).asElement().click();
+    await page.waitForSelector(".card-dialog");
+    await clickText(".card-sidebar button", "Archive");
+    await page.waitForSelector(".card-dialog .archived-banner");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".card-dialog", { hidden: true });
+    await clickText(".archive-lane .archive-item-title", title);
+    await page.waitForSelector(".card-dialog .archived-banner");
+    if (title === "Dialog restore") {
+      await clickText(".card-sidebar button", "Restore");
+      await page.waitForFunction(() => !document.querySelector(".card-dialog .archived-banner"));
+    } else {
+      await clickText(".card-sidebar button", "Delete for good");
+      await answerConfirm("Delete card");
+      await page.waitForSelector(".card-dialog", { hidden: true });
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((title) => ![...document.querySelectorAll(".archive-lane .archive-item-title")].some((item) => item.textContent === title), {}, title);
+  }
+  await page.waitForFunction(() => [...document.querySelectorAll(".list-cards .card-front")].some((card) => card.textContent.includes("Dialog restore")));
+  if ((await api(`/boards/${boardId}/archived?kind=cards`)).cards.length !== 2) problems.push("archive lane: restoring or deleting in the card dialog left the archive wrong");
+
+  await page.click('.archive-lane [aria-label="Open the archive panel"]');
+  await page.waitForSelector(".side-panel");
+  // From the lane the panel only closes; from the board settings it also goes back to them.
+  if (await page.$('.side-panel [aria-label="Back"]')) problems.push("archive panel: back arrow when opened from the lane");
   await page.keyboard.press("Escape");
-  const listsAfterDelete = (await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`)).lists;
-  if (listsAfterDelete.length !== 2) problems.push("deleted list is still on the board");
+  await page.waitForSelector(".side-panel", { hidden: true });
+  await openBoardMenu();
+  await clickText(".settings-dialog button", "Open archive");
+  await page.waitForSelector('.side-panel [aria-label="Back"]');
+  await page.click('.side-panel [aria-label="Back"]');
+  await page.waitForSelector(".settings-dialog");
+  await page.waitForSelector(".side-panel", { hidden: true });
+  await page.keyboard.press("Escape");
+  await page.click('.archive-lane [aria-label="Open the archive panel"]');
+  await page.waitForSelector(".side-panel");
+  await typeInto(".side-panel .archive-search", "Archive");
+  await page.waitForFunction(() => document.querySelectorAll(".side-panel .archive-item").length === 1);
+  await shot("05f-archive-panel-light");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await shot("05g-archive-panel-dark");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+  // Phones get the panel at full width. The touch viewport reloads the page, so the panel is opened again.
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector('.archive-lane [aria-label="Open the archive panel"]');
+  await page.click('.archive-lane [aria-label="Open the archive panel"]');
+  await page.waitForSelector(".side-panel .archive-item");
+  if ((await page.$eval(".side-panel", (panel) => panel.offsetWidth)) < 380) problems.push("archive panel: not full width on a phone");
+  await sleep(300); // the panel slides in
+  await shot("09c-archive-panel-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.waitForSelector('.archive-lane [aria-label="Open the archive panel"]');
+  await page.click('.archive-lane [aria-label="Open the archive panel"]');
+  await page.waitForSelector(".side-panel");
+  await typeInto(".side-panel .archive-search", "Archive");
+  await page.waitForFunction(() => document.querySelectorAll(".side-panel .archive-item").length === 1);
+  await clickText(".side-panel .archive-item button", "Restore");
+  await page.waitForFunction(() => [...document.querySelectorAll(".list-cards .card-front")].some((card) => card.textContent.includes("Archive me")));
+  await page.$eval(".side-panel .archive-search", (input) => (input.value = ""));
+  await page.type(".side-panel .archive-search", "Delete");
+  await page.waitForFunction(() => document.querySelectorAll(".side-panel .archive-item").length === 1);
+  await clickText(".side-panel .archive-item button", "Delete for good");
+  await answerConfirm("Delete card");
+  await page.waitForFunction(() => document.querySelectorAll(".side-panel .archive-item").length === 0);
+  if ((await api(`/boards/${boardId}/archived?kind=cards`)).cards.length !== 0) problems.push("archive panel: the card was not deleted for good");
+  await page.click('.side-panel [role="tab"]:not([aria-selected="true"])');
+  await page.waitForFunction(() => document.querySelector(".side-panel .archive-item") === null);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".side-panel", { hidden: true });
+
+  // Back to a board without the lane for the steps that follow.
+  await openBoardMenu();
+  await page.waitForSelector(".settings-dialog");
+  await page.click(".settings-dialog .switch-row input");
+  await page.waitForSelector(".archive-lane", { hidden: true });
+  await page.keyboard.press("Escape");
 
   step("delete board confirm: needs the title, Escape cancels, light, dark and phone");
   await openBoardMenu();
