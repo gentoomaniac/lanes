@@ -1,0 +1,368 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	teamRoleOwner  = "owner"
+	teamRoleAdmin  = "admin"
+	teamRoleMember = "member"
+)
+
+type team struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	CreatedAt   time.Time    `json:"created_at"`
+	MyRole      string       `json:"my_role"`
+	Members     []teamMember `json:"members,omitempty"`
+}
+
+type teamMember struct {
+	UserID      string `json:"user_id"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	AvatarColor string `json:"avatar_color"`
+	Role        string `json:"role"`
+}
+
+func (s *Server) registerTeamRoutes() {
+	s.routeAuthed("GET /api/teams", s.listTeams)
+	s.routeAuthed("POST /api/teams", s.createTeam)
+	s.routeAuthed("GET /api/teams/{id}", s.getTeam)
+	s.routeAuthed("PATCH /api/teams/{id}", s.patchTeam)
+	s.routeAuthed("DELETE /api/teams/{id}", s.deleteTeam)
+	s.routeAuthed("POST /api/teams/{id}/members", s.addTeamMember)
+	s.routeAuthed("PATCH /api/teams/{id}/members/{userId}", s.patchTeamMember)
+	s.routeAuthed("DELETE /api/teams/{id}/members/{userId}", s.deleteTeamMember)
+}
+
+func teamRank(role string) int {
+	switch role {
+	case teamRoleOwner:
+		return 3
+	case teamRoleAdmin:
+		return 2
+	case teamRoleMember:
+		return 1
+	}
+	return 0
+}
+
+// requireTeamRole returns the user's role in the team. Non-members get a 404 so that team
+// ids do not leak; members below minRole get a 403.
+func (s *Server) requireTeamRole(ctx context.Context, me *user, teamID, minRole string) (string, error) {
+	var role string
+	err := s.db.QueryRow(ctx, `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
+		teamID, me.ID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if teamRank(role) < teamRank(minRole) {
+		return "", errForbidden
+	}
+	return role, nil
+}
+
+func (s *Server) listTeams(w http.ResponseWriter, r *http.Request, me *user) error {
+	rows, err := s.db.Query(r.Context(),
+		`SELECT t.id, t.name, t.description, t.created_at, tm.role
+		 FROM teams t JOIN team_members tm ON tm.team_id = t.id
+		 WHERE tm.user_id = $1 ORDER BY lower(t.name)`, me.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	teams := []team{}
+	for rows.Next() {
+		var t team
+		if err := rows.Scan(&t.ID, &t.Name, &t.Description, &t.CreatedAt, &t.MyRole); err != nil {
+			return err
+		}
+		teams = append(teams, t)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, teams)
+	return nil
+}
+
+func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, me *user) error {
+	var body struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		return badRequest("name is required")
+	}
+
+	var created team
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		err := tx.QueryRow(r.Context(),
+			`INSERT INTO teams (name, description) VALUES ($1, $2) RETURNING id, name, description, created_at`,
+			name, body.Description).Scan(&created.ID, &created.Name, &created.Description, &created.CreatedAt)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(),
+			`INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')`, created.ID, me.ID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	created.MyRole = teamRoleOwner
+	writeJSON(w, http.StatusCreated, created)
+	return nil
+}
+
+func (s *Server) getTeam(w http.ResponseWriter, r *http.Request, me *user) error {
+	teamID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	role, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember)
+	if err != nil {
+		return err
+	}
+	return s.writeTeam(w, r, http.StatusOK, teamID, role)
+}
+
+func (s *Server) writeTeam(w http.ResponseWriter, r *http.Request, status int, teamID, myRole string) error {
+	t := team{MyRole: myRole}
+	err := s.db.QueryRow(r.Context(), `SELECT id, name, description, created_at FROM teams WHERE id = $1`,
+		teamID).Scan(&t.ID, &t.Name, &t.Description, &t.CreatedAt)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(),
+		`SELECT u.id, u.name, u.email, u.avatar_color, tm.role
+		 FROM team_members tm JOIN users u ON u.id = tm.user_id
+		 WHERE tm.team_id = $1 ORDER BY lower(u.name)`, teamID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m teamMember
+		if err := rows.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.Role); err != nil {
+			return err
+		}
+		t.Members = append(t.Members, m)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	writeJSON(w, status, t)
+	return nil
+}
+
+func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) error {
+	teamID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	role, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleAdmin)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Name        *string `json:"name"`
+		Description *string `json:"description"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if body.Name != nil && strings.TrimSpace(*body.Name) == "" {
+		return badRequest("name must not be empty")
+	}
+	_, err = s.db.Exec(r.Context(),
+		`UPDATE teams SET name = coalesce($2, name), description = coalesce($3, description) WHERE id = $1`,
+		teamID, body.Name, body.Description)
+	if err != nil {
+		return err
+	}
+	return s.writeTeam(w, r, http.StatusOK, teamID, role)
+}
+
+// deleteTeam also deletes the team's boards (foreign key cascade).
+func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) error {
+	teamID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleOwner); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user) error {
+	teamID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	actorRole, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleAdmin)
+	if err != nil {
+		return err
+	}
+	var body memberRequest
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if teamRank(body.Role) == 0 {
+		return badRequest("role must be owner, admin or member")
+	}
+	if body.Role == teamRoleOwner && actorRole != teamRoleOwner {
+		return errForbidden
+	}
+	userID, err := s.resolveUser(r.Context(), body)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`,
+		teamID, userID, body.Role)
+	if err != nil {
+		return err
+	}
+	return s.writeTeam(w, r, http.StatusCreated, teamID, actorRole)
+}
+
+func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *user) error {
+	teamID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	targetID, err := pathID(r, "userId")
+	if err != nil {
+		return err
+	}
+	actorRole, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleAdmin)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Role string `json:"role"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if teamRank(body.Role) == 0 {
+		return badRequest("role must be owner, admin or member")
+	}
+
+	var targetRole string
+	err = s.db.QueryRow(r.Context(), `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
+		teamID, targetID).Scan(&targetRole)
+	if err != nil {
+		return err
+	}
+	touchesOwner := targetRole == teamRoleOwner || body.Role == teamRoleOwner
+	if touchesOwner && actorRole != teamRoleOwner {
+		return errForbidden
+	}
+	if targetRole == teamRoleOwner && body.Role != teamRoleOwner {
+		if err := s.requireAnotherOwner(r.Context(), teamID, targetID); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
+		teamID, targetID, body.Role); err != nil {
+		return err
+	}
+	return s.writeTeam(w, r, http.StatusOK, teamID, actorRole)
+}
+
+// deleteTeamMember removes a member; members may remove themselves (leave the team).
+func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *user) error {
+	teamID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	targetID, err := pathID(r, "userId")
+	if err != nil {
+		return err
+	}
+	actorRole, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember)
+	if err != nil {
+		return err
+	}
+	var targetRole string
+	err = s.db.QueryRow(r.Context(), `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
+		teamID, targetID).Scan(&targetRole)
+	if err != nil {
+		return err
+	}
+	if targetID != me.ID {
+		if teamRank(actorRole) < teamRank(teamRoleAdmin) || (targetRole == teamRoleOwner && actorRole != teamRoleOwner) {
+			return errForbidden
+		}
+	}
+	if targetRole == teamRoleOwner {
+		if err := s.requireAnotherOwner(r.Context(), teamID, targetID); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec(r.Context(), `DELETE FROM team_members WHERE team_id = $1 AND user_id = $2`,
+		teamID, targetID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) requireAnotherOwner(ctx context.Context, teamID, leavingUserID string) error {
+	var otherOwners int
+	err := s.db.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner' AND user_id <> $2`,
+		teamID, leavingUserID).Scan(&otherOwners)
+	if err != nil {
+		return err
+	}
+	if otherOwners == 0 {
+		return newError(http.StatusConflict, "the team needs at least one owner")
+	}
+	return nil
+}
+
+// memberRequest names the user to add to a team or board, by id or by email.
+type memberRequest struct {
+	UserID string `json:"user_id"`
+	Email  string `json:"email"`
+	Role   string `json:"role"`
+}
+
+func (s *Server) resolveUser(ctx context.Context, req memberRequest) (string, error) {
+	var userID string
+	var err error
+	switch {
+	case req.UserID != "":
+		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE id::text = $1`, req.UserID).Scan(&userID)
+	case req.Email != "":
+		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE lower(email) = $1`, normalizeEmail(req.Email)).Scan(&userID)
+	default:
+		return "", badRequest("user_id or email is required")
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", badRequest("no such user")
+	}
+	return userID, err
+}
