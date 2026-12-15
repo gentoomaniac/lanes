@@ -2,8 +2,11 @@ package api_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const missingID = "00000000-0000-0000-0000-000000000000"
@@ -228,6 +231,49 @@ func TestAdminPatchBoard(t *testing.T) {
 	if role := f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "admin" {
 		t.Errorf("new owner's role: %v", role)
 	}
+}
+
+// adminActivityKinds lists what the admin's changes recorded on the board, oldest first.
+func (f adminBoardsFixture) adminActivityKinds() []string {
+	f.e.t.Helper()
+	rows, err := f.e.pool.Query(f.e.t.Context(),
+		`SELECT kind FROM activity WHERE board_id = $1 AND kind LIKE 'admin\_%' ORDER BY id`, f.boardID)
+	if err != nil {
+		f.e.t.Fatal(err)
+	}
+	kinds, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		f.e.t.Fatal(err)
+	}
+	return kinds
+}
+
+func TestEveryAccessGrantingChangeIsRecorded(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	team := id(f.eve.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
+
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"archived": true})
+	if kinds := f.adminActivityKinds(); len(kinds) != 0 {
+		t.Errorf("archiving records %v, want nothing", kinds)
+	}
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"visibility": "public"})
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"team_id": team})
+	// Transferring the board to oneself is joining it: it gives the admin explicit access.
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": f.ada.id})
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": f.bob.id})
+
+	want := []string{"admin_visibility", "admin_moved", "admin_transferred", "admin_joined", "admin_transferred"}
+	if got := f.adminActivityKinds(); !slices.Equal(got, want) {
+		t.Errorf("recorded %v, want %v", got, want)
+	}
+}
+
+func TestAdminPatchOfAGoneBoardIs404(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	f.ada.expectStatus(http.StatusNoContent, "DELETE", f.boardPath, nil)
+
+	f.ada.expect(http.StatusNotFound, "PATCH", f.boardPath, obj{"archived": true})
+	f.ada.expect(http.StatusNotFound, "POST", f.boardPath+"/join", nil)
 }
 
 func TestAdminTransferNeedsAnActiveUser(t *testing.T) {

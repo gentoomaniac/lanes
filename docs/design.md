@@ -628,16 +628,21 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
   Filters: `q` (title substring), `team_id` (an id or `personal`), `visibility`, `archived`.
 - **Join.** `POST /api/admin/boards/{id}/join` makes the admin explicit board admin (also lifting
   a lower board role) and inserts an `activity` row of kind `admin_joined`; a `members.changed`
-  event follows. An admin who already administers the board changes nothing. Leaving is the
+  event and `channels.changed` for the admin follow. An admin who already administers the board changes nothing. Leaving is the
   normal member removal.
 - **Change.** `PATCH` takes `archived`, `visibility`, `team_id` (a team, or `null` for personal)
   and `owner_id`. Making a team board personal needs `owner_id`; team visibility needs a team;
   an `owner_id` must be an active user and becomes board admin (the old owner keeps their
-  role). Sends `board.updated`, `members.changed` and `channels.changed` (chat channels follow
+  role). Every change that gives someone access is recorded in the same transaction (an admin
+  could otherwise transfer a board to themselves and back): `admin_transferred` {from, to} (plus
+  `admin_joined` when the new owner is the admin), `admin_moved` {from_team, to_team},
+  `admin_visibility` {from, to}; archiving records nothing. Sends `board.updated`, `members.changed` and `channels.changed` (chat channels follow
   boards).
 - **Delete.** Same path as the board admin's delete (`deleteBoardAfter` in `boards.go`): rows,
   then attachment files after the commit, then `board.deleted`.
-- **Locks.** Every mutation calls `requireActiveAdminTx` first, then locks team, then board.
+- **Locks.** Every request (the two GETs too) runs `requireActiveAdminTx` in its transaction. A
+  change that names an owner first locks the admin and the owner user rows together in id order
+  (`lockUsersInOrder`, matching `patchUser`), then team, then board.
   `lockTeam` and `lockBoard` answer 404 when the row is gone.
 - **Frontend.** `web/src/pages/BoardsTab.tsx`: a table with search, team, visibility and
   archived filters, "Load more" paging and a row menu (open, join, archive/restore, visibility,

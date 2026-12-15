@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -85,11 +86,18 @@ func (s *Server) listAdminTeams(w http.ResponseWriter, r *http.Request, me *user
 	if err := requireInstanceAdmin(me); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT id, name FROM teams ORDER BY lower(name)`)
-	if err != nil {
+	var teams []namedRef
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := requireActiveAdminTx(r, tx, me); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(), `SELECT id, name FROM teams ORDER BY lower(name)`)
+		if err != nil {
+			return err
+		}
+		teams, err = pgx.CollectRows(rows, pgx.RowToStructByPos[namedRef])
 		return err
-	}
-	teams, err := pgx.CollectRows(rows, pgx.RowToStructByPos[namedRef])
+	})
 	if err != nil {
 		return err
 	}
@@ -172,14 +180,21 @@ func (s *Server) listAdminBoards(w http.ResponseWriter, r *http.Request, me *use
 		pageWhere = fmt.Sprintf(` WHERE (last_activity, id) < ($%d, $%d::uuid)`, n-1, n)
 	}
 	// One extra row tells whether there is a next page.
-	rows, err := s.db.Query(r.Context(),
-		`SELECT * FROM (`+adminBoardSelect+where+`) boards`+pageWhere+
-			` ORDER BY last_activity DESC, id DESC LIMIT `+strconv.Itoa(adminBoardsPageSize+1),
-		append([]any{me.ID}, filter.args...)...)
-	if err != nil {
+	var boards []adminBoard
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := requireActiveAdminTx(r, tx, me); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(),
+			`SELECT * FROM (`+adminBoardSelect+where+`) boards`+pageWhere+
+				` ORDER BY last_activity DESC, id DESC LIMIT `+strconv.Itoa(adminBoardsPageSize+1),
+			append([]any{me.ID}, filter.args...)...)
+		if err != nil {
+			return err
+		}
+		boards, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (adminBoard, error) { return scanAdminBoard(row) })
 		return err
-	}
-	boards, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (adminBoard, error) { return scanAdminBoard(row) })
+	})
 	if err != nil {
 		return err
 	}
@@ -203,6 +218,26 @@ func makeBoardAdmin(ctx context.Context, tx pgx.Tx, boardID, userID string) erro
 	_, err := tx.Exec(ctx,
 		`INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'admin')
 		 ON CONFLICT (board_id, user_id) DO UPDATE SET role = 'admin'`, boardID, userID)
+	return err
+}
+
+// logAdminActivity records in the board's activity what an admin did that gives someone access,
+// in the transaction of the change, so that the change cannot happen unrecorded.
+func logAdminActivity(ctx context.Context, tx pgx.Tx, boardID, adminID, kind string, data any) error {
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO activity (board_id, user_id, kind, data) VALUES ($1, $2, $3, $4)`,
+		boardID, adminID, kind, payload)
+	return err
+}
+
+// lockUsersInOrder takes shared locks on the admin and the new owner together, in id order like
+// patchUser's exclusive locks, so that two transactions cannot wait for each other's user row.
+// Lock order of patchAdminBoard: users (this), team, board.
+func lockUsersInOrder(ctx context.Context, tx pgx.Tx, userIDs ...string) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`, userIDs)
 	return err
 }
 
@@ -239,10 +274,14 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 
 	var updated adminBoard
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if body.OwnerID != nil {
+			if err := lockUsersInOrder(r.Context(), tx, me.ID, *body.OwnerID); err != nil {
+				return err
+			}
+		}
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
-		// Lock order: team, then board.
 		if body.TeamID.Set && body.TeamID.Value != nil {
 			if err := lockTeam(r.Context(), tx, *body.TeamID.Value); err != nil {
 				return err
@@ -258,7 +297,7 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		if err != nil {
 			return err
 		}
-		wasInTeam := teamID != nil
+		wasVisibility, wasTeamID, wasOwnerID := visibility, teamID, ownerID
 		if body.Visibility != nil {
 			visibility = *body.Visibility
 		}
@@ -268,7 +307,7 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		if err := checkBoardPlacement(visibility, teamID); err != nil {
 			return err
 		}
-		if wasInTeam && teamID == nil && body.OwnerID == nil {
+		if wasTeamID != nil && teamID == nil && body.OwnerID == nil {
 			return badRequest("making a board personal needs an owner_id")
 		}
 		if body.OwnerID != nil {
@@ -282,6 +321,28 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 			}
 			ownerID = *body.OwnerID
 			if err := makeBoardAdmin(r.Context(), tx, boardID, ownerID); err != nil {
+				return err
+			}
+			err = logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_transferred", map[string]any{"from": wasOwnerID, "to": ownerID})
+			if err != nil {
+				return err
+			}
+			// Making oneself the owner is joining by another way.
+			if ownerID == me.ID {
+				if err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_joined", struct{}{}); err != nil {
+					return err
+				}
+			}
+		}
+		if isTeamChanged := (wasTeamID == nil) != (teamID == nil) || (teamID != nil && *wasTeamID != *teamID); isTeamChanged {
+			err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_moved", map[string]any{"from_team": wasTeamID, "to_team": teamID})
+			if err != nil {
+				return err
+			}
+		}
+		if visibility != wasVisibility {
+			err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_visibility", map[string]any{"from": wasVisibility, "to": visibility})
+			if err != nil {
 				return err
 			}
 		}
@@ -348,9 +409,7 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 			if err := makeBoardAdmin(r.Context(), tx, boardID, me.ID); err != nil {
 				return err
 			}
-			_, err = tx.Exec(r.Context(),
-				`INSERT INTO activity (board_id, user_id, kind) VALUES ($1, $2, 'admin_joined')`, boardID, me.ID)
-			if err != nil {
+			if err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_joined", struct{}{}); err != nil {
 				return err
 			}
 		}
@@ -362,6 +421,7 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 	}
 	if hasJoined {
 		s.notify(r, event{BoardID: boardID, Type: "members.changed"})
+		s.notifyChannelsChanged(r, me.ID)
 	}
 	writeJSON(w, http.StatusOK, joined)
 	return nil
