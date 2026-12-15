@@ -115,7 +115,7 @@ func TestChatPermissions(t *testing.T) {
 
 	for _, path := range []string{
 		"/api/chat/channels", "/api/chat/channels/" + boardChannel + "/messages",
-		"/api/chat/messages/" + message, "/api/chat/events",
+		"/api/chat/messages/" + message, "/api/me/events",
 	} {
 		anonymous.expectStatus(http.StatusUnauthorized, "GET", path, nil)
 	}
@@ -165,7 +165,7 @@ func TestChatPublicBoardChannelIsForRealMembersOnly(t *testing.T) {
 	f.outsider.expectStatus(http.StatusNotFound, "PUT", "/api/chat/channels/"+channel+"/read", nil)
 	f.outsider.expectStatus(http.StatusNotFound, "POST", "/api/chat/channels/"+channel+"/messages", obj{"body": "hi"})
 
-	stream := f.outsider.mustOpenChatStream()
+	stream := f.outsider.mustOpenStream("")
 	f.ada.say(channel, "second")
 	stream.expectNoEvent()
 }

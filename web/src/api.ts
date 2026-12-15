@@ -1,6 +1,6 @@
 // A small typed fetch wrapper. Every request carries the CSRF header the server requires on
 // mutations; a 401 tells the session that the login is gone. Each tab also names itself, so that
-// the events its own changes cause can be told apart from other people's (see board/liveUpdates.ts).
+// the events its own changes cause can be told apart from other people's (see liveEvents.ts).
 
 export class ApiError extends Error {
   constructor(

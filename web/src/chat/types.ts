@@ -48,6 +48,3 @@ export interface ChatEvent {
   message_id?: string;
   parent_id?: string;
 }
-
-/** Not sent by the server: the stream was interrupted, so events may have been missed. */
-export const CHAT_RESYNC: ChatEvent = { type: "resync" };

@@ -98,7 +98,6 @@ func (s *Server) registerChatRoutes() {
 	s.routeAuthed("GET /api/chat/messages/{id}/replies", s.listChatReplies)
 	s.routeAuthed("PATCH /api/chat/messages/{id}", s.patchChatMessage)
 	s.routeAuthed("DELETE /api/chat/messages/{id}", s.deleteChatMessage)
-	s.routeAuthed("GET /api/chat/events", s.streamChatEvents)
 }
 
 // channelAccessOf says whether the user may read and write the channel. It asks the same

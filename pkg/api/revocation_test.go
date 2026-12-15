@@ -10,13 +10,13 @@ func TestDeactivationAndResetEndOpenStreams(t *testing.T) {
 		e := newEnv(t)
 		admin := e.register("ada")
 		bob := e.register("bob")
-		boardStream := bob.mustOpenStream(createBoard(bob, obj{"title": "Bob's"}))
-		chatStream := bob.mustOpenChatStream()
+		onBoard := bob.mustOpenStream(createBoard(bob, obj{"title": "Bob's"}))
+		offBoard := bob.mustOpenStream("")
 
 		admin.expect(http.StatusOK, "PATCH", "/api/admin/users/"+bob.id, change)
 
-		boardStream.expectClosed()
-		chatStream.expectClosed()
+		onBoard.expectClosed()
+		offBoard.expectClosed()
 	}
 }
 

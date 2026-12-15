@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -24,6 +25,16 @@ const (
 	subscriberBuffer = 32
 
 	pingInterval = 25 * time.Second
+	// frameWriteTimeout ends a stream whose reader stopped reading, so that its handler does
+	// not block forever (it also runs the session check and notices revocation).
+	frameWriteTimeout = 10 * time.Second
+
+	// Caps on open streams, so that nobody can tie up the server with them. A browser tab
+	// holds one stream. Over the cap per user (or per address for logged-out viewers) a new
+	// stream gets 429, over the cap of the process 503.
+	maxStreamsPerUser        = 20
+	maxAnonymousStreamsPerIP = 20
+	maxStreams               = 5000
 
 	minListenBackoff = time.Second
 	maxListenBackoff = 30 * time.Second
@@ -78,12 +89,29 @@ func (s *Server) notifyTeamBoards(r *http.Request, teamID, eventType string) {
 	}
 }
 
-// subscriber is one open board event stream. Its channel is closed when it falls behind or the
-// connection to Postgres is lost.
+// subscriber is one open event stream (GET /api/me/events).
 type subscriber struct {
-	// userID is empty for logged-out viewers of public boards.
+	// userID is empty for logged-out viewers of public boards; they get no chat events.
 	userID string
-	events chan event
+	// owner is the user id, or "ip:<address>" for logged-out viewers: whom the stream caps
+	// count against.
+	owner string
+	// boardID is the one board whose events the stream carries, empty for none.
+	boardID string
+	// events carries event and chatEvent values.
+	events chan any
+	// done is closed when the hub drops the stream: it fell behind, its user was revoked or the
+	// connection to Postgres was lost. Events still queued must not be sent after that.
+	done chan struct{}
+}
+
+func (sub *subscriber) isDropped() bool {
+	select {
+	case <-sub.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // userEvent is the payload on userNotifyChannel.
@@ -93,11 +121,36 @@ type userEvent struct {
 	UserID string `json:"user_id"`
 }
 
-// hub fans the events that arrive from Postgres out to the streams of the boards they are for.
+// subscriberSets groups streams by a key, such as a board id.
+type subscriberSets map[string]map[*subscriber]struct{}
+
+func (sets subscriberSets) add(key string, sub *subscriber) {
+	if sets[key] == nil {
+		sets[key] = make(map[*subscriber]struct{})
+	}
+	sets[key][sub] = struct{}{}
+}
+
+func (sets subscriberSets) remove(key string, sub *subscriber) {
+	delete(sets[key], sub)
+	if len(sets[key]) == 0 {
+		delete(sets, key)
+	}
+}
+
+var (
+	errTooManyStreams       = newError(http.StatusTooManyRequests, "too many open live streams")
+	errServerStreamsAtLimit = newError(http.StatusServiceUnavailable, "too many live streams, try again later")
+)
+
+// hub fans the events that arrive from Postgres out to the streams they are for.
 type hub struct {
-	mu       sync.Mutex
-	subs     map[string]map[*subscriber]struct{} // by board id
-	chatSubs map[*chatSubscriber]struct{}
+	mu sync.Mutex
+	// byOwner holds every stream; it finds a user's streams for chat events and revocation.
+	byOwner subscriberSets
+	// byBoard holds the streams that follow a board.
+	byBoard subscriberSets
+	count   int
 
 	// listening is closed once LISTEN is active for the first time, so that a stream is only
 	// reported as open when it can receive events.
@@ -106,70 +159,80 @@ type hub struct {
 }
 
 func newHub() *hub {
-	return &hub{
-		subs:     make(map[string]map[*subscriber]struct{}),
-		chatSubs: make(map[*chatSubscriber]struct{}), listening: make(chan struct{}),
-	}
+	return &hub{byOwner: make(subscriberSets), byBoard: make(subscriberSets), listening: make(chan struct{})}
 }
 
-func (h *hub) subscribe(boardID, userID string) *subscriber {
-	sub := &subscriber{userID: userID, events: make(chan event, subscriberBuffer)}
+// subscribe registers a stream for the user (empty for logged-out viewers, who are counted by
+// their address) and the board (empty for none), unless that is over one of the caps.
+func (h *hub) subscribe(userID, address, boardID string) (*subscriber, error) {
+	sub := &subscriber{
+		userID: userID, owner: userID, boardID: boardID,
+		events: make(chan any, subscriberBuffer), done: make(chan struct{}),
+	}
+	ownerCap := maxStreamsPerUser
+	if userID == "" {
+		sub.owner = "ip:" + address
+		ownerCap = maxAnonymousStreamsPerIP
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.subs[boardID] == nil {
-		h.subs[boardID] = make(map[*subscriber]struct{})
+	switch {
+	case h.count >= maxStreams:
+		return nil, errServerStreamsAtLimit
+	case len(h.byOwner[sub.owner]) >= ownerCap:
+		return nil, errTooManyStreams
 	}
-	h.subs[boardID][sub] = struct{}{}
-	return sub
+	h.count++
+	h.byOwner.add(sub.owner, sub)
+	if boardID != "" {
+		h.byBoard.add(boardID, sub)
+	}
+	return sub, nil
 }
 
-func (h *hub) unsubscribe(boardID string, sub *subscriber) {
+func (h *hub) unsubscribe(sub *subscriber) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.remove(boardID, sub)
+	h.remove(sub)
 }
 
-// remove closes the subscriber's channel if it is still registered. Callers hold h.mu.
-func (h *hub) remove(boardID string, sub *subscriber) {
-	if _, ok := h.subs[boardID][sub]; !ok {
+// remove drops the subscriber if it is still registered. Callers hold h.mu.
+func (h *hub) remove(sub *subscriber) {
+	if _, ok := h.byOwner[sub.owner][sub]; !ok {
 		return
 	}
-	delete(h.subs[boardID], sub)
-	if len(h.subs[boardID]) == 0 {
-		delete(h.subs, boardID)
+	h.count--
+	h.byOwner.remove(sub.owner, sub)
+	if sub.boardID != "" {
+		h.byBoard.remove(sub.boardID, sub)
 	}
-	close(sub.events)
+	close(sub.done)
 }
 
-// publish never blocks: a subscriber whose buffer is full is dropped instead of slowing the
-// others down.
+// send never blocks: a subscriber whose buffer is full is dropped instead of slowing the others
+// down. Callers hold h.mu.
+func (h *hub) send(sub *subscriber, e any) {
+	select {
+	case sub.events <- e:
+	default:
+		h.remove(sub)
+	}
+}
+
 func (h *hub) publish(e event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for sub := range h.subs[e.BoardID] {
-		select {
-		case sub.events <- e:
-		default:
-			h.remove(e.BoardID, sub)
-		}
+	for sub := range h.byBoard[e.BoardID] {
+		h.send(sub, e)
 	}
 }
 
-// revokeUser ends every board and chat stream of the user.
+// revokeUser ends every stream of the user.
 func (h *hub) revokeUser(userID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for sub := range h.chatSubs {
-		if sub.userID == userID {
-			h.removeChat(sub)
-		}
-	}
-	for boardID, subs := range h.subs {
-		for sub := range subs {
-			if sub.userID == userID {
-				h.remove(boardID, sub)
-			}
-		}
+	for sub := range h.byOwner[userID] {
+		h.remove(sub)
 	}
 }
 
@@ -177,12 +240,9 @@ func (h *hub) revokeUser(userID string) {
 func (h *hub) dropAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for sub := range h.chatSubs {
-		h.removeChat(sub)
-	}
-	for boardID, subs := range h.subs {
+	for _, subs := range h.byOwner {
 		for sub := range subs {
-			h.remove(boardID, sub)
+			h.remove(sub)
 		}
 	}
 }
@@ -274,10 +334,14 @@ func (s *Server) startStream(w http.ResponseWriter, r *http.Request) (write func
 	w.Header().Set("X-Accel-Buffering", "no")
 	out := http.NewResponseController(w)
 	write = func(frame string) bool {
-		if _, err := w.Write([]byte(frame)); err != nil {
+		if out.SetWriteDeadline(time.Now().Add(frameWriteTimeout)) != nil {
 			return false
 		}
-		return out.Flush() == nil
+		if _, err := w.Write([]byte(frame)); err != nil || out.Flush() != nil {
+			return false
+		}
+		// Between frames the connection may idle for as long as it likes.
+		return out.SetWriteDeadline(time.Time{}) == nil
 	}
 	select {
 	case <-s.hub.listening:
@@ -292,31 +356,69 @@ func (s *Server) startStream(w http.ResponseWriter, r *http.Request) (write func
 	return write
 }
 
-func (s *Server) registerEventRoutes() {
-	s.routeOpen("GET /api/boards/{id}/events", s.streamEvents)
+// clientAddress is the address that the streams of logged-out viewers are counted by. nginx
+// passes the client's address as X-Real-IP; the server is only reachable through nginx.
+func clientAddress(r *http.Request) string {
+	if address := r.Header.Get("X-Real-IP"); address != "" {
+		return address
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
-// streamEvents is a Server-Sent Events stream of the board's events. Access is checked again
-// before each event, so that someone removed from the board stops receiving at once.
+func (s *Server) registerEventRoutes() {
+	s.routeOpen("GET /api/me/events", s.streamEvents)
+}
+
+// streamEvents is the one Server-Sent Events stream of a browser tab: the chat events of a
+// logged-in user and, with ?board=<id>, the events of that board. Logged-out visitors need a
+// board, a public one. Access is checked again before each event, so that someone who loses
+// access stops receiving at once.
 func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) error {
-	boardID, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleObserver); err != nil {
-		return err
+	boardID := r.URL.Query().Get("board")
+	if boardID != "" {
+		if _, err := parseID(boardID); err != nil {
+			return err
+		}
+		if _, err := s.requireBoardRole(r.Context(), me, boardID, roleObserver); err != nil {
+			return err
+		}
+	} else if me == nil {
+		return errUnauthorized
 	}
 	userID := ""
 	if me != nil {
 		userID = me.ID
 	}
 
-	sub := s.hub.subscribe(boardID, userID)
-	defer s.hub.unsubscribe(boardID, sub)
+	// Subscribing first means a membership change during the load below is not missed.
+	sub, err := s.hub.subscribe(userID, clientAddress(r), boardID)
+	if err != nil {
+		return err
+	}
+	defer s.hub.unsubscribe(sub)
 
+	var readableChannels map[string]bool
+	if me != nil {
+		if readableChannels, err = s.readableChannelIDs(r, me.ID); err != nil {
+			return err
+		}
+	}
 	write := s.startStream(w, r)
 	if write == nil {
 		return nil
+	}
+	// A dropped stream sends nothing more, not even the events still queued for it.
+	writeFrame := func(frame string) bool {
+		return !sub.isDropped() && write(frame)
+	}
+	// The SSE event name tells the client which kind of payload follows.
+	writeEvent := func(name string, e any) bool {
+		payload, err := json.Marshal(e)
+		return err == nil && writeFrame("event: "+name+"\ndata: "+string(payload)+"\n\n")
 	}
 
 	ping := time.NewTicker(pingInterval)
@@ -331,25 +433,38 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 			if me != nil && !s.hasValidSession(r) {
 				return nil
 			}
-			if !write(": ping\n\n") {
+			if !writeFrame(": ping\n\n") {
 				return nil
 			}
-		case e, open := <-sub.events:
-			if !open {
-				return nil
-			}
-			if e.Type != "board.deleted" {
+		case <-sub.done:
+			return nil
+		case e := <-sub.events:
+			switch e := e.(type) {
+			case event:
+				// Also for board.deleted: once the board is gone this ends the stream without
+				// sending it, so it never reaches someone who had lost access before.
 				role, err := boardRoleOf(r.Context(), s.db, userID, boardID)
 				if err != nil || role == roleNone {
 					return nil
 				}
-			}
-			payload, err := json.Marshal(e)
-			if err != nil || !write("data: "+string(payload)+"\n\n") {
-				return nil
-			}
-			if e.Type == "board.deleted" {
-				return nil
+				if !writeEvent("board", e) || e.Type == "board.deleted" {
+					return nil
+				}
+			case chatEvent:
+				if e.Type == "channels.changed" {
+					var err error
+					if readableChannels, err = s.readableChannelIDs(r, me.ID); err != nil {
+						return nil
+					}
+				} else if !readableChannels[e.ChannelID] {
+					continue
+				} else if access, err := s.channelAccessOf(r.Context(), me.ID, e.ChannelID); err != nil || !access.read {
+					delete(readableChannels, e.ChannelID)
+					continue
+				}
+				if !writeEvent("chat", e) {
+					return nil
+				}
 			}
 		}
 	}

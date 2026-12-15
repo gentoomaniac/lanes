@@ -16,23 +16,24 @@ const (
 	quietWait = 300 * time.Millisecond
 )
 
-// eventStream is an open GET /api/boards/{id}/events.
+// eventStream is an open GET /api/me/events.
 type eventStream struct {
 	t      *testing.T
 	events chan obj
 	closed chan struct{} // closed when the server ends the stream
+	// disconnect closes the stream from the client side, like a browser leaving the page.
+	disconnect context.CancelFunc
 }
 
-// openStream subscribes to the events of a board and returns once the server reports the
-// stream as open. It returns the response status instead when the server refuses the
-// subscription.
+// openStream subscribes to the client's events, and to those of the board unless boardID is
+// empty, and returns once the server reports the stream as open. It returns the response
+// status instead when the server refuses the subscription.
 func (c *client) openStream(boardID string) (*eventStream, int) {
 	c.t.Helper()
-	return c.openStreamAt("/api/boards/" + boardID + "/events")
-}
-
-func (c *client) openStreamAt(path string) (*eventStream, int) {
-	c.t.Helper()
+	path := "/api/me/events"
+	if boardID != "" {
+		path += "?board=" + boardID
+	}
 	ctx, cancel := context.WithCancel(c.t.Context())
 	c.t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, "GET", c.url+path, nil)
@@ -50,12 +51,17 @@ func (c *client) openStreamAt(path string) (*eventStream, int) {
 	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
 		c.t.Fatalf("content type %q", got)
 	}
-	stream := &eventStream{t: c.t, events: make(chan obj, 64), closed: make(chan struct{})}
+	stream := &eventStream{t: c.t, events: make(chan obj, 64), closed: make(chan struct{}), disconnect: cancel}
 	go func() {
 		defer resp.Body.Close()
 		defer close(stream.closed)
 		scanner := bufio.NewScanner(resp.Body)
+		name := ""
 		for scanner.Scan() {
+			if value, ok := strings.CutPrefix(scanner.Text(), "event: "); ok {
+				name = value
+				continue
+			}
 			data, ok := strings.CutPrefix(scanner.Text(), "data: ")
 			if !ok {
 				continue
@@ -64,6 +70,14 @@ func (c *client) openStreamAt(path string) (*eventStream, int) {
 			if err := json.Unmarshal([]byte(data), &e); err != nil {
 				c.t.Errorf("bad event %q: %v", data, err)
 				return
+			}
+			// Every board event names its board, no chat event does.
+			wantName := "chat"
+			if e["board_id"] != nil {
+				wantName = "board"
+			}
+			if name != wantName {
+				c.t.Errorf("event %v sent as %q, want %q", e, name, wantName)
 			}
 			stream.events <- e
 		}
@@ -143,14 +157,32 @@ func TestStreamEndsWhenTheBoardIsDeleted(t *testing.T) {
 	e := newEnv(t)
 	ada := e.register("ada")
 	boardID := createBoard(ada, obj{"title": "Doomed"})
+	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"archived": true})
 	stream := ada.mustOpenStream(boardID)
 
+	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID, nil)
+
+	// The board is gone when the event arrives, so the access check ends the stream first.
+	stream.expectClosed()
+	stream.expectNoEvent()
+}
+
+func TestBoardDeletedIsNotSentToWhoLostAccessUnnoticed(t *testing.T) {
+	e := newEnv(t)
+	ada := e.register("ada")
+	bob := e.register("bob")
+	boardID := createBoard(ada, obj{"title": "Shared"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": bob.id, "role": "member"})
+	stream := bob.mustOpenStream(boardID)
+
+	// Behind the stream's back, as if the notice of the change had been missed.
+	if _, err := e.pool.Exec(t.Context(), `DELETE FROM board_members WHERE user_id = $1`, bob.id); err != nil {
+		t.Fatal(err)
+	}
 	e.notifyBoard(boardID, "board.deleted")
 
-	if got := stream.next(); got["type"] != "board.deleted" {
-		t.Fatalf("got %v", got)
-	}
 	stream.expectClosed()
+	stream.expectNoEvent()
 }
 
 func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
@@ -169,21 +201,67 @@ func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
 
 func TestAnonymousVisitorsCanFollowPublicBoardsOnly(t *testing.T) {
 	e := newEnv(t)
-	ada := e.register("ada")
-	publicID := createBoard(ada, obj{"title": "Open", "visibility": "public"})
-	privateID := createBoard(ada, obj{"title": "Closed"})
+	f := newChatFixture(e)
+	publicID := createBoard(f.ada, obj{"title": "Open", "visibility": "public", "team_id": f.teamID})
+	privateID := createBoard(f.ada, obj{"title": "Closed"})
 	visitor := e.newClient()
 
 	stream := visitor.mustOpenStream(publicID)
+	f.ada.say(f.ada.channelNamed("Open"), "members only")
 	e.notifyBoard(publicID, "card.created")
-	stream.next()
-
-	if _, status := visitor.openStream(privateID); status != http.StatusUnauthorized {
-		t.Fatalf("anonymous on private board: status %d", status)
+	if got := stream.next(); got["type"] != "card.created" {
+		t.Fatalf("got %v", got)
 	}
-	if _, status := e.register("bob").openStream(privateID); status != http.StatusNotFound {
+	stream.expectNoEvent()
+
+	for _, boardID := range []string{privateID, ""} {
+		if _, status := visitor.openStream(boardID); status != http.StatusUnauthorized {
+			t.Fatalf("anonymous on board %q: status %d", boardID, status)
+		}
+	}
+	if _, status := f.outsider.openStream(privateID); status != http.StatusNotFound {
 		t.Fatalf("stranger on private board: status %d", status)
 	}
+	if _, status := f.ada.openStream("not-a-uuid"); status != http.StatusNotFound {
+		t.Fatalf("malformed board id: status %d", status)
+	}
+}
+
+func TestStreamCarriesChatAndBoardEvents(t *testing.T) {
+	e := newEnv(t)
+	f := newChatFixture(e)
+	stream := f.bob.mustOpenStream(f.teamBoard)
+
+	message := f.ada.say(f.teamChannel, "hello")
+	e.notifyBoard(f.teamBoard, "card.created")
+
+	if got := stream.next(); got["type"] != "message.created" || got["message_id"] != id(message) {
+		t.Fatalf("got %v, want the chat message", got)
+	}
+	if got := stream.next(); got["type"] != "card.created" || got["board_id"] != f.teamBoard {
+		t.Fatalf("got %v, want the board event", got)
+	}
+	stream.expectNoEvent()
+}
+
+// A tab that switches boards closes its stream and opens one for the new board.
+func TestSwitchingBoardsFollowsTheNewBoardOnly(t *testing.T) {
+	e := newEnv(t)
+	ada := e.register("ada")
+	first := createBoard(ada, obj{"title": "One"})
+	second := createBoard(ada, obj{"title": "Two"})
+	old := ada.mustOpenStream(first)
+
+	old.disconnect()
+	old.expectClosed()
+	stream := ada.mustOpenStream(second)
+	e.notifyBoard(first, "card.created")
+	e.notifyBoard(second, "card.moved")
+
+	if got := stream.next(); got["type"] != "card.moved" || got["board_id"] != second {
+		t.Fatalf("got %v", got)
+	}
+	stream.expectNoEvent()
 }
 
 func TestCardMoveByAnotherUserReachesTheSubscriberWithTheClientID(t *testing.T) {

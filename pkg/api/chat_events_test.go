@@ -5,21 +5,12 @@ import (
 	"testing"
 )
 
-func (c *client) mustOpenChatStream() *eventStream {
-	c.t.Helper()
-	stream, status := c.openStreamAt("/api/chat/events")
-	if stream == nil {
-		c.t.Fatalf("open chat stream: status %d", status)
-	}
-	return stream
-}
-
 func TestChatStreamDeliversMessagesOfReadableChannelsOnly(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
 	createBoard(f.ada, obj{"title": "Secret", "team_id": f.teamID})
 	secretChannel := f.ada.channelNamed("Secret")
-	stream := f.bob.mustOpenChatStream()
+	stream := f.bob.mustOpenStream("")
 
 	f.ada.say(secretChannel, "not for bob")
 	f.ada.clientID = "tab-of-ada"
@@ -31,13 +22,13 @@ func TestChatStreamDeliversMessagesOfReadableChannelsOnly(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 	stream.expectNoEvent()
-	f.outsider.mustOpenChatStream().expectNoEvent()
+	f.outsider.mustOpenStream("").expectNoEvent()
 }
 
 func TestChatStreamReportsEditsDeletesAndReplies(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	stream := f.bob.mustOpenChatStream()
+	stream := f.bob.mustOpenStream("")
 	parent := id(f.ada.say(f.teamChannel, "question"))
 	stream.next()
 
@@ -56,7 +47,7 @@ func TestChatStreamReportsEditsDeletesAndReplies(t *testing.T) {
 func TestChatStreamRechecksAccessPerEvent(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	stream := f.bob.mustOpenChatStream()
+	stream := f.bob.mustOpenStream("")
 
 	// Revoke access behind the stream's back, so that no channels.changed reaches it first.
 	_, err := e.pool.Exec(t.Context(), `DELETE FROM team_members WHERE user_id = $1`, f.bob.id)
@@ -71,8 +62,8 @@ func TestChatStreamRechecksAccessPerEvent(t *testing.T) {
 func TestChatStreamFollowsMembershipChanges(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	stream := f.cy.mustOpenChatStream()
-	bystander := f.outsider.mustOpenChatStream()
+	stream := f.cy.mustOpenStream("")
+	bystander := f.outsider.mustOpenStream("")
 
 	f.ada.expect(http.StatusCreated, "POST", "/api/teams/"+f.teamID+"/members", obj{"user_id": f.cy.id, "role": "member"})
 	if got := stream.next(); got["type"] != "channels.changed" {
@@ -91,11 +82,4 @@ func TestChatStreamFollowsMembershipChanges(t *testing.T) {
 	}
 	f.ada.say(f.teamChannel, "cy has left")
 	stream.expectNoEvent()
-}
-
-func TestChatStreamNeedsLogin(t *testing.T) {
-	e := newEnv(t)
-	if _, status := e.newClient().openStreamAt("/api/chat/events"); status != http.StatusUnauthorized {
-		t.Fatalf("status %d", status)
-	}
 }

@@ -30,7 +30,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 | Frontend | React 18 + TypeScript + Vite, `react-router`, `@hello-pangea/dnd` for drag and drop | Mature drag and drop with the exact list/card feel, touch support |
 | Styling | Plain CSS with CSS custom properties for themes | Theming = swapping variables, no build-time CSS framework |
 | Markdown | `marked` + `DOMPurify` | Card descriptions and comments |
-| Live updates | Server-Sent Events per board, fed by Postgres `LISTEN/NOTIFY` | One-way push is enough; works with several backend instances |
+| Live updates | One Server-Sent Events stream per browser tab (chat plus the open board), fed by Postgres `LISTEN/NOTIFY` | One-way push is enough; works with several backend instances; one stream keeps tabs within the browser's six HTTP/1.1 connections per host |
 | Ordering | `position` as `double precision`; server computes the new position from the target index (midpoint), renumbers the list when gaps get too small | Clients only send "move to index N" |
 | IDs | UUID v4 (`gen_random_uuid()`) | Safe in URLs, no enumeration |
 
@@ -132,8 +132,8 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/boards/{id}/background-image` | multipart upload of a board photo (board admin) → board |
 | `GET /api/search?q=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
-| `GET /api/boards/{id}/events` | SSE stream of change events, see Live updates |
-| `/api/chat/...` | chat channels, messages, threads, read markers and `GET /api/chat/events`, see Chat |
+| `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
+| `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode}`, see "Registration modes" |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions, like deactivating; the last active admin cannot be demoted or deactivated (409) |
@@ -268,28 +268,55 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   `card.detail` is left out when the handler did not resolve it (checklist items, comment edits);
   clients treat that as "any card".
   Stars and team renames are not events: nobody else's view shows them.
-- **Receiving.** Each server process keeps one dedicated `LISTEN board_events` connection and
-  fans events out in process to the open streams of the board (`hub`). A stream that falls 32
-  events behind is dropped, so a slow client cannot block the others. If the LISTEN connection
-  breaks, all streams are closed and it reconnects with backoff (1s to 30s); browsers reconnect
-  and refetch.
-- **`GET /api/boards/{id}/events`** needs the `observer` role (public boards work logged out;
-  `401`/`404` as for the board itself). Response is `text/event-stream`; the first line
-  `: connected` is sent once LISTEN is active, then one `data: <payload>` frame per event and a
-  `: ping` comment every 25s. Before each event the server checks the subscriber's access again;
-  if it is gone the stream ends without sending it. `board.deleted` is sent and ends the stream.
+- **Receiving.** Each server process keeps one dedicated connection that `LISTEN`s on
+  `board_events`, `chat_events` and `user_events`, and fans events out in process to the open
+  streams they are for (`hub`, which indexes them by board and by user, so an event touches only
+  its streams). A stream that falls 32 events behind is dropped, so a slow client cannot block
+  the others; a dropped stream sends nothing more, not even what was queued for it. Every frame
+  must be written within 10s, or the stream ends: a reader that stopped reading cannot hold its
+  handler (which also runs the session check). If the LISTEN connection breaks, all streams are
+  closed and it reconnects with backoff (1s to 30s); browsers reconnect and refetch.
+- **Caps.** A user may hold 20 streams, a logged-out viewer 20 per address (`X-Real-IP` from
+  nginx, which is the only way to reach the server; else the peer address); more get `429`. A
+  server process holds at most 5000 streams; more get `503`. Constants in `pkg/api/events.go`.
+- **One stream per tab.** Browsers allow six HTTP/1.1 connections per host, so a tab holds a single
+  stream for everything (decided 2026-12-15; before, each tab had a board and a chat stream and
+  three tabs stalled every further request). `GET /api/me/events` carries the chat events of the
+  logged-in user (see Chat) and, with `?board=<id>`, the events of that one board. Logged-out
+  visitors use the same endpoint with the `board` of a public board and get no chat events;
+  without a board they get `401`. The board needs the `observer` role (`401`/`404` as for the
+  board itself, a malformed id is a `404`), checked before the stream starts. The old
+  `GET /api/boards/{id}/events` and `GET /api/chat/events` are gone (there were no other clients).
+  Notifications will go through this stream too.
+- **Wire format.** `text/event-stream`; the first line `: connected` is sent once LISTEN is active,
+  then one frame per event, named after its kind: `event: board` or `event: chat`, then
+  `data: <payload>`. A `: ping` comment follows every 25s. Before each board event the server
+  checks the subscriber's access to the board again; if it is gone the stream ends without
+  sending it. That holds for `board.deleted` too: it is sent after the delete, so it ends the
+  stream unsent (it would end the stream anyway). The browser then reconnects, is refused, and
+  carries on without the board (see Frontend).
 - **Revoked users.** Deactivating a user or resetting their password deletes their sessions and, in
   the same transaction, sends `pg_notify('user_events', {type: "user.revoked", user_id})`; every
-  server process then closes all board and chat streams of that user. Each ping also checks that
-  the stream's session still exists, as a backstop for a missed notification.
+  server process then closes all streams of that user. Each ping also checks that the stream's
+  session still exists, as a backstop for a missed notification.
 - **`client_id`.** The frontend sends a random per-tab id as `X-Client-Id` on its requests (at most 64 characters, longer ones are ignored); it is
   copied into the events that request causes, so the tab can skip its own events (its optimistic
   updates are already applied). Streams do not need the header.
-- **Frontend.** The board page opens an `EventSource`; on events from other tabs it refetches the
-  board (debounced, and not during a drag). The open card dialog refetches its card on events for
-  that card (or without a card id) and closes with a toast if the card was deleted or archived.
+- **Frontend stream.** `web/src/liveEvents.ts` owns the tab's one `EventSource`. The board page
+  follows its board (`followBoard`), the chat follows the user's chat events (`followChat`); a
+  tab has at most one of each. A change of either (another board, a login) reopens the stream
+  with the new URL, once after React's effects settled. Every follower gets `{type: "resync"}`
+  on each open after its first one, so it refetches what it may have missed, and also when the
+  server refuses the stream. A refused board (`404`, deleted, access lost) is dropped from the
+  URL and the stream is reopened without it, so the chat keeps working.
+- **Frontend board.** On events from other tabs the board page refetches the board (debounced,
+  and not during a drag). The open card dialog refetches its card on events for that card (or
+  without a card id) and closes with a toast if the card was deleted or archived.
   `board.deleted` or a lost stream with `401`/`404` on refetch sends the user home with a toast.
-  After a reconnect the board is refetched once.
+  After a resync the board is refetched once.
+- **Limit.** Each open tab still holds one connection; a sixth tab of the same browser
+  that is open at the same time waits until one is free. HTTP/2, which comes with TLS at the
+  reverse proxy, lifts the limit.
 
 ## User decisions
 
@@ -424,10 +451,11 @@ indicators come in a later round.
   counts.
 - **Live.** Chat events go through the same listener on a second NOTIFY channel,
   `chat_events`, payload `{channel_id, type: message.created|message.updated|message.deleted,
-  message_id, parent_id?, client_id?}`. The hub keeps chat subscribers per user: on connect the
-  server loads the channel ids the user can read and forwards matching events, rechecking access
-  per event like the board stream; membership changes (team, board) send
-  `channels.changed` so the client reloads its channel list.
+  message_id, parent_id?, client_id?}`. They reach the browser on the tab's one stream,
+  `GET /api/me/events` (see Live updates): on connect the server loads the channel ids the user
+  can read and forwards matching events, rechecking access per event like for boards;
+  membership changes (team, board) send `channels.changed` so the client reloads its channel
+  list.
 
 Data model:
 ```
@@ -483,15 +511,15 @@ API (all under `/api/chat`, all need a login):
 | `GET /messages/{id}` | one message (the client fetches it when an event arrives, so that refs are resolved for it) |
 | `GET /messages/{id}/replies` | all replies of a message, oldest first (threads are not paged) |
 | `PATCH /messages/{id}` / `DELETE /messages/{id}` | `{body}` / soft delete, own messages only |
-| `GET /events` | SSE stream, see below |
 
 A message is `{id, channel_id, parent_id, user_id, user_name, avatar_color, body, created_at,
 edited_at, deleted, reply_count, last_reply_at, refs}`; `reply_count` and `last_reply_at`
 ignore deleted replies.
 
 Live: the second NOTIFY channel is `chat_events` with `{type, channel_id, message_id,
-parent_id?, user_id?, client_id?}`; the one listener connection `LISTEN`s on both and the hub
-keeps chat streams next to the board streams. `GET /api/chat/events` loads the ids of the
+parent_id?, user_id?, client_id?}`; the one listener connection `LISTEN`s on both. The chat
+events are part of the tab's stream `GET /api/me/events` (frames named `chat`, see Live
+updates), for logged-in users only. The stream loads the ids of the
 channels the user can read when it opens, forwards `message.created|updated|deleted` for those
 only and checks access again before every event (a user who lost access stops getting events at
 once, even if no `channels.changed` reached the stream). `channels.changed` reloads that set and
@@ -506,10 +534,11 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
   panel covers the screen and the rail becomes a floating button. Open state and the last
   channel live in localStorage (`lanes.chat.open`, `lanes.chat.channel`, every access wrapped
   in try/catch). On a board page the channel of that board is selected once per board visited.
-- **State.** `ChatProvider` holds the channel list (unread counts), the one `EventSource` of the
-  tab and the panel state; views subscribe to events with `useChatEvents`. Events caused by the
-  tab itself (`client_id`) are skipped, the views apply the API response instead. After a
-  reconnect everything is reloaded. Opening a channel (or a message arriving in the open one)
+- **State.** `ChatProvider` holds the channel list (unread counts) and the panel state, and
+  follows the chat events of the tab's stream (`followChat` in `web/src/liveEvents.ts`); views
+  subscribe to events with `useChatEvents`. Events caused by the tab itself (`client_id`) are
+  skipped, the views apply the API response instead. After a resync (reconnect, board switch)
+  everything is reloaded. Opening a channel (or a message arriving in the open one)
   marks it read.
 - **Views.** `ChannelView` pages back with `before=<oldest id>` when scrolled to the top (the
   scroll position is kept), `ThreadView` shows a message with its replies, `MessageItem` has
@@ -744,9 +773,8 @@ cards you create. Planned, as part of the activity log task. Defaults taken:
 - **Who can watch.** Only real members (explicit board member, or team member of a
   team-visible board), the same rule as board chat; outsiders viewing an external board can't
   watch it. Losing access drops the watches and stops notifications.
-- **Live.** The per-user chat stream `GET /api/chat/events` (built) will be generalised to
-  `GET /api/me/events`, carrying chat and notification events (decided 2026-12-15; one stream
-  per tab instead of two); the chat section describes the stream as it is today.
+- **Live.** New notifications go to the tab's one stream, `GET /api/me/events` (built, see
+  Live updates), as frames named `notification` next to `board` and `chat`.
 - **Email** copies (per-user setting, off by default) come with the SMTP task.
 
 ## Trello import
@@ -869,7 +897,7 @@ Design notes behind them:
 - nginx reads its upstream from `LANES_SERVER_ADDR` (the nginx image renders `deploy/nginx.conf`
   as a template): in the pod everything shares localhost, in compose the server is its own host.
   nginx resolves the name once at start, so `web` needs a restart after `server` is recreated.
-  The SSE location has buffering off and a one hour read timeout.
+  The SSE location (`/api/me/events`) has buffering off and a one hour read timeout.
 
 ## Known limitations
 

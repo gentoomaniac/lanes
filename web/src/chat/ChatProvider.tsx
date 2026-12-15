@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMatch } from "react-router";
 import { api, clientId } from "../api";
-import { CHAT_RESYNC, type ChatChannel, type ChatEvent } from "./types";
+import { followChat, RESYNC } from "../liveEvents";
+import type { ChatChannel, ChatEvent } from "./types";
 
 const OPEN_KEY = "lanes.chat.open";
 const CHANNEL_KEY = "lanes.chat.channel";
@@ -38,7 +39,7 @@ interface Chat {
   selectChannel: (channelId: string | null) => void;
   /** Reloads the channel list (unread counts), coalescing calls that follow each other. */
   refreshChannels: () => void;
-  /** Calls handler for chat events of other tabs, and with CHAT_RESYNC after a reconnect. */
+  /** Calls handler for chat events of other tabs, and with RESYNC after an interruption. */
   subscribe: (handler: (event: ChatEvent) => void) => () => void;
 }
 
@@ -85,26 +86,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     loadChannels();
     const emit = (event: ChatEvent) => listeners.current.forEach((listener) => listener(event));
-    const source = new EventSource("/api/chat/events");
-    let hasOpened = false;
-    source.onopen = () => {
-      if (hasOpened) {
+    const unfollow = followChat((event: ChatEvent & { client_id?: string }) => {
+      if (event === RESYNC) {
         loadChannels();
-        emit(CHAT_RESYNC);
-      }
-      hasOpened = true;
-    };
-    source.onmessage = (message) => {
-      const event = JSON.parse(message.data) as ChatEvent & { client_id?: string };
-      if (event.type === "channels.changed") {
+        emit(event);
+      } else if (event.type === "channels.changed") {
         refreshChannels();
       } else if (event.client_id !== clientId) {
         refreshChannels();
         emit(event);
       }
-    };
+    });
     return () => {
-      source.close();
+      unfollow();
       clearTimeout(refreshTimer.current);
     };
   }, [loadChannels, refreshChannels]);
