@@ -351,6 +351,8 @@ Answers from the user (2026-12-15 question form):
   which makes it visible read-only without login to anyone with the link. Planned, refined later
   that day ("public is actually just a setting on boards"): visibility is only private or team,
   and `external` is a separate boolean on the board, so a team board can also be external.
+  Superseded the same day by "Board ownership and access" (visibility members | instance |
+  world, owner account or team, all members equal).
 - **Login and email:** add OIDC / SSO (local accounts stay as fallback) and SMTP email (invites,
   password reset, notifications), both configured in server settings.
 - **Reverse proxy / TLS:** support running behind a reverse proxy under a hostname with HTTPS
@@ -383,7 +385,41 @@ Later on 2026-12-15:
   public (built: the create dialog offers all three when a team is chosen; with external boards
   "public" becomes the separate external setting).
 - **Team admins** (team owners and admins) see and manage all of the team's boards, private ones
-  included (planned: "Team boards and team admins" in TASKS.md).
+  included (planned, now part of "Board ownership and access").
+
+## Board ownership and access (planned)
+
+Decided by the user on 2026-12-15; replaces the visibility private|team|public and the board
+roles admin|member|observer. There is no real data yet, so the migration may be simple.
+
+- **Owner and creator.** Every board has an owner and a creator. The owner is either an account
+  or a team; the creator is the account that made it. On a personal board both are the same
+  account; on a team board the owner is the team and the creator is the team member.
+- **Members.** People and teams can be added to a board. Members of a member team are board
+  members. The owner is always a member (for a team owner: all its members).
+- **One permission level.** All members have the same permissions: edit lists, cards, labels,
+  comments, attachments and links, rename the board, change its background, add and remove
+  members (except the owner). Only the owner deletes the board, changes its visibility and
+  transfers it. "The owner" is the account for a personal board and the team's owners and
+  admins for a team board (team admins see and manage all of the team's boards).
+- **Visibility** (replaces "public" boards):
+  - `members` ("People and teams"): only the board's members.
+  - `instance` ("Public"): every logged-in account on this instance can read it.
+  - `world`: anyone with the link can read it, also without logging in (the earlier
+    "external").
+  Non-members of an `instance` or `world` board read only (cards, comments, attachments); they
+  cannot watch it, chat in it or see member e-mail addresses. Search gets the option "include
+  public boards" (instance and world boards the user is not a member of).
+- **Defaults taken:** new boards are `members`; creating a team board needs team membership;
+  a team member may add other people (guests) to a team board; instance admins still join a
+  board explicitly (recorded) to read members-only content.
+- **Migration:** `team_id` boards get the team as owner and keep their explicit members;
+  personal boards keep their account owner; `public` becomes `world`; `team` and `private`
+  become `members`; every board_members role becomes plain membership; `owner_id` becomes
+  `created_by`. Everything built on board roles follows: permissions, chat channel access,
+  watching, card links (hidden cards), attachments, search, SSE rechecks, Trello import
+  ("mark as world"), the admin boards panel, the UI (member list without roles, board settings
+  with owner, visibility and transfer).
 
 ## Registration modes
 
