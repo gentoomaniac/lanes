@@ -16,6 +16,7 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
   const openCard = () => navigate({ pathname: `/b/${view.board.id}/c/${card.id}`, search });
   const labels = view.labels.filter((label) => card.label_ids.includes(label.id));
   const members = view.members.filter((member) => card.member_ids.includes(member.user_id));
+  const isChecklistDone = card.checklist_total > 0 && card.checklist_done === card.checklist_total;
 
   return (
     <Draggable draggableId={card.id} index={index} isDragDisabled={!canEdit || isFiltering}>
@@ -59,34 +60,34 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
                   Blocked
                 </span>
               )}
-              {card.due_at && (
-                <span className={`badge due-${dueState(card.due_at, card.due_complete)}`} title="Due date">
-                  <Icon name="clock" /> {formatDate(card.due_at)}
-                </span>
-              )}
               {card.has_description && (
                 <span className="badge" title="Has a description">
                   <Icon name="description" />
                 </span>
               )}
-              {card.checklist_total > 0 && (
-                <span className={`badge ${card.checklist_done === card.checklist_total ? "due-done" : ""}`} title="Checklist items done">
-                  <Icon name="checklist" /> {card.checklist_done}/{card.checklist_total}
-                </span>
-              )}
               {card.comment_count > 0 && (
-                <span className="badge" title="Comments">
+                <span className="badge" title={`${card.comment_count} comments`}>
                   <Icon name="comment" /> {card.comment_count}
                 </span>
               )}
               {card.attachment_count > 0 && (
-                <span className="badge" title="Attachments">
+                <span className="badge" title={`${card.attachment_count} attachments`}>
                   <Icon name="attachment" /> {card.attachment_count}
                 </span>
               )}
+              {card.checklist_total > 0 && (
+                <span className={`badge ${isChecklistDone ? "due-done" : ""}`} title={`Checklist: ${card.checklist_done} of ${card.checklist_total} items done`}>
+                  <Icon name="checklist" /> {card.checklist_done}/{card.checklist_total}
+                </span>
+              )}
               {card.link_count > 0 && (
-                <span className="badge" title="Linked cards">
+                <span className="badge" title={`${card.link_count} linked cards`}>
                   <Icon name="link" /> {card.link_count}
+                </span>
+              )}
+              {card.due_at && (
+                <span className={`badge due-${dueState(card.due_at, card.due_complete)}`} title="Due date">
+                  <Icon name="clock" /> {formatDate(card.due_at)}
                 </span>
               )}
               {members.length > 0 && (

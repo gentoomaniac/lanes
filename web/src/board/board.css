@@ -102,6 +102,10 @@
   max-width: 100%;
 }
 
+.members-popover .member-list {
+  margin: 0;
+}
+
 .members-popover .member-row {
   padding: 6px 4px;
 }
@@ -223,6 +227,20 @@
   padding: 4px 8px;
 }
 
+.list-count {
+  flex: none;
+  min-width: 22px;
+  margin-top: 3px;
+  padding: 0 7px;
+  border-radius: 10px;
+  background: var(--button-bg);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .list-watch-mark {
   flex: none;
   display: inline-flex;
@@ -258,11 +276,21 @@
   padding: 4px 8px 8px;
 }
 
+.list-footer .composer-open {
+  font-weight: 500;
+}
+
+/* Translucent, so the board photo shows through. */
 .add-list {
   background: rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(4px);
   border-radius: 12px;
   padding: 4px;
   color: #fff;
+}
+
+.add-list:hover {
+  background: rgba(255, 255, 255, 0.32);
 }
 
 .add-list .composer-open {
@@ -289,10 +317,12 @@
   cursor: pointer;
   overflow: hidden;
   flex: none;
+  min-width: 0;
   border: 2px solid transparent;
 }
 
-.card-front:hover {
+.card-front:hover,
+.card-front:focus-visible {
   border-color: var(--focus);
 }
 
@@ -347,7 +377,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 4px 4px;
   margin-top: 6px;
   color: var(--text-muted);
   font-size: 12px;
@@ -362,7 +392,7 @@
   align-items: center;
   gap: 4px;
   border-radius: 4px;
-  padding: 1px 4px;
+  padding: 1px 3px;
 }
 
 .badge.due-overdue {

@@ -1387,6 +1387,31 @@ features, not the look one to one:
 - On phones the dialog is a full screen sheet with these rows; on desktop the existing two
   column layout gains the same sections.
 
+## Board layout
+
+Asked for by the user on 2026-12-15 with a screenshot of a Trello board as the layout to improve
+upon, without the inbox, the Jira button and power-ups. Frontend only; the board JSON already has
+every count.
+
+- **Header.** One slim row: title (inline edit, ellipsis when long), then on the right the member
+  avatars (`BoardMembers`, up to four and "+N"), Filter, Star, Watch, the visibility badge and the
+  "..." board menu. The avatars open a popover with names and roles; editors get "Manage members",
+  which opens the board settings scrolled to the People section. The member row keeps its
+  phone rule: hidden for logged-in people (top bar and board menu cover them) and when it only
+  shows the viewer. Watch is an icon button with a tooltip (filled while watching), not a menu
+  entry: one click, and the state is visible. On phones the labels (Filter, visibility name) are
+  hidden and the row never wraps.
+- **Lists.** Rounded columns (dark in dark mode, light in light mode) with the title, a card count
+  pill (the cards shown, so a filter changes it) and the "..." menu; "+ Add a card" at the bottom;
+  "+ Add another list" is a translucent column so the board photo shows through.
+- **Card fronts.** Labels as pills on top, then the title (`overflow-wrap: anywhere`), then one
+  row of compact badges, each an icon with a number and a tooltip: watching, description,
+  comments, attachments, checklist done/total (green when complete), linked cards, due date (red
+  overdue, yellow soon, green complete), and the card's members as a small `AvatarStack` on the
+  right. Covers and link previews sit above the labels. The row wraps on narrow columns.
+- Avatars have fixed sizes in CSS, so loading pictures does not shift the layout. Keyboard focus
+  shows on cards (`:focus-visible` border) and buttons.
+
 ## Notifications
 
 Asked for by the user on 2026-12-15 (with a screenshot of Trello's notification panel):

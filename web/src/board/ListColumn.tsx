@@ -11,7 +11,7 @@ import { cardsOfList, toSummary, upsertCard } from "./model";
 import { setWatching } from "./watching";
 
 export function ListColumn({ list, index }: { list: List; index: number }) {
-  const { view, canEdit, canWatch, setView, reload, showError, isCardShown } = useBoard();
+  const { view, canEdit, canWatch, setView, reload, showError, isCardShown, isFiltering } = useBoard();
   const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
 
   const rename = async (title: string) => {
@@ -73,6 +73,9 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
               <h3 className="list-title">
                 <InlineEdit label="list title" value={list.title} isReadOnly={!canEdit} isMultiline onSave={(title) => void rename(title)} />
               </h3>
+              <span className="list-count" title={isFiltering ? `${cards.length} shown` : cards.length === 1 ? "1 card" : `${cards.length} cards`}>
+                {cards.length}
+              </span>
               {list.is_done && (
                 <span className="list-done-mark" title="Done list: cards in it count as done" aria-label="Done list">
                   <Icon name="check" size={16} />
