@@ -27,7 +27,12 @@ func newMailEnv(t *testing.T) mailEnv {
 
 func newMailEnvWithConfig(t *testing.T, cfg config.Config) mailEnv {
 	t.Helper()
-	e := newEnvWithConfig(t, cfg)
+	return newMailEnvOn(t, newEnvWithConfig(t, cfg))
+}
+
+// newMailEnvOn turns the env into one with mail: its first account becomes the admin who sets SMTP up.
+func newMailEnvOn(t *testing.T, e *env) mailEnv {
+	t.Helper()
 	m := mailEnv{env: e, admin: e.register("ada"), smtp: mailtest.New(t, mail.TLSNone)}
 	m.admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{
 		"smtp_host": "127.0.0.1", "smtp_port": m.smtp.Port, "smtp_tls": "none",

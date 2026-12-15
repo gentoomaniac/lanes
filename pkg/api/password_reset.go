@@ -180,6 +180,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 		return err
 	}
 
+	var email string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		// The user row is locked before the token is deleted, the order every other writer uses.
 		var userID string
@@ -203,8 +204,10 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(),
-			`UPDATE users SET password_hash = $2, must_change_password = false WHERE id = $1`, userID, string(hash)); err != nil {
+		err = tx.QueryRow(r.Context(),
+			`UPDATE users SET password_hash = $2, must_change_password = false WHERE id = $1 RETURNING email`,
+			userID, hash).Scan(&email)
+		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, userID); err != nil {
@@ -218,6 +221,9 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 	if err != nil {
 		return err
 	}
+	// The link proved the owner's access to the mailbox, so the failed logins that locked them
+	// out no longer count.
+	s.loginByAccount.clear(accountKey(email))
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

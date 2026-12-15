@@ -7,6 +7,10 @@ import "time"
 // can shrink them for one server instead of changing globals. The avatar and link preview limits
 // are still constants of their own files.
 type limits struct {
+	// LoginFailuresPerAccount and LoginFailuresPerAddress are the failed logins allowed within
+	// LoginWindow for one account (by email, existing or not) and for one client address.
+	LoginFailuresPerAccount, LoginFailuresPerAddress int
+	LoginWindow                                      time.Duration
 	// HashSlots bounds the bcrypt hashes and compares that run at once, so that a burst of
 	// logins cannot pin every CPU. A request waits HashSlotWait for a slot, then gets a 503.
 	HashSlots    int
@@ -15,7 +19,10 @@ type limits struct {
 
 func defaultLimits() limits {
 	return limits{
-		HashSlots:    4,
-		HashSlotWait: 2 * time.Second,
+		LoginFailuresPerAccount: 10,
+		LoginFailuresPerAddress: 30,
+		LoginWindow:             15 * time.Minute,
+		HashSlots:               4,
+		HashSlotWait:            2 * time.Second,
 	}
 }

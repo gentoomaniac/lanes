@@ -1,0 +1,157 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"math"
+	"net/http"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"github.com/rs/zerolog"
+)
+
+const (
+	// throttleLogLinesPerMinute caps the throttle events logged in total, whoever causes them.
+	throttleLogLinesPerMinute = 20
+	// emailHashLogLength is how much of the email hash a log line shows: enough to tell accounts
+	// apart, too little to look the address up.
+	emailHashLogLength = 12
+)
+
+// dummyPasswordHash is compared with the password of a login for an unknown email, so that the
+// answer takes as long as for a wrong password and does not tell whether the account exists.
+// It is a bcrypt hash of a random string at bcrypt.DefaultCost.
+const dummyPasswordHash = "$2a$10$RjhtD96HHzsTKqgm1.EU8.sAJYkzg1ElUwdXf3D6Mvv/VbzsFf642"
+
+// accountKey is what the login limits count an email by: a hash, so that the memory per key is
+// fixed and the log can name the account without revealing the address.
+func accountKey(email string) string {
+	sum := sha256.Sum256([]byte(normalizeEmail(email)))
+	return hex.EncodeToString(sum[:])
+}
+
+// loginAttempt is what a login reserved in the limits.
+type loginAttempt struct {
+	address, account reservation
+}
+
+// takeLoginAttempt counts a login against its client address and its account, and refuses it
+// when either has used up its failed logins. The attempt is counted before the password is
+// checked, so concurrent guesses cannot all slip under the limit; refundLoginAttempt gives it
+// back when the password was right. Every email counts, also one without an account, so the
+// answer does not tell the two apart.
+//
+// The address is reserved first, and a throttled address stops there: a client that is over its
+// limit cannot churn made-up emails through the account limiter.
+func (s *Server) takeLoginAttempt(account, ip string) (loginAttempt, error) {
+	var attempt loginAttempt
+	var isAllowed bool
+	var retryAfter time.Duration
+	attempt.address, isAllowed, retryAfter = s.loginByAddress.reserve(addressBucket(ip))
+	if !isAllowed {
+		return attempt, s.throttleLogin("address", addressBucket(ip), account, ip, retryAfter)
+	}
+	attempt.account, isAllowed, retryAfter = s.loginByAccount.reserve(account)
+	if !isAllowed {
+		s.loginByAddress.refund(attempt.address)
+		return attempt, s.throttleLogin("account", account, account, ip, retryAfter)
+	}
+	if !attempt.address.isTracked() {
+		s.throttleLog.warnLimiterFull("login address")
+	}
+	if !attempt.account.isTracked() {
+		s.throttleLog.warnLimiterFull("login account")
+	}
+	return attempt, nil
+}
+
+func (s *Server) refundLoginAttempt(attempt loginAttempt) {
+	s.loginByAddress.refund(attempt.address)
+	s.loginByAccount.refund(attempt.account)
+}
+
+// throttleLogin logs the event and builds the 429. limitKey is the key of the limit that was hit.
+func (s *Server) throttleLogin(limit, limitKey, account, ip string, retryAfter time.Duration) error {
+	s.throttleLog.log(limit, limitKey, account, ip)
+	minutes := max(int(math.Ceil(retryAfter.Minutes())), 1)
+	unit := "minutes"
+	if minutes == 1 {
+		unit = "minute"
+	}
+	err := newError(http.StatusTooManyRequests, fmt.Sprintf("Too many attempts. Try again in %d %s.", minutes, unit))
+	err.retryAfter = retryAfter
+	return err
+}
+
+// emailLocks serialise the logins of one email. A wrong password for an existing account waits
+// on the row lock of the user (login locks it), a made-up email has no row; without these locks
+// concurrent requests would take longer for the first than for the second and tell them apart.
+// The locks are striped, one per value of the first byte of the account key, so their number
+// is fixed; two emails on one stripe merely wait for each other.
+type emailLocks [256]chan struct{}
+
+func newEmailLocks() *emailLocks {
+	var locks emailLocks
+	for i := range locks {
+		locks[i] = make(chan struct{}, 1)
+	}
+	return &locks
+}
+
+func (l *emailLocks) acquire(ctx context.Context, account string, wait time.Duration) (release func(), err error) {
+	stripe, err := strconv.ParseUint(account[:2], 16, 8)
+	if err != nil {
+		return nil, err
+	}
+	return acquireSlot(ctx, l[stripe], wait)
+}
+
+// throttleLogger logs throttled logins without letting an attacker flood the log: one line per
+// limit key and window, at most throttleLogLinesPerMinute lines in all, and once a minute one
+// line that says how many were left out.
+type throttleLogger struct {
+	logger     zerolog.Logger
+	perKey     *rateLimiter
+	total      *rateLimiter
+	summary    *rateLimiter
+	suppressed atomic.Int64
+	// fullWarnings limits the "limiter is full" warning to one per limiter and minute.
+	fullWarnings *rateLimiter
+}
+
+func newThrottleLogger(logger zerolog.Logger, window time.Duration) *throttleLogger {
+	return &throttleLogger{
+		logger:  logger,
+		perKey:  newKeepingRateLimiter(1, window),
+		total:   newRateLimiter(throttleLogLinesPerMinute, time.Minute),
+		summary: newRateLimiter(1, time.Minute),
+
+		fullWarnings: newRateLimiter(1, time.Minute),
+	}
+}
+
+// warnLimiterFull says that a limiter is full of live keys, so that new keys go uncounted. It is
+// the sign of a flood of made-up emails or addresses, and the limit of those keys is off.
+func (t *throttleLogger) warnLimiterFull(name string) {
+	if t.fullWarnings.allow(name, 1) {
+		t.logger.Warn().Str("limiter", name).Msg("rate limiter is full of live keys, new keys are not counted")
+	}
+}
+
+func (t *throttleLogger) log(limit, limitKey, account, ip string) {
+	if !t.perKey.allow(limit+limitKey, 1) {
+		return
+	}
+	if !t.total.allow("", 1) {
+		t.suppressed.Add(1)
+		if t.summary.allow("", 1) {
+			t.logger.Warn().Int64("suppressed", t.suppressed.Swap(0)).Msg("more login throttle events not logged")
+		}
+		return
+	}
+	t.logger.Warn().Str("limit", limit).Str("ip", ip).Str("email_hash", account[:emailHashLogLength]).Msg("login throttled")
+}

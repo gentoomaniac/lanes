@@ -175,6 +175,25 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		return err
 	}
 	invalid := newError(http.StatusUnauthorized, "wrong email or password")
+	account := accountKey(body.Email)
+	attempt, err := s.takeLoginAttempt(account, s.clientIP(r))
+	if err != nil {
+		return err
+	}
+	// Only a failed login stays counted, so a busy server or a right password gives the attempt
+	// back. Logging in does not reset the count of the client address.
+	isFailure := true
+	defer func() {
+		if !isFailure {
+			s.refundLoginAttempt(attempt)
+		}
+	}()
+	unlock, err := s.loginLocks.acquire(r.Context(), account, s.hashSlotWait)
+	if err != nil {
+		isFailure = false
+		return err
+	}
+	defer unlock()
 	var u user
 	var token string
 	var expires time.Time
@@ -184,6 +203,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	// lock for last_login_at.
 	release, err := s.acquireHashSlot(r.Context())
 	if err != nil {
+		isFailure = false
 		return err
 	}
 	defer release()
@@ -195,6 +215,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 			normalizeEmail(body.Email)).Scan(&passwordHash, &isDeactivated, &u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL,
 			&u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
 		if errors.Is(err, pgx.ErrNoRows) {
+			_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(body.Password))
 			return invalid
 		}
 		if err != nil {
@@ -203,6 +224,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.Password)) != nil {
 			return invalid
 		}
+		isFailure = false
 		if isDeactivated {
 			return newError(http.StatusForbidden, "this account is deactivated")
 		}
