@@ -1,0 +1,28 @@
+// Small stroke icons (24x24 grid), so that the UI needs neither an icon font nor emoji.
+const PATHS = {
+  description: "M4 6h16M4 12h16M4 18h10",
+  checklist: "M4 5h16v14H4zM8 12l3 3 5-6",
+  comment: "M4 5h16v11H9l-5 4z",
+  clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2",
+  star: "M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.8 6.6 19.8l1.1-6.1L3.2 9.4l6.1-.8z",
+  lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+  team: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20v-1a5 5 0 0 1 10 0v1M16 11a2.5 2.5 0 1 0 0-5M17 14a4 4 0 0 1 4 4v2",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
+  archive: "M3 5h18v4H3zM5 9v10h14V9M10 13h4",
+  tag: "M3 12V4h8l10 10-8 8zM7.5 8.5h.01",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4",
+  move: "M4 12h16M15 7l5 5-5 5",
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {
+  return (
+    <svg className="icon" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}

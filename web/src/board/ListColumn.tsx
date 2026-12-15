@@ -1,0 +1,86 @@
+import { Draggable, Droppable } from "@hello-pangea/dnd";
+import { api, errorMessage } from "../api";
+import { Composer } from "../components/Composer";
+import { Icon } from "../components/Icon";
+import { InlineEdit } from "../components/InlineEdit";
+import { Popover } from "../components/Popover";
+import type { CardDetail, List } from "../types";
+import { useBoard } from "./BoardContext";
+import { CardFront } from "./CardFront";
+import { cardsOfList, toSummary, upsertCard } from "./model";
+
+export function ListColumn({ list, index }: { list: List; index: number }) {
+  const { view, canEdit, setView, showError } = useBoard();
+  const cards = cardsOfList(view.cards, list.id);
+
+  const rename = async (title: string) => {
+    setView((current) => ({ ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, title } : item)) }));
+    try {
+      await api.patch(`/lists/${list.id}`, { title });
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  };
+
+  const archive = async () => {
+    try {
+      await api.patch(`/lists/${list.id}`, { archived: true });
+      setView((current) => ({ ...current, lists: current.lists.filter((item) => item.id !== list.id), cards: current.cards.filter((card) => card.list_id !== list.id) }));
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  };
+
+  const addCard = async (title: string) => {
+    const created = await api.post<CardDetail>(`/lists/${list.id}/cards`, { title });
+    setView((current) => ({ ...current, cards: upsertCard(current.cards, toSummary(created)) }));
+  };
+
+  return (
+    <Draggable draggableId={list.id} index={index} isDragDisabled={!canEdit}>
+      {(listProvided, listSnapshot) => (
+        <div ref={listProvided.innerRef} {...listProvided.draggableProps} className="list-slot">
+          <section className={`list ${listSnapshot.isDragging ? "dragging" : ""}`} aria-label={list.title}>
+            <header className="list-header" {...listProvided.dragHandleProps}>
+              <h3 className="list-title">
+                <InlineEdit label="list title" value={list.title} isReadOnly={!canEdit} isMultiline onSave={(title) => void rename(title)} />
+              </h3>
+              {canEdit && (
+                <Popover button={<Icon name="more" size={16} />} buttonClassName="icon-button" buttonTitle="List actions" title="List actions" align="right">
+                  {(close) => (
+                    <div className="menu">
+                      <button
+                        className="menu-item"
+                        onClick={() => {
+                          close();
+                          void archive();
+                        }}
+                      >
+                        <Icon name="archive" /> Archive this list
+                      </button>
+                    </div>
+                  )}
+                </Popover>
+              )}
+            </header>
+            <Droppable droppableId={list.id} type="CARD">
+              {(provided, snapshot) => (
+                <div ref={provided.innerRef} {...provided.droppableProps} className={`list-cards ${snapshot.isDraggingOver ? "drop-target" : ""}`}>
+                  {cards.map((card, cardIndex) => (
+                    <CardFront key={card.id} card={card} index={cardIndex} />
+                  ))}
+                  {provided.placeholder}
+                </div>
+              )}
+            </Droppable>
+            {canEdit && (
+              <footer className="list-footer">
+                <Composer openLabel="Add a card" placeholder="Enter a title for this card…" submitLabel="Add card" isMultiline onSubmit={addCard} />
+              </footer>
+            )}
+          </section>
+        </div>
+      )}
+    </Draggable>
+  );
+}
