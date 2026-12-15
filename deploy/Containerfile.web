@@ -1,0 +1,8 @@
+# Build context: the repository root.
+#
+# For now web/ holds a static placeholder page that nginx serves as it is. When the React app
+# (Vite) arrives, add a node build stage in front that runs `npm ci && npm run build` in web/,
+# and copy /web/dist instead of web/ into the nginx image.
+FROM docker.io/library/nginx:stable
+COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY web/ /usr/share/nginx/html/

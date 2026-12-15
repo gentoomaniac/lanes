@@ -1,0 +1,14 @@
+# Build context: the repository root.
+FROM docker.io/library/golang:1.27.3 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd cmd
+COPY pkg pkg
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lanes ./cmd/lanes
+
+# The binary is static and the schema migrations are embedded, so nothing else is needed.
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /lanes /lanes
+EXPOSE 8000
+ENTRYPOINT ["/lanes"]

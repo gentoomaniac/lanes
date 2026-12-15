@@ -11,6 +11,17 @@ Go backend, PostgreSQL, React frontend, all in one podman pod behind nginx.
 
 ## Run
 
-Needs podman. `make up` builds and starts everything, then open `http://<this host>:8080`.
+Needs podman. `make up` builds the images and starts the pod, then open `http://<this host>:8080`.
 The first account you register becomes the instance admin. `make down` stops it (data is kept
-in the podman volume `lanes-pgdata`).
+in the podman volume `lanes-pgdata`); `make logs` follows the logs.
+
+Development: `make check` runs `go vet` and the tests against a throwaway Postgres container,
+`make build` builds `bin/lanes`. To run the server by hand:
+
+```
+DATABASE_URL=postgres://user:pass@localhost:5433/lanes bin/lanes -vv serve
+```
+
+`lanes migrate` only applies the database migrations. Settings (environment variable or flag):
+`DATABASE_URL`, `LISTEN_ADDR` (default `:8000`), `COOKIE_SECURE` (default `false`),
+`REGISTRATION_OPEN` (default `true`).

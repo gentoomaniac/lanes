@@ -195,5 +195,19 @@ Makefile            build, check, up, down, logs
 ## Running
 
 `make up` builds both images and (re)starts the pod; the app is at `http://<host>:8080`.
-`make down` stops it and keeps the data. `make check` runs Go vet/tests (against a throwaway
-Postgres container) and the frontend type check and build.
+`make down` stops it and keeps the data. `make check` runs Go vet and the tests against a
+throwaway Postgres container (random local port, removed afterwards); the frontend checks join it
+with task 2.
+
+Configuration (flags or environment variables of `lanes serve`): `DATABASE_URL` (required),
+`LISTEN_ADDR` (default `:8000`), `COOKIE_SECURE` (default `false`; set `true` behind HTTPS),
+`REGISTRATION_OPEN` (default `true`; the first account can always register). Use `-v`/`-vv` for
+more log output (the pod runs the server with `-vv`).
+
+The Postgres password (`lanes`) is written in `deploy/pod.yaml`: Postgres is only reachable
+inside the pod and this is a LAN setup. The server retries its database connection for up to two
+minutes, so it survives Postgres starting later. nginx proxies `/api/` to `127.0.0.1:8000`, with
+buffering off and a one hour read timeout for `/api/boards/{id}/events` (SSE, task 3).
+
+`deploy/Containerfile.web` currently copies the placeholder `web/index.html`; task 2 adds a node
+build stage there and serves `web/dist`.

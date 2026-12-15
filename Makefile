@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test check
+.PHONY: build test check images up down logs
 
 build:
 	mkdir -p bin
@@ -24,3 +24,17 @@ test:
 check:
 	go vet ./...
 	$(MAKE) test
+
+images:
+	podman build -t localhost/lanes-server:latest -f deploy/Containerfile.server .
+	podman build -t localhost/lanes-web:latest -f deploy/Containerfile.web .
+
+up: images
+	podman kube play --replace deploy/pod.yaml
+
+# Keeps the lanes-pgdata volume (no --force).
+down:
+	podman kube down deploy/pod.yaml
+
+logs:
+	podman pod logs --follow --names lanes

@@ -1,0 +1,60 @@
+# Start with `make up` (podman kube play). Only the web container publishes a port.
+#
+# The Postgres password is written here on purpose: Postgres is not published outside the pod,
+# and this is a LAN setup. Change it before the first start; it cannot be changed afterwards
+# without also changing it inside the database.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lanes-pgdata
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lanes
+spec:
+  containers:
+    - name: postgres
+      image: docker.io/library/postgres:17
+      env:
+        - name: POSTGRES_USER
+          value: lanes
+        - name: POSTGRES_PASSWORD
+          value: lanes
+        - name: POSTGRES_DB
+          value: lanes
+      volumeMounts:
+        - name: pgdata
+          mountPath: /var/lib/postgresql/data
+    - name: server
+      image: localhost/lanes-server:latest
+      imagePullPolicy: Never
+      # -vv logs at info level. The server retries its database connection, so it may start
+      # before Postgres is ready.
+      args: ["-vv", "serve"]
+      env:
+        - name: DATABASE_URL
+          value: postgres://lanes:lanes@127.0.0.1:5432/lanes?sslmode=disable
+        - name: LISTEN_ADDR
+          value: 127.0.0.1:8000
+        - name: COOKIE_SECURE
+          value: "false"
+        - name: REGISTRATION_OPEN
+          value: "true"
+    - name: web
+      image: localhost/lanes-web:latest
+      imagePullPolicy: Never
+      ports:
+        - containerPort: 80
+          hostPort: 8080
+          hostIP: 0.0.0.0
+  volumes:
+    - name: pgdata
+      persistentVolumeClaim:
+        claimName: lanes-pgdata
