@@ -204,7 +204,7 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 	return s.writeTeam(w, r, http.StatusOK, teamID, role)
 }
 
-// deleteTeam also deletes the team's boards (foreign key cascade).
+// deleteTeam also deletes the team's boards and tells their viewers once both are gone.
 func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) error {
 	teamID, err := pathID(r, "id")
 	if err != nil {
@@ -213,9 +213,24 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleOwner); err != nil {
 		return err
 	}
-	s.notifyTeamBoards(r, teamID, "board.deleted") // before the cascade removes the boards
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
+	var boardIDs []string
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `DELETE FROM boards WHERE team_id = $1 RETURNING id`, teamID)
+		if err != nil {
+			return err
+		}
+		boardIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID)
 		return err
+	})
+	if err != nil {
+		return err
+	}
+	for _, boardID := range boardIDs {
+		s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
