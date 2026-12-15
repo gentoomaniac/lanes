@@ -211,3 +211,12 @@
   border-radius: 8px;
   box-shadow: var(--shadow-raised);
 }
+
+.user-filter-results .menu-item {
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+
+.user-filter-results .menu-item.active {
+  background: var(--surface-hover);
+}

@@ -70,9 +70,17 @@ async function drag(from, to) {
 }
 
 /** Picks a user in the admin Boards tab's user filter; Ines owns exactly one board. */
-async function filterBoardsByUser(name) {
+async function filterBoardsByUser(name, pickerShot) {
+  await page.type('input[aria-label="Filter by user"]', "example");
+  await page.waitForSelector(".user-filter-results");
+  await shot(pickerShot);
+  await page.keyboard.down("Control");
+  await page.keyboard.press("a");
+  await page.keyboard.up("Control");
+  await page.keyboard.press("Backspace");
   await page.type('input[aria-label="Filter by user"]', name);
-  await clickText(".user-filter-results .menu-item", name);
+  await page.waitForSelector(".user-filter-results .menu-item");
+  await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelectorAll(".admin-boards tbody tr").length === 1);
 }
 
@@ -791,7 +799,7 @@ try {
   await page.waitForSelector(".admin-tabs");
   await clickText(".admin-tabs button", "Boards");
   await page.waitForSelector(".admin-boards tbody tr");
-  await filterBoardsByUser("Ines");
+  await filterBoardsByUser("Ines", "05r-admin-boards-picker-light");
   await shot("05p-admin-boards-light");
   await page.click('button[aria-label="Clear user filter"]');
   await page.type('.board-filters input[type="search"]', "Ines");
@@ -907,7 +915,7 @@ try {
   await shot("11-admin-users-phone");
   await clickText(".admin-tabs button", "Boards");
   await page.waitForSelector(".admin-boards tbody tr");
-  await filterBoardsByUser("Ines");
+  await filterBoardsByUser("Ines", "11c-admin-boards-picker-phone");
   await shot("11b-admin-boards-phone");
   await page.setViewport({ width: 1280, height: 800 });
 
@@ -920,7 +928,7 @@ try {
   await shot("08d-admin-users-dark");
   await clickText(".admin-tabs button", "Boards");
   await page.waitForSelector(".admin-boards tbody tr");
-  await filterBoardsByUser("Ines");
+  await filterBoardsByUser("Ines", "08h-admin-boards-picker-dark");
   await shot("08g-admin-boards-dark");
   await clickText(".admin-tabs button", "Invites");
   await page.waitForSelector(".member-row");
