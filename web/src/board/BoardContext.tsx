@@ -6,10 +6,11 @@ import type { BoardEvent } from "./liveUpdates";
 
 export interface BoardContextValue {
   view: BoardView;
-  /** Admins and members may change lists and cards; observers and logged-out visitors may not. */
+  /** Owners and editors may change lists and cards; viewers, readers and logged-out visitors may not. */
   canEdit: boolean;
-  isAdmin: boolean;
-  /** Only real members of the board can watch it, its lists and cards. */
+  /** Only the owner deletes the board, changes its visibility and transfers it. */
+  isOwner: boolean;
+  /** Only members of the board (not mere readers) can watch it, its lists and cards. */
   canWatch: boolean;
   setView: Dispatch<SetStateAction<BoardView>>;
   /** Refetches the board, e.g. after the server renumbered positions or a change failed. */

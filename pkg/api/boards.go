@@ -530,7 +530,7 @@ func (s *Server) starBoard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleViewer); err != nil {
 		return err
 	}
 	_, err = s.db.Exec(r.Context(),

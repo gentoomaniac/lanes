@@ -4,27 +4,27 @@ import { api, errorMessage } from "../api";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { Popover } from "../components/Popover";
 import { UserSearch } from "../components/UserSearch";
-import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User, Visibility } from "../types";
+import { VISIBILITIES, VISIBILITY_NAMES } from "../components/visibility";
+import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User } from "../types";
 import { UserFilter } from "./UserFilter";
 
 const FILTER_DEBOUNCE_MS = 250;
 const PERSONAL = "personal";
-const VISIBILITIES: Visibility[] = ["private", "team", "public"];
 
 /** What the admin is doing to a board in a dialog; the other row actions need no dialog. */
-type DialogKind = "join" | "delete" | "move" | "transfer" | "personal";
+type DialogKind = "join" | "delete" | "transferToTeam" | "transferToUser";
 interface OpenDialog {
   kind: DialogKind;
   board: AdminBoard;
 }
 
-/** All boards of the server, metadata only. Reading one needs "Join as admin", which is recorded. */
+/** All boards of the server, metadata only. Reading one needs "Join as editor", which is recorded. */
 export function BoardsTab() {
   const [boards, setBoards] = useState<AdminBoard[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [teams, setTeams] = useState<NamedRef[]>([]);
   const [search, setSearch] = useState("");
-  const [teamFilter, setTeamFilter] = useState("");
+  const [ownerFilter, setOwnerFilter] = useState("");
   const [userFilter, setUserFilter] = useState<AdminUser | null>(null);
   const [relationFilter, setRelationFilter] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState("");
@@ -44,7 +44,7 @@ export function BoardsTab() {
       const request = ++latestRequest.current;
       const params = new URLSearchParams();
       if (search.trim()) params.set("q", search.trim());
-      if (teamFilter) params.set("team_id", teamFilter);
+      if (ownerFilter) params.set("owner_team_id", ownerFilter);
       if (userFilter) params.set("user_id", userFilter.id);
       if (userFilter && relationFilter) params.set("relation", relationFilter);
       if (visibilityFilter) params.set("visibility", visibilityFilter);
@@ -63,7 +63,7 @@ export function BoardsTab() {
         if (request === latestRequest.current) setIsLoading(false);
       }
     },
-    [search, teamFilter, userFilter, relationFilter, visibilityFilter, archivedFilter],
+    [search, ownerFilter, userFilter, relationFilter, visibilityFilter, archivedFilter],
   );
 
   useEffect(() => {
@@ -82,17 +82,17 @@ export function BoardsTab() {
   return (
     <section className="admin-section admin-boards-section stack">
       <h2>Boards</h2>
-      <p className="hint">Titles and numbers only. To read a board, join it as admin, which is recorded in the board's activity log.</p>
+      <p className="hint">Titles and numbers only. To read a board, join it as an editor, which is recorded in the board's activity log.</p>
       <div className="invite-form board-filters">
         <label>
           Search
           <input type="search" placeholder="Board title" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
         <label>
-          Team
-          <select value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
+          Owner
+          <select value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)}>
             <option value="">All</option>
-            <option value={PERSONAL}>Personal boards</option>
+            <option value={PERSONAL}>Owned by a person</option>
             {teams.map((team) => (
               <option key={team.id} value={team.id}>
                 {team.name}
@@ -120,7 +120,7 @@ export function BoardsTab() {
             <option value="">All</option>
             {VISIBILITIES.map((visibility) => (
               <option key={visibility} value={visibility}>
-                {visibility}
+                {VISIBILITY_NAMES[visibility]}
               </option>
             ))}
           </select>
@@ -140,7 +140,6 @@ export function BoardsTab() {
         <thead>
           <tr>
             <th>Board</th>
-            <th>Team</th>
             <th>Owner</th>
             <th>Visibility</th>
             <th>Members</th>
@@ -158,9 +157,8 @@ export function BoardsTab() {
                 {board.title}
                 {board.archived && <span className="role-badge">archived</span>}
               </td>
-              <td data-label="Team">{board.team ? board.team.name : "Personal"}</td>
-              <td data-label="Owner">{board.owner.name}</td>
-              <td data-label="Visibility">{board.visibility}</td>
+              <td data-label="Owner">{board.owner_team ? `${board.owner_team.name} (team)` : board.owner_user?.name}</td>
+              <td data-label="Visibility">{VISIBILITY_NAMES[board.visibility]}</td>
               <td data-label="Members">{board.member_count}</td>
               <td data-label="Cards">{board.card_count}</td>
               <td data-label="Last activity">{new Date(board.last_activity).toLocaleDateString()}</td>
@@ -199,10 +197,8 @@ export function BoardsTab() {
           }}
         />
       )}
-      {dialog?.kind === "move" && <MoveToTeam board={dialog.board} teams={teams} change={change} onClose={() => setDialog(null)} />}
-      {(dialog?.kind === "transfer" || dialog?.kind === "personal") && (
-        <PickOwner board={dialog.board} isMakingPersonal={dialog.kind === "personal"} change={change} onClose={() => setDialog(null)} />
-      )}
+      {dialog?.kind === "transferToTeam" && <TransferToTeam board={dialog.board} teams={teams} change={change} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "transferToUser" && <TransferToUser board={dialog.board} change={change} onClose={() => setDialog(null)} />}
     </section>
   );
 }
@@ -229,27 +225,22 @@ function BoardMenu({ board, change, openDialog }: BoardMenuProps) {
               </Link>
             ) : (
               <button className="menu-item" onClick={run(() => openDialog("join"))}>
-                Join as admin…
+                Join as editor…
               </button>
             )}
             <button className="menu-item" onClick={run(() => void change({ archived: !board.archived }))}>
               {board.archived ? "Restore" : "Archive"}
             </button>
-            {VISIBILITIES.filter((visibility) => visibility !== board.visibility && (visibility !== "team" || board.team)).map((visibility) => (
+            {VISIBILITIES.filter((visibility) => visibility !== board.visibility).map((visibility) => (
               <button key={visibility} className="menu-item" onClick={run(() => void change({ visibility }))}>
-                Make {visibility}
+                Make visible to: {VISIBILITY_NAMES[visibility].toLowerCase()}
               </button>
             ))}
-            <button className="menu-item" onClick={run(() => openDialog("move"))}>
-              Move to team…
+            <button className="menu-item" onClick={run(() => openDialog("transferToTeam"))}>
+              Transfer to a team…
             </button>
-            {board.team && (
-              <button className="menu-item" onClick={run(() => openDialog("personal"))}>
-                Make personal…
-              </button>
-            )}
-            <button className="menu-item" onClick={run(() => openDialog("transfer"))}>
-              Transfer owner…
+            <button className="menu-item" onClick={run(() => openDialog("transferToUser"))}>
+              Transfer to a person…
             </button>
             <button className="menu-item danger" onClick={run(() => openDialog("delete"))}>
               Delete…
@@ -278,11 +269,11 @@ function ConfirmJoin({ board, onClose, onJoined }: BoardDialogProps & { onJoined
   };
 
   return (
-    <Dialog title="Join as admin" onClose={onClose}>
-      <DialogHeader title="Join as admin" onClose={onClose} />
+    <Dialog title="Join as editor" onClose={onClose}>
+      <DialogHeader title="Join as editor" onClose={onClose} />
       <div className="dialog-body stack">
         <p>
-          You become an admin of <strong>{board.title}</strong> and can read everything on it. The join is recorded in the board's
+          You become an editor of <strong>{board.title}</strong> and can read everything on it. The join is recorded in the board's
           activity log.
         </p>
         {error && <p className="form-error">{error}</p>}
@@ -339,14 +330,14 @@ interface ChangeDialogProps extends BoardDialogProps {
   change: (board: AdminBoard, body: object) => Promise<void>;
 }
 
-function MoveToTeam({ board, teams, change, onClose }: ChangeDialogProps & { teams: NamedRef[] }) {
-  const [teamId, setTeamId] = useState(board.team?.id ?? teams[0]?.id ?? "");
+function TransferToTeam({ board, teams, change, onClose }: ChangeDialogProps & { teams: NamedRef[] }) {
+  const [teamId, setTeamId] = useState(board.owner_team?.id ?? teams[0]?.id ?? "");
   const [error, setError] = useState("");
 
-  const move = async (event: FormEvent) => {
+  const transfer = async (event: FormEvent) => {
     event.preventDefault();
     try {
-      await change(board, { team_id: teamId });
+      await change(board, { owner_team_id: teamId });
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -354,11 +345,11 @@ function MoveToTeam({ board, teams, change, onClose }: ChangeDialogProps & { tea
   };
 
   return (
-    <Dialog title="Move to team" onClose={onClose}>
-      <DialogHeader title="Move to team" onClose={onClose} />
-      <form className="dialog-body stack" onSubmit={move}>
+    <Dialog title="Transfer to a team" onClose={onClose}>
+      <DialogHeader title="Transfer to a team" onClose={onClose} />
+      <form className="dialog-body stack" onSubmit={transfer}>
         <label>
-          Team for {board.title}
+          New owner of {board.title}
           <select value={teamId} onChange={(e) => setTeamId(e.target.value)} required>
             {teams.map((team) => (
               <option key={team.id} value={team.id}>
@@ -367,13 +358,14 @@ function MoveToTeam({ board, teams, change, onClose }: ChangeDialogProps & { tea
             ))}
           </select>
         </label>
+        <p className="hint">The previous owner stays on the board as an editor.</p>
         {error && <p className="form-error">{error}</p>}
         <div className="dialog-footer">
           <button type="button" className="button" onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary" disabled={!teamId || teamId === board.team?.id}>
-            Move
+          <button className="button primary" disabled={!teamId || teamId === board.owner_team?.id}>
+            Transfer
           </button>
         </div>
       </form>
@@ -381,20 +373,14 @@ function MoveToTeam({ board, teams, change, onClose }: ChangeDialogProps & { tea
   );
 }
 
-/** Picks the new owner; the same dialog transfers a board and makes a team board personal. */
-function PickOwner({ board, isMakingPersonal, change, onClose }: ChangeDialogProps & { isMakingPersonal: boolean }) {
+function TransferToUser({ board, change, onClose }: ChangeDialogProps) {
   const [owner, setOwner] = useState<User | null>(null);
   const [error, setError] = useState("");
-  const title = isMakingPersonal ? "Make personal" : "Transfer owner";
 
   const confirm = async () => {
     if (!owner) return;
-    // A personal board cannot be visible to a team, so it is made private.
-    const body = isMakingPersonal
-      ? { team_id: null, owner_id: owner.id, ...(board.visibility === "team" && { visibility: "private" }) }
-      : { owner_id: owner.id };
     try {
-      await change(board, body);
+      await change(board, { owner_user_id: owner.id });
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -402,11 +388,11 @@ function PickOwner({ board, isMakingPersonal, change, onClose }: ChangeDialogPro
   };
 
   return (
-    <Dialog title={title} onClose={onClose}>
-      <DialogHeader title={title} onClose={onClose} />
+    <Dialog title="Transfer to a person" onClose={onClose}>
+      <DialogHeader title="Transfer to a person" onClose={onClose} />
       <div className="dialog-body stack">
         <p>
-          {isMakingPersonal ? "Choose the owner of" : "Choose the new owner of"} <strong>{board.title}</strong>. They become a board admin.
+          Choose the new owner of <strong>{board.title}</strong>. The previous owner stays on the board as an editor.
         </p>
         <UserSearch excludedUserIds={[]} onPick={setOwner} />
         {owner && (
@@ -420,7 +406,7 @@ function PickOwner({ board, isMakingPersonal, change, onClose }: ChangeDialogPro
             Cancel
           </button>
           <button className="button primary" disabled={!owner} onClick={() => void confirm()}>
-            {isMakingPersonal ? "Make personal" : "Transfer"}
+            Transfer
           </button>
         </div>
       </div>

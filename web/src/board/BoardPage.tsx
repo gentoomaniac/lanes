@@ -95,9 +95,9 @@ export function BoardPage() {
     const filterContext = { labels: view.labels, members: view.members, myUserId: user?.id, now: Date.now() };
     return {
       view,
-      canEdit: view.my_role !== "observer",
-      isAdmin: view.my_role === "admin",
-      canWatch: user !== null && view.members.some((member) => member.user_id === user.id),
+      canEdit: view.my_role === "editor" || view.my_role === "owner",
+      isOwner: view.my_role === "owner",
+      canWatch: view.my_role !== "reader",
       // Everything below BoardPage renders only while the view is loaded, so it never sees null.
       setView: setView as BoardContextValue["setView"],
       reload,
@@ -161,6 +161,12 @@ export function BoardPage() {
     <BoardContext.Provider value={context}>
       <div className="board-page" style={backgroundStyle(view.board.background)}>
         <BoardHeader />
+        {view.my_role === "reader" && (
+          <p className="board-notice" role="status">
+            You can read this board but not change it.{" "}
+            {user ? "Ask a member to add you if you need to edit." : <Link to="/login" state={{ from: location.pathname }}>Log in</Link>}
+          </p>
+        )}
         <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
           <Droppable droppableId="board" type="LIST" direction="horizontal">
             {(provided) => (

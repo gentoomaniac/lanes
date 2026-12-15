@@ -2,7 +2,8 @@ import { useEffect, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
 import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
-import type { Board, Team, TrelloPreview } from "../types";
+import { VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
+import type { Board, Team, TrelloPreview, Visibility } from "../types";
 import { TrelloAccountImport } from "./TrelloAccountImport";
 import "./import-trello.css";
 
@@ -13,7 +14,7 @@ export function ImportTrelloPage() {
   const [isDragging, setIsDragging] = useState(false);
   const [teams, setTeams] = useState<Team[]>([]);
   const [teamId, setTeamId] = useState("");
-  const [isExternal, setIsExternal] = useState(false);
+  const [visibility, setVisibility] = useState<Visibility>("members");
   const [mapping, setMapping] = useState<MemberMapping>({});
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState("");
@@ -32,7 +33,7 @@ export function ImportTrelloPage() {
       const result = await api.post<TrelloPreview>("/import/trello/preview", form);
       setFile(chosen);
       setPreview(result);
-      setIsExternal(false);
+      setVisibility("members");
       setMapping(suggestedMapping(result.members));
     } catch (e) {
       setFile(null);
@@ -49,7 +50,7 @@ export function ImportTrelloPage() {
     setIsBusy(true);
     try {
       const form = new FormData();
-      form.append("options", JSON.stringify({ team_id: teamId || null, external: isExternal, mapping: nullIfSkipped(mapping) }));
+      form.append("options", JSON.stringify({ owner_team_id: teamId || null, visibility, mapping: nullIfSkipped(mapping) }));
       form.append("file", file);
       const board = await api.post<Board>("/import/trello", form);
       navigate(`/b/${board.id}`);
@@ -127,7 +128,7 @@ export function ImportTrelloPage() {
             <label>
               Owner
               <select value={teamId} onChange={(event) => setTeamId(event.target.value)}>
-                <option value="">Personal (just me and the people mapped above)</option>
+                <option value="">Me (the people mapped above join as editors)</option>
                 {teams.map((team) => (
                   <option key={team.id} value={team.id}>
                     Team: {team.name}
@@ -135,12 +136,18 @@ export function ImportTrelloPage() {
                 ))}
               </select>
             </label>
-            {teamId && <p className="hint">Everybody you mapped must be a member of the team. The board is visible to the whole team.</p>}
-            <label className="import-checkbox">
-              <input type="checkbox" checked={isExternal} onChange={(event) => setIsExternal(event.target.checked)} />
-              <span>Make the board external: anyone with the link can read it</span>
+            {teamId && <p className="hint">Everybody you mapped must be a member of the team. The whole team can edit the board.</p>}
+            <label>
+              Visibility
+              <select value={visibility} onChange={(event) => setVisibility(event.target.value as Visibility)}>
+                {VISIBILITIES.map((option) => (
+                  <option key={option} value={option}>
+                    {VISIBILITY_LABELS[option]}
+                  </option>
+                ))}
+              </select>
             </label>
-            {preview.is_public && !isExternal && <p className="hint">The board was public in Trello; it is not external here unless you tick this.</p>}
+            {preview.is_public && visibility === "members" && <p className="hint">The board was public in Trello; it is only visible to its members here unless you choose another visibility.</p>}
             <div className="import-actions">
               <button className="button primary" onClick={() => void importBoard()} disabled={isBusy}>
                 Import board

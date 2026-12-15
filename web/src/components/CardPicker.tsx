@@ -17,6 +17,8 @@ interface CardPickerProps {
   /** What the user typed; the picker searches the cards they can reach for it. */
   query: string;
   onPick: (card: SearchResult) => void;
+  /** Also searches the public boards of others (the top bar search offers it, the chat does not). */
+  includePublic?: boolean;
 }
 
 /**
@@ -25,8 +27,8 @@ interface CardPickerProps {
  * `query` and forwards key presses to `handleKeyDown` through a ref. It renders nothing until
  * there is a query.
  */
-export const CardPicker = forwardRef<CardPickerHandle, CardPickerProps>(function CardPicker({ query, onPick }, ref) {
-  const results = useCardSearch(query);
+export const CardPicker = forwardRef<CardPickerHandle, CardPickerProps>(function CardPicker({ query, onPick, includePublic }, ref) {
+  const results = useCardSearch(query, includePublic);
   const { activeIndex, handleKeyDown } = useListSelection(results, onPick);
   useImperativeHandle(ref, () => ({ handleKeyDown }));
 

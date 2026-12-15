@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import { api } from "../../api";
-import { useSession } from "../../session";
 import type { Attachment, CardDetail } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
@@ -58,8 +57,7 @@ interface CardAttachmentsProps {
 }
 
 export function CardAttachments({ card, setCard, uploads, onUpload, onSetCover }: CardAttachmentsProps) {
-  const { user } = useSession();
-  const { canEdit, isAdmin } = useBoard();
+  const { canEdit } = useBoard();
   const attempt = useAttempt();
   const confirm = useConfirm();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -127,11 +125,9 @@ export function CardAttachments({ card, setCard, uploads, onUpload, onSetCover }
                         {isCover ? "Remove cover" : "Make cover"}
                       </button>
                     )}
-                    {(isAdmin || attachment.uploaded_by === user?.id) && (
-                      <button className="button danger" onClick={() => void remove(attachment)}>
-                        Delete
-                      </button>
-                    )}
+                    <button className="button danger" onClick={() => void remove(attachment)}>
+                      Delete
+                    </button>
                   </span>
                 )}
               </div>

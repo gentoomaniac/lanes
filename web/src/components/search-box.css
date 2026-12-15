@@ -46,3 +46,17 @@
 .search-results:empty {
   display: none;
 }
+
+.search-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.search-box .search-option input {
+  flex: none;
+  padding: 0;
+}

@@ -1,8 +1,12 @@
 // Shapes of the JSON API, see docs/design.md ("API details").
 
 export type Theme = "system" | "light" | "dark";
-export type Visibility = "private" | "team" | "public";
-export type BoardRole = "admin" | "member" | "observer";
+/** Who besides its members may read a board: nobody, every account of the instance, anybody. */
+export type Visibility = "members" | "instance" | "world";
+/** What a person may do on a board; "reader" reads an instance or world board without being a member. */
+export type BoardRole = "owner" | "editor" | "viewer" | "reader";
+/** The roles a member is added with. */
+export type MemberRole = "editor" | "viewer";
 export type TeamRole = "owner" | "admin" | "member";
 
 export interface User {
@@ -26,9 +30,18 @@ export interface Person {
 }
 
 export interface BoardMember extends Person {
-  role: BoardRole;
-  /** "team" members only come from the team's visibility and are managed on the team page. */
-  source: "board" | "team";
+  /** The effective role, whatever the sources. */
+  role: "owner" | MemberRole;
+  /** "owner" is the owning account, "board" an explicit row, "team" comes through a team and is managed there. */
+  source: "owner" | "board" | "team";
+}
+
+/** A team that owns a board or is a member of it. */
+export interface BoardTeam {
+  team_id: string;
+  name: string;
+  role: MemberRole;
+  source: "owner" | "board";
 }
 
 export interface TeamMember extends Person {
@@ -47,8 +60,10 @@ export interface Team {
 export interface Board {
   id: string;
   title: string;
-  team_id: string | null;
-  owner_id: string;
+  /** Exactly one of the two owner fields is set. */
+  owner_user_id: string | null;
+  owner_team_id: string | null;
+  created_by: string;
   visibility: Visibility;
   background: string;
   archived: boolean;
@@ -56,7 +71,7 @@ export interface Board {
   starred: boolean;
 }
 
-/** A closed board; only its admins can restore or delete it. */
+/** A closed board; editors can restore it, only its owner can delete it. */
 export interface ArchivedBoard extends Board {
   my_role: BoardRole;
 }
@@ -116,6 +131,7 @@ export interface BoardView {
   board: Board;
   my_role: BoardRole;
   members: BoardMember[];
+  teams: BoardTeam[];
   /** The user watches the board. */
   watching: boolean;
   labels: Label[];
@@ -370,8 +386,10 @@ export interface NamedRef {
 export interface AdminBoard {
   id: string;
   title: string;
-  team: NamedRef | null;
-  owner: NamedRef;
+  /** Exactly one of the two owners is set. */
+  owner_user: NamedRef | null;
+  owner_team: NamedRef | null;
+  created_by: NamedRef;
   visibility: Visibility;
   archived: boolean;
   member_count: number;

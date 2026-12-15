@@ -1,22 +1,19 @@
 import { useState } from "react";
 import { api, errorMessage } from "../api";
 import { AvatarStack } from "../components/Avatar";
-import { VISIBILITY_LABELS } from "../components/CreateBoardDialog";
 import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
 import { Popover } from "../components/Popover";
+import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_ICONS, VISIBILITY_LABELS, VISIBILITY_NAMES } from "../components/visibility";
 import { useSession } from "../session";
-import type { Board, Visibility } from "../types";
+import type { Board } from "../types";
 import { useBoard } from "./BoardContext";
 import { setWatching } from "./watching";
 import { BoardFilter } from "./BoardFilter";
 import { BoardSettings } from "./BoardSettings";
 
-const VISIBILITY_ICONS: Record<Visibility, "lock" | "team" | "globe"> = { private: "lock", team: "team", public: "globe" };
-const VISIBILITY_NAMES: Record<Visibility, string> = { private: "Private", team: "Team", public: "Public" };
-
 export function BoardHeader() {
-  const { view, isAdmin, canWatch, setView, showError } = useBoard();
+  const { view, canEdit, isOwner, canWatch, setView, showError } = useBoard();
   const { user } = useSession();
   const { board } = view;
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -60,9 +57,9 @@ export function BoardHeader() {
   return (
     <header className="board-header">
       <h1 className="board-title">
-        <InlineEdit label="board title" value={board.title} isReadOnly={!isAdmin} onSave={(title) => void patchBoard({ title })} />
+        <InlineEdit label="board title" value={board.title} isReadOnly={!canEdit} onSave={(title) => void patchBoard({ title })} />
       </h1>
-      {user && (
+      {user && canWatch && (
         <button className={`board-button icon ${board.starred ? "starred" : ""}`} aria-label={board.starred ? "Unstar board" : "Star board"} title="Star" onClick={() => void toggleStar()}>
           <Icon name="star" size={16} />
         </button>
@@ -72,35 +69,35 @@ export function BoardHeader() {
           <Icon name="eye" /> {view.watching ? "Watching" : "Watch"}
         </button>
       )}
-      {isAdmin ? (
+      {isOwner ? (
         <Popover button={visibilityBadge} buttonClassName="board-button" buttonTitle="Change visibility" title="Visibility">
           {(close) => (
             <div className="menu">
-              {(Object.keys(VISIBILITY_LABELS) as Visibility[])
-                .filter((option) => option !== "team" || board.team_id !== null)
-                .map((option) => (
-                  <button
-                    key={option}
-                    className="menu-item"
-                    onClick={() => {
-                      close();
-                      void patchBoard({ visibility: option });
-                    }}
-                  >
-                    <Icon name={VISIBILITY_ICONS[option]} /> {VISIBILITY_LABELS[option]}
-                    {option === board.visibility && " ✓"}
-                  </button>
-                ))}
+              {VISIBILITIES.map((option) => (
+                <button
+                  key={option}
+                  className="menu-item"
+                  onClick={() => {
+                    close();
+                    void patchBoard({ visibility: option });
+                  }}
+                >
+                  <Icon name={VISIBILITY_ICONS[option]} /> {VISIBILITY_LABELS[option]}
+                  {option === board.visibility && " ✓"}
+                </button>
+              ))}
             </div>
           )}
         </Popover>
       ) : (
-        <span className="board-button static">{visibilityBadge}</span>
+        <span className="board-button static" title={user ? OWNER_ONLY_NOTE : undefined}>
+          {visibilityBadge}
+        </span>
       )}
       <span className="spacer" />
       <BoardFilter />
       <AvatarStack people={view.members} max={5} />
-      {user && (
+      {canWatch && (
         <button className="board-button icon" aria-label="Board menu" title="Board menu" onClick={() => setIsSettingsOpen(true)}>
           <Icon name="more" size={16} />
         </button>

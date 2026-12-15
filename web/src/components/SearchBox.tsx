@@ -16,6 +16,7 @@ export function SearchBox() {
   const [query, setQuery] = useState("");
   const pickerRef = useRef<CardPickerHandle>(null);
   const [isOpen, setIsOpen] = useState(false);
+  const [includePublic, setIncludePublic] = useState(false);
 
   useShortcut("/", () => inputRef.current?.focus());
 
@@ -56,7 +57,12 @@ export function SearchBox() {
       />
       {isOpen && query.trim() && (
         <div className="search-results">
-          <CardPicker ref={pickerRef} query={query} onPick={open} />
+          {/* Keeps the focus in the input, whose blur would close the dropdown. */}
+          <label className="search-option" onMouseDown={(event) => event.preventDefault()}>
+            <input type="checkbox" checked={includePublic} onChange={(event) => setIncludePublic(event.target.checked)} />
+            Include public boards
+          </label>
+          <CardPicker ref={pickerRef} query={query} onPick={open} includePublic={includePublic} />
         </div>
       )}
     </div>

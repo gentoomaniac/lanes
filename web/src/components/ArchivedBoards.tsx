@@ -4,7 +4,7 @@ import { api, errorMessage } from "../api";
 import type { ArchivedBoard } from "../types";
 import { useConfirm } from "./Confirm";
 
-/** The closed boards of the user, to open, restore or (for admins) delete for good. */
+/** The closed boards of the user, to open, restore or (for the owner) delete for good. */
 export function ArchivedBoards({ onRestored }: { onRestored: () => void }) {
   const [boards, setBoards] = useState<ArchivedBoard[] | null>(null);
   const [error, setError] = useState("");
@@ -58,15 +58,15 @@ export function ArchivedBoards({ onRestored }: { onRestored: () => void }) {
               <Link to={`/b/${board.id}`} className="archived-title">
                 {board.title}
               </Link>
-              {board.my_role === "admin" && (
-                <>
-                  <button className="button" onClick={() => void restore(board)}>
-                    Restore
-                  </button>
-                  <button className="button danger" onClick={() => void remove(board)}>
-                    Delete
-                  </button>
-                </>
+              {(board.my_role === "editor" || board.my_role === "owner") && (
+                <button className="button" onClick={() => void restore(board)}>
+                  Restore
+                </button>
+              )}
+              {board.my_role === "owner" && (
+                <button className="button danger" onClick={() => void remove(board)}>
+                  Delete
+                </button>
               )}
             </li>
           ))}

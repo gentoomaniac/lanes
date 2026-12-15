@@ -87,15 +87,6 @@
   max-width: 420px;
 }
 
-.import-target .import-checkbox {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  font-weight: 400;
-  font-size: 14px;
-  color: var(--text);
-}
-
 .import-actions {
   display: flex;
   align-items: center;

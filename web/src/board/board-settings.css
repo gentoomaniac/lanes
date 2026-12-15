@@ -14,3 +14,11 @@
 .photo-upload {
   margin-top: 12px;
 }
+
+.add-member {
+  margin-top: 8px;
+}
+
+.add-member > label {
+  margin-bottom: 8px;
+}

@@ -27,8 +27,8 @@ export function BoardTiles({ boards, onChanged, onCreate, teamNames }: BoardTile
           <Link to={`/b/${board.id}`} className="tile-link">
             <span className="tile-title">
               {board.title}
-              {board.team_id && teamNames?.has(board.team_id) && (
-                <span className="tile-team"> ({teamNames.get(board.team_id)})</span>
+              {board.owner_team_id && teamNames?.has(board.owner_team_id) && (
+                <span className="tile-team"> ({teamNames.get(board.owner_team_id)})</span>
               )}
             </span>
           </Link>

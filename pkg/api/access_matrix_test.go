@@ -148,7 +148,7 @@ var matrixActions = []matrixAction{
 	{"read a card", "GET", cardPath(""), nil, http.StatusOK, levelReader},
 	{"read the archive", "GET", boardPath("/archived"), nil, http.StatusOK, levelReader},
 	{"read a card's links", "GET", cardPath("/links"), nil, http.StatusOK, levelReader},
-	{"star the board", "PUT", boardPath("/star"), nil, http.StatusNoContent, levelReader},
+	{"star the board", "PUT", boardPath("/star"), nil, http.StatusNoContent, levelViewer},
 	{"watch the board", "PUT", boardPath("/watch"), nil, http.StatusNoContent, levelViewer},
 	{"create a label", "POST", boardPath("/labels"), func(matrixFixture, matrixBoard) any { return obj{"color": "red"} }, http.StatusCreated, levelEditor},
 	{"edit a card", "PATCH", cardPath(""), func(matrixFixture, matrixBoard) any { return obj{"title": "Edited"} }, http.StatusOK, levelEditor},

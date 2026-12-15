@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { BackgroundPicker } from "../components/BackgroundPicker";
@@ -7,14 +7,16 @@ import { useConfirm } from "../components/Confirm";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { UserSearch } from "../components/UserSearch";
+import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
 import { useSession } from "../session";
-import type { ArchivedItems, Board, BoardRole, CardDetail } from "../types";
+import type { ArchivedItems, Board, BoardTeam, CardDetail, MemberRole, Team, Visibility } from "../types";
 import { useAttempt, useBoard } from "./BoardContext";
 import { LabelList } from "./LabelList";
 import { toSummary, upsertCard } from "./model";
+import { TransferBoardDialog } from "./TransferBoardDialog";
 import "./board-settings.css";
 
-const ROLES: BoardRole[] = ["admin", "member", "observer"];
+const ROLES: MemberRole[] = ["editor", "viewer"];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -26,12 +28,18 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function BoardSettings({ onClose }: { onClose: () => void }) {
-  const { view, isAdmin, canEdit, setView, reload } = useBoard();
+  const { view, isOwner, canEdit, setView, reload } = useBoard();
   const { user } = useSession();
   const attempt = useAttempt();
   const confirm = useConfirm();
   const navigate = useNavigate();
   const boardId = view.board.id;
+  const [myTeams, setMyTeams] = useState<Team[]>([]);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
+
+  useEffect(() => {
+    if (canEdit) api.get<Team[]>("/teams").then(setMyTeams, () => setMyTeams([]));
+  }, [canEdit]);
 
   const changeBackground = (background: string) =>
     attempt(async () => {
@@ -46,15 +54,21 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
       setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
     });
 
+  const changeVisibility = (visibility: Visibility) =>
+    attempt(async () => {
+      const updated = await api.patch<Board>(`/boards/${boardId}`, { visibility });
+      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+    });
+
   const changeRole = (userId: string, role: string) =>
     attempt(async () => {
       await api.patch(`/boards/${boardId}/members/${userId}`, { role });
       await reload();
     });
 
-  const addMember = (userId: string) =>
+  const addMember = (userId: string, role: MemberRole) =>
     attempt(async () => {
-      await api.post(`/boards/${boardId}/members`, { user_id: userId, role: "member" });
+      await api.post(`/boards/${boardId}/members`, { user_id: userId, role });
       await reload();
     });
 
@@ -69,8 +83,34 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
       });
       if (!confirmed) return;
       await api.delete(`/boards/${boardId}/members/${userId}`);
-      if (isSelf && view.board.visibility !== "public") navigate("/");
+      // Leaving a board that is only readable by others ends in the read-only view of it.
+      if (isSelf && view.board.visibility === "members") navigate("/");
       else await reload();
+    });
+
+  const addTeam = (teamId: string, role: MemberRole) =>
+    attempt(async () => {
+      await api.post(`/boards/${boardId}/teams`, { team_id: teamId, role });
+      await reload();
+    });
+
+  const changeTeamRole = (teamId: string, role: string) =>
+    attempt(async () => {
+      await api.patch(`/boards/${boardId}/teams/${teamId}`, { role });
+      await reload();
+    });
+
+  const removeTeam = (team: BoardTeam) =>
+    attempt(async () => {
+      const confirmed = await confirm({
+        title: "Remove team?",
+        message: `The people of ${team.name} lose their access to the board unless they have it another way.`,
+        confirmLabel: "Remove team",
+        danger: true,
+      });
+      if (!confirmed) return;
+      await api.delete(`/boards/${boardId}/teams/${team.team_id}`);
+      await reload();
     });
 
   const archiveBoard = () =>
@@ -99,11 +139,15 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
       navigate("/");
     });
 
+  const ownerTeam = view.teams.find((team) => team.source === "owner");
+  const ownerPerson = view.members.find((member) => member.source === "owner");
+  const addableTeams = myTeams.filter((team) => !view.teams.some((onBoard) => onBoard.team_id === team.id));
+
   return (
     <Dialog title="Board settings" onClose={onClose} className="settings-dialog">
       <DialogHeader title="Board settings" onClose={onClose} />
       <div className="dialog-body stack">
-        {isAdmin && (
+        {canEdit && (
           <Section title="Background">
             <BackgroundPicker value={view.board.background} onChange={(background) => void changeBackground(background)} />
             <div className="row photo-upload">
@@ -126,7 +170,45 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
           </Section>
         )}
 
-        <Section title={`Members (${view.members.length})`}>
+        <Section title="Owner and visibility">
+          <p>
+            Owner:{" "}
+            <strong>
+              {ownerTeam ? <Link to={`/t/${ownerTeam.team_id}`}>{ownerTeam.name}</Link> : ownerPerson?.name}
+            </strong>
+            {ownerTeam && <span className="hint"> (its owners and admins are the owner, its other members edit)</span>}
+          </p>
+          <label>
+            Visibility
+            <select
+              value={view.board.visibility}
+              disabled={!isOwner}
+              aria-describedby={isOwner ? undefined : "owner-only-note"}
+              onChange={(e) => void changeVisibility(e.target.value as Visibility)}
+            >
+              {VISIBILITIES.map((option) => (
+                <option key={option} value={option}>
+                  {VISIBILITY_LABELS[option]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="row">
+            <button className="button" disabled={!isOwner} aria-describedby={isOwner ? undefined : "owner-only-note"} onClick={() => setIsTransferOpen(true)}>
+              Transfer ownership…
+            </button>
+          </div>
+          {!isOwner && (
+            <p id="owner-only-note" className="hint">
+              {OWNER_ONLY_NOTE}
+            </p>
+          )}
+          {isTransferOpen && (
+            <TransferBoardDialog boardId={boardId} boardTitle={view.board.title} onClose={() => setIsTransferOpen(false)} onTransferred={() => void reload()} />
+          )}
+        </Section>
+
+        <Section title={`People (${view.members.length})`}>
           <ul className="member-list">
             {view.members.map((member) => (
               <li key={member.user_id} className="member-row">
@@ -136,7 +218,7 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
                   {member.user_id === user?.id && " (you)"}
                   {member.source === "team" && <span className="hint"> via team</span>}
                 </span>
-                {isAdmin && member.source === "board" ? (
+                {canEdit && member.source === "board" ? (
                   <select aria-label={`Role of ${member.name}`} value={member.role} onChange={(e) => void changeRole(member.user_id, e.target.value)}>
                     {ROLES.map((role) => (
                       <option key={role} value={role}>
@@ -147,7 +229,7 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
                 ) : (
                   <span className="role-badge">{member.role}</span>
                 )}
-                {member.source === "board" && (isAdmin || member.user_id === user?.id) && (
+                {member.source === "board" && (canEdit || member.user_id === user?.id) && (
                   <button className="button" onClick={() => void removeMember(member.user_id)}>
                     {member.user_id === user?.id ? "Leave" : "Remove"}
                   </button>
@@ -155,7 +237,38 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
               </li>
             ))}
           </ul>
-          {isAdmin && <UserSearch excludedUserIds={view.members.map((member) => member.user_id)} onPick={(picked) => void addMember(picked.id)} />}
+          {canEdit && <AddPerson excludedUserIds={view.members.map((member) => member.user_id)} onAdd={(userId, role) => void addMember(userId, role)} />}
+        </Section>
+
+        <Section title={`Teams (${view.teams.length})`}>
+          {view.teams.length === 0 && <p className="hint">No team is on this board.</p>}
+          <ul className="member-list">
+            {view.teams.map((team) => (
+              <li key={team.team_id} className="member-row">
+                <span className="member-name">
+                  <Link to={`/t/${team.team_id}`}>{team.name}</Link>
+                  {team.source === "owner" && <span className="hint"> owns the board</span>}
+                </span>
+                {canEdit && team.source === "board" ? (
+                  <select aria-label={`Role of the team ${team.name}`} value={team.role} onChange={(e) => void changeTeamRole(team.team_id, e.target.value)}>
+                    {ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {role}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="role-badge">{team.source === "owner" ? "owner team" : team.role}</span>
+                )}
+                {canEdit && team.source === "board" && (
+                  <button className="button" onClick={() => void removeTeam(team)}>
+                    Remove
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {canEdit && addableTeams.length > 0 && <AddTeam teams={addableTeams} onAdd={(teamId, role) => void addTeam(teamId, role)} />}
         </Section>
 
         <Section title="Labels">
@@ -169,22 +282,82 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
           </Section>
         )}
 
-        <ArchivedSection />
+        {view.my_role !== "reader" && <ArchivedSection />}
 
-        {isAdmin && (
+        {canEdit && (
           <Section title="Danger zone">
             <div className="row">
               <button className="button" onClick={() => void archiveBoard()}>
                 Archive board
               </button>
-              <button className="button danger" onClick={() => void deleteBoard()}>
+              <button className="button danger" disabled={!isOwner} aria-describedby={isOwner ? undefined : "owner-only-delete-note"} onClick={() => void deleteBoard()}>
                 Delete board
               </button>
             </div>
+            {!isOwner && (
+              <p id="owner-only-delete-note" className="hint">
+                {OWNER_ONLY_NOTE}
+              </p>
+            )}
           </Section>
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** Search for a person and the role to add them with. */
+function AddPerson({ excludedUserIds, onAdd }: { excludedUserIds: string[]; onAdd: (userId: string, role: MemberRole) => void }) {
+  const [role, setRole] = useState<MemberRole>("editor");
+  return (
+    <div className="add-member">
+      <label>
+        Add as
+        <select value={role} onChange={(e) => setRole(e.target.value as MemberRole)}>
+          {ROLES.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      </label>
+      <UserSearch excludedUserIds={excludedUserIds} onPick={(picked) => onAdd(picked.id, role)} />
+    </div>
+  );
+}
+
+/** Picks one of the user's teams and the role its people get. */
+function AddTeam({ teams, onAdd }: { teams: Team[]; onAdd: (teamId: string, role: MemberRole) => void }) {
+  const [teamId, setTeamId] = useState("");
+  const [role, setRole] = useState<MemberRole>("editor");
+  return (
+    <div className="row add-member">
+      <select aria-label="Team to add" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+        <option value="">Add one of your teams…</option>
+        {teams.map((team) => (
+          <option key={team.id} value={team.id}>
+            {team.name}
+          </option>
+        ))}
+      </select>
+      <select aria-label="Role of the team" value={role} onChange={(e) => setRole(e.target.value as MemberRole)}>
+        {ROLES.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+      <button
+        className="button"
+        disabled={!teamId}
+        onClick={() => {
+          onAdd(teamId, role);
+          setTeamId("");
+        }}
+      >
+        Add team
+      </button>
+    </div>
   );
 }
 

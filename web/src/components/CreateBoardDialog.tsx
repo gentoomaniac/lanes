@@ -5,13 +5,8 @@ import { backgroundStyle, DEFAULT_BACKGROUND } from "../backgrounds";
 import type { Board, Team, Visibility } from "../types";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { Dialog, DialogHeader } from "./Dialog";
+import { VISIBILITIES, VISIBILITY_LABELS } from "./visibility";
 import "./create-board.css";
-
-export const VISIBILITY_LABELS: Record<Visibility, string> = {
-  private: "Private: only board members",
-  team: "Team: every member of the team",
-  public: "Public: anyone with the link can read",
-};
 
 interface CreateBoardDialogProps {
   /** Preselected owner; null is the personal space. */
@@ -24,7 +19,7 @@ export function CreateBoardDialog({ initialTeamId, onClose }: CreateBoardDialogP
   const [teams, setTeams] = useState<Team[]>([]);
   const [title, setTitle] = useState("");
   const [teamId, setTeamId] = useState<string | null>(initialTeamId);
-  const [visibility, setVisibility] = useState<Visibility>(initialTeamId ? "team" : "private");
+  const [visibility, setVisibility] = useState<Visibility>("members");
   const [background, setBackground] = useState(DEFAULT_BACKGROUND);
   const [error, setError] = useState("");
 
@@ -32,16 +27,10 @@ export function CreateBoardDialog({ initialTeamId, onClose }: CreateBoardDialogP
     api.get<Team[]>("/teams").then(setTeams, (e) => setError(errorMessage(e)));
   }, []);
 
-  const changeOwner = (newTeamId: string | null) => {
-    setTeamId(newTeamId);
-    if (newTeamId === null && visibility === "team") setVisibility("private");
-    if (newTeamId !== null && visibility === "private") setVisibility("team");
-  };
-
   const create = async (event: FormEvent) => {
     event.preventDefault();
     try {
-      const board = await api.post<Board>("/boards", { title: title.trim(), team_id: teamId, visibility, background });
+      const board = await api.post<Board>("/boards", { title: title.trim(), owner_team_id: teamId, visibility, background });
       onClose();
       navigate(`/b/${board.id}`);
     } catch (e) {
@@ -70,8 +59,8 @@ export function CreateBoardDialog({ initialTeamId, onClose }: CreateBoardDialogP
         </label>
         <label>
           Owner
-          <select value={teamId ?? ""} onChange={(e) => changeOwner(e.target.value || null)}>
-            <option value="">Personal (just me)</option>
+          <select value={teamId ?? ""} onChange={(e) => setTeamId(e.target.value || null)}>
+            <option value="">Me: a personal board</option>
             {teams.map((team) => (
               <option key={team.id} value={team.id}>
                 Team: {team.name}
@@ -82,13 +71,11 @@ export function CreateBoardDialog({ initialTeamId, onClose }: CreateBoardDialogP
         <label>
           Visibility
           <select value={visibility} onChange={(e) => setVisibility(e.target.value as Visibility)}>
-            {(Object.keys(VISIBILITY_LABELS) as Visibility[])
-              .filter((option) => option !== "team" || teamId !== null)
-              .map((option) => (
-                <option key={option} value={option}>
-                  {VISIBILITY_LABELS[option]}
-                </option>
-              ))}
+            {VISIBILITIES.map((option) => (
+              <option key={option} value={option}>
+                {VISIBILITY_LABELS[option]}
+              </option>
+            ))}
           </select>
         </label>
         {error && <p className="form-error">{error}</p>}

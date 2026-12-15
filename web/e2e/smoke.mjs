@@ -529,7 +529,7 @@ try {
 
   step("delete a throwaway board with the typed title and Enter");
   const sprintUrl = page.url();
-  const throwaway = await apiSend("POST", "/boards", { title: "Throwaway", visibility: "private" });
+  const throwaway = await apiSend("POST", "/boards", { title: "Throwaway", visibility: "members" });
   await page.goto(`${baseUrl}/b/${throwaway.id}`);
   await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
@@ -551,7 +551,7 @@ try {
   await page.keyboard.press("Escape");
   await page.setViewport({ width: 1280, height: 800 });
 
-  step("second user: add as observer, check read-only view");
+  step("second user: add as viewer, check read-only view");
   const other = await browser.createBrowserContext();
   const otherPage = await other.newPage();
   await otherPage.setViewport({ width: 1280, height: 800 });
@@ -568,14 +568,14 @@ try {
   await page.waitForSelector(".user-results .menu-item");
   await page.click(".user-results .menu-item");
   await sleep(600);
-  await page.select('.settings-dialog select[aria-label="Role of Olive Observer"]', "observer");
+  await page.select('.settings-dialog select[aria-label="Role of Olive Observer"]', "viewer");
   await sleep(600);
   await page.keyboard.press("Escape");
   await otherPage.goto(`${baseUrl}/b/${boardId}`);
   await otherPage.waitForSelector(".board-page");
   await sleep(400);
-  if ((await otherPage.$$(".composer-open")).length) problems.push("observer sees composers");
-  await otherPage.screenshot({ path: `${shotsDir}/05d-observer.png` });
+  if ((await otherPage.$$(".composer-open")).length) problems.push("viewer sees composers");
+  await otherPage.screenshot({ path: `${shotsDir}/05d-viewer.png` });
 
   step("live updates: changes of the first user reach the second without a reload");
   const lists = (await api(`/boards/${boardId}`)).lists;
@@ -593,7 +593,7 @@ try {
   step("chat: two users talk in the board channel");
   const members = (await api(`/boards/${boardId}`)).members;
   const observer = members.find((member) => member.name === "Olive Observer");
-  await apiSend("PATCH", `/boards/${boardId}/members/${observer.user_id}`, { role: "member" });
+  await apiSend("PATCH", `/boards/${boardId}/members/${observer.user_id}`, { role: "editor" });
   const openChat = async (target) => {
     if (!(await target.$(".chat-panel:not([hidden])"))) await target.click(".chat-rail-button");
     await target.waitForSelector(".chat-panel:not([hidden]) .chat-editor");
@@ -673,7 +673,7 @@ try {
 
   step("chat: a hidden card shows as a placeholder");
   await otherPage.click('.chat-panel [aria-label="Back"]');
-  const secret = await apiSend("POST", "/boards", { title: "Private notes", visibility: "private" });
+  const secret = await apiSend("POST", "/boards", { title: "Private notes", visibility: "members" });
   const secretLists = await apiSend("POST", `/boards/${secret.id}/lists`, { title: "Notes" });
   const secretCard = await apiSend("POST", `/lists/${secretLists.id}/cards`, { title: "Salary talk" });
   const channels = await api("/chat/channels");
@@ -808,9 +808,9 @@ try {
   }
   for (const tab of tabs) await tab.close();
 
-  step("public board while logged out");
+  step("world board while logged out");
   await page.click('.board-header [title="Change visibility"]');
-  await clickText(".popover .menu-item", "Public");
+  await clickText(".popover .menu-item", "Anyone with the link");
   await sleep(500);
   const anonymous = await browser.createBrowserContext();
   const anonymousPage = await anonymous.newPage();
@@ -821,8 +821,93 @@ try {
   const loginLink = await anonymousPage.$(".topbar a.button");
   if (!loginLink) problems.push("logged-out visitor does not get a Log in button");
   if ((await anonymousPage.$$(".composer-open")).length) problems.push("logged-out visitor sees composers");
-  await anonymousPage.screenshot({ path: `${shotsDir}/05e-public.png` });
+  if (!(await anonymousPage.content()).includes("You can read this board but not change it")) problems.push("logged-out visitor gets no read-only notice");
+  if ((await anonymousPage.$$('[aria-label="Board menu"], [aria-label="Star board"]')).length) problems.push("logged-out visitor sees the board menu or the star");
+  await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-light.png` });
+  await anonymousPage.click(".card-front");
+  await anonymousPage.waitForSelector(".card-dialog");
+  if ((await anonymousPage.$$(".card-dialog .composer-open, .card-dialog textarea")).length) problems.push("logged-out visitor can edit a card");
+  await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-card-light.png` });
+  await anonymousPage.keyboard.press("Escape");
+  await anonymousPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-dark.png` });
+  await anonymousPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(300);
+  await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-phone-dark.png` });
   await anonymous.close();
+
+  step("board ownership: a viewer reads, an editor shares the owner's rights but not the owner-only settings");
+  const newMember = async (name, role) => {
+    const context = await browser.createBrowserContext();
+    const memberPage = await context.newPage();
+    await memberPage.setViewport({ width: 1280, height: 800 });
+    memberPage.on("pageerror", (error) => problems.push(`${name} pageerror: ${error.message}`));
+    await memberPage.goto(`${baseUrl}/register`);
+    await memberPage.type('input[autocomplete="name"]', name);
+    await memberPage.type('input[type="email"]', `${role}-${unique}@example.com`);
+    await memberPage.type('input[type="password"]', "correct horse battery");
+    await memberPage.click("button.primary");
+    await memberPage.waitForSelector(".topbar .avatar");
+    await apiSend("POST", `/boards/${boardId}/members`, { email: `${role}-${unique}@example.com`, role });
+    await memberPage.goto(`${baseUrl}/b/${boardId}`);
+    await memberPage.waitForSelector(".board-page");
+    return { context, memberPage };
+  };
+  const openSettings = async (target) => {
+    await target.click('[aria-label="Board menu"]');
+    await target.waitForSelector(".settings-dialog");
+  };
+  const ownerOnlyState = (target) =>
+    target.evaluate(() => {
+      const visibility = [...document.querySelectorAll(".settings-dialog label")].find((label) => label.textContent.includes("Visibility"))?.querySelector("select");
+      const button = (text) => [...document.querySelectorAll(".settings-dialog button")].find((el) => el.textContent.includes(text));
+      return {
+        visibilityDisabled: visibility?.disabled,
+        transferDisabled: button("Transfer ownership")?.disabled,
+        deleteDisabled: button("Delete board")?.disabled,
+        note: document.querySelector(".settings-dialog")?.textContent.includes("Only the board owner can change this"),
+        hasAddPerson: Boolean(document.querySelector('.settings-dialog input[aria-label="Search people"]')),
+      };
+    });
+
+  const viewer = await newMember("Vera Viewer", "viewer");
+  if ((await viewer.memberPage.$$(".composer-open, .add-list")).length) problems.push("a viewer sees composers");
+  await shot("05f-owner-board-light");
+  await viewer.memberPage.screenshot({ path: `${shotsDir}/05f-viewer-board-light.png` });
+  await openSettings(viewer.memberPage);
+  const viewerState = await ownerOnlyState(viewer.memberPage);
+  if (!viewerState.visibilityDisabled || !viewerState.transferDisabled || !viewerState.note || viewerState.hasAddPerson) problems.push(`viewer's board settings: ${JSON.stringify(viewerState)}`);
+  await viewer.memberPage.screenshot({ path: `${shotsDir}/05f-viewer-settings-light.png` });
+  await viewer.memberPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await viewer.memberPage.screenshot({ path: `${shotsDir}/05f-viewer-settings-dark.png` });
+  await viewer.memberPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(300);
+  await viewer.memberPage.screenshot({ path: `${shotsDir}/05f-viewer-settings-phone-dark.png` });
+  await viewer.context.close();
+
+  const editor = await newMember("Eddie Editor", "editor");
+  await openSettings(editor.memberPage);
+  const editorState = await ownerOnlyState(editor.memberPage);
+  if (!editorState.visibilityDisabled || !editorState.transferDisabled || !editorState.deleteDisabled || !editorState.note || !editorState.hasAddPerson) {
+    problems.push(`editor's board settings: ${JSON.stringify(editorState)}`);
+  }
+  await editor.memberPage.screenshot({ path: `${shotsDir}/05g-editor-settings-light.png` });
+  await editor.memberPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await editor.memberPage.screenshot({ path: `${shotsDir}/05g-editor-settings-dark.png` });
+  await editor.memberPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(300);
+  await editor.memberPage.screenshot({ path: `${shotsDir}/05g-editor-settings-phone-dark.png` });
+  await editor.context.close();
+
+  await page.click('[aria-label="Board menu"]');
+  await page.waitForSelector(".settings-dialog");
+  const ownerState = await ownerOnlyState(page);
+  if (ownerState.visibilityDisabled || ownerState.transferDisabled || ownerState.deleteDisabled || ownerState.note) problems.push(`owner's board settings: ${JSON.stringify(ownerState)}`);
+  await shot("05h-owner-settings-light");
+  await page.keyboard.press("Escape");
 
   step("link types tab of the server settings");
   await page.click(".topbar .avatar-button");
@@ -939,7 +1024,7 @@ try {
   // tbody only: the header row is never "archived" and would match at once.
   await page.waitForSelector(".admin-boards tbody tr:not(.archived)");
   if ((await api("/admin/boards?q=Ines")).boards[0].archived) problems.push("admin boards: restore did not stick");
-  await rowAction("Join as admin");
+  await rowAction("Join as editor");
   await page.waitForSelector(".dialog");
   await shot("05q-admin-board-join-light");
   await clickText(".dialog button", "Join board");
@@ -948,7 +1033,7 @@ try {
   await page.waitForSelector(".popover a.menu-item");
   await page.keyboard.press("Escape");
   const joinedBoard = (await api("/admin/boards?q=Ines")).boards[0];
-  if (!joinedBoard.is_member || (await api(`/boards/${joinedBoard.id}`)).my_role !== "admin") problems.push("admin boards: join did not give access");
+  if (!joinedBoard.is_member || (await api(`/boards/${joinedBoard.id}`)).my_role !== "editor") problems.push("admin boards: join did not give access");
 
   step("phone width, light");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
