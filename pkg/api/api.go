@@ -52,7 +52,9 @@ type Server struct {
 	openAPI []byte
 	// ctx ends the event streams and the listener when the server shuts down.
 	ctx context.Context
-	hub *hub
+	// workers joins the background goroutines at shutdown.
+	workers *workers
+	hub     *hub
 	// trustedProxies are the proxies whose X-Forwarded-For is believed, see client_ip.go.
 	trustedProxies config.TrustedProxies
 	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
@@ -93,8 +95,21 @@ type Server struct {
 	downloadBytesPerImport, downloadBytesPerDay int64
 }
 
-// New returns the API handler. Live updates (see events.go) run until ctx is done.
-func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
+// App is the API handler together with the background workers behind it.
+type App struct {
+	http.Handler
+	workers *workers
+}
+
+// Wait returns when the background workers have ended, with nil, or when ctx ends, with the
+// names of those still running. Cancel the context given to New first: they run until it ends.
+func (a *App) Wait(ctx context.Context) []string {
+	return a.workers.wait(ctx)
+}
+
+// New returns the API handler. Live updates (see events.go) and the background workers run
+// until ctx is done; Wait joins the workers.
+func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) *App {
 	return newHandler(ctx, pool, cfg, store, Options{})
 }
 
@@ -118,11 +133,11 @@ type Options struct {
 }
 
 // NewWithOptions is New with the settings that only tests change.
-func NewWithOptions(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts Options) http.Handler {
+func NewWithOptions(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts Options) *App {
 	return newHandler(ctx, pool, cfg, store, opts)
 }
 
-func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts Options) http.Handler {
+func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts Options) *App {
 	if opts.Fetcher == nil {
 		opts.Fetcher = linkpreview.New(fetcherOptions...)
 	}
@@ -143,7 +158,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		opts.PreviewFetchesPerBoardHour = defaultLinkPreviewFetchesPerBoardHour
 	}
 	s := &Server{
-		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
+		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(),
 		mailLimit:              newRateLimiter(mailsPerUserPerHour, rateWindow),
 		tokenLimit:             newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:            newRateLimiter(resetMailsPerUserPerHour, rateWindow),
@@ -170,18 +185,18 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		downloadBytesPerDay:    opts.DownloadBytesPerDay,
 	}
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
-	go s.hub.listen(ctx, pool)
+	s.workers.start("event listener", func() { s.hub.listen(ctx, pool) })
 	if !opts.NoWorkers {
-		go runNotificationJobs(ctx, pool)
+		s.workers.start("notification jobs", func() { runNotificationJobs(ctx, pool) })
 		s.startTrelloImportWorkers(ctx)
 		s.startLinkPreviewWorkers(ctx)
-		go s.cleanUpTrello(ctx)
+		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })
 	}
 	s.registerRoutes()
 	// Not a Server.handle route: it is no part of the JSON API (openapi.json) and does its own
 	// token check. The MCP tools call this very mux, so they pass the same auth and permissions.
 	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux, mcp.RequestTimeout))
-	return s.mux
+	return &App{Handler: s.mux, workers: s.workers}
 }
 
 // registerRoutes puts every endpoint on the mux and generates the OpenAPI description of them;

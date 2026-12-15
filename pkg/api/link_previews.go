@@ -246,7 +246,7 @@ func (j *linkPreviewJobs) waitForInstanceSlot(ctx context.Context) bool {
 // startLinkPreviewWorkers runs the workers that fetch queued addresses and the sweep, until ctx ends.
 func (s *Server) startLinkPreviewWorkers(ctx context.Context) {
 	for range linkPreviewWorkers {
-		go func() {
+		s.workers.start("link preview fetch", func() {
 			for {
 				select {
 				case <-ctx.Done():
@@ -256,9 +256,9 @@ func (s *Server) startLinkPreviewWorkers(ctx context.Context) {
 					s.previews.done(job)
 				}
 			}
-		}()
+		})
 	}
-	go func() {
+	s.workers.start("link preview sweep", func() {
 		for {
 			s.sweepLinkPreviews(ctx)
 			select {
@@ -267,7 +267,7 @@ func (s *Server) startLinkPreviewWorkers(ctx context.Context) {
 			case <-time.After(linkPreviewSweepInterval):
 			}
 		}
-	}()
+	})
 }
 
 // sweepLinkPreviews catches up with what the immediate queueing misses: cards that existed before
