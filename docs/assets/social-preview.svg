@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <title>Lanes: self-hosted kanban boards</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f5f7"/><stop offset="1" stop-color="#e3edfc"/>
+    </linearGradient>
+    <filter id="lift" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#091e42" flood-opacity=".25"/>
+    </filter>
+    <filter id="rest" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#091e42" flood-opacity=".25"/>
+    </filter>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <!-- stylised board: three lanes of cards, one card on its way to the next lane -->
+  <g transform="translate(690 160.0)">
+    <g fill="#ffffff" fill-opacity=".6" stroke="#dcdfe4">
+      <rect x="0" y="0" width="170" height="320" rx="12"/>
+      <rect x="190" y="0" width="170" height="320" rx="12"/>
+      <rect x="380" y="0" width="170" height="320" rx="12"/>
+    </g>
+    <g fill="#0c66e4">
+      <rect x="14" y="16" width="56" height="8" rx="4"/>
+      <rect x="204" y="16" width="56" height="8" rx="4"/>
+      <rect x="394" y="16" width="56" height="8" rx="4"/>
+    </g>
+    <g fill="#ffffff" stroke="#dcdfe4" filter="url(#rest)">
+      <rect x="14" y="40" width="142" height="56" rx="8"/>
+      <rect x="14" y="108" width="142" height="40" rx="8"/>
+      <rect x="14" y="160" width="142" height="64" rx="8"/>
+      <rect x="204" y="40" width="142" height="40" rx="8"/>
+      <rect x="204" y="92" width="142" height="64" rx="8"/>
+      <rect x="394" y="40" width="142" height="64" rx="8"/>
+      <rect x="394" y="116" width="142" height="40" rx="8"/>
+    </g>
+    <g fill="#5e6c84" fill-opacity=".5">
+      <rect x="26" y="54" width="92" height="7" rx="3.5"/><rect x="26" y="70" width="60" height="7" rx="3.5"/>
+      <rect x="26" y="122" width="100" height="7" rx="3.5"/>
+      <rect x="26" y="188" width="84" height="7" rx="3.5"/><rect x="26" y="204" width="50" height="7" rx="3.5"/>
+      <rect x="216" y="54" width="96" height="7" rx="3.5"/>
+      <rect x="216" y="106" width="80" height="7" rx="3.5"/><rect x="216" y="122" width="100" height="7" rx="3.5"/>
+      <rect x="406" y="54" width="90" height="7" rx="3.5"/><rect x="406" y="70" width="64" height="7" rx="3.5"/>
+      <rect x="406" y="130" width="70" height="7" rx="3.5"/>
+    </g>
+    <g fill="#1f845a"><rect x="26" y="172" width="34" height="6" rx="3"/></g>
+    <g transform="translate(206 176) rotate(6)" filter="url(#lift)">
+      <rect width="142" height="60" rx="8" fill="#ffffff" stroke="#0c66e4" stroke-width="2"/>
+      <rect x="12" y="13" width="36" height="6" rx="3" fill="#1f845a"/>
+      <rect x="12" y="30" width="96" height="7" rx="3.5" fill="#5e6c84" fill-opacity=".6"/>
+      <rect x="12" y="43" width="60" height="7" rx="3.5" fill="#5e6c84" fill-opacity=".6"/>
+    </g>
+  </g>
+  <g transform="translate(90 190.0) scale(1.4)">
+  <rect width="64" height="64" rx="14" fill="#0c66e4"/>
+  <rect x="11" y="12" width="11" height="40" rx="3" fill="#ffffff" fill-opacity=".5"/>
+  <rect x="26.5" y="12" width="11" height="26" rx="3" fill="#ffffff" fill-opacity=".5"/>
+  <rect x="42" y="12" width="11" height="33" rx="3" fill="#ffffff" fill-opacity=".5"/>
+  <rect x="24.5" y="33" width="15" height="12" rx="3" fill="#ffffff" transform="rotate(8 32 39)"/>
+  </g>
+  <text x="190" y="268.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="80" font-weight="700" letter-spacing="-2.5" fill="#172b4d">Lanes</text>
+  <text x="90" y="360.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="30" fill="#172b4d">Self-hosted kanban boards</text>
+  <text x="90" y="400.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="30" fill="#5e6c84">for your team. One pod, no cloud.</text>
+</svg>

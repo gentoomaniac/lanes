@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 64" width="500" height="128">
+  <title>Lanes</title>
+  <rect width="64" height="64" rx="14" fill="#579dff"/>
+  <rect x="11" y="12" width="11" height="40" rx="3" fill="#1d2125" fill-opacity=".5"/>
+  <rect x="26.5" y="12" width="11" height="26" rx="3" fill="#1d2125" fill-opacity=".5"/>
+  <rect x="42" y="12" width="11" height="33" rx="3" fill="#1d2125" fill-opacity=".5"/>
+  <rect x="24.5" y="33" width="15" height="12" rx="3" fill="#1d2125" transform="rotate(8 32 39)"/>
+  <text x="78" y="46" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="42" font-weight="700" letter-spacing="-1.2" fill="#c7d1db">Lanes</text>
+</svg>
