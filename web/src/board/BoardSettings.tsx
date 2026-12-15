@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Link, useNavigate } from "react-router";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
@@ -18,16 +18,17 @@ import "./board-settings.css";
 
 const ROLES: MemberRole[] = ["editor", "viewer"];
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, sectionRef, children }: { title: string; sectionRef?: RefObject<HTMLElement>; children: ReactNode }) {
   return (
-    <section className="settings-section">
+    <section className="settings-section" ref={sectionRef}>
       <h3>{title}</h3>
       {children}
     </section>
   );
 }
 
-export function BoardSettings({ onClose }: { onClose: () => void }) {
+/** `section` names the part to scroll to when the dialog opens. */
+export function BoardSettings({ section, onClose }: { section?: "people"; onClose: () => void }) {
   const { view, isOwner, canEdit, setView, reload } = useBoard();
   const { user } = useSession();
   const attempt = useAttempt();
@@ -36,6 +37,11 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
   const boardId = view.board.id;
   const [myTeams, setMyTeams] = useState<Team[]>([]);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
+
+  const peopleSection = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (section === "people") peopleSection.current?.scrollIntoView({ block: "nearest" });
+  }, [section]);
 
   useEffect(() => {
     if (canEdit) api.get<Team[]>("/teams").then(setMyTeams, () => setMyTeams([]));
@@ -227,7 +233,7 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
           )}
         </Section>
 
-        <Section title={`People (${view.members.length})`}>
+        <Section sectionRef={peopleSection} title={`People (${view.members.length})`}>
           <ul className="member-list">
             {view.members.map((member) => (
               <li key={member.user_id} className="member-row">

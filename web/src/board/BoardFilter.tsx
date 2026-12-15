@@ -22,7 +22,7 @@ export function BoardFilter() {
       <Popover
         button={
           <>
-            <Icon name="filter" size={16} /> Filter
+            <Icon name="filter" size={16} /> <span className="board-button-label">Filter</span>
           </>
         }
         buttonClassName={`board-button ${isFiltering ? "active" : ""}`}

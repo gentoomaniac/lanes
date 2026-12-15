@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { api, errorMessage } from "../api";
-import { AvatarStack } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
 import { Popover } from "../components/Popover";
@@ -10,13 +9,15 @@ import type { Board } from "../types";
 import { useBoard } from "./BoardContext";
 import { setWatching } from "./watching";
 import { BoardFilter } from "./BoardFilter";
+import { BoardMembers } from "./BoardMembers";
 import { BoardSettings } from "./BoardSettings";
 
 export function BoardHeader() {
   const { view, canEdit, isOwner, canWatch, setView, showError } = useBoard();
   const { user } = useSession();
   const { board } = view;
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // null while the board settings are closed; `section` scrolls them to the members.
+  const [settings, setSettings] = useState<{ section?: "people" } | null>(null);
 
   const patchBoard = async (patch: Partial<Pick<Board, "title" | "visibility">>) => {
     try {
@@ -50,7 +51,7 @@ export function BoardHeader() {
 
   const visibilityBadge = (
     <>
-      <Icon name={VISIBILITY_ICONS[board.visibility]} /> {VISIBILITY_NAMES[board.visibility]}
+      <Icon name={VISIBILITY_ICONS[board.visibility]} /> <span className="board-button-label">{VISIBILITY_NAMES[board.visibility]}</span>
     </>
   );
 
@@ -59,18 +60,34 @@ export function BoardHeader() {
       <h1 className="board-title">
         <InlineEdit label="board title" value={board.title} isReadOnly={!canEdit} onSave={(title) => void patchBoard({ title })} />
       </h1>
+      <span className="spacer" />
+      {/* Only yourself says nothing: the top bar already shows you. Phones hide it for logged-in people, who have the
+          top bar and the board menu (see board.css). */}
+      {view.members.some((member) => member.user_id !== user?.id) && (
+        <span className={user ? "board-members hide-on-phone" : "board-members"}>
+          <BoardMembers onManage={() => setSettings({ section: "people" })} />
+        </span>
+      )}
+      <BoardFilter />
       {user && canWatch && (
         <button className={`board-button icon ${board.starred ? "starred" : ""}`} aria-label={board.starred ? "Unstar board" : "Star board"} title="Star" onClick={() => void toggleStar()}>
           <Icon name="star" size={16} />
         </button>
       )}
+      {/* An icon button, not a menu entry: one click, and the filled state shows whether you watch. */}
       {canWatch && (
-        <button className={`board-button ${view.watching ? "active" : ""}`} aria-pressed={view.watching} title="Get notified about everything on this board" onClick={() => void toggleWatch()}>
-          <Icon name="eye" /> {view.watching ? "Watching" : "Watch"}
+        <button
+          className={`board-button icon ${view.watching ? "active" : ""}`}
+          aria-label={view.watching ? "Stop watching board" : "Watch board"}
+          aria-pressed={view.watching}
+          title={view.watching ? "Watching: you are notified about everything on this board" : "Watch: get notified about everything on this board"}
+          onClick={() => void toggleWatch()}
+        >
+          <Icon name="eye" size={16} />
         </button>
       )}
       {isOwner ? (
-        <Popover button={visibilityBadge} buttonClassName="board-button" buttonTitle="Change visibility" title="Visibility">
+        <Popover button={visibilityBadge} buttonClassName="board-button" buttonTitle="Change visibility" title="Visibility" align="right">
           {(close) => (
             <div className="menu">
               {VISIBILITIES.map((option) => (
@@ -94,21 +111,12 @@ export function BoardHeader() {
           {visibilityBadge}
         </span>
       )}
-      <span className="spacer" />
-      <BoardFilter />
-      {/* Only yourself says nothing: the top bar already shows you. Phones hide it for logged-in people, who have the
-          top bar and the board menu (see board.css). */}
-      {view.members.some((member) => member.user_id !== user?.id) && (
-        <span className={user ? "board-members hide-on-phone" : "board-members"}>
-          <AvatarStack people={view.members} max={5} />
-        </span>
-      )}
       {canWatch && (
-        <button className="board-button icon" aria-label="Board menu" title="Board menu" onClick={() => setIsSettingsOpen(true)}>
+        <button className="board-button icon" aria-label="Board menu" title="Board menu" onClick={() => setSettings({})}>
           <Icon name="more" size={16} />
         </button>
       )}
-      {isSettingsOpen && <BoardSettings onClose={() => setIsSettingsOpen(false)} />}
+      {settings && <BoardSettings section={settings.section} onClose={() => setSettings(null)} />}
     </header>
   );
 }

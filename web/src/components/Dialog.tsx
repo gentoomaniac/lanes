@@ -19,6 +19,14 @@ interface DialogProps {
 export function Dialog({ title, onClose, children, className = "", role = "dialog" }: DialogProps) {
   const panel = useRef<HTMLDivElement>(null);
 
+  // Closing hands focus back to whatever opened the dialog.
+  useEffect(() => {
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) onClose();

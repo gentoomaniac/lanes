@@ -6,6 +6,8 @@ interface PopoverProps {
   button: ReactNode;
   buttonClassName?: string;
   buttonTitle?: string;
+  /** Accessible name for when the content (initials, an icon) does not say what the button does. */
+  buttonLabel?: string;
   /** Heading inside the panel. */
   title?: string;
   align?: "left" | "right";
@@ -21,7 +23,7 @@ const VIEWPORT_MARGIN_PX = 8;
  * A button that opens a floating panel. The panel is fixed-positioned in a portal so that
  * scrolling or overflow-hidden ancestors (lists, dialogs) cannot clip it.
  */
-export function Popover({ button, buttonClassName = "", buttonTitle, title, align = "left", isOpen: controlledIsOpen, onOpenChange, children }: PopoverProps) {
+export function Popover({ button, buttonClassName = "", buttonTitle, buttonLabel, title, align = "left", isOpen: controlledIsOpen, onOpenChange, children }: PopoverProps) {
   const [ownIsOpen, setOwnIsOpen] = useState(false);
   const isOpen = controlledIsOpen ?? ownIsOpen;
   const setIsOpen = onOpenChange ?? setOwnIsOpen;
@@ -43,6 +45,13 @@ export function Popover({ button, buttonClassName = "", buttonTitle, title, alig
   useEffect(() => {
     if (isOpen && isPositioned) panelRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
   }, [isOpen, isPositioned]);
+
+  // The panel's focused element disappears with it; focus goes back to the trigger unless the user clicked elsewhere.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !isOpen && document.activeElement === document.body) buttonRef.current?.focus();
+    wasOpen.current = isOpen;
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -70,6 +79,7 @@ export function Popover({ button, buttonClassName = "", buttonTitle, title, alig
         ref={buttonRef}
         className={buttonClassName}
         title={buttonTitle}
+        aria-label={buttonLabel}
         aria-haspopup="true"
         aria-expanded={isOpen}
         onClick={() => {
