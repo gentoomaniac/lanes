@@ -104,6 +104,18 @@ export interface List {
   watching: boolean;
 }
 
+/** A linked page of a card; its pictures are at /api/cards/{id}/link-preview-image. */
+export interface LinkPreview {
+  url: string;
+  title: string;
+  description: string;
+  site_name: string;
+  has_image: boolean;
+  has_favicon: boolean;
+  /** The card's title is just this address. */
+  is_title: boolean;
+}
+
 /** A card as the board view shows it. */
 export interface CardSummary {
   id: string;
@@ -128,6 +140,8 @@ export interface CardSummary {
   /** This card is not done and blocks a card that is not done either. */
   blocking: boolean;
   link_count: number;
+  /** The first preview of the addresses in the title and description, once fetched. */
+  link_preview: LinkPreview | null;
   /** The user watches this card itself. */
   watching: boolean;
 }
@@ -190,6 +204,7 @@ export interface CardDetail extends CardSummary {
   checklists: Checklist[];
   comments: Comment[];
   attachments: Attachment[];
+  link_previews: LinkPreview[];
 }
 
 export interface MoveResult {
@@ -235,6 +250,10 @@ export interface ServerSettings {
   registration_mode: RegistrationMode;
   /** Largest accepted upload in megabytes. */
   max_upload_mb: number;
+  /** Whether cards show previews of the web pages they link to. */
+  link_previews_enabled: boolean;
+  /** Size the cache of preview pictures may reach, in megabytes. */
+  link_preview_cache_mb: number;
   /** Trello API key for the account import; empty while not set. */
   trello_api_key: string;
   smtp_host: string;

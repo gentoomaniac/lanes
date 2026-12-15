@@ -1,6 +1,8 @@
 // Browser smoke test: walks through the main flows against a running Lanes (BASE_URL), reports
 // console errors and saves screenshots to SHOTS_DIR. Run it with `make e2e`.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { crc32, deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 
@@ -27,6 +29,55 @@ page.on("dialog", (dialog) => {
   problems.push(`native dialog: ${dialog.message()}`);
   void dialog.dismiss();
 });
+
+/** A PNG of one colour fading to white: the picture of the test pages. */
+function gradientPng(width, height, [red, green, blue]) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    const checksum = Buffer.alloc(4);
+    checksum.writeUInt32BE(crc32(body));
+    return Buffer.concat([size, body, checksum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8); // 8 bits, RGB
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const fade = y / height;
+    for (let x = 0; x < width; x++) {
+      const offset = y * (width * 3 + 1) + 1 + x * 3;
+      rows.set([red + (255 - red) * fade, green + (255 - green) * fade, blue + (255 - blue) * fade], offset);
+    }
+  }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** A web page on 127.0.0.1 with Open Graph tags, for the link previews (the e2e build of the server may fetch from exactly this address). */
+async function startPreviewSite() {
+  const pages = {
+    "/mandarin-duck": { title: "Mandarin Duck", description: "A very colourful duck from East Asia.", site: "Birdshop", colour: [200, 90, 30] },
+    "/keyboard": { title: "The split keyboard", description: "An ergonomic keyboard with a tenting kit.", site: "Keys", colour: [40, 90, 200] },
+  };
+  const server = createServer((request, response) => {
+    const found = pages[request.url];
+    if (request.url.startsWith("/photo")) {
+      response.writeHead(200, { "Content-Type": "image/png" }).end(gradientPng(640, 360, pages[`/${request.url.slice(7, -4)}`].colour));
+    } else if (found) {
+      response.writeHead(200, { "Content-Type": "text/html" });
+      response.end(`<!doctype html><html><head><title>${found.title} - ${found.site}</title>
+        <meta property="og:title" content="${found.title}"><meta property="og:description" content="${found.description}">
+        <meta property="og:site_name" content="${found.site}"><meta property="og:image" content="/photo-${request.url.slice(1)}.png"></head><body></body></html>`);
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  // run.sh gives the port: the server was built to fetch from exactly this address and no other local one.
+  await new Promise((resolve) => server.listen(Number(process.env.PREVIEW_PORT), "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+}
 
 const step = (name) => console.log(`- ${name}`);
 const shot = (name) => page.screenshot({ path: `${shotsDir}/${name}.png` });
@@ -1073,6 +1124,46 @@ try {
   const joinedBoard = (await api("/admin/boards?q=Ines")).boards[0];
   if (!joinedBoard.is_member || (await api(`/boards/${joinedBoard.id}`)).my_role !== "editor") problems.push("admin boards: join did not give access");
 
+  step("link previews");
+  const previewSite = await startPreviewSite();
+  // Previews are fetched by the server: the browser must never contact the linked site.
+  page.on("request", (request) => {
+    if (request.url().startsWith(previewSite.url)) problems.push(`link previews: the browser requested ${request.url()}`);
+  });
+  const previewBoard = await apiSend("POST", "/boards", { title: "Link previews" });
+  const previewList = await apiSend("POST", `/boards/${previewBoard.id}/lists`, { title: "Reading" });
+  await apiSend("POST", `/lists/${previewList.id}/cards`, { title: `${previewSite.url}/mandarin-duck` });
+  const keyboardCard = await apiSend("POST", `/lists/${previewList.id}/cards`, { title: "Keyboards to try" });
+  await apiSend("PATCH", `/cards/${keyboardCard.id}`, { description: `Compare ${previewSite.url}/keyboard with the duck: ${previewSite.url}/mandarin-duck` });
+  const showLinkPreviews = async (name) => {
+    await page.goto(`${baseUrl}/b/${previewBoard.id}`);
+    await page.waitForSelector(".card-front .link-preview.compact");
+    await page.waitForFunction(() => document.querySelectorAll(".card-front .link-preview.compact").length === 2);
+    await sleep(300);
+    if (await page.$(".chat-panel:not([hidden])")) await closeChat(page);
+    await shot(`12-link-preview-board-${name}`);
+    await (await cardFrontWithTitle("Keyboards to try")).click();
+    await page.waitForSelector(".card-dialog .link-preview.large");
+    await sleep(300);
+    await shot(`12-link-preview-card-${name}`);
+    await page.keyboard.press("Escape");
+  };
+  await showLinkPreviews("light");
+  const fronts = await page.$$eval(".card-front", (cards) => cards.map((card) => card.textContent));
+  if (!fronts[0].includes("Mandarin Duck") || fronts[0].includes("http")) problems.push(`link previews: the address-only title is not replaced: ${fronts[0]}`);
+  const largeLink = await (async () => {
+    await (await cardFrontWithTitle("Keyboards to try")).click();
+    await page.waitForSelector(".card-dialog .link-preview.large");
+    return page.$$eval(".card-dialog a.link-preview", (links) => links.map((link) => [link.target, link.rel, link.href]));
+  })();
+  if (largeLink.length !== 2 || largeLink.some(([target, rel]) => target !== "_blank" || rel !== "noopener noreferrer")) problems.push(`link previews: links ${JSON.stringify(largeLink)}`);
+  await page.keyboard.press("Escape");
+  const turnedOff = await apiSend("PATCH", "/admin/settings", { link_previews_enabled: false });
+  await page.goto(`${baseUrl}/b/${previewBoard.id}`);
+  await page.waitForSelector(".card-front");
+  if (turnedOff.link_previews_enabled !== false || (await page.$(".link-preview"))) problems.push("link previews: still shown with the setting off");
+  await apiSend("PATCH", "/admin/settings", { link_previews_enabled: true });
+
   step("phone width, light");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await page.goto(`${baseUrl}/b/${boardId}`);
@@ -1203,6 +1294,12 @@ try {
   await page.waitForSelector(".card-dialog");
   await shot("10-card-phone");
   await page.keyboard.press("Escape");
+  step("link previews on a phone and in dark");
+  await showLinkPreviews("phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await showLinkPreviews("dark");
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  previewSite.close();
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".mode-option");
   await clickText(".admin-tabs button", "Users");

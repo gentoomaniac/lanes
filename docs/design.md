@@ -1313,6 +1313,15 @@ fetches the pages, so the browser never contacts the third-party site.
   tag, reads `LANES_E2E_PREVIEW_ADDRESS` and exempts exactly that `ip:port` (the test page
   server). A normal build has no flag, setting or variable that reaches loopback; a test
   checks that its fetcher options are empty.
+- **Frontend.** `LinkPreview` (`web/src/board/LinkPreview.tsx`) draws one preview. The card
+  front shows the first one compact, above the card body: the picture (re-hosted, at most 160 px
+  high), the page title and the site with its icon; a title that is only that address (`is_title`)
+  is not repeated. The card dialog has a "Links" section with up to three large previews: picture
+  beside the text (above it on phones), description, and a link out (`target="_blank"`,
+  `rel="noopener noreferrer"`). Without a picture the text block stands alone. The admin switch
+  is a checkbox on the General tab of the server settings. `make e2e` serves two pages from a
+  local server (the e2e build of the server may fetch from exactly that address), checks that previews appear, that
+  the browser never requests that server, and that the switch hides them again.
 
 ## Card view
 

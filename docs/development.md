@@ -10,7 +10,10 @@ make build   # bin/lanes
 The frontend lives in `web/`; `npm run dev` serves it with an `/api` proxy to `LANES_API`
 (default `http://127.0.0.1:8000`). `make e2e` runs a puppeteer smoke test (`web/e2e/`) against
 a throwaway Postgres, `bin/lanes` and the built frontend and saves screenshots; it needs Chrome
-and is not part of `make check`.
+and is not part of `make check`. The script builds its own server binary with `-tags e2e`
+(under `~/.cache/trello-work/`) and starts it with `LANES_E2E_PREVIEW_ADDRESS=127.0.0.1:<port>`:
+only that build can make link previews fetch, from exactly that local address (the test page
+server), and a normal build has no such switch.
 To run the server by hand:
 
 ```

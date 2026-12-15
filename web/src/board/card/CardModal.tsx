@@ -20,6 +20,7 @@ import { CardDescription } from "./CardDescription";
 import { CardLinks } from "./CardLinks";
 import "./card.css";
 import { useConfirm } from "../../components/Confirm";
+import { LinkPreview } from "../LinkPreview";
 
 function Section({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
   return (
@@ -246,6 +247,16 @@ export function CardModal() {
             <Section icon="description" title="Description">
               <CardDescription description={card.description} canEdit={canEdit} onSave={(description) => patchCard({ description })} />
             </Section>
+
+            {card.link_previews.length > 0 && (
+              <Section icon="link" title="Links">
+                <div className="link-previews">
+                  {card.link_previews.map((preview) => (
+                    <LinkPreview key={preview.url} cardId={card.id} preview={preview} variant="large" />
+                  ))}
+                </div>
+              </Section>
+            )}
 
             {(canEdit || card.attachments.length > 0) && (
               <Section icon="attachment" title="Attachments">

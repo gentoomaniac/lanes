@@ -78,7 +78,19 @@ function GeneralTab() {
       </div>
       <p className="hint">The very first account can always register and becomes an instance admin.</p>
       <h2>Uploads</h2>
-      <UploadLimitForm key={settings.max_upload_mb} megabytes={settings.max_upload_mb} onSave={(megabytes) => save({ max_upload_mb: megabytes })} />
+      <MegabytesForm label="Largest file (MB)" max={1024} key={settings.max_upload_mb} megabytes={settings.max_upload_mb} onSave={(megabytes) => save({ max_upload_mb: megabytes })} />
+      <h2>Link previews</h2>
+      <label className="row">
+        <input type="checkbox" checked={settings.link_previews_enabled} onChange={(e) => void save({ link_previews_enabled: e.target.checked })} />
+        Show previews of linked web pages on cards (the server fetches the pages and keeps the pictures)
+      </label>
+      <MegabytesForm
+        label="Preview picture cache (MB)"
+        max={1048576}
+        key={settings.link_preview_cache_mb}
+        megabytes={settings.link_preview_cache_mb}
+        onSave={(megabytes) => save({ link_preview_cache_mb: megabytes })}
+      />
       <h2>Integrations</h2>
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       {error && <p className="form-error">{error}</p>}
@@ -111,7 +123,7 @@ function TrelloKeyForm({ apiKey, onSave }: { apiKey: string; onSave: (apiKey: st
   );
 }
 
-function UploadLimitForm({ megabytes, onSave }: { megabytes: number; onSave: (megabytes: number) => Promise<void> }) {
+function MegabytesForm({ label, max, megabytes, onSave }: { label: string; max: number; megabytes: number; onSave: (megabytes: number) => Promise<void> }) {
   const [value, setValue] = useState(String(megabytes));
   return (
     <form
@@ -122,8 +134,8 @@ function UploadLimitForm({ megabytes, onSave }: { megabytes: number; onSave: (me
       }}
     >
       <label>
-        Largest file (MB)
-        <input type="number" min={1} max={1024} required value={value} onChange={(e) => setValue(e.target.value)} />
+        {label}
+        <input type="number" min={1} max={max} required value={value} onChange={(e) => setValue(e.target.value)} />
       </label>
       <button type="submit" className="button primary" disabled={Number(value) === megabytes}>
         Save

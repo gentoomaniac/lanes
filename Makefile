@@ -42,7 +42,7 @@ web-check: web/node_modules
 
 # Browser smoke test (puppeteer, needs Chrome) against a throwaway stack; not part of check.
 # Screenshots go to SHOTS_DIR (default ~/.cache/trello-work/e2e-shots).
-e2e: build web-check
+e2e: web-check
 	web/e2e/run.sh
 
 # Same gofumpt version as CI (.github/workflows/tests.yaml).

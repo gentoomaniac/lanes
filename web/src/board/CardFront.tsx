@@ -6,6 +6,7 @@ import type { CardSummary } from "../types";
 import { useBoard } from "./BoardContext";
 import { colorValue } from "./colors";
 import { dueState, formatDate } from "./dates";
+import { LinkPreview } from "./LinkPreview";
 
 export function CardFront({ card, index }: { card: CardSummary; index: number }) {
   const { view, canEdit, isFiltering } = useBoard();
@@ -35,6 +36,7 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
           ) : (
             card.cover_color && <div className="card-cover" style={{ background: colorValue(card.cover_color) }} />
           )}
+          {card.link_preview && <LinkPreview cardId={card.id} preview={card.link_preview} variant="compact" />}
           <div className="card-front-body">
             {labels.length > 0 && (
               <div className="label-chips">
@@ -45,7 +47,7 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
                 ))}
               </div>
             )}
-            <div className="card-title">{card.title}</div>
+            {!card.link_preview?.is_title && <div className="card-title">{card.title}</div>}
             <div className="card-footer">
               {card.watching && (
                 <span className="badge" title="You are watching this card">
