@@ -1,58 +1,77 @@
-/* Theme tokens. data-theme is set on <html> by the session ("system" is resolved there). */
+/*
+ * Theme tokens, documented in docs/brand.md. data-theme is set on <html> by the session ("system"
+ * is resolved there). Slate violet is the one brand colour; the neutrals are cool grays, with a hint of
+ * the brand colour.
+ */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
-  --bg: #f4f5f7;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --bg: #f3f4f6;
   --surface: #ffffff;
-  --surface-hover: #f1f2f4;
-  --surface-sunken: #ebecf0;
-  --button-bg: rgba(9, 30, 66, 0.07);
-  --button-hover: rgba(9, 30, 66, 0.14);
-  --text: #172b4d;
-  --text-muted: #5e6c84;
-  --border: #dcdfe4;
-  --primary: #0c66e4;
-  --primary-hover: #0055cc;
+  --surface-hover: #eceef1;
+  --surface-sunken: #e0e3e8;
+  --button-bg: rgba(28, 30, 38, 0.07);
+  --button-hover: rgba(28, 30, 38, 0.14);
+  --text: #1c1e26;
+  --text-muted: #5d6270;
+  --border: #d9dce2;
+  --primary: #5c5878;
+  --primary-hover: #464263;
   --primary-text: #ffffff;
-  --danger: #c9372c;
-  --success: #1f845a;
+  --danger: #b92d26;
+  --success: #17714b;
   --warning: #e2b203;
-  --focus: #388bff;
-  --shadow: 0 1px 2px rgba(9, 30, 66, 0.25);
-  --shadow-raised: 0 8px 24px rgba(9, 30, 66, 0.28);
-  --list-bg: #f1f2f4;
+  --focus: #5c5878;
+  --shadow: 0 1px 2px rgba(28, 30, 38, 0.25);
+  --shadow-raised: 0 8px 24px rgba(28, 30, 38, 0.28);
+  --list-bg: #eaecef;
   --card-bg: #ffffff;
   --topbar-bg: #ffffff;
   --offline-bg: #fff1c2;
   --offline-text: #7f5f01;
   --logo-lane: #ffffff;
-  --scrim: rgba(9, 30, 66, 0.54);
+  --disabled-bg: #e0e3e8;
+  --disabled-text: #5d6270;
+  --scrim: rgba(28, 30, 38, 0.54);
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg: #1d2125;
-  --surface: #282e33;
-  --surface-hover: #323940;
-  --surface-sunken: #1d2125;
+  --bg: #15171c;
+  --surface: #1e2128;
+  --surface-hover: #292d36;
+  --surface-sunken: #15171c;
   --button-bg: rgba(255, 255, 255, 0.1);
   --button-hover: rgba(255, 255, 255, 0.18);
-  --text: #c7d1db;
-  --text-muted: #8c9bab;
-  --border: #3b444c;
-  --primary: #579dff;
-  --primary-hover: #85b8ff;
-  --primary-text: #1d2125;
+  --text: #e4e6eb;
+  --text-muted: #9ea3b0;
+  --border: #353944;
+  --primary: #b3afd0;
+  --primary-hover: #cbc8e2;
+  --primary-text: #15171c;
   --danger: #f87168;
   --success: #4bce97;
   --warning: #f5cd47;
-  --focus: #85b8ff;
+  --focus: #cbc8e2;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
   --shadow-raised: 0 8px 24px rgba(0, 0, 0, 0.6);
-  --list-bg: #101214;
-  --card-bg: #22272b;
-  --topbar-bg: #1d2125;
+  --list-bg: #0e0f13;
+  --card-bg: #23262e;
+  --topbar-bg: #15171c;
   --offline-bg: #4a3a05;
   --offline-text: #f5cd47;
-  --logo-lane: #1d2125;
+  --logo-lane: #15171c;
+  --disabled-bg: #292d36;
+  --disabled-text: #9ea3b0;
   --scrim: rgba(0, 0, 0, 0.7);
   color-scheme: dark;
 }
@@ -71,7 +90,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font: 14px/1.4 var(--font);
+  font-optical-sizing: auto;
 }
 
 #root {
@@ -112,7 +132,7 @@ select {
 
 :focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 input,
@@ -210,8 +230,13 @@ label input {
   width: 100%;
 }
 
-.button:disabled {
-  opacity: 0.6;
+/* Neutral, not faded: still readable (AA) but clearly not a call to action. */
+.button:disabled,
+.button.primary:disabled,
+.button.danger:disabled,
+.button.danger-solid:disabled {
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
   cursor: default;
 }
 
@@ -341,7 +366,7 @@ label input {
   gap: 8px;
   font-weight: 700;
   font-size: 18px;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.02em;
 }
 
 .avatar-button {
@@ -405,16 +430,29 @@ label input {
   box-shadow: 0 0 0 2px var(--avatar-ring, var(--surface));
 }
 
-/* Auth */
+/* Auth: the card sits on a faint board, the lane motif of the brand. */
 .auth-page {
+  position: relative;
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
+  overflow: hidden;
+}
+
+.auth-page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--primary);
+  opacity: 0.1;
+  mask: url("/lanes-motif.svg") center bottom / cover no-repeat;
+  pointer-events: none;
 }
 
 .auth-card {
+  position: relative;
   width: 100%;
   max-width: 380px;
   display: flex;
@@ -429,6 +467,13 @@ label input {
 .auth-card .logo {
   color: var(--primary);
   align-self: center;
+  gap: 10px;
+  font-size: 28px;
+}
+
+.auth-card .logo svg {
+  width: 36px;
+  height: 36px;
 }
 
 .auth-card h1 {

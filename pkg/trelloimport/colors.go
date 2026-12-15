@@ -27,12 +27,12 @@ func mapColor(trelloColor string) (string, bool) {
 }
 
 // Board backgrounds are stored as "color:#rrggbb" or "gradient:<name>"; these are the presets of
-// web/src/backgrounds.ts. Trello's named colour backgrounds are exactly the colour presets.
+// web/src/backgrounds.ts; a Trello background becomes the nearest of them.
 var (
-	presetColors    = []string{"#0079bf", "#d29034", "#519839", "#b04632", "#89609e", "#cd5a91", "#4bbf6b", "#00aecc", "#838c91"}
+	presetColors    = []string{"#5c5878", "#0f766e", "#3f7d3a", "#b3402e", "#a1447f", "#a85d12", "#2b6a99", "#596273", "#262a36"}
 	gradientAnchors = map[string]string{
-		"ocean": "#0c66e4", "sunset": "#f5576c", "forest": "#1f845a",
-		"berry": "#8e44ad", "night": "#1d2b64", "slate": "#485563",
+		"ocean": "#2b6a99", "sunset": "#f5576c", "forest": "#1f845a",
+		"berry": "#7a3fb0", "night": "#262a36", "slate": "#4d4a5c",
 	}
 	defaultBackground  = "color:" + presetColors[0]
 	defaultGradientKey = "ocean"

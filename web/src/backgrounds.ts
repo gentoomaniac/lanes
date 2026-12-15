@@ -3,15 +3,15 @@ import type { CSSProperties } from "react";
 // A board background is stored as "color:<css colour>", "gradient:<preset name>" or "image:<photo id>"
 // (a photo of the library of the board's owner).
 
-export const COLOR_BACKGROUNDS = ["#0079bf", "#d29034", "#519839", "#b04632", "#89609e", "#cd5a91", "#4bbf6b", "#00aecc", "#838c91"];
+export const COLOR_BACKGROUNDS = ["#5c5878", "#0f766e", "#3f7d3a", "#b3402e", "#a1447f", "#a85d12", "#2b6a99", "#596273", "#262a36"];
 
 export const GRADIENT_BACKGROUNDS: Record<string, string> = {
-  ocean: "linear-gradient(135deg, #0c66e4, #13c2c2)",
+  ocean: "linear-gradient(135deg, #2b6a99, #14a3a3)",
   sunset: "linear-gradient(135deg, #f5576c, #f9a03f)",
   forest: "linear-gradient(135deg, #1f845a, #8bc34a)",
-  berry: "linear-gradient(135deg, #8e44ad, #e0559f)",
-  night: "linear-gradient(135deg, #1d2b64, #5b3b8c)",
-  slate: "linear-gradient(135deg, #485563, #29323c)",
+  berry: "linear-gradient(135deg, #7a3fb0, #d4509a)",
+  night: "linear-gradient(135deg, #262a36, #5c5878)",
+  slate: "linear-gradient(135deg, #4d4a5c, #2a2838)",
 };
 
 export const DEFAULT_BACKGROUND = `color:${COLOR_BACKGROUNDS[0]}`;

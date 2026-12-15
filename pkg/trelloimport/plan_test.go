@@ -196,15 +196,15 @@ func TestDescriptionsListAttachmentsAndRewriteCardLinks(t *testing.T) {
 
 func TestBackgroundAndVisibilityInputs(t *testing.T) {
 	plan := boardPlan(t)
-	if plan.Background != "color:#0079bf" {
+	if plan.Background != "color:#2b6a99" {
 		t.Fatalf("background %q", plan.Background)
 	}
 	for _, tc := range []struct {
 		hex, want string
 	}{
-		{"#D29034", "color:#d29034"},
-		{"#00ADCB", "color:#00aecc"},
-		{"#ff0000", "color:#b04632"}, // nearest preset, not exact
+		{"#A85D12", "color:#a85d12"},
+		{"#2B6A9A", "color:#2b6a99"},
+		{"#ff0000", "color:#b3402e"}, // nearest preset, not exact
 	} {
 		export := &Export{Name: "x"}
 		export.Prefs.BackgroundColor = tc.hex

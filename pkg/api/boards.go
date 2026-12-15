@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const defaultBackground = "color:#0079bf"
+const defaultBackground = "color:#5c5878"
 
 // defaultLabelColors are created, unnamed, on every new board (like Trello does).
 var defaultLabelColors = []string{"green", "yellow", "orange", "red", "purple", "blue"}

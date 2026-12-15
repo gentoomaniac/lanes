@@ -72,7 +72,7 @@ func TestBoardBackgroundPhotoLibrary(t *testing.T) {
 	}
 
 	// A colour keeps the photo for later.
-	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"background": "color:#0079bf"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"background": "color:#5c5878"})
 	if got := storedFiles(f.e); got != 1 {
 		t.Errorf("switching to a colour left %d files, want the photo kept", got)
 	}
@@ -137,7 +137,7 @@ func TestTeamPhotosAreManagedByTeamAdmins(t *testing.T) {
 	if listed := dee.expectList(http.StatusOK, "GET", photosPath(boardID), nil); len(listed) != 1 || listed[0]["can_delete"] != false {
 		t.Errorf("the photo in use can be deleted: %v", listed)
 	}
-	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"background": "color:#0079bf"})
+	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"background": "color:#5c5878"})
 	if listed := dee.expectList(http.StatusOK, "GET", photosPath(boardID), nil); len(listed) != 1 || listed[0]["can_delete"] != true {
 		t.Errorf("an admin should be offered the unused photo: %v", listed)
 	}
@@ -179,7 +179,7 @@ func TestTransferredBoardKeepsItsPhoto(t *testing.T) {
 	if resp, _ := bob.fetch("/api/background-photos/" + copied); resp.StatusCode != http.StatusOK {
 		t.Errorf("the transferred photo after the previous owner deleted theirs: %d", resp.StatusCode)
 	}
-	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"background": "color:#0079bf"})
+	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"background": "color:#5c5878"})
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/background-photos/"+copied, nil)
 	if got := storedFiles(e); got != 0 {
 		t.Errorf("%d files left after the last row was deleted", got)
@@ -215,7 +215,7 @@ func TestTransfersReuseTheCopyAndStayWithinTheLimit(t *testing.T) {
 	third := createBoard(ada, obj{"title": "Third"})
 	ada.upload2(third, picture)
 	moved := transfer(third)
-	if moved["background"] != "color:#0079bf" {
+	if moved["background"] != "color:#5c5878" {
 		t.Errorf("a board moved into a full library has the background %v, want the default", moved["background"])
 	}
 	if listed := ada.expectList(http.StatusOK, "GET", photosPath(first), nil); len(listed) != 50 {
@@ -268,7 +268,7 @@ func TestTransferReuseRacingADeleteNeverLeavesADanglingBackground(t *testing.T) 
 		ada.expect(http.StatusOK, "PATCH", "/api/boards/"+second, obj{"background": "image:" + photoID})
 		moved := ada.expect(http.StatusOK, "POST", "/api/boards/"+first+"/transfer", obj{"team_id": teamID})
 		sharedCopy := photoIDOf(moved)
-		ada.expect(http.StatusOK, "PATCH", "/api/boards/"+first, obj{"background": "color:#0079bf"}) // the copy is unused now
+		ada.expect(http.StatusOK, "PATCH", "/api/boards/"+first, obj{"background": "color:#5c5878"}) // the copy is unused now
 
 		var wg sync.WaitGroup
 		wg.Add(2)

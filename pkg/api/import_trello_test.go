@@ -112,7 +112,7 @@ func TestTrelloImportCreatesTheBoardWithEverything(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("status %d: %v", status, board)
 	}
-	if board["title"] != "Website Relaunch" || board["visibility"] != "members" || board["background"] != "color:#0079bf" || board["owner_user_id"] != ada.id || board["created_by"] != ada.id {
+	if board["title"] != "Website Relaunch" || board["visibility"] != "members" || board["background"] != "color:#2b6a99" || board["owner_user_id"] != ada.id || board["created_by"] != ada.id {
 		t.Fatalf("board %v", board)
 	}
 

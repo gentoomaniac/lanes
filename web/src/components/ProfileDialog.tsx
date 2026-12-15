@@ -11,7 +11,7 @@ import { Dialog, DialogHeader } from "./Dialog";
 const AVATAR_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const AVATAR_MAX_BYTES = 5 << 20;
 
-export const AVATAR_COLORS = ["#0c66e4", "#1f845a", "#c9372c", "#a54800", "#6e5dc6", "#206a83", "#cd519d", "#505f79"];
+export const AVATAR_COLORS = ["#5c5878", "#17714b", "#b92d26", "#a54800", "#7a4fb0", "#0f766e", "#cd519d", "#596273"];
 
 const THEMES: { value: Theme; label: string }[] = [
   { value: "system", label: "Match system" },

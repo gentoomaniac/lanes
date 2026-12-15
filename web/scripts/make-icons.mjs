@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import puppeteer from "puppeteer-core";
 
-const BRAND_BLUE = "#0c66e4";
+const BRAND_COLOR = "#5c5878";
 const chrome = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
 const logo = readFileSync(new URL("../../docs/assets/logo.svg", import.meta.url), "utf8");
 const outDir = new URL("../public/", import.meta.url);
@@ -24,7 +24,7 @@ for (const { file, size, markShare, isTransparent } of icons) {
   await page.setViewport({ width: size, height: size });
   const markSize = Math.round(size * markShare);
   await page.setContent(`<style>
-      html, body { margin: 0; width: ${size}px; height: ${size}px; background: ${isTransparent ? "transparent" : BRAND_BLUE}; }
+      html, body { margin: 0; width: ${size}px; height: ${size}px; background: ${isTransparent ? "transparent" : BRAND_COLOR}; }
       body { display: grid; place-items: center; }
       svg { width: ${markSize}px; height: ${markSize}px; }
     </style>${logo}`);
