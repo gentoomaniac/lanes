@@ -1882,16 +1882,97 @@ setup needs a TLS-terminating reverse proxy in front of nginx.
   nginx serves `sw.js` and the manifest with `Cache-Control: no-cache`, so a new build is seen at
   the next visit.
 - **App shell.** The worker precaches `/` (index.html) and the build's files. `/assets/` is
-  answered cache first (file names carry a content hash). Navigations are network first, and
-  the answer is kept as the shell; offline, the cached shell starts the app, and
-  `/offline.html` ("You're offline") is the last fallback if even that is missing.
+  answered from that cache, else from the network (file names carry a content hash). Navigations
+  to the app's pages (the routes of `App.tsx`, listed in `sw.template.js`) are network first. The
+  shell is stored as one canonical `/` page without the address's query (a password reset link has
+  its token there), only if the page carries the `lanes-app` marker meta tag, so another app's
+  HTML is never kept. Offline, the cached shell starts the app, and `/offline.html` ("You're
+  offline") is the last fallback if even that is missing.
 - **Update flow.** A new build installs next to the old worker, takes over at once
   (`skipWaiting` and `clients.claim`) and deletes the old shell cache. An open board is not
   disturbed: its code is one bundle that is already loaded, so it keeps running; the next
   navigation fetches the new `index.html` and with it the new assets.
-- The worker only handles same-origin GET requests. Everything else, `/mcp` and the event stream
-  included, goes straight to the network.
+- **Own origin.** The worker's scope is the whole origin and it expects Lanes there alone. It only
+  touches the paths Lanes uses (the app's pages, `/assets/`, the allowlisted `/api/` reads below);
+  everything else, other apps' paths on a shared origin included, goes to the network. Serve
+  Lanes on its own origin anyway.
+- The worker only handles same-origin GET requests. Everything else (writes, `/mcp`, the event
+  stream, cross-origin links) goes straight to the network.
 - It is registered in `main.tsx` in production builds only.
+
+### Offline reading
+
+The worker can keep what the logged-in user has read, so that the last known state can be read
+without a connection. Offline, nothing can be changed, and nothing is queued for a later sync
+(that could be a next step).
+
+- **A choice per device** (`web/src/offlineSaving.ts`). Saving is **on by default in an installed
+  app** (`display-mode: standalone`) and **off in a browser tab**, where the computer may be
+  shared. The profile has the switch "Keep boards for offline reading on this device" (kept in
+  `localStorage`, and in memory first, so the switch shows what is in force even when storing it
+  fails; it then says so). While it is off the worker keeps the shell only; turning it off deletes
+  what was saved.
+- **Who the data belongs to.** The page tells the worker who is logged in and whether to save
+  (`syncWorker`: after `/me` has answered, at login before the first board is read, at logout,
+  on any 401 and when the switch changes). The worker deletes the saved data when the user
+  differs or saving is turned off. A purge bumps a generation counter, and saves take turns with
+  purges in one queue: an answer that was requested before a purge is dropped, not saved, so a
+  slow response of the previous user cannot refill the cache. The same generation is checked
+  before a saved answer is given for a failed request: after a purge the failure stands. The page
+  waits for the worker's acknowledgement; without one it fails closed (it deletes the saved data
+  itself on a logout or 401, and saves nothing after a login until the worker answers). A login
+  also reads `/me` through the worker, so that the first offline start knows who the user is.
+- **What is kept** is an allowlist of GET reads (`sw.template.js`): `/api/me`, the board list and
+  archived boards, a board and its archived items, a card and its links, teams, the first page of
+  the notifications. **Text first**: this JSON (descriptions, checklists, comments are in the
+  card) is in the cache `lanes-data` with no size cap. Pictures (avatars, background photos,
+  link-preview pictures, attachments that turn out to be images) are best effort in
+  `lanes-images`, capped at 20 MB, oldest trimmed first. A missing picture falls back to what the
+  UI shows without it: initials, a plain colour. Never kept: login and other auth calls, tokens,
+  admin, Trello import, chat, search, event streams, non-image attachments, anything that is not
+  a GET.
+- **Network first.** Every read goes to the network; the kept copy is only used when the request
+  fails (no connection), never for an error answer: a 5xx shows the error, not old data. The copy
+  carries `X-Lanes-Cached-At`, and the worker tells the page (`served-from-cache`) so that the
+  tooltip of the Offline pill can say when it was saved.
+- **When it is cleared.** On logout (also offline or when the request fails: the device is cleared
+  first, the session on the server ends when the connection is back, see below),
+  on any 401, when another user logs in, when the switch is turned off, and for entries not
+  refreshed for 30 days (checked whenever the saved data is read and at activation). A 403 or 404
+  for an allowlisted read (access revoked, board deleted; the avatar endpoint also answers 404 for
+  a denial) deletes **all** saved data, text and pictures: simpler and safer than finding the
+  entries that depend on the board.
+- **Logout offline.** The session cookie cannot be ended without the server, so the logout is
+  marked pending (`pendingLogout.ts`) before the request goes out: the device is logged out and
+  cleared first, then the request is sent with a 5 second limit, and on failure the mark stays
+  until the connection is back and the request works. The mark is in `localStorage`, told to the
+  other tabs (BroadcastChannel and the `storage` event: they log out at once) and kept by the
+  worker with its identity. Meanwhile the app acts as logged out (no `/me`, the login page),
+  `api.ts` sends nothing but the logout request, and the worker answers every same-origin request
+  with a 401 except the files of the app shell, the health probe and the logout request (a
+  navigation gets the shell, which shows the login page). That also holds for a request that
+  bypasses the app, like a typed API address, however `/api` is spelled: the worker matches on
+  the path as the server sees it (escapes decoded, `//` and dot segments folded), also for the
+  allowlist of what is saved.
+  If neither `localStorage` nor the worker can keep the mark, the login page says that the logout
+  is not complete until the user is back online.
+- **Late messages.** The page numbers its messages to the worker; the worker ignores one that a
+  later one overtook. When the worker does not answer in time, the page sends a newer message
+  that switches saving off, so a late processing of the first cannot switch it on.
+- **The trade-off.** The data is not encrypted: until logout, a 401, or 30 days, anyone who can
+  use this browser profile can read what was saved, also when the session has expired, the password
+  was changed or the account was deactivated. That is why saving is off in a browser tab.
+- **Indicator.** `web/src/online.ts` decides: `navigator.onLine` and its events, a failed request,
+  a dropped live stream or an answer from the saved data each lead to a probe of `/api/healthz`
+  after 2 seconds (so a blip does not flash); while the probe fails the app is offline and probes
+  every 5 seconds. A muted amber "Offline" pill in the top bar shows it; its tooltip says when the
+  saved data is from and that changes are off. When the probe succeeds again, a page that showed
+  saved data reloads (it has nothing else to go by); any other page just turns online again, keeping
+  what the user is typing, and the live stream reconnects and resyncs by itself.
+- **Read-only.** While offline the board context turns `canEdit`, `isOwner` and `canWatch` off, so
+  dragging, adding, editing, comments and uploads disappear like for a reader, the chat composer
+  is disabled ("Offline") and Create is hidden. `api.ts` refuses writes offline with one error
+  message ("You're offline. ..."), for what still gets through.
 
 ## Repository layout
 

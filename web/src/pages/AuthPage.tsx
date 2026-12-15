@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { Logo } from "../components/Logo";
+import { syncWorker } from "../offlineSaving";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
 import type { InviteInfo, User } from "../types";
@@ -13,7 +14,7 @@ function useReturnPath(): string {
 }
 
 export function AuthPage({ mode }: { mode: "login" | "register" }) {
-  const { user, setUser } = useSession();
+  const { user, setUser, logoutNotice } = useSession();
   const navigate = useNavigate();
   const returnPath = useReturnPath();
   const [name, setName] = useState("");
@@ -41,7 +42,10 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
     setError("");
     try {
       const loggedIn = await api.post<User>(isRegister ? "/auth/register" : "/auth/login", isRegister ? { email, name, password, invite_token: isInviteValid ? inviteToken : undefined } : { email, password });
-      setUser(loggedIn);
+      // The worker drops what it saved for anyone else before the first board of this user is read.
+      await syncWorker(loggedIn.id);
+      // Reading /me through the worker saves it, so that the first offline start knows who this is.
+      setUser(await api.get<User>("/me").catch(() => loggedIn));
       navigate(returnPath, { replace: true });
     } catch (e) {
       setError(errorMessage(e));
@@ -109,6 +113,7 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
           </p>
         )}
         {error && <p className="form-error">{error}</p>}
+        {logoutNotice && <p className="form-error">{logoutNotice}</p>}
         <button className="button primary wide" disabled={isBusy}>
           {isRegister ? "Sign up" : "Log in"}
         </button>

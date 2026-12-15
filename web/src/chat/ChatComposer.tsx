@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { errorMessage } from "../api";
 import { CardPicker, type CardPickerHandle } from "../components/CardPicker";
+import { useOnline } from "../online";
 import { useSession } from "../session";
 import type { SearchResult } from "../types";
 import { MemberPicker } from "./MemberPicker";
@@ -100,6 +101,7 @@ export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmi
   const [trigger, setTrigger] = useState<Trigger | null>(null);
   const [isEmpty, setIsEmpty] = useState(!initial);
   const [isSending, setIsSending] = useState(false);
+  const { isOffline } = useOnline();
   const [error, setError] = useState("");
 
   useLayoutEffect(() => {
@@ -201,11 +203,11 @@ export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmi
       <div
         ref={editorRef}
         className={`chat-editor ${isEmpty ? "is-empty" : ""}`}
-        contentEditable={!isSending}
+        contentEditable={!isSending && !isOffline}
         role="textbox"
         aria-multiline="true"
         aria-label={placeholder}
-        data-placeholder={placeholder}
+        data-placeholder={isOffline ? "Offline" : placeholder}
         onInput={updateState}
         onKeyUp={(event) => event.key.startsWith("Arrow") && updateState()}
         onClick={updateState}
@@ -221,7 +223,7 @@ export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmi
             Cancel
           </button>
         )}
-        <button type="button" className="button primary" disabled={isEmpty || isSending} onClick={() => void submit()}>
+        <button type="button" className="button primary" disabled={isEmpty || isSending || isOffline} onClick={() => void submit()}>
           {initial ? "Save" : "Send"}
         </button>
       </div>

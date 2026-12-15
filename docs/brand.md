@@ -36,6 +36,8 @@ Edit the SVGs by hand; if the mark changes, change all variants, the favicon and
 | Success | `#1f845a` | `#4bce97` | `--success` |
 | Warning | `#e2b203` | `#f5cd47` | `--warning` |
 | Danger | `#c9372c` | `#f87168` | `--danger` |
+| Offline pill background | `#fff1c2` | `#4a3a05` | `--offline-bg` |
+| Offline pill text | `#7f5f01` | `#f5cd47` | `--offline-text` |
 
 Blue is the only brand colour; use it for the primary action, links and the mark. Green,
 yellow and red keep their meaning (done, due soon, overdue or destructive). Do not add a

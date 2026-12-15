@@ -1,6 +1,7 @@
 import type { BoardEvent } from "./board/liveUpdates";
 import type { ChatEvent } from "./chat/types";
 import type { NotificationFrame } from "./notifications/types";
+import { reportNetworkFailure } from "./online";
 
 // The one event stream of this tab, GET /api/me/events (see "Live updates" in docs/design.md).
 // Browsers allow six HTTP/1.1 connections per origin, so a tab holds at most one stream, and
@@ -100,6 +101,7 @@ function reopen() {
     board?.onLiveChange(true);
   };
   opened.onerror = () => {
+    reportNetworkFailure();
     board?.onLiveChange(false);
     // The browser retries a broken stream by itself, but not one the server refused: the board
     // is gone, the login ended or the server is down. The followers refetch to find out which;

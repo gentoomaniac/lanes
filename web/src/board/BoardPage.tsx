@@ -4,6 +4,7 @@ import { Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } fr
 import { api, ApiError, errorMessage } from "../api";
 import { backgroundStyle } from "../backgrounds";
 import { Composer } from "../components/Composer";
+import { useOnline } from "../online";
 import { useSession } from "../session";
 import type { BoardView, CardSummary, List, MoveResult } from "../types";
 import { BoardContext, type BoardContextValue } from "./BoardContext";
@@ -23,6 +24,7 @@ const REFETCH_DEBOUNCE_MS = 150;
 export function BoardPage() {
   const { boardId } = useParams();
   const { user } = useSession();
+  const { isOffline } = useOnline();
   const location = useLocation();
   const navigate = useNavigate();
   const [view, setView] = useState<BoardView | null>(null);
@@ -103,9 +105,10 @@ export function BoardPage() {
     const filterContext = { labels: view.labels, members: view.members, myUserId: user?.id, now: Date.now() };
     return {
       view,
-      canEdit: view.my_role === "editor" || view.my_role === "owner",
-      isOwner: view.my_role === "owner",
-      canWatch: view.my_role !== "reader",
+      // Offline the board is read-only for everyone: what the user sees is a saved copy.
+      canEdit: !isOffline && (view.my_role === "editor" || view.my_role === "owner"),
+      isOwner: !isOffline && view.my_role === "owner",
+      canWatch: !isOffline && view.my_role !== "reader",
       // Everything below BoardPage renders only while the view is loaded, so it never sees null.
       setView: setView as BoardContextValue["setView"],
       reload,
@@ -122,7 +125,7 @@ export function BoardPage() {
       isFiltering,
       isCardShown: (card: CardSummary) => !isFiltering || matchesFilter(card, filter, filterContext),
     };
-  }, [view, reload, subscribe, settings, archiveOrigin, archiveVersion, archiveChanged, filter, setFilter, user?.id]);
+  }, [view, reload, subscribe, settings, archiveOrigin, archiveVersion, archiveChanged, filter, setFilter, user?.id, isOffline]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;
@@ -202,7 +205,7 @@ export function BoardPage() {
           </Droppable>
         </DragDropContext>
         {archiveOrigin && <ArchivePanel />}
-        {!isLive && <div className="live-status">Reconnecting…</div>}
+        {!isLive && !isOffline && <div className="live-status">Reconnecting…</div>}
         {toast && (
           <div className="toast" role="alert">
             {toast}

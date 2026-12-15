@@ -5,7 +5,10 @@ import "./styles.css";
 import { ConfirmProvider } from "./components/Confirm";
 import { PasswordPromptProvider } from "./components/PasswordPrompt";
 import { App } from "./App";
+import { watchConnection } from "./online";
 import { SessionProvider } from "./session";
+
+watchConnection();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

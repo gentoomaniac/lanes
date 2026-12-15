@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
+import { isOfflineSavingOn, setOfflineSaving, syncWorker } from "../offlineSaving";
 import { useSession } from "../session";
 import type { Theme, User } from "../types";
 import { NotificationSettingsSection } from "../notifications/NotificationSettingsSection";
@@ -28,7 +29,14 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
   // While a picture uploads, it is shown as the avatar already.
   const [uploading, setUploading] = useState<{ previewUrl: string; progress: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [isSavingOffline, setIsSavingOffline] = useState(isOfflineSavingOn);
   if (!user) return null;
+
+  const chooseOfflineSaving = (isOn: boolean) => {
+    setError(setOfflineSaving(isOn) ? "" : "This device would not store the choice; it holds until the page is closed.");
+    setIsSavingOffline(isOn);
+    void syncWorker(user.id);
+  };
 
   const patchProfile = async (patch: Record<string, string>) => {
     setError("");
@@ -134,6 +142,18 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
               </button>
             ))}
           </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Offline reading</legend>
+          <label className="picker-row">
+            <input type="checkbox" checked={isSavingOffline} onChange={(e) => chooseOfflineSaving(e.target.checked)} />
+            Keep boards for offline reading on this device
+          </label>
+          <p className="hint">
+            This device saves the boards and cards you open, so that you can read them without a connection, until you log out or after 30 days.
+            Anyone who can use this browser profile can read them; leave it off on a shared computer.
+          </p>
         </fieldset>
 
         <NotificationSettingsSection />

@@ -13,6 +13,9 @@ mkdirSync(shotsDir, { recursive: true });
 
 const fixture = fileURLToPath(new URL("../../testdata/trello/board.json", import.meta.url));
 const problems = [];
+let isConnectionCut = false;
+/** Statuses a test provokes on purpose (a revoked board answers 404), so that their console errors are no problem. */
+const expectedStatus = [];
 const unique = Date.now().toString(36);
 const email = `e2e-${unique}@example.com`;
 
@@ -21,8 +24,8 @@ const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
 let isForbiddenExpected = false; // the wrong password of the visibility dialog
 page.on("console", (message) => {
-  // The 401 of GET /api/me for logged-out visitors is expected, and so is the failure of requests while the test is offline.
-  const isExpected = message.text().includes("401") || message.text().includes("ERR_INTERNET_DISCONNECTED") || (isForbiddenExpected && message.text().includes("403"));
+  // The 401 of GET /api/me for logged-out visitors is expected, and so are the failures of requests while the test cut the connection.
+  const isExpected = message.text().includes("401") || (isConnectionCut && /ERR_INTERNET_DISCONNECTED|ERR_FAILED/.test(message.text())) || expectedStatus.some((status) => message.text().includes(status)) || (isForbiddenExpected && message.text().includes("403"));
   if (message.type() === "error" && !isExpected) problems.push(`console: ${message.text()}`);
 });
 page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
@@ -300,17 +303,37 @@ async function trelloAccountScreens(label, viewport) {
   await trelloPage.close();
 }
 
+/** Waits until the worker's saved data does (or does not) hold the path, or any entry when path is null. */
+async function waitForSavedData(isSaved, path) {
+  await page.waitForFunction(
+    async (path, isSaved) => {
+      const hasCache = (await caches.keys()).includes("lanes-data");
+      const keys = hasCache ? (await (await caches.open("lanes-data")).keys()).map((request) => new URL(request.url).pathname) : [];
+      return (path ? keys.includes(path) : keys.length > 0) === isSaved;
+    },
+    { timeout: 10000 },
+    path,
+    isSaved,
+  );
+}
+
+let workerSession = null;
+
 /**
  * Cuts or restores the connection of the page and of its service worker; puppeteer's
  * setOfflineMode only reaches the page, and the worker would still fetch from the network.
  */
 async function setOffline(isOffline) {
+  isConnectionCut = isOffline;
   await page.setOfflineMode(isOffline);
+  // The worker's emulation lasts as long as the session is attached.
+  await workerSession?.detach().catch(() => {});
+  workerSession = null;
+  if (!isOffline) return;
   const workerTarget = browser.targets().find((target) => target.type() === "service_worker");
-  const session = await workerTarget.createCDPSession();
-  await session.send("Network.enable");
-  await session.send("Network.emulateNetworkConditions", { offline: isOffline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-  await session.detach();
+  workerSession = await workerTarget.createCDPSession();
+  await workerSession.send("Network.enable");
+  await workerSession.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 }
 
 try {
@@ -350,8 +373,11 @@ try {
   if (apiStatusOffline !== "network error") problems.push(`offline /api/me answered ${apiStatusOffline} (online ${meStatusOnline}): served from a cache`);
   await page.goto(`${baseUrl}/login`);
   await page.waitForSelector('input[type="email"]');
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
   await shot("00a-offline-shell");
   await setOffline(false);
+  // Coming back online reloads the page.
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-offline"), { timeout: 20000 });
 
   step("register");
   await page.goto(`${baseUrl}/register`);
@@ -494,6 +520,101 @@ try {
   if (!(await page.$(".card-front .card-cover-image"))) problems.push("card front does not show the cover image");
   await shot("05-board-with-badges");
 
+  step("offline: the saved board and card can be read, nothing can be changed, nothing is sent");
+  const savedBoardUrl = page.url();
+  const savedBoardPath = `/api/boards/${savedBoardUrl.split("/b/")[1].split(/[/?]/)[0]}`;
+  // In a browser tab nothing is saved unless the user chooses so.
+  await page.goto(savedBoardUrl);
+  await page.waitForSelector(".card-front");
+  await sleep(1000);
+  await waitForSavedData(false, null);
+  await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "on"));
+  // The first load tells the worker to save, the second one is saved.
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  await sleep(500);
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  await page.click(".card-front");
+  await page.waitForSelector(".card-dialog .inline-edit.editable");
+  const savedTitle = await page.$eval(".card-dialog .inline-edit", (el) => el.textContent);
+  await page.keyboard.press("Escape");
+  await waitForSavedData(true, savedBoardPath);
+  const writesWhileOffline = [];
+  page.on("request", (request) => request.method() !== "GET" && request.url().includes("/api/") && writesWhileOffline.push(request.url()));
+  await setOffline(true);
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  await page.waitForSelector(".connection-pill", { timeout: 10000 });
+  if (await page.$(".composer-open")) problems.push("offline: the board still offers to add lists or cards");
+  await shot("05h-offline-board-light");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await shot("05h-offline-board-dark");
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await shot("05h-offline-board-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+  // Leaving the phone emulation reloads the page.
+  await page.waitForSelector(".card-front");
+  await sleep(500);
+  await page.click(".card-front");
+  await page.waitForSelector(".card-dialog");
+  if ((await page.$eval(".card-dialog .inline-edit", (el) => el.textContent)) !== savedTitle) problems.push("offline: the card does not show its saved title");
+  if (await page.$(".card-dialog .inline-edit.editable, .card-dialog textarea")) problems.push("offline: the card dialog still offers editing");
+  await shot("05h-offline-card");
+  await page.keyboard.press("Escape");
+  await setOffline(false);
+  await page.waitForFunction(() => !document.querySelector(".connection-pill"), { timeout: 20000 });
+  await page.waitForSelector(".card-front");
+  await page.waitForFunction(() => !document.querySelector(".live-status"), { timeout: 10000 });
+  if (writesWhileOffline.length) problems.push(`offline: writes were sent: ${writesWhileOffline.join(", ")}`);
+
+  step("saved data is cleared by a revoked board, a 401, another user and the switch");
+  const fetchApiStatus = (path) => page.evaluate((path) => fetch(path).then((response) => response.status), path);
+  // A first load may be met by the worker still holding another user, which it then drops: what a later load reads is saved.
+  const openAndSave = async (url, path) => {
+    await page.goto(url);
+    await page.waitForSelector('[aria-label="Board menu"]');
+    await sleep(800);
+    await page.reload();
+    await page.waitForSelector('[aria-label="Board menu"]');
+    await waitForSavedData(true, path);
+  };
+  const doomed = await apiSend("POST", "/boards", { title: "Doomed", visibility: "members" });
+  await openAndSave(`${baseUrl}/b/${doomed.id}`, `/api/boards/${doomed.id}`);
+  await apiSend("DELETE", `/boards/${doomed.id}`);
+  expectedStatus.push("404");
+  if ((await fetchApiStatus(`/api/boards/${doomed.id}`)) !== 404) problems.push("the deleted board still answers");
+  expectedStatus.pop();
+  await waitForSavedData(false, `/api/boards/${doomed.id}`);
+  await waitForSavedData(false, savedBoardPath);
+
+  await openAndSave(savedBoardUrl, savedBoardPath);
+  const sessionCookies = await page.cookies();
+  await page.deleteCookie(...sessionCookies);
+  if ((await fetchApiStatus("/api/boards")) !== 401) problems.push("without the session cookie the API does not answer 401");
+  await waitForSavedData(false, null);
+  await page.setCookie(...sessionCookies);
+
+  await openAndSave(savedBoardUrl, savedBoardPath);
+  await apiSend("POST", "/auth/register", { email: `other-${unique}@example.com`, name: "Other", password: "correct horse battery" });
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".topbar .avatar");
+  await waitForSavedData(false, savedBoardPath);
+  await page.deleteCookie(...(await page.cookies()));
+  await page.setCookie(...sessionCookies);
+
+  await openAndSave(savedBoardUrl, savedBoardPath);
+  await page.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Profile");
+  await clickText(".dialog label", "Keep boards for offline reading");
+  await waitForSavedData(false, null);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".dialog", { hidden: true });
+  if ((await page.evaluate(() => localStorage.getItem("lanes-offline-saving"))) !== "off") problems.push("the offline reading switch did not turn off");
+  await page.goto(savedBoardUrl);
+  await page.waitForSelector(".card-front");
+
   step("avatar: upload in the profile, see it in the top bar and on the card, remove it");
   const avatarImage = (selector) => page.$eval(`${selector} img`, (img) => img.complete && img.naturalWidth > 0).catch(() => false);
   // A picture that is still loading right after the reload is not a failure.
@@ -521,6 +642,8 @@ try {
   await sleep(300);
   await shot("05-avatar-board-phone");
   await page.setViewport({ width: 1280, height: 800 });
+  // Leaving the phone emulation reloads the page.
+  await page.waitForSelector(".topbar .avatar-button");
   await page.click(".topbar .avatar-button");
   await clickText(".popover .menu-item", "Profile");
   await shot("05-avatar-profile-light");
@@ -558,6 +681,7 @@ try {
   await shot("05a3-filtered");
   await page.reload();
   await page.waitForSelector(".filter-status");
+  await page.waitForSelector(".card-front");
   if ((await cardCount()) !== 1) problems.push("filter was lost on reload");
   await page.click(".card-front");
   await page.waitForSelector(".card-dialog");
@@ -1202,6 +1326,7 @@ try {
     await memberPage.setViewport({ width: 1280, height: 800 });
     memberPage.on("pageerror", (error) => problems.push(`${name} pageerror: ${error.message}`));
     await memberPage.goto(`${baseUrl}/register`);
+    await memberPage.waitForSelector('input[autocomplete="name"]');
     await memberPage.type('input[autocomplete="name"]', name);
     await memberPage.type('input[type="email"]', `${role}-${unique}@example.com`);
     await memberPage.type('input[type="password"]', "correct horse battery");
@@ -1213,6 +1338,7 @@ try {
     return { context, memberPage };
   };
   const openSettings = async (target) => {
+    await target.waitForSelector('[aria-label="Board menu"]');
     await target.click('[aria-label="Board menu"]');
     await target.waitForSelector(".settings-dialog");
   };
@@ -1693,6 +1819,43 @@ try {
   await clickText(".admin-tabs button", "Link types");
   await page.waitForSelector(".link-type-row");
   await shot("08f-admin-link-types-dark");
+
+  step("logout, even offline, clears what the device saved: nothing of the board is left");
+  await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "on"));
+  await page.goto(savedBoardUrl);
+  await page.waitForSelector(".card-front");
+  await sleep(500);
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  await waitForSavedData(true, savedBoardPath);
+  await setOffline(true);
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  const otherTab = await browser.newPage();
+  await otherTab.goto(savedBoardUrl);
+  await otherTab.waitForSelector(".card-front");
+  await page.bringToFront();
+  await page.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Log out");
+  const showsLogIn = () => [...document.querySelectorAll(".topbar a")].some((link) => link.textContent === "Log in");
+  await page.waitForFunction(showsLogIn);
+  await otherTab.waitForFunction(showsLogIn, { timeout: 10000 });
+  await otherTab.close();
+  await waitForSavedData(false, null);
+  // While the logout is pending the worker answers the API itself, even to a request that bypasses the app.
+  // The answer must be the worker's own ("Logging out", the server never says that), whatever way /api is spelled.
+  for (const path of ["/api/me", "/%61pi/me", "/api//me", "/api/%2e/me"]) {
+    const answer = await page.evaluate((path) => fetch(path).then(async (response) => ({ status: response.status, error: (await response.json().catch(() => ({}))).error })), path);
+    if (answer.status !== 401 || answer.error !== "Logging out") problems.push(`a pending logout: ${path} answered ${JSON.stringify(answer)}, not the worker's 401`);
+  }
+  await page.goto(savedBoardUrl);
+  await page.waitForFunction(() => document.querySelector("#root")?.textContent.length > 0);
+  if (await page.$(".card-front")) problems.push("logged out and offline, the board is still readable");
+  await setOffline(false);
+  // The logout that could not be sent offline ends the server session as soon as the connection is back.
+  await page.waitForFunction(() => localStorage.getItem("lanes-pending-logout") === null, { timeout: 20000 });
+  const statusAfterReconnect = await page.evaluate(() => fetch("/api/me").then((response) => response.status));
+  if (statusAfterReconnect !== 401) problems.push(`after a logout offline and the reconnect, /api/me answers ${statusAfterReconnect}, not 401`);
 } catch (error) {
   problems.push(`script: ${error.stack}`);
   await shot("99-failure").catch(() => {});

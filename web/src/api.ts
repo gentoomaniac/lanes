@@ -2,6 +2,9 @@
 // mutations; a 401 tells the session that the login is gone. Each tab also names itself, so that
 // the events its own changes cause can be told apart from other people's (see liveEvents.ts).
 
+import { isOffline, reportNetworkFailure } from "./online";
+import { isLogoutPending } from "./pendingLogout";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -55,9 +58,18 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
  * so the login is only treated as gone when one fresh GET /api/me with it gets a 401 too (never
  * more than one, so this cannot loop).
  */
-const fetchMe = () => fetch("/api/me", { headers: { "X-Requested-With": "lanes", "X-Client-Id": clientId } });
+const fetchMe = () =>
+  // While a logout is pending nothing authenticated goes out, not even this.
+  isLogoutPending() ? Promise.resolve(new Response(null, { status: 401 })) : fetch("/api/me", { headers: { "X-Requested-With": "lanes", "X-Client-Id": clientId } });
+
+const OFFLINE_MESSAGE = "You're offline. Changes are off until you're back online.";
+const LOGGING_OUT_MESSAGE = "Finishing the logout. Try again in a moment.";
 
 async function send<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  // The UI is read-only offline; this catches a write that raced the switch.
+  if (method !== "GET" && isOffline()) throw new ApiError(0, OFFLINE_MESSAGE);
+  // Nothing authenticated goes out between a logout that did not reach the server and its end.
+  if (isLogoutPending() && path !== "/auth/logout") throw new ApiError(0, LOGGING_OUT_MESSAGE);
   let response = await fetch("/api" + path, {
     method,
     headers: {
@@ -67,6 +79,9 @@ async function send<T>(method: Method, path: string, body?: unknown): Promise<T>
       ...(body === undefined || body instanceof FormData ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
+  }).catch((error) => {
+    reportNetworkFailure();
+    throw error;
   });
   if (response.status === 401) {
     const fresh = await fetchMe();
@@ -85,6 +100,8 @@ async function send<T>(method: Method, path: string, body?: unknown): Promise<T>
 /** Uploads the file as multipart form data. fetch cannot report upload progress, XHR can. */
 function upload<T>(path: string, file: File, onProgress: (fraction: number) => void, method: "POST" | "PUT" = "POST"): Promise<T> {
   return new Promise((resolve, reject) => {
+    if (isOffline()) return reject(new ApiError(0, OFFLINE_MESSAGE));
+    if (isLogoutPending()) return reject(new ApiError(0, LOGGING_OUT_MESSAGE));
     const request = new XMLHttpRequest();
     request.open(method, "/api" + path);
     request.setRequestHeader("X-Requested-With", "lanes");
