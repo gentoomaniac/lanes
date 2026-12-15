@@ -1,0 +1,441 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net/url"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	defaultComments = 10
+	defaultSearch   = 20
+)
+
+func registerCardTools(server *mcp.Server, clients ClientSource) {
+	addTool(server, clients, "search_cards",
+		"Find cards by words in their title or description, on boards you belong to. Optionally only on one board.",
+		true, searchCards)
+	addTool(server, clients, "get_card",
+		"Read one card in full: description (Markdown), labels, members, due date, checklists with item ids, the latest comments, "+
+			"links to other cards and attachment metadata.",
+		true, getCard)
+	addTool(server, clients, "create_card",
+		"Add a card at the bottom of a list. The list is given by id or title; labels and members by name.",
+		false, createCard)
+	addTool(server, clients, "update_card",
+		"Change a card. Only the fields you pass change. Use add_labels/remove_labels and add_members/remove_members to change "+
+			"labels and members; archived=true takes the card off the board.",
+		false, updateCard)
+	addTool(server, clients, "move_card",
+		"Move a card to another list of its board (list by id or title), to the bottom unless you say otherwise. "+
+			"The API moves cards within one board only.",
+		false, moveCard)
+	addTool(server, clients, "add_comment",
+		"Comment on a card (Markdown). Use it to report progress so that people see it in the card's history.",
+		false, addComment)
+}
+
+type searchCardsIn struct {
+	Query string `json:"query" jsonschema:"words to look for in titles and descriptions"`
+	Board string `json:"board,omitempty" jsonschema:"only cards of this board (id or title)"`
+	Limit int    `json:"limit,omitempty" jsonschema:"at most this many cards (default 20)"`
+}
+
+type foundCardOut struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Board   string   `json:"board"`
+	BoardID string   `json:"board_id"`
+	List    string   `json:"list"`
+	Labels  []string `json:"labels,omitempty"`
+}
+
+type searchCardsOut struct {
+	Cards []foundCardOut `json:"cards"`
+}
+
+func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsOut, error) {
+	var found []struct {
+		ID         string     `json:"id"`
+		Title      string     `json:"title"`
+		BoardID    string     `json:"board_id"`
+		BoardTitle string     `json:"board_title"`
+		ListTitle  string     `json:"list_title"`
+		Labels     []apiLabel `json:"labels"`
+	}
+	if err := c.get(ctx, "/api/search", url.Values{"q": {in.Query}}, &found); err != nil {
+		return searchCardsOut{}, err
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = defaultSearch
+	}
+	out := searchCardsOut{Cards: []foundCardOut{}}
+	for _, card := range found {
+		if in.Board != "" && card.BoardID != in.Board && !strings.EqualFold(card.BoardTitle, in.Board) {
+			continue
+		}
+		if len(out.Cards) == limit {
+			break
+		}
+		entry := foundCardOut{ID: card.ID, Title: card.Title, Board: card.BoardTitle, BoardID: card.BoardID, List: card.ListTitle}
+		for _, l := range card.Labels {
+			entry.Labels = append(entry.Labels, labelText(l))
+		}
+		out.Cards = append(out.Cards, entry)
+	}
+	return out, nil
+}
+
+type getCardIn struct {
+	CardID      string `json:"card_id" jsonschema:"card id"`
+	MaxComments int    `json:"max_comments,omitempty" jsonschema:"how many of the newest comments to include (default 10)"`
+}
+
+type getCardOut struct {
+	ID            string          `json:"id"`
+	Title         string          `json:"title"`
+	Board         string          `json:"board"`
+	BoardID       string          `json:"board_id"`
+	List          string          `json:"list"`
+	ListID        string          `json:"list_id"`
+	Archived      bool            `json:"archived,omitempty"`
+	Description   string          `json:"description,omitempty"`
+	Labels        []string        `json:"labels,omitempty"`
+	Members       []string        `json:"members,omitempty"`
+	Due           string          `json:"due,omitempty"`
+	DueComplete   bool            `json:"due_complete,omitempty"`
+	Checklists    []checklistOut  `json:"checklists,omitempty"`
+	Comments      []commentOut    `json:"comments,omitempty"`
+	CommentsTotal int             `json:"comments_total"`
+	Links         []cardLinkOut   `json:"links,omitempty"`
+	Attachments   []attachmentOut `json:"attachments,omitempty"`
+}
+
+type checklistOut struct {
+	ID    string             `json:"id"`
+	Title string             `json:"title"`
+	Items []checklistItemOut `json:"items"`
+}
+
+type checklistItemOut struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Done bool   `json:"done"`
+}
+
+type commentOut struct {
+	ID     string `json:"id"`
+	Author string `json:"author"`
+	At     string `json:"at"`
+	Body   string `json:"body"`
+}
+
+type cardLinkOut struct {
+	Relation string `json:"relation" jsonschema:"how this card relates to the other one, for example 'blocks'"`
+	CardID   string `json:"card_id,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Board    string `json:"board,omitempty"`
+	List     string `json:"list,omitempty"`
+	Hidden   bool   `json:"hidden,omitempty" jsonschema:"the other card is on a board you cannot see"`
+}
+
+type attachmentOut struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	SizeBytes   int64  `json:"size_bytes"`
+}
+
+func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
+	card, err := c.card(ctx, in.CardID)
+	if err != nil {
+		return getCardOut{}, err
+	}
+	view, err := c.board(ctx, card.BoardID)
+	if err != nil {
+		return getCardOut{}, err
+	}
+	var links []struct {
+		Name  string `json:"name"`
+		Other struct {
+			Hidden     bool   `json:"hidden"`
+			ID         string `json:"id"`
+			Title      string `json:"title"`
+			BoardTitle string `json:"board_title"`
+			ListTitle  string `json:"list_title"`
+		} `json:"other"`
+	}
+	if err := c.get(ctx, "/api/cards/"+card.ID+"/links", nil, &links); err != nil {
+		return getCardOut{}, err
+	}
+
+	out := getCardOut{
+		ID: card.ID, Title: card.Title, Board: view.Board.Title, BoardID: card.BoardID,
+		List: view.listTitle(card.ListID), ListID: card.ListID, Archived: card.Archived,
+		Description: card.Description, DueComplete: card.DueComplete, CommentsTotal: len(card.Comments),
+	}
+	if card.DueAt != nil {
+		out.Due = *card.DueAt
+	}
+	for _, l := range card.Labels {
+		out.Labels = append(out.Labels, labelText(l))
+	}
+	for _, m := range card.Members {
+		out.Members = append(out.Members, m.Name)
+	}
+	for _, cl := range card.Checklists {
+		list := checklistOut{ID: cl.ID, Title: cl.Title, Items: []checklistItemOut{}}
+		for _, item := range cl.Items {
+			list.Items = append(list.Items, checklistItemOut{ID: item.ID, Text: item.Text, Done: item.Done})
+		}
+		out.Checklists = append(out.Checklists, list)
+	}
+	maxComments := in.MaxComments
+	if maxComments <= 0 {
+		maxComments = defaultComments
+	}
+	comments := card.Comments[max(0, len(card.Comments)-maxComments):]
+	for _, cm := range comments {
+		out.Comments = append(out.Comments, commentOut{ID: cm.ID, Author: cm.UserName, At: cm.CreatedAt, Body: cm.Body})
+	}
+	for _, l := range links {
+		out.Links = append(out.Links, cardLinkOut{
+			Relation: l.Name, CardID: l.Other.ID, Title: l.Other.Title,
+			Board: l.Other.BoardTitle, List: l.Other.ListTitle, Hidden: l.Other.Hidden,
+		})
+	}
+	for _, a := range card.Attachments {
+		out.Attachments = append(out.Attachments, attachmentOut{ID: a.ID, Filename: a.Filename, ContentType: a.ContentType, SizeBytes: a.SizeBytes})
+	}
+	return out, nil
+}
+
+type createCardIn struct {
+	Board       string   `json:"board" jsonschema:"board id or title"`
+	List        string   `json:"list" jsonschema:"list id or title on that board"`
+	Title       string   `json:"title" jsonschema:"card title"`
+	Description string   `json:"description,omitempty" jsonschema:"Markdown"`
+	Labels      []string `json:"labels,omitempty" jsonschema:"label names or ids of the board"`
+	Due         string   `json:"due,omitempty" jsonschema:"RFC 3339 time or YYYY-MM-DD"`
+	Members     []string `json:"members,omitempty" jsonschema:"board members, by name, email or user id"`
+}
+
+type createCardOut struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	List  string `json:"list"`
+}
+
+func createCard(ctx context.Context, c *Client, in createCardIn) (createCardOut, error) {
+	boardID, err := c.resolveBoard(ctx, in.Board)
+	if err != nil {
+		return createCardOut{}, err
+	}
+	view, err := c.board(ctx, boardID)
+	if err != nil {
+		return createCardOut{}, err
+	}
+	// Resolve everything before the first write, so that a typo does not leave a half-made card.
+	list, err := view.findList(in.List)
+	if err != nil {
+		return createCardOut{}, err
+	}
+	labelIDs, err := view.labelIDs(in.Labels)
+	if err != nil {
+		return createCardOut{}, err
+	}
+	memberIDs, err := view.memberIDs(in.Members)
+	if err != nil {
+		return createCardOut{}, err
+	}
+	patch := map[string]any{}
+	if in.Description != "" {
+		patch["description"] = in.Description
+	}
+	if in.Due != "" {
+		due, err := parseDue(in.Due)
+		if err != nil {
+			return createCardOut{}, err
+		}
+		patch["due_at"] = due
+	}
+
+	var card apiCardDetail
+	if err := c.post(ctx, "/api/lists/"+list.ID+"/cards", map[string]string{"title": in.Title}, &card); err != nil {
+		return createCardOut{}, err
+	}
+	out := createCardOut{ID: card.ID, Title: card.Title, List: list.Title}
+	if err := applyCardChanges(ctx, c, card.ID, patch, labelIDs, nil, memberIDs, nil); err != nil {
+		return out, fmt.Errorf("card %s was created, but not completely: %w", card.ID, err)
+	}
+	return out, nil
+}
+
+// applyCardChanges patches the card's fields and adds and removes labels and members.
+func applyCardChanges(ctx context.Context, c *Client, cardID string, patch map[string]any,
+	addLabels, removeLabels, addMembers, removeMembers []string,
+) error {
+	path := "/api/cards/" + cardID
+	if len(patch) > 0 {
+		if err := c.patch(ctx, path, patch, nil); err != nil {
+			return err
+		}
+	}
+	for _, id := range addLabels {
+		if err := c.put(ctx, path+"/labels/"+id); err != nil {
+			return err
+		}
+	}
+	for _, id := range removeLabels {
+		if err := c.delete(ctx, path+"/labels/"+id); err != nil {
+			return err
+		}
+	}
+	for _, id := range addMembers {
+		if err := c.put(ctx, path+"/members/"+id); err != nil {
+			return err
+		}
+	}
+	for _, id := range removeMembers {
+		if err := c.delete(ctx, path+"/members/"+id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type updateCardIn struct {
+	CardID        string   `json:"card_id"`
+	Title         *string  `json:"title,omitempty"`
+	Description   *string  `json:"description,omitempty" jsonschema:"new Markdown description; replaces the old one"`
+	Due           *string  `json:"due,omitempty" jsonschema:"RFC 3339 time or YYYY-MM-DD; an empty string clears the due date"`
+	DueComplete   *bool    `json:"due_complete,omitempty" jsonschema:"mark the due date as done"`
+	Archived      *bool    `json:"archived,omitempty" jsonschema:"true archives the card, false restores it"`
+	AddLabels     []string `json:"add_labels,omitempty" jsonschema:"label names or ids of the board"`
+	RemoveLabels  []string `json:"remove_labels,omitempty"`
+	AddMembers    []string `json:"add_members,omitempty" jsonschema:"board members, by name, email or user id"`
+	RemoveMembers []string `json:"remove_members,omitempty"`
+}
+
+type updateCardOut struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+func updateCard(ctx context.Context, c *Client, in updateCardIn) (updateCardOut, error) {
+	card, err := c.card(ctx, in.CardID)
+	if err != nil {
+		return updateCardOut{}, err
+	}
+	patch := map[string]any{}
+	if in.Title != nil {
+		patch["title"] = *in.Title
+	}
+	if in.Description != nil {
+		patch["description"] = *in.Description
+	}
+	if in.DueComplete != nil {
+		patch["due_complete"] = *in.DueComplete
+	}
+	if in.Archived != nil {
+		patch["archived"] = *in.Archived
+	}
+	if in.Due != nil {
+		if *in.Due == "" {
+			patch["due_at"] = nil
+		} else if patch["due_at"], err = parseDue(*in.Due); err != nil {
+			return updateCardOut{}, err
+		}
+	}
+
+	var addLabels, removeLabels, addMembers, removeMembers []string
+	if len(in.AddLabels)+len(in.RemoveLabels)+len(in.AddMembers)+len(in.RemoveMembers) > 0 {
+		view, err := c.board(ctx, card.BoardID)
+		if err != nil {
+			return updateCardOut{}, err
+		}
+		for _, step := range []struct {
+			into *[]string
+			refs []string
+			ids  func([]string) ([]string, error)
+		}{
+			{&addLabels, in.AddLabels, view.labelIDs},
+			{&removeLabels, in.RemoveLabels, view.labelIDs},
+			{&addMembers, in.AddMembers, view.memberIDs},
+			{&removeMembers, in.RemoveMembers, view.memberIDs},
+		} {
+			if *step.into, err = step.ids(step.refs); err != nil {
+				return updateCardOut{}, err
+			}
+		}
+	}
+	if err := applyCardChanges(ctx, c, card.ID, patch, addLabels, removeLabels, addMembers, removeMembers); err != nil {
+		return updateCardOut{}, err
+	}
+	title := card.Title
+	if in.Title != nil {
+		title = *in.Title
+	}
+	return updateCardOut{ID: card.ID, Title: title}, nil
+}
+
+type moveCardIn struct {
+	CardID   string `json:"card_id"`
+	List     string `json:"list" jsonschema:"target list, id or title"`
+	Position string `json:"position,omitempty" jsonschema:"top or bottom (default bottom)"`
+	Index    *int   `json:"index,omitempty" jsonschema:"0-based place in the list; wins over position"`
+}
+
+type moveCardOut struct {
+	ID   string `json:"id"`
+	List string `json:"list"`
+}
+
+func moveCard(ctx context.Context, c *Client, in moveCardIn) (moveCardOut, error) {
+	card, err := c.card(ctx, in.CardID)
+	if err != nil {
+		return moveCardOut{}, err
+	}
+	view, err := c.board(ctx, card.BoardID)
+	if err != nil {
+		return moveCardOut{}, err
+	}
+	list, err := view.findList(in.List)
+	if err != nil {
+		return moveCardOut{}, err
+	}
+	index := math.MaxInt32
+	switch {
+	case in.Index != nil:
+		index = *in.Index
+	case in.Position == "top":
+		index = 0
+	case in.Position != "" && in.Position != "bottom":
+		return moveCardOut{}, fmt.Errorf(`position must be "top" or "bottom", got %q`, in.Position)
+	}
+	body := map[string]any{"list_id": list.ID, "index": index}
+	if err := c.post(ctx, "/api/cards/"+card.ID+"/move", body, nil); err != nil {
+		return moveCardOut{}, err
+	}
+	return moveCardOut{ID: card.ID, List: list.Title}, nil
+}
+
+type addCommentIn struct {
+	CardID string `json:"card_id"`
+	Body   string `json:"body" jsonschema:"Markdown text"`
+}
+
+type idOut struct {
+	ID string `json:"id"`
+}
+
+func addComment(ctx context.Context, c *Client, in addCommentIn) (idOut, error) {
+	var comment idOut
+	err := c.post(ctx, "/api/cards/"+in.CardID+"/comments", map[string]string{"body": in.Body}, &comment)
+	return comment, err
+}

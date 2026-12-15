@@ -17,6 +17,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/db"
 	"github.com/gentoomaniac/lanes/pkg/logging"
+	"github.com/gentoomaniac/lanes/pkg/mcp"
 	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
@@ -36,6 +37,10 @@ var args struct {
 
 	Serve   struct{} `cmd:"" help:"Run the HTTP server (default)." default:"withargs"`
 	Migrate struct{} `cmd:"" help:"Apply database migrations and exit."`
+	MCP     struct {
+		URL   string `help:"Base URL of the Lanes instance, e.g. https://lanes.example.com." env:"LANES_URL" required:""`
+		Token string `help:"API token (lanes_...), created in the profile dialog." env:"LANES_TOKEN" required:""`
+	} `cmd:"" name:"mcp" help:"Run an MCP server on stdin and stdout that works with a Lanes instance through its API."`
 
 	Version cli.VersionFlag `short:"V" help:"Display version."`
 }
@@ -53,6 +58,14 @@ func main() {
 	runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if ctx.Command() == "mcp" {
+		// Needs no database: it is a client of the API.
+		ctx.FatalIfErrorf(mcp.RunStdio(runCtx, args.MCP.URL, args.MCP.Token))
+		return
+	}
+	if args.DatabaseURL == "" {
+		ctx.Fatalf("--database-url is required")
+	}
 	pool, err := db.Connect(runCtx, args.DatabaseURL)
 	ctx.FatalIfErrorf(err)
 	defer pool.Close()

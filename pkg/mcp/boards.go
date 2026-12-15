@@ -1,0 +1,234 @@
+package mcp
+
+import (
+	"context"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	defaultBoardsPage = 50
+	maxBoardsPage     = 200
+	// defaultCardsPerList keeps get_board small on big boards; the rest is counted.
+	defaultCardsPerList = 50
+)
+
+func registerBoardTools(server *mcp.Server, clients ClientSource) {
+	addTool(server, clients, "list_boards",
+		"List the boards you can see, with id, title, visibility and team. Use the id or the title as `board` in other tools. Paged with limit and offset.",
+		true, listBoards)
+	addTool(server, clients, "get_board",
+		"Read one board: its lists in order, each with its cards (id, title, labels, due date, members), plus the board's labels and members. "+
+			"Use it to find card ids and to see what is where. Long lists are cut at max_cards_per_list; pass `list` to read only one list in full.",
+		true, getBoard)
+	addTool(server, clients, "create_board",
+		"Create a board. Without team_id it is a personal board; visibility is optional and defaults to the server's default.",
+		false, createBoard)
+}
+
+type listBoardsIn struct {
+	Limit  int `json:"limit,omitempty" jsonschema:"how many boards to return (default 50, at most 200)"`
+	Offset int `json:"offset,omitempty" jsonschema:"how many boards to skip"`
+}
+
+type boardOut struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Visibility string `json:"visibility"`
+	Team       string `json:"team,omitempty"`
+	TeamID     string `json:"team_id,omitempty"`
+	Starred    bool   `json:"starred,omitempty"`
+}
+
+type listBoardsOut struct {
+	Boards []boardOut `json:"boards"`
+	Total  int        `json:"total"`
+	More   bool       `json:"more" jsonschema:"true when there are more boards after this page"`
+}
+
+func listBoards(ctx context.Context, c *Client, in listBoardsIn) (listBoardsOut, error) {
+	all, err := c.boards(ctx)
+	if err != nil {
+		return listBoardsOut{}, err
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = defaultBoardsPage
+	}
+	limit = min(limit, maxBoardsPage)
+	start := min(max(in.Offset, 0), len(all))
+	end := min(start+limit, len(all))
+	out := listBoardsOut{Boards: []boardOut{}, Total: len(all), More: end < len(all)}
+	for _, b := range all[start:end] {
+		entry := boardOut{ID: b.ID, Title: b.Title, Visibility: b.Visibility, Team: b.Team, Starred: b.Starred}
+		if b.TeamID != nil {
+			entry.TeamID = *b.TeamID
+		}
+		out.Boards = append(out.Boards, entry)
+	}
+	return out, nil
+}
+
+type getBoardIn struct {
+	Board           string `json:"board" jsonschema:"board id or title"`
+	List            string `json:"list,omitempty" jsonschema:"only this list (id or title), with all its cards"`
+	MaxCardsPerList int    `json:"max_cards_per_list,omitempty" jsonschema:"cards shown per list (default 50)"`
+}
+
+type boardCardOut struct {
+	ID             string   `json:"id"`
+	Title          string   `json:"title"`
+	Labels         []string `json:"labels,omitempty"`
+	Due            string   `json:"due,omitempty"`
+	DueComplete    bool     `json:"due_complete,omitempty"`
+	Members        []string `json:"members,omitempty"`
+	HasDescription bool     `json:"has_description,omitempty"`
+	Checklist      string   `json:"checklist,omitempty" jsonschema:"done/total checklist items"`
+	Comments       int      `json:"comments,omitempty"`
+	Blocked        bool     `json:"blocked,omitempty"`
+}
+
+type boardListOut struct {
+	ID        string         `json:"id"`
+	Title     string         `json:"title"`
+	Done      bool           `json:"done,omitempty" jsonschema:"cards in this list count as finished"`
+	CardCount int            `json:"card_count"`
+	Cards     []boardCardOut `json:"cards"`
+}
+
+type getBoardOut struct {
+	ID         string           `json:"id"`
+	Title      string           `json:"title"`
+	Visibility string           `json:"visibility"`
+	MyRole     string           `json:"my_role"`
+	Labels     []labelOut       `json:"labels"`
+	Members    []boardMemberOut `json:"members"`
+	Lists      []boardListOut   `json:"lists"`
+}
+
+type labelOut struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+type boardMemberOut struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+func getBoard(ctx context.Context, c *Client, in getBoardIn) (getBoardOut, error) {
+	boardID, err := c.resolveBoard(ctx, in.Board)
+	if err != nil {
+		return getBoardOut{}, err
+	}
+	view, err := c.board(ctx, boardID)
+	if err != nil {
+		return getBoardOut{}, err
+	}
+	perList := in.MaxCardsPerList
+	if perList <= 0 {
+		perList = defaultCardsPerList
+	}
+
+	labelNames := map[string]string{}
+	out := getBoardOut{
+		ID: view.Board.ID, Title: view.Board.Title, Visibility: view.Board.Visibility, MyRole: view.MyRole,
+		Labels: []labelOut{}, Members: []boardMemberOut{}, Lists: []boardListOut{},
+	}
+	for _, l := range view.Labels {
+		labelNames[l.ID] = labelText(l)
+		out.Labels = append(out.Labels, labelOut{ID: l.ID, Name: l.Name, Color: l.Color})
+	}
+	memberNames := map[string]string{}
+	for _, m := range view.Members {
+		memberNames[m.UserID] = m.Name
+		out.Members = append(out.Members, boardMemberOut{ID: m.UserID, Name: m.Name, Role: m.Role})
+	}
+
+	only := ""
+	if in.List != "" {
+		list, err := view.findList(in.List)
+		if err != nil {
+			return getBoardOut{}, err
+		}
+		only = list.ID
+		perList = math.MaxInt
+	}
+	for _, list := range view.Lists {
+		if list.Archived || (only != "" && list.ID != only) {
+			continue
+		}
+		listOut := boardListOut{ID: list.ID, Title: list.Title, Done: list.IsDone, Cards: []boardCardOut{}}
+		for _, card := range view.Cards {
+			if card.ListID != list.ID || card.Archived {
+				continue
+			}
+			listOut.CardCount++
+			if len(listOut.Cards) < perList {
+				listOut.Cards = append(listOut.Cards, boardCard(card, labelNames, memberNames))
+			}
+		}
+		out.Lists = append(out.Lists, listOut)
+	}
+	return out, nil
+}
+
+func boardCard(card apiCardSummary, labelNames, memberNames map[string]string) boardCardOut {
+	out := boardCardOut{
+		ID: card.ID, Title: card.Title, DueComplete: card.DueComplete, HasDescription: card.HasDescription,
+		Comments: card.CommentCount, Blocked: card.Blocked,
+	}
+	if card.DueAt != nil {
+		out.Due = *card.DueAt
+	}
+	for _, id := range card.LabelIDs {
+		out.Labels = append(out.Labels, labelNames[id])
+	}
+	for _, id := range card.MemberIDs {
+		out.Members = append(out.Members, memberNames[id])
+	}
+	if card.ChecklistTotal > 0 {
+		out.Checklist = strconv.Itoa(card.ChecklistDone) + "/" + strconv.Itoa(card.ChecklistTotal)
+	}
+	return out
+}
+
+// labelText names a label for display; labels without a name are known by their color.
+func labelText(l apiLabel) string {
+	if strings.TrimSpace(l.Name) == "" {
+		return l.Color
+	}
+	return l.Name
+}
+
+type createBoardIn struct {
+	Title      string `json:"title" jsonschema:"board title"`
+	TeamID     string `json:"team_id,omitempty" jsonschema:"id of the team that owns the board; omit for a personal board"`
+	Visibility string `json:"visibility,omitempty" jsonschema:"who can see the board, as the server names it (for example private, team or public)"`
+}
+
+type createBoardOut struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Visibility string `json:"visibility"`
+}
+
+func createBoard(ctx context.Context, c *Client, in createBoardIn) (createBoardOut, error) {
+	body := map[string]any{"title": in.Title}
+	if in.TeamID != "" {
+		body["team_id"] = in.TeamID
+	}
+	if in.Visibility != "" {
+		body["visibility"] = in.Visibility
+	}
+	var board apiBoard
+	if err := c.post(ctx, "/api/boards", body, &board); err != nil {
+		return createBoardOut{}, err
+	}
+	return createBoardOut{ID: board.ID, Title: board.Title, Visibility: board.Visibility}, nil
+}

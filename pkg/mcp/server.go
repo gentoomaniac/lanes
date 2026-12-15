@@ -1,0 +1,75 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// ClientSource gives the API client for one tool call: the same one every time for `lanes mcp`,
+// the caller's own token for /mcp.
+type ClientSource func(req *mcp.CallToolRequest) (*Client, error)
+
+// FixedClient is the ClientSource of a server that acts for a single token.
+func FixedClient(c *Client) ClientSource {
+	return func(*mcp.CallToolRequest) (*Client, error) { return c, nil }
+}
+
+// bearerClient is the ClientSource of /mcp: it calls the API with the token the HTTP request
+// of the tool call carried.
+func bearerClient(api http.Handler) ClientSource {
+	return func(req *mcp.CallToolRequest) (*Client, error) {
+		token, ok := bearerToken(req.GetExtra().Header)
+		if !ok {
+			return nil, errors.New("no bearer token")
+		}
+		return NewInProcessClient(api, token), nil
+	}
+}
+
+func bearerToken(header http.Header) (string, bool) {
+	token, ok := strings.CutPrefix(header.Get("Authorization"), "Bearer ")
+	return token, ok && token != ""
+}
+
+const instructions = `Lanes is a Trello-like board tool. Boards hold lists, lists hold cards.
+Start with list_boards, then get_board to see lists and cards. Boards and lists can be named by
+title instead of id; cards are always addressed by id (from get_board or search_cards).
+Descriptions and comments are Markdown. Dates are RFC 3339 (2026-12-31T17:00:00Z) or YYYY-MM-DD.`
+
+// NewServer returns the MCP server with all Lanes tools.
+func NewServer(clients ClientSource) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: "lanes"}, &mcp.ServerOptions{Instructions: instructions})
+	registerBoardTools(server, clients)
+	registerCardTools(server, clients)
+	registerListTools(server, clients)
+	registerChecklistTools(server, clients)
+	registerLinkTools(server, clients)
+	registerTalkTools(server, clients)
+	return server
+}
+
+// addTool registers a tool whose handler gets the API client of the call. A returned error
+// becomes a tool error that carries the API's message.
+func addTool[In, Out any](server *mcp.Server, clients ClientSource, name, description string, readOnly bool,
+	run func(ctx context.Context, c *Client, in In) (Out, error),
+) {
+	tool := &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly}}
+	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		var out Out
+		c, err := clients(req)
+		if err != nil {
+			return nil, out, err
+		}
+		out, err = run(ctx, c, in)
+		return nil, out, err
+	})
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func isID(ref string) bool { return uuidPattern.MatchString(ref) }

@@ -1,0 +1,190 @@
+package mcp_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestToolsWorkflow(t *testing.T) {
+	s := newStack(t)
+	ada := s.register("ada")
+	tools := ada.connect()
+
+	board := tools.call("create_board", obj{"title": "Roadmap", "visibility": "private"})
+	boardID := str(board, "id")
+	tools.call("create_list", obj{"board": "Roadmap", "title": "To do"})
+	doing := tools.call("create_list", obj{"board": boardID, "title": "Doing"})
+	// Labels have no tool; the board owner makes one in the web app.
+	ada.session("POST", "/api/boards/"+boardID+"/labels", obj{"name": "urgent", "color": "red"})
+
+	boards := tools.call("list_boards", nil)
+	if got := list(boards, "boards"); len(got) != 1 || str(got[0], "title") != "Roadmap" {
+		t.Fatalf("list_boards: %v", boards)
+	}
+
+	// The list and the labels are found by name, whatever their case.
+	card := tools.call("create_card", obj{
+		"board": "roadmap", "list": "to DO", "title": "Write the docs", "description": "Cover **stdio** and HTTP",
+		"labels": []string{"URGENT"}, "due": "2026-12-31", "members": []string{"ada"},
+	})
+	cardID := str(card, "id")
+	if str(card, "list") != "To do" {
+		t.Fatalf("create_card: %v", card)
+	}
+
+	tools.call("update_card", obj{"card_id": cardID, "title": "Write the MCP docs", "add_labels": []string{"urgent"}, "due": ""})
+	tools.call("move_card", obj{"card_id": cardID, "list": "doing"})
+	other := tools.call("create_card", obj{"board": boardID, "list": str(doing, "id"), "title": "Review"})
+	tools.call("move_card", obj{"card_id": str(other, "id"), "list": "Doing", "position": "top"})
+
+	view := tools.call("get_board", obj{"board": "Roadmap"})
+	lists := list(view, "lists")
+	if len(lists) != 2 || len(list(lists[0], "cards")) != 0 {
+		t.Fatalf("get_board lists: %v", lists)
+	}
+	cards := list(lists[1], "cards")
+	if len(cards) != 2 || str(cards[0], "title") != "Review" || str(cards[1], "title") != "Write the MCP docs" {
+		t.Fatalf("get_board cards after move: %v", cards)
+	}
+	if labels, _ := cards[1]["labels"].([]any); len(labels) != 1 || labels[0] != "urgent" {
+		t.Fatalf("card labels: %v", cards[1])
+	}
+	only := tools.call("get_board", obj{"board": boardID, "list": "doing", "max_cards_per_list": 1})
+	if got := list(only, "lists"); len(got) != 1 || len(list(got[0], "cards")) != 2 {
+		t.Fatalf("get_board with list: %v", only)
+	}
+
+	tools.call("add_comment", obj{"card_id": cardID, "body": "Started"})
+	checklist := tools.call("add_checklist", obj{"card_id": cardID, "title": "Steps", "items": []string{"outline"}})
+	if fmt.Sprint(checklist["items"]) != "1" {
+		t.Fatalf("add_checklist: %v", checklist)
+	}
+	tools.call("set_checklist_item", obj{"card_id": cardID, "action": "add", "item": "write"})
+	done := tools.call("set_checklist_item", obj{"card_id": cardID, "checklist": "steps", "action": "check", "item": "Outline"})
+	if done["done"] != true {
+		t.Fatalf("check item: %v", done)
+	}
+
+	types := list(tools.call("list_link_types", nil), "link_types")
+	if len(types) == 0 {
+		t.Fatal("no link types")
+	}
+	tools.call("link_cards", obj{"card_id": cardID, "other_card_id": str(other, "id"), "link_type": str(types[0], "name")})
+
+	full := tools.call("get_card", obj{"card_id": cardID})
+	if str(full, "title") != "Write the MCP docs" || str(full, "list") != "Doing" || str(full, "description") != "Cover **stdio** and HTTP" {
+		t.Fatalf("get_card: %v", full)
+	}
+	if str(full, "due") != "" {
+		t.Fatalf("due date should be cleared: %v", full["due"])
+	}
+	if got := list(full, "checklists"); len(got) != 1 || len(list(got[0], "items")) != 2 {
+		t.Fatalf("get_card checklists: %v", full["checklists"])
+	}
+	if got := list(full, "comments"); len(got) != 1 || str(got[0], "body") != "Started" {
+		t.Fatalf("get_card comments: %v", full["comments"])
+	}
+	if len(list(full, "links")) != 1 {
+		t.Fatalf("get_card links: %v", full["links"])
+	}
+
+	found := list(tools.call("search_cards", obj{"query": "mcp docs", "board": "Roadmap"}), "cards")
+	if len(found) != 1 || str(found[0], "id") != cardID {
+		t.Fatalf("search_cards: %v", found)
+	}
+	if got := list(tools.call("search_cards", obj{"query": "mcp docs", "board": "Elsewhere"}), "cards"); len(got) != 0 {
+		t.Fatalf("search_cards on another board: %v", got)
+	}
+
+	tools.call("post_chat_message", obj{"board": "Roadmap", "body": "Docs are in progress"})
+	tools.call("list_notifications", nil)
+
+	tools.call("rename_list", obj{"list": "To do", "board": "Roadmap", "title": "Backlog"})
+	tools.call("archive_list", obj{"list": "Backlog", "board": "Roadmap"})
+	if got := list(tools.call("get_board", obj{"board": boardID}), "lists"); len(got) != 1 {
+		t.Fatalf("archived list still shown: %v", got)
+	}
+
+	tools.call("update_card", obj{"card_id": cardID, "archived": true})
+	if got := list(tools.call("search_cards", obj{"query": "mcp docs"}), "cards"); len(got) != 0 {
+		t.Fatalf("archived card found: %v", got)
+	}
+}
+
+func TestToolsRefuseBoardsTheUserCannotSee(t *testing.T) {
+	s := newStack(t)
+	ada := s.register("ada")
+	bob := s.register("bob")
+	adaTools, bobTools := ada.connect(), bob.connect()
+
+	boardID := str(adaTools.call("create_board", obj{"title": "Secret", "visibility": "private"}), "id")
+	listID := str(adaTools.call("create_list", obj{"board": boardID, "title": "Todo"}), "id")
+	cardID := str(adaTools.call("create_card", obj{"board": boardID, "list": listID, "title": "Hidden card"}), "id")
+
+	if got := list(bobTools.call("list_boards", nil), "boards"); len(got) != 0 {
+		t.Fatalf("bob sees %v", got)
+	}
+	attempts := []struct {
+		tool string
+		args obj
+	}{
+		{"get_board", obj{"board": boardID}},
+		{"get_card", obj{"card_id": cardID}},
+		{"create_card", obj{"board": boardID, "list": listID, "title": "Intruder"}},
+		{"update_card", obj{"card_id": cardID, "title": "Mine now"}},
+		{"add_comment", obj{"card_id": cardID, "body": "hi"}},
+		{"create_list", obj{"board": boardID, "title": "Mine"}},
+		{"post_chat_message", obj{"board": boardID, "body": "hi"}},
+	}
+	for _, attempt := range attempts {
+		failure := bobTools.fails(attempt.tool, attempt.args)
+		if !strings.Contains(failure, "not found") && !strings.Contains(failure, "not allowed") && !strings.Contains(failure, "no chat channel") {
+			t.Errorf("%s: unexpected error %q", attempt.tool, failure)
+		}
+		if strings.Contains(failure, bob.token) {
+			t.Errorf("%s leaked the token: %q", attempt.tool, failure)
+		}
+	}
+	// By title the board does not exist for bob either.
+	if failure := bobTools.fails("get_board", obj{"board": "Secret"}); !strings.Contains(failure, "no board titled") {
+		t.Errorf("get_board by title: %q", failure)
+	}
+	if got := list(bobTools.call("search_cards", obj{"query": "Hidden"}), "cards"); len(got) != 0 {
+		t.Fatalf("bob finds %v", got)
+	}
+	if card := adaTools.call("get_card", obj{"card_id": cardID}); str(card, "title") != "Hidden card" {
+		t.Fatalf("the card was changed: %v", card)
+	}
+}
+
+func TestListNamesAreResolvedWithClearErrors(t *testing.T) {
+	s := newStack(t)
+	tools := s.register("ada").connect()
+	boardID := str(tools.call("create_board", obj{"title": "Work"}), "id")
+	tools.call("create_list", obj{"board": boardID, "title": "Next"})
+	tools.call("create_list", obj{"board": boardID, "title": "next"})
+	tools.call("create_list", obj{"board": boardID, "title": "Done"})
+
+	if failure := tools.fails("create_card", obj{"board": boardID, "list": "Next", "title": "x"}); !strings.Contains(failure, "2 lists are titled") {
+		t.Errorf("ambiguous list: %q", failure)
+	}
+	if failure := tools.fails("create_card", obj{"board": boardID, "list": "Later", "title": "x"}); !strings.Contains(failure, "Done") {
+		t.Errorf("unknown list should name the lists: %q", failure)
+	}
+	if failure := tools.fails("create_card", obj{"board": boardID, "list": "Done", "title": "x", "labels": []string{"nope"}}); !strings.Contains(failure, `no label "nope"`) {
+		t.Errorf("unknown label: %q", failure)
+	}
+	// The failed calls above must not have created cards.
+	for _, l := range list(tools.call("get_board", obj{"board": boardID}), "lists") {
+		if fmt.Sprint(l["card_count"]) != "0" {
+			t.Errorf("list %v has cards", l["title"])
+		}
+	}
+	if failure := tools.fails("rename_list", obj{"list": "Done", "title": "Finished"}); !strings.Contains(failure, "board") {
+		t.Errorf("a list by title needs its board: %q", failure)
+	}
+	if failure := tools.fails("get_card", obj{"card_id": "not-an-id"}); !strings.Contains(failure, "not a card id") {
+		t.Errorf("bad card id: %q", failure)
+	}
+}

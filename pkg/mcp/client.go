@@ -1,0 +1,138 @@
+// Package mcp is the Model Context Protocol server of Lanes. Its tools call the JSON API like any
+// other client, so a token has exactly the rights of its user, whether the tools run in the
+// `lanes mcp` process on an agent's machine or inside the server behind /mcp.
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// inProcessBase is the host of in-process requests; it never reaches a network.
+const inProcessBase = "http://lanes.invalid"
+
+// Client calls the Lanes API with one bearer token.
+type Client struct {
+	http  *http.Client
+	base  string
+	token string
+}
+
+// APIError is an error answer of the API; Message is the text the API gave.
+type APIError struct {
+	Status  int
+	Message string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("%s (HTTP %d)", e.Message, e.Status)
+}
+
+// NewClient talks to the Lanes instance at baseURL over HTTP.
+func NewClient(baseURL, token string) *Client {
+	return &Client{
+		http:  &http.Client{Timeout: 30 * time.Second},
+		base:  strings.TrimSuffix(baseURL, "/"),
+		token: token,
+	}
+}
+
+// NewInProcessClient calls the API handler directly, through the same routes, authentication and
+// permission checks as a request over the network.
+func NewInProcessClient(api http.Handler, token string) *Client {
+	return &Client{
+		http:  &http.Client{Transport: handlerTransport{api}},
+		base:  inProcessBase,
+		token: token,
+	}
+}
+
+// handlerTransport serves requests with a handler instead of the network.
+type handlerTransport struct{ handler http.Handler }
+
+func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	t.handler.ServeHTTP(recorder, r)
+	return recorder.Result(), nil
+}
+
+// call sends one request. body, when not nil, is sent as JSON; the JSON response is decoded into
+// out when out is not nil.
+func (c *Client) call(ctx context.Context, method, path string, query url.Values, body, out any) error {
+	var payload io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		payload = bytes.NewReader(encoded)
+	}
+	target := c.base + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, payload)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// net/http errors name the URL, never the headers, so the token stays out of them.
+		return fmt.Errorf("cannot reach Lanes: %w", err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 300 {
+		return apiError(resp.StatusCode, data)
+	}
+	if out == nil || resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
+
+func apiError(status int, data []byte) *APIError {
+	var body struct {
+		Error string `json:"error"`
+	}
+	message := http.StatusText(status)
+	if json.Unmarshal(data, &body) == nil && body.Error != "" {
+		message = body.Error
+	}
+	return &APIError{Status: status, Message: message}
+}
+
+func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
+	return c.call(ctx, http.MethodGet, path, query, nil, out)
+}
+
+func (c *Client) post(ctx context.Context, path string, body, out any) error {
+	return c.call(ctx, http.MethodPost, path, nil, body, out)
+}
+
+func (c *Client) patch(ctx context.Context, path string, body, out any) error {
+	return c.call(ctx, http.MethodPatch, path, nil, body, out)
+}
+
+func (c *Client) put(ctx context.Context, path string) error {
+	return c.call(ctx, http.MethodPut, path, nil, nil, nil)
+}
+
+func (c *Client) delete(ctx context.Context, path string) error {
+	return c.call(ctx, http.MethodDelete, path, nil, nil, nil)
+}

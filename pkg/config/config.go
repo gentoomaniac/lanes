@@ -9,7 +9,7 @@ const (
 )
 
 type Config struct {
-	DatabaseURL      string `help:"PostgreSQL connection URL." env:"DATABASE_URL" required:""`
+	DatabaseURL      string `help:"PostgreSQL connection URL." env:"DATABASE_URL"`
 	ListenAddr       string `help:"Address the HTTP server listens on." env:"LISTEN_ADDR" default:":8000"`
 	CookieSecure     bool   `help:"Mark the session cookie Secure (needs HTTPS)." env:"COOKIE_SECURE" default:"false" negatable:""`
 	AttachmentsDir   string `help:"Directory where uploaded files are stored." env:"ATTACHMENTS_DIR" default:"/var/lib/lanes/files"`
