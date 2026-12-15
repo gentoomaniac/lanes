@@ -6,7 +6,7 @@ GitHub Actions, workflows in `.github/workflows/`.
 
 | Workflow | Trigger | Jobs |
 | --- | --- | --- |
-| `tests.yaml` | pull requests (not when they touch only `*.md`, `docs/` or `LICENSE`), by hand (`workflow_dispatch`) | `tests`: gofumpt (pinned, same version as `make fmt-check`), `go vet`, `go build ./cmd/...`, `make test-ci` (`go test -race ./...`) against a `postgres:17` service container. `web`: `npm ci`, type check, unit tests, build. A new push to a PR cancels the run of its old head. |
+| `tests.yaml` | pull requests, by hand (`workflow_dispatch`) | `changes` decides whether the PR touches more than `*.md`, `docs/` and `LICENSE`; only then do the other two run (skipped jobs count as passed for the required checks). `tests`: gofumpt (pinned, same version as `make fmt-check`), `go vet`, `go build ./cmd/...`, `make test-ci` (`go test -race ./...`) against a `postgres:17` service container. `web`: `npm ci`, type check, unit tests, build. A new push to a PR cancels the run of its old head. |
 | `releases.yaml` | push of a `v*` tag | `release` (goreleaser) and `images` (ghcr) in parallel. No tests. |
 
 ## Pull requests
@@ -54,6 +54,11 @@ Preview the binaries locally without publishing: `goreleaser release --snapshot 
 --skip=publish`.
 
 ## Repository settings
+
+- Branch protection on `main`: the checks `tests` and `web` are required, with "Require branches
+  to be up to date". Pushing `main` then only works for a commit whose checks passed, so the
+  fast-forward to a green PR head goes through and an untested commit is refused. Docs-only
+  changes go through a PR too; their checks are skipped within a minute.
 
 - Settings, Actions, General, Workflow permissions: the workflows request `contents: write`
   and `packages: write` themselves, so "Read repository contents and packages" as the default
