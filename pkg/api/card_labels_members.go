@@ -75,9 +75,15 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 		return badRequest("user has no access to this board")
 	}
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(r.Context(),
 			`INSERT INTO card_members (card_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, userID)
 		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		if err := autoWatch(r.Context(), tx, settingWatchCardsAddedTo, userID, "card", cardID, boardID); err != nil {
 			return err
 		}
 		return recordActivity(r.Context(), tx, activityEntry{

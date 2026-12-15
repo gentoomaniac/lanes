@@ -42,7 +42,7 @@ func (e *env) expectKinds(user *client, want ...string) {
 func (e *env) watchDirectly(user *client, kind, objectID string) {
 	e.t.Helper()
 	_, err := e.pool.Exec(e.t.Context(),
-		`INSERT INTO watches (user_id, object_kind, object_id) VALUES ($1, $2, $3)`, user.id, kind, objectID)
+		`INSERT INTO watches (user_id, object_kind, object_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, user.id, kind, objectID)
 	if err != nil {
 		e.t.Fatal(err)
 	}

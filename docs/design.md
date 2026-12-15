@@ -138,6 +138,11 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/boards/{id}/background-image` | multipart upload of a board photo (board admin) → board |
 | `GET /api/search?q=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
+| `GET /api/notifications?unread=1&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, see "Notifications" |
+| `GET /api/notifications/unread-count` | `{unread}`, the badge |
+| `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
+| `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` |
+| `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, smtp_*, public_url, mail_enabled}`, see "Registration modes" and "Email" |
@@ -1035,6 +1040,26 @@ cards you create. Planned, as part of the activity log task. Defaults taken:
   `chat_mentioned` (`chat_message_id` set, plus the channel's board or team), `card_due_soon`.
   Card, board and list creation by the actor are the only way a card or list shows up for a
   watcher of the board; renames, labels and due-complete toggles do not notify.
+- **API.** `GET /api/notifications` returns entries `{id, kind, reason (mention|added|due|watching),
+  is_read, created_at, actor, card, board, team, to_list, channel_id, data}`; actor, card, board
+  and the other targets are `{id, title}` objects or null, resolved at read time. Only
+  notifications the user can still read are listed and counted (`canReadSQL`), so those of a
+  board they left stay hidden even if the row is still there. Paging is by id (`before`, `limit`
+  1 to 50, default 20). Marking someone else's notification gives `404`.
+- **Watching.** `PUT/DELETE .../watch` on a card, list or board. A board response has `watching`
+  (the board) and each list and card in it has `watching` (a direct watch of that object); the
+  card detail has `watching` too. Inherited watching (a card in a watched list) is not shown on
+  the card. Unwatching a card does not stop notifications that come from a watched list or board.
+- **Auto-watch.** Creating a board or a card, and being added to a card, add a watch in the same
+  transaction if the user's setting is on and they are a member of the board.
+- **Watch locks.** Every path that adds a watch (the watch endpoints, `autoWatch`) holds
+  `lockBoard` on the board, and `dropWatchesWithoutMembership` locks the affected boards `FOR
+  UPDATE` (id order, after any team lock) before deleting, so a watch cannot appear after the
+  cleanup of a removal. Unwatching needs membership too (`403` for those who only view a public
+  board).
+- **Access loss.** Removing a board member, a team member, or changing a board's visibility or
+  team deletes the watches of users who are no longer members of that board
+  (`dropWatchesWithoutMembership`). Deleting a card, list or board deletes its watches (triggers).
 - **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
   tokens; the comment composer has no picker for them yet.
 

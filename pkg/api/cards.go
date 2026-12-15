@@ -34,6 +34,9 @@ type cardSummary struct {
 	Blocked   bool `json:"blocked"`
 	Blocking  bool `json:"blocking"`
 	LinkCount int  `json:"link_count"`
+	// Watching tells whether the viewer watches the card itself; the board and card detail
+	// responses set it, queryCards does not know the viewer.
+	Watching bool `json:"watching" db:"-"`
 }
 
 // queryCards returns card summaries ordered by position. where is a constant SQL condition on
@@ -146,6 +149,9 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
+		if err := autoWatch(r.Context(), tx, settingWatchCreatedCards, me.ID, "card", cardID, boardID); err != nil {
+			return err
+		}
 		return recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_created",
 			Data: map[string]any{"list_id": listID, "title": title},
@@ -219,6 +225,10 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 		for i := range card.Members {
 			card.Members[i].Email = ""
 		}
+	} else if err := s.db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM watches WHERE user_id = $1 AND object_kind = 'card' AND object_id = $2)`,
+		me.ID, cardID).Scan(&card.Watching); err != nil {
+		return err
 	}
 	writeJSON(w, status, card)
 	return nil

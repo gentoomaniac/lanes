@@ -1,0 +1,235 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Columns of users that say what a user watches automatically.
+const (
+	settingWatchCreatedBoards = "watch_created_boards"
+	settingWatchCreatedCards  = "watch_created_cards"
+	settingWatchCardsAddedTo  = "watch_cards_added_to"
+)
+
+const (
+	defaultNotificationPage = 20
+	maxNotificationPage     = 50
+)
+
+// notification is an entry of the panel, resolved for the reader: titles come from the database
+// at read time, and the reader can read the board (see canReadSQL). Card, Board, Team and
+// Actor are null when they are gone or never applied (a due-soon notification has no actor).
+type notification struct {
+	ID int64 `json:"id"`
+	// Kind is the activity kind, such as comment_added.
+	Kind string `json:"kind"`
+	// Reason is why the reader got it: mention, added, due or watching.
+	Reason    string              `json:"reason"`
+	IsRead    bool                `json:"is_read"`
+	CreatedAt time.Time           `json:"created_at"`
+	Actor     *notificationActor  `json:"actor"`
+	Card      *notificationTarget `json:"card"`
+	Board     *notificationTarget `json:"board"`
+	Team      *notificationTarget `json:"team"`
+	// ToList is the list a card_moved notification moved the card to.
+	ToList *notificationTarget `json:"to_list"`
+	// ChannelID is the chat channel of a chat_mentioned notification.
+	ChannelID *string         `json:"channel_id"`
+	Data      json.RawMessage `json:"data"`
+}
+
+type notificationActor struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	AvatarColor string `json:"avatar_color"`
+}
+
+type notificationTarget struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// notificationQuery selects the notifications of the user in $1. It ends in "AND " for the
+// caller to append canReadSQL("n.user_id"), further conditions on n and a, and an ORDER BY.
+const notificationQuery = `SELECT n.id, a.kind,
+	  CASE WHEN a.kind IN ('card_member_added', 'board_member_added', 'team_member_added') THEN 'added'
+	       WHEN a.kind = 'card_due_soon' THEN 'due'
+	       WHEN a.kind = 'chat_mentioned' OR a.data->'mentioned' @> to_jsonb(n.user_id::text) THEN 'mention'
+	       ELSE 'watching' END,
+	  n.read_at IS NOT NULL, n.created_at,
+	  u.id, u.name, u.avatar_color, c.id, c.title, b.id, b.title, t.id, t.name, tl.id, tl.title,
+	  m.channel_id, a.data
+	FROM notifications n
+	JOIN activity a ON a.id = n.activity_id
+	LEFT JOIN users u ON u.id = a.user_id
+	LEFT JOIN cards c ON c.id = a.card_id
+	LEFT JOIN boards b ON b.id = a.board_id
+	LEFT JOIN teams t ON t.id = a.team_id
+	LEFT JOIN lists tl ON a.kind = 'card_moved' AND tl.id = (a.data->>'to_list_id')::uuid
+	LEFT JOIN chat_messages m ON m.id = a.chat_message_id
+	WHERE n.user_id = $1 AND `
+
+func scanNotification(row pgx.CollectableRow) (notification, error) {
+	var n notification
+	var actorID, actorName, actorColor, cardID, cardTitle, boardID, boardTitle, teamID, teamName, listID, listTitle *string
+	err := row.Scan(&n.ID, &n.Kind, &n.Reason, &n.IsRead, &n.CreatedAt, &actorID, &actorName, &actorColor,
+		&cardID, &cardTitle, &boardID, &boardTitle, &teamID, &teamName, &listID, &listTitle, &n.ChannelID, &n.Data)
+	if err != nil {
+		return n, err
+	}
+	if actorID != nil {
+		n.Actor = &notificationActor{*actorID, *actorName, *actorColor}
+	}
+	target := func(id, title *string) *notificationTarget {
+		if id == nil {
+			return nil
+		}
+		return &notificationTarget{ID: *id, Title: *title}
+	}
+	n.Card, n.Board, n.Team, n.ToList = target(cardID, cardTitle), target(boardID, boardTitle), target(teamID, teamName), target(listID, listTitle)
+	return n, nil
+}
+
+func (s *Server) registerNotificationRoutes() {
+	s.routeAuthed("GET /api/notifications", s.listNotifications)
+	s.routeAuthed("GET /api/notifications/unread-count", s.getUnreadCount)
+	s.routeAuthed("POST /api/notifications/read-all", s.markAllNotificationsRead)
+	s.routeAuthed("POST /api/notifications/{id}/read", s.markNotificationRead)
+	s.routeAuthed("GET /api/me/notification-settings", s.getNotificationSettings)
+	s.routeAuthed("PATCH /api/me/notification-settings", s.patchNotificationSettings)
+	s.registerWatchRoutes()
+}
+
+// listNotifications returns a page of the user's notifications, newest first. `before` is the
+// id of the oldest one already loaded.
+func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *user) error {
+	query := r.URL.Query()
+	limit := defaultNotificationPage
+	if raw := query.Get("limit"); raw != "" {
+		var err error
+		if limit, err = strconv.Atoi(raw); err != nil || limit < 1 || limit > maxNotificationPage {
+			return badRequest("limit must be between 1 and " + strconv.Itoa(maxNotificationPage))
+		}
+	}
+	before := int64(0)
+	if raw := query.Get("before"); raw != "" {
+		var err error
+		if before, err = strconv.ParseInt(raw, 10, 64); err != nil || before < 1 {
+			return badRequest("before must be a notification id")
+		}
+	}
+	rows, err := s.db.Query(r.Context(),
+		notificationQuery+canReadSQL("n.user_id")+`
+		   AND ($2::bigint = 0 OR n.id < $2) AND (NOT $3 OR n.read_at IS NULL)
+		 ORDER BY n.id DESC LIMIT $4`, me.ID, before, query.Get("unread") == "1", limit+1)
+	if err != nil {
+		return err
+	}
+	notifications, err := pgx.CollectRows(rows, scanNotification)
+	if err != nil {
+		return err
+	}
+	page := struct {
+		Notifications []notification `json:"notifications"`
+		HasMore       bool           `json:"has_more"`
+	}{Notifications: notifications, HasMore: len(notifications) > limit}
+	if page.HasMore {
+		page.Notifications = notifications[:limit]
+	}
+	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+// unreadCount counts what the badge shows: unread notifications the user can still read.
+func (s *Server) unreadCount(r *http.Request, userID string) (int, error) {
+	var count int
+	err := s.db.QueryRow(r.Context(),
+		`SELECT count(*) FROM notifications n JOIN activity a ON a.id = n.activity_id
+		 WHERE n.user_id = $1 AND n.read_at IS NULL AND `+canReadSQL("n.user_id"), userID).Scan(&count)
+	return count, err
+}
+
+func (s *Server) getUnreadCount(w http.ResponseWriter, r *http.Request, me *user) error {
+	count, err := s.unreadCount(r, me.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"unread": count})
+	return nil
+}
+
+func (s *Server) markNotificationRead(w http.ResponseWriter, r *http.Request, me *user) error {
+	notificationID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return errNotFound
+	}
+	tag, err := s.db.Exec(r.Context(),
+		`UPDATE notifications SET read_at = coalesce(read_at, now()) WHERE id = $1 AND user_id = $2`,
+		notificationID, me.ID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) markAllNotificationsRead(w http.ResponseWriter, r *http.Request, me *user) error {
+	if _, err := s.db.Exec(r.Context(),
+		`UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL`, me.ID); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+type notificationSettings struct {
+	WatchCreatedBoards bool `json:"watch_created_boards"`
+	WatchCreatedCards  bool `json:"watch_created_cards"`
+	WatchCardsAddedTo  bool `json:"watch_cards_added_to"`
+}
+
+func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request, me *user) error {
+	var settings notificationSettings
+	err := s.db.QueryRow(r.Context(),
+		`SELECT `+settingWatchCreatedBoards+`, `+settingWatchCreatedCards+`, `+settingWatchCardsAddedTo+`
+		 FROM users WHERE id = $1`, me.ID).
+		Scan(&settings.WatchCreatedBoards, &settings.WatchCreatedCards, &settings.WatchCardsAddedTo)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, settings)
+	return nil
+}
+
+func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Request, me *user) error {
+	var body struct {
+		WatchCreatedBoards *bool `json:"watch_created_boards"`
+		WatchCreatedCards  *bool `json:"watch_created_cards"`
+		WatchCardsAddedTo  *bool `json:"watch_cards_added_to"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	var settings notificationSettings
+	err := s.db.QueryRow(r.Context(),
+		`UPDATE users SET `+settingWatchCreatedBoards+` = coalesce($2, `+settingWatchCreatedBoards+`),
+		        `+settingWatchCreatedCards+` = coalesce($3, `+settingWatchCreatedCards+`),
+		        `+settingWatchCardsAddedTo+` = coalesce($4, `+settingWatchCardsAddedTo+`)
+		 WHERE id = $1
+		 RETURNING `+settingWatchCreatedBoards+`, `+settingWatchCreatedCards+`, `+settingWatchCardsAddedTo,
+		me.ID, body.WatchCreatedBoards, body.WatchCreatedCards, body.WatchCardsAddedTo).
+		Scan(&settings.WatchCreatedBoards, &settings.WatchCreatedCards, &settings.WatchCardsAddedTo)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, settings)
+	return nil
+}

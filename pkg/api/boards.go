@@ -50,6 +50,8 @@ type list struct {
 	Archived bool    `json:"archived"`
 	// IsDone marks a "Done list": its cards count as done (see "Card links" in docs/design.md).
 	IsDone bool `json:"is_done"`
+	// Watching is set by the board response, for the viewer.
+	Watching bool `json:"watching" db:"-"`
 }
 
 // boardView is everything the board page needs in one response.
@@ -57,9 +59,11 @@ type boardView struct {
 	Board   board         `json:"board"`
 	MyRole  string        `json:"my_role"`
 	Members []boardMember `json:"members"`
-	Labels  []label       `json:"labels"`
-	Lists   []list        `json:"lists"`
-	Cards   []cardSummary `json:"cards"`
+	// Watching tells whether the viewer watches the board.
+	Watching bool          `json:"watching"`
+	Labels   []label       `json:"labels"`
+	Lists    []list        `json:"lists"`
+	Cards    []cardSummary `json:"cards"`
 }
 
 // boardListing is the home page: boards grouped by where they live.
@@ -259,7 +263,7 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 				return err
 			}
 		}
-		return nil
+		return autoWatch(r.Context(), tx, settingWatchCreatedBoards, me.ID, "board", boardID, boardID)
 	})
 	if err != nil {
 		return err
@@ -333,6 +337,19 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 	view.Cards, err = s.queryCards(r.Context(), `c.board_id = $1 AND NOT c.archived AND NOT l.archived`, boardID)
 	if err != nil {
 		return err
+	}
+	if me != nil {
+		var watchedLists, watchedCards map[string]bool
+		view.Watching, watchedLists, watchedCards, err = s.watchedByMe(r.Context(), me.ID, boardID)
+		if err != nil {
+			return err
+		}
+		for i := range view.Lists {
+			view.Lists[i].Watching = watchedLists[view.Lists[i].ID]
+		}
+		for i := range view.Cards {
+			view.Cards[i].Watching = watchedCards[view.Cards[i].ID]
+		}
 	}
 	writeJSON(w, http.StatusOK, view)
 	return nil
@@ -470,8 +487,15 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 			        archived = coalesce($5, archived), team_id = CASE WHEN $6 THEN $7::uuid ELSE team_id END
 			 WHERE id = $1`,
 			boardID, body.Title, visibility, body.Background, body.Archived, body.TeamID.Set, teamID)
-		if err != nil || body.Background == nil {
+		if err != nil {
 			return err
+		}
+		// Making a board private or moving it to another team can leave team members outside.
+		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID); err != nil {
+			return err
+		}
+		if body.Background == nil {
+			return nil
 		}
 		// A photo that is no longer the background is not reachable any more.
 		photoKeys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1 AND card_id IS NULL`, boardID)

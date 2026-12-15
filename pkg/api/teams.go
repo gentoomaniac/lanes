@@ -370,7 +370,10 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 		}
 		_, err = tx.Exec(r.Context(), `DELETE FROM team_members WHERE team_id = $1 AND user_id = $2`,
 			teamID, targetID)
-		return err
+		if err != nil {
+			return err
+		}
+		return dropWatchesWithoutMembership(r.Context(), tx, `b.team_id = $1`, teamID)
 	})
 	if err != nil {
 		return err

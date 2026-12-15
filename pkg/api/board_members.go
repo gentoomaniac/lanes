@@ -155,7 +155,7 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 		if tag.RowsAffected() == 0 {
 			return errNotFound
 		}
-		return nil
+		return dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID)
 	})
 	if err != nil {
 		return err
