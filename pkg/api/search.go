@@ -28,11 +28,13 @@ func (s *Server) registerSearchRoutes() {
 	s.routeAuthed("GET /api/search", s.searchCards)
 }
 
-// searchCards finds non-archived cards by title or description on the boards the user belongs
-// to, or only on the board named by ?board_id=. Public boards of others are not searched: they are readable by link but not meant to be
-// browsed (see Search in docs/design.md).
+// searchCards finds non-archived cards by title or description on the boards the user is a
+// member of, or only on the board named by ?board_id=. With include_public=true it also
+// searches the instance and world boards the user only reads: by default they are not a
+// browsable index (see Search in docs/design.md).
 func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) error {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	includePublic := r.URL.Query().Get("include_public") == "true"
 	var boardID *string
 	if raw := r.URL.Query().Get("board_id"); raw != "" {
 		if _, err := parseID(raw); err != nil {
@@ -49,12 +51,12 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 			                  FROM card_labels cl JOIN labels lb ON lb.id = cl.label_id WHERE cl.card_id = c.id), '[]')
 			 FROM boards b
 			 JOIN cards c ON c.board_id = b.id
-			 JOIN lists l ON l.id = c.list_id `+memberOfBoardJoin+`
-			 WHERE `+isMemberOfBoard+` AND NOT b.archived AND NOT l.archived AND NOT c.archived
+			 JOIN lists l ON l.id = c.list_id
+			 WHERE (`+isMemberOfBoard+` OR ($5 AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader)+`)) AND NOT b.archived AND NOT l.archived AND NOT c.archived
 			   AND (c.title ILIKE $2 OR c.description ILIKE $2)
 			   AND ($4::uuid IS NULL OR b.id = $4::uuid)
 			 ORDER BY c.title ILIKE $2 DESC, c.updated_at DESC
-			 LIMIT $3`, me.ID, "%"+likeEscaper.Replace(query)+"%", maxSearchResults, boardID)
+			 LIMIT $3`, me.ID, "%"+likeEscaper.Replace(query)+"%", maxSearchResults, boardID, includePublic)
 		if err != nil {
 			return err
 		}

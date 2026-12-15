@@ -22,7 +22,7 @@ func TestDueSoonNotifiesCardMembersOncePerDueDate(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	soon := f.addCard(f.todo, "soon")
 	later := f.addCard(f.todo, "later")
 	complete := f.addCard(f.todo, "complete")
@@ -75,7 +75,7 @@ func TestDueSoonSkipsMembersWhoCannotReadTheBoard(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	card := f.addCard(f.todo, "soon")
 	f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+bob.id, nil)
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+card, obj{"due_at": dueIn(time.Hour)})
@@ -126,7 +126,7 @@ func TestCleanupDeletesNotificationsOlderThanNinetyDays(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member") // one fresh notification for bob
+	f.addBoardMember(bob, "editor") // one fresh notification for bob
 	if _, err := e.pool.Exec(t.Context(),
 		`INSERT INTO notifications (user_id, activity_id, created_at)
 		 SELECT $1, id, now() - interval '89 days' FROM activity ORDER BY id LIMIT 1`, bob.id); err != nil {
@@ -151,7 +151,7 @@ func TestDueSoonRemindsOncePerDueDateEvenWhenItComesBack(t *testing.T) {
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "flipping")
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+bob.id, nil)
 	first, second := dueIn(2*time.Hour), dueIn(5*time.Hour)
 

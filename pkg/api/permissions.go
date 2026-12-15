@@ -3,80 +3,78 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// boardRole is a user's effective role on a board; higher values include the lower ones.
+// boardRole is a user's effective role on a board; higher values include the lower ones. The
+// numbers are those of board_access_level in the migration, which decides the role in SQL.
 type boardRole int
 
 const (
 	roleNone boardRole = iota
-	roleObserver
-	roleMember
-	roleAdmin
+	// roleReader reads an instance or world board without being a member of it.
+	roleReader
+	// roleViewer is a member who only reads.
+	roleViewer
+	roleEditor
+	// roleOwner is an editor who also deletes the board, changes its visibility and transfers it.
+	roleOwner
 )
 
-var boardRoleNames = map[boardRole]string{roleObserver: "observer", roleMember: "member", roleAdmin: "admin"}
+var boardRoleNames = map[boardRole]string{
+	roleReader: "reader", roleViewer: "viewer", roleEditor: "editor", roleOwner: "owner",
+}
 
 func (r boardRole) String() string { return boardRoleNames[r] }
 
-func parseBoardRole(name string) boardRole {
-	for role, roleName := range boardRoleNames {
-		if roleName == name {
-			return role
-		}
+// parseMemberRole reads the role a member is added with: only editor and viewer can be given.
+func parseMemberRole(name string) boardRole {
+	switch name {
+	case roleEditor.String():
+		return roleEditor
+	case roleViewer.String():
+		return roleViewer
 	}
 	return roleNone
 }
+
+// errOwnerOnly is what an editor gets for what only the board's owner may do.
+var errOwnerOnly = newError(http.StatusForbidden, "Only the board owner can change this")
 
 // rowQuerier is satisfied by both the pool and a transaction.
 type rowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// boardRoleOf computes the effective role (see docs/design.md, Permissions). userID is empty
-// for logged-out visitors.
+// boardRoleOf is the effective role of the user on the board (see "Board ownership and access" in
+// docs/design.md). userID is empty for logged-out visitors; an unknown board gives roleNone.
 func boardRoleOf(ctx context.Context, db rowQuerier, userID, boardID string) (boardRole, error) {
 	var userParam *string
 	if userID != "" {
 		userParam = &userID
 	}
-	var visibility, boardMemberRole, teamMemberRole string
-	err := db.QueryRow(ctx,
-		`SELECT b.visibility, coalesce(bm.role, ''), coalesce(tm.role, '')
-		 FROM boards b
-		 LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $2::uuid
-		 LEFT JOIN team_members tm ON tm.team_id = b.team_id AND tm.user_id = $2::uuid
-		 WHERE b.id = $1`, boardID, userParam).Scan(&visibility, &boardMemberRole, &teamMemberRole)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return roleNone, nil
-	}
-	if err != nil {
-		return roleNone, err
-	}
-	return effectiveBoardRole(visibility, boardMemberRole, teamMemberRole), nil
+	var level int
+	err := db.QueryRow(ctx, `SELECT board_access_level($1, $2)`, boardID, userParam).Scan(&level)
+	return boardRole(level), err
 }
 
-// effectiveBoardRole is the highest role the board row, the team and the visibility give.
-func effectiveBoardRole(visibility, boardMemberRole, teamMemberRole string) boardRole {
-	role := parseBoardRole(boardMemberRole)
-	if visibility == "team" && teamMemberRole != "" {
-		role = max(role, teamRoleOnBoard(teamMemberRole))
-	}
-	if visibility == "public" {
-		role = max(role, roleObserver)
-	}
-	return role
+// boardRoleAtLeastSQL is a condition that holds when the user has at least minRole on the
+// board; board and user are SQL expressions (for example "b.id" and "$1::uuid").
+func boardRoleAtLeastSQL(board, user string, minRole boardRole) string {
+	return fmt.Sprintf("board_access_level(%s, %s) >= %d", board, user, minRole)
 }
 
-// teamRoleOnBoard is what a team member may do on the team's boards that are visible to the team.
-func teamRoleOnBoard(teamRole string) boardRole {
-	if teamRole == teamRoleOwner || teamRole == teamRoleAdmin {
-		return roleAdmin
-	}
-	return roleMember
+// boardRoleBelowSQL is the negation of boardRoleAtLeastSQL.
+func boardRoleBelowSQL(board, user string, minRole boardRole) string {
+	return fmt.Sprintf("board_access_level(%s, %s) < %d", board, user, minRole)
 }
+
+// isMemberOfBoard holds for the boards b of which the user $1 is a member: owner, editor or
+// viewer, also through a team. Reading an instance or world board does not make a member.
+var isMemberOfBoard = boardRoleAtLeastSQL("b.id", "$1::uuid", roleViewer)
 
 // requireBoardRole fails unless me has at least minRole on the board. Users without any access
 // get a 404 so that board ids do not leak; logged-out visitors are asked to log in.
@@ -96,6 +94,8 @@ func (s *Server) requireBoardRole(ctx context.Context, me *user, boardID string,
 		return roleNone, errUnauthorized
 	case role == roleNone:
 		return roleNone, errNotFound
+	case minRole == roleOwner:
+		return roleNone, errOwnerOnly
 	default:
 		return roleNone, errForbidden
 	}

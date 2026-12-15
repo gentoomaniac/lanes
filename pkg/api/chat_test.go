@@ -63,7 +63,7 @@ func newChatFixture(e *env) chatFixture {
 	f := chatFixture{ada: e.register("ada"), bob: e.register("bob"), cy: e.register("cy"), outsider: e.register("outsider")}
 	f.teamID = id(f.ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	f.ada.expect(http.StatusCreated, "POST", "/api/teams/"+f.teamID+"/members", obj{"user_id": f.bob.id, "role": "member"})
-	f.teamBoard = createBoard(f.ada, obj{"title": "Sprint", "team_id": f.teamID, "visibility": "team"})
+	f.teamBoard = createBoard(f.ada, obj{"title": "Sprint", "owner_team_id": f.teamID})
 	f.teamChannel = f.ada.channelNamed("Crew")
 	return f
 }
@@ -71,9 +71,9 @@ func newChatFixture(e *env) chatFixture {
 func TestChatChannelsFollowTeamAndBoardMembership(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	privateBoard := createBoard(f.ada, obj{"title": "Secret", "team_id": f.teamID})
-	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+privateBoard+"/members", obj{"user_id": f.cy.id, "role": "observer"})
-	createBoard(f.ada, obj{"title": "Open", "visibility": "public"})
+	privateBoard := createBoard(f.ada, obj{"title": "Secret"})
+	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+privateBoard+"/members", obj{"user_id": f.cy.id, "role": "viewer"})
+	createBoard(f.ada, obj{"title": "Open", "visibility": "world"})
 
 	names := func(c *client) []string {
 		var out []string
@@ -106,8 +106,8 @@ func TestChatChannelsFollowTeamAndBoardMembership(t *testing.T) {
 func TestChatPermissions(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	boardID := createBoard(f.ada, obj{"title": "Secret", "team_id": f.teamID})
-	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": f.cy.id, "role": "observer"})
+	boardID := createBoard(f.ada, obj{"title": "Secret"})
+	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": f.cy.id, "role": "viewer"})
 	boardChannel := f.ada.channelNamed("Secret")
 	message := id(f.ada.say(boardChannel, "hello board"))
 	teamMessage := id(f.ada.say(f.teamChannel, "hello team"))
@@ -141,9 +141,9 @@ func TestChatPermissions(t *testing.T) {
 	f.bob.expectStatus(http.StatusForbidden, "DELETE", "/api/chat/messages/"+teamMessage, nil)
 	f.ada.expect(http.StatusOK, "PATCH", "/api/chat/messages/"+message, obj{"body": "edited"})
 
-	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": f.bob.id, "role": "member"})
+	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": f.bob.id, "role": "editor"})
 	bobsMessage := id(f.bob.say(boardChannel, "from bob"))
-	f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID+"/members/"+f.bob.id, obj{"role": "observer"})
+	f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID+"/members/"+f.bob.id, obj{"role": "viewer"})
 	f.bob.expectStatus(http.StatusForbidden, "PATCH", "/api/chat/messages/"+bobsMessage, obj{"body": "late edit"})
 	f.bob.expectStatus(http.StatusForbidden, "DELETE", "/api/chat/messages/"+bobsMessage, nil)
 }
@@ -151,7 +151,7 @@ func TestChatPermissions(t *testing.T) {
 func TestChatPublicBoardChannelIsForRealMembersOnly(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	createBoard(f.ada, obj{"title": "Open", "visibility": "public"})
+	createBoard(f.ada, obj{"title": "Open", "visibility": "world"})
 	channel := f.ada.channelNamed("Open")
 	message := id(f.ada.say(channel, "welcome"))
 
@@ -386,7 +386,7 @@ func TestChatNewMembersDoNotGetTheHistoryAsUnread(t *testing.T) {
 func TestChatMembersAreThePeopleOfTheChannel(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.teamBoard+"/members", obj{"user_id": f.cy.id, "role": "observer"})
+	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.teamBoard+"/members", obj{"user_id": f.cy.id, "role": "viewer"})
 	names := func(channel string) string {
 		var out []string
 		for _, m := range f.ada.expectList(http.StatusOK, "GET", "/api/chat/channels/"+channel+"/members", nil) {

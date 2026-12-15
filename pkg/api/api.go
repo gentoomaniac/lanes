@@ -96,6 +96,7 @@ func (s *Server) registerRoutes() {
 	s.registerInviteRoutes()
 	s.registerTeamRoutes()
 	s.registerBoardRoutes()
+	s.registerBoardOwnershipRoutes()
 	s.registerListRoutes()
 	s.registerCardRoutes()
 	s.registerCardLabelMemberRoutes()

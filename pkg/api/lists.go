@@ -39,7 +39,7 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleMember); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
 	}
 	var body createListRequest
@@ -86,7 +86,7 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func (s *Server) deleteList(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -157,7 +157,7 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleObserver); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {
 		return err
 	}
 	lists, err := s.boardLists(r.Context(), boardID, true)

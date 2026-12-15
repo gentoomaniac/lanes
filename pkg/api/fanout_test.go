@@ -58,7 +58,7 @@ func TestFanOutReachesWatchersThroughCardListAndBoard(t *testing.T) {
 	f := newBoardFixture(e)
 	onCard, onList, onBoard := e.register("on-card"), e.register("on-list"), e.register("on-board")
 	for _, u := range []*client{onCard, onList, onBoard} {
-		f.addBoardMember(u, "member")
+		f.addBoardMember(u, "editor")
 	}
 	card := f.addCard(f.todo, "watched")
 	e.watchDirectly(onCard, "card", card)
@@ -91,7 +91,7 @@ func TestFanOutCoversTheMutationsThatNotify(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	card := f.addCard(f.todo, "all things")
 	e.watchDirectly(bob, "card", card)
 	cardPath := "/api/cards/" + card
@@ -117,7 +117,7 @@ func TestFanOutNotifiesTheUsersAMutationIsAbout(t *testing.T) {
 	f := newBoardFixture(e)
 	bob, cy := e.register("bob"), e.register("cy")
 
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	e.expectKinds(bob, "board_member_added")
 
 	card := f.addCard(f.todo, "assigned")
@@ -136,7 +136,7 @@ func TestFanOutMentionsInCommentsAndChat(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob, outsider := e.register("bob"), e.register("outsider")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	card := f.addCard(f.todo, "discussed")
 
 	mention := func(u *client) string { return "@user:" + u.id }
@@ -157,7 +157,7 @@ func TestFanOutDropsUsersWhoLostAccess(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	card := f.addCard(f.todo, "secret")
 	e.watchDirectly(bob, "card", card)
 

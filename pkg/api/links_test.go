@@ -194,7 +194,7 @@ func TestHiddenCardPlaceholderNeverLeaksTheCard(t *testing.T) {
 	bob := e.register("bob")
 	secretBoard := createBoard(ada, obj{"title": "Secret plans"})
 	openBoard := createBoard(ada, obj{"title": "Open board"})
-	ada.expect(http.StatusCreated, "POST", "/api/boards/"+openBoard+"/members", obj{"user_id": bob.id, "role": "member"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+openBoard+"/members", obj{"user_id": bob.id, "role": "editor"})
 	secret := addCardTo(ada, secretBoard, "Launch codes")
 	visible := addCardTo(ada, openBoard, "Visible card")
 	types := ada.expectList(http.StatusOK, "GET", "/api/link-types", nil)
@@ -236,7 +236,7 @@ func TestHiddenCardPlaceholderNeverLeaksTheCard(t *testing.T) {
 func TestLinkPermissions(t *testing.T) {
 	f := newLinkFixture(newEnv(t))
 	observer, outsider := f.e.register("observer"), f.e.register("outsider")
-	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "observer"})
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "viewer"})
 	a, b := f.addCard(f.todo, "A"), f.addCard(f.todo, "B")
 	body := f.linkBody("blocks", b, "outward")
 	created := f.link(a, "blocks", b, "outward")

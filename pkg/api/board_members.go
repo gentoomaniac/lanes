@@ -2,35 +2,74 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// mergeMembers adds the team members that have no explicit board row, with the role their
-// team role gives them on the board.
-func mergeMembers(explicit, fromTeam []boardMember) []boardMember {
-	hasRole := make(map[string]bool, len(explicit))
-	for _, m := range explicit {
-		hasRole[m.UserID] = true
+const (
+	memberSourceOwner = "owner"
+	memberSourceBoard = "board"
+	memberSourceTeam  = "team"
+)
+
+// boardMembersSQL lists the people with a role on the board $1 (all of them, or only user $2):
+// the owner, explicit members, and the members of the owning team and of member teams. The role
+// is the effective one. The source is the explicit row when it gives that same role, so that
+// what the board's members can change on the board is marked "board".
+const boardMembersSQL = `
+	SELECT u.id, u.name, u.email, u.avatar_color, a.level,
+	       CASE WHEN b.owner_user_id = u.id THEN '` + memberSourceOwner + `'
+	            WHEN bm.role IS NOT NULL AND CASE bm.role WHEN 'editor' THEN 3 ELSE 2 END = a.level THEN '` + memberSourceBoard + `'
+	            ELSE '` + memberSourceTeam + `' END
+	FROM boards b
+	JOIN users u ON u.id = b.owner_user_id
+	             OR u.id IN (SELECT user_id FROM board_members WHERE board_id = b.id)
+	             OR u.id IN (SELECT user_id FROM team_members WHERE team_id = b.owner_team_id)
+	             OR u.id IN (SELECT tm.user_id FROM board_member_teams bt JOIN team_members tm ON tm.team_id = bt.team_id
+	                         WHERE bt.board_id = b.id)
+	CROSS JOIN LATERAL (SELECT board_access_level(b.id, u.id) AS level) a
+	LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = u.id
+	WHERE b.id = $1 AND ($2::uuid IS NULL OR u.id = $2)
+	ORDER BY lower(u.name), u.id`
+
+// boardMembers lists the people with a role on the board, or only onlyUserID when given.
+func (s *Server) boardMembers(ctx context.Context, boardID string, onlyUserID *string) ([]boardMember, error) {
+	rows, err := s.db.Query(ctx, boardMembersSQL, boardID, onlyUserID)
+	if err != nil {
+		return nil, err
 	}
-	for _, m := range fromTeam {
-		if !hasRole[m.UserID] {
-			m.Role = teamRoleOnBoard(m.Role).String()
-			m.Source = memberSourceTeam
-			explicit = append(explicit, m)
-		}
+	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (boardMember, error) {
+		var m boardMember
+		var level boardRole
+		err := row.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &level, &m.Source)
+		m.Role = level.String()
+		return m, err
+	})
+	if members == nil {
+		members = []boardMember{}
 	}
-	return explicit
+	return members, err
 }
 
-func sortMembersByName(members []boardMember) {
-	slices.SortFunc(members, func(a, b boardMember) int {
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-	})
+// boardTeams lists the teams that own the board or are members of it.
+func (s *Server) boardTeams(ctx context.Context, boardID string) ([]boardTeam, error) {
+	rows, err := s.db.Query(ctx,
+		`SELECT id, name, role, source FROM (
+		   SELECT t.id, t.name, 'editor' AS role, '`+memberSourceOwner+`' AS source
+		   FROM boards b JOIN teams t ON t.id = b.owner_team_id WHERE b.id = $1
+		   UNION ALL
+		   SELECT t.id, t.name, bt.role, '`+memberSourceBoard+`'
+		   FROM board_member_teams bt JOIN teams t ON t.id = bt.team_id WHERE bt.board_id = $1) teams
+		 ORDER BY source DESC, lower(name), id`, boardID)
+	if err != nil {
+		return nil, err
+	}
+	teams, err := pgx.CollectRows(rows, pgx.RowToStructByPos[boardTeam])
+	if teams == nil {
+		teams = []boardTeam{}
+	}
+	return teams, err
 }
 
 func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -38,21 +77,30 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
 	}
 	var body memberRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	if parseBoardRole(body.Role) == roleNone {
-		return badRequest("role must be admin, member or observer")
+	if parseMemberRole(body.Role) == roleNone {
+		return badRequest("role must be editor or viewer")
 	}
 	userID, err := s.resolveUser(r.Context(), body)
 	if err != nil {
 		return err
 	}
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
+			return err
+		}
+		if err := requireNotOwner(r.Context(), tx, boardID, userID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, $3)`,
 			boardID, userID, body.Role); err != nil {
 			return err
@@ -83,27 +131,25 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
 	}
 	var body patchBoardMemberRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	if parseBoardRole(body.Role) == roleNone {
-		return badRequest("role must be admin, member or observer")
+	if parseMemberRole(body.Role) == roleNone {
+		return badRequest("role must be editor or viewer")
 	}
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleAdmin); err != nil {
+		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
 			return err
 		}
-		if body.Role != roleAdmin.String() {
-			if err := requireAnotherBoardAdmin(r.Context(), tx, boardID, targetID); err != nil {
-				return err
-			}
+		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
+			return err
 		}
 		tag, err := tx.Exec(r.Context(), `UPDATE board_members SET role = $3 WHERE board_id = $1 AND user_id = $2`,
 			boardID, targetID, body.Role)
@@ -133,9 +179,9 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
-	minRole := roleAdmin
+	minRole := roleEditor
 	if targetID == me.ID {
-		minRole = roleObserver
+		minRole = roleViewer
 	}
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, minRole); err != nil {
 		return err
@@ -147,7 +193,7 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 		if err := recheckBoardRole(r.Context(), tx, me, boardID, minRole); err != nil {
 			return err
 		}
-		if err := requireAnotherBoardAdmin(r.Context(), tx, boardID, targetID); err != nil {
+		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(r.Context(), `DELETE FROM board_members WHERE board_id = $1 AND user_id = $2`, boardID, targetID)
@@ -169,7 +215,7 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 }
 
 // recheckBoardRole repeats the access check under the board lock: the check before the
-// transaction may be stale if the actor was demoted in the meantime.
+// transaction may be stale if the actor lost their role in the meantime.
 func recheckBoardRole(ctx context.Context, tx pgx.Tx, me *user, boardID string, minRole boardRole) error {
 	role, err := boardRoleOf(ctx, tx, me.ID, boardID)
 	if err != nil {
@@ -181,38 +227,31 @@ func recheckBoardRole(ctx context.Context, tx pgx.Tx, me *user, boardID string, 
 	return nil
 }
 
-// requireAnotherBoardAdmin stops the last explicit admin from being demoted or removed.
-// Call it after lockBoard, so that two changes cannot both see the other admin.
-func requireAnotherBoardAdmin(ctx context.Context, tx pgx.Tx, boardID, changingUserID string) error {
-	var otherAdmins int
-	var changingIsAdmin bool
-	err := tx.QueryRow(ctx,
-		`SELECT count(*) FILTER (WHERE role = 'admin' AND user_id <> $2),
-		        coalesce(bool_or(role = 'admin' AND user_id = $2), false)
-		 FROM board_members WHERE board_id = $1`, boardID, changingUserID).Scan(&otherAdmins, &changingIsAdmin)
+// errIsOwner answers a change to the owning account, who is a member that cannot be added to,
+// changed in or removed from the member list: only a transfer replaces the owner.
+var errIsOwner = newError(http.StatusConflict, "the owner of the board cannot be changed here")
+
+// requireNotOwner fails when userID owns the board as an account. Call it after lockBoard.
+func requireNotOwner(ctx context.Context, tx pgx.Tx, boardID, userID string) error {
+	var isOwner bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM boards WHERE id = $1 AND owner_user_id = $2)`, boardID, userID).Scan(&isOwner)
 	if err != nil {
 		return err
 	}
-	if changingIsAdmin && otherAdmins == 0 {
-		return newError(http.StatusConflict, "the board needs at least one admin")
+	if isOwner {
+		return errIsOwner
 	}
 	return nil
 }
 
 func (s *Server) writeBoardMember(w http.ResponseWriter, status int, r *http.Request, boardID, userID string) error {
-	var m boardMember
-	err := s.db.QueryRow(r.Context(),
-		`SELECT u.id, u.name, u.email, u.avatar_color, bm.role
-		 FROM board_members bm JOIN users u ON u.id = bm.user_id
-		 WHERE bm.board_id = $1 AND bm.user_id = $2`, boardID, userID).
-		Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.Role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound
-	}
+	members, err := s.boardMembers(r.Context(), boardID, &userID)
 	if err != nil {
 		return err
 	}
-	m.Source = memberSourceBoard
-	writeJSON(w, status, m)
+	if len(members) == 0 {
+		return errNotFound
+	}
+	writeJSON(w, status, members[0])
 	return nil
 }

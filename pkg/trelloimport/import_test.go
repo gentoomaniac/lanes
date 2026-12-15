@@ -37,7 +37,7 @@ func TestFailedImportLeavesNothingBehind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = trelloimport.Import(ctx, tx, plan, trelloimport.Target{OwnerID: importerID, Visibility: "private"})
+	err = trelloimport.Import(ctx, tx, plan, trelloimport.Target{CreatedBy: importerID, Visibility: "members"})
 	if err == nil {
 		t.Fatal("want the import to fail")
 	}
@@ -77,7 +77,7 @@ func TestImportStoresPlanAsPlanned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := trelloimport.Import(ctx, tx, plan, trelloimport.Target{OwnerID: importerID, Visibility: "private"}); err != nil {
+	if err := trelloimport.Import(ctx, tx, plan, trelloimport.Target{CreatedBy: importerID, Visibility: "members"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {

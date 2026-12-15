@@ -175,7 +175,7 @@ func TestBoardDeletedIsNotSentToWhoLostAccessUnnoticed(t *testing.T) {
 	ada := e.register("ada")
 	bob := e.register("bob")
 	boardID := createBoard(ada, obj{"title": "Shared"})
-	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": bob.id, "role": "member"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": bob.id, "role": "editor"})
 	stream := bob.mustOpenStream(boardID)
 
 	// Behind the stream's back, as if the notice of the change had been missed.
@@ -193,7 +193,7 @@ func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
 	ada := e.register("ada")
 	bob := e.register("bob")
 	boardID := createBoard(ada, obj{"title": "Shared"})
-	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": bob.id, "role": "member"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": bob.id, "role": "editor"})
 	stream := bob.mustOpenStream(boardID)
 
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/members/"+bob.id, nil)
@@ -205,7 +205,7 @@ func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
 func TestAnonymousVisitorsCanFollowPublicBoardsOnly(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	publicID := createBoard(f.ada, obj{"title": "Open", "visibility": "public", "team_id": f.teamID})
+	publicID := createBoard(f.ada, obj{"title": "Open", "visibility": "world", "owner_team_id": f.teamID})
 	privateID := createBoard(f.ada, obj{"title": "Closed"})
 	visitor := e.newClient()
 
@@ -271,7 +271,7 @@ func TestCardMoveByAnotherUserReachesTheSubscriberWithTheClientID(t *testing.T) 
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": bob.id, "role": "member"})
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": bob.id, "role": "editor"})
 	cardID := f.addCard(f.todo, "Ship it")
 	stream := bob.mustOpenStream(f.boardID)
 
@@ -310,7 +310,7 @@ func TestRemovingATeamMemberEndsTheirStreamOnTeamBoards(t *testing.T) {
 	bob := e.register("bob")
 	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
-	boardID := createBoard(ada, obj{"title": "Sprint", "team_id": teamID, "visibility": "team"})
+	boardID := createBoard(ada, obj{"title": "Sprint", "owner_team_id": teamID})
 	stream := bob.mustOpenStream(boardID)
 
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+teamID+"/members/"+bob.id, nil)

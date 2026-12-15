@@ -22,7 +22,7 @@ func (s *Server) registerWatchRoutes() {
 }
 
 // setWatch watches or unwatches the card, list or board of the path. Both need the board
-// membership that chat needs, so someone who only views a public board gets 403. The check and
+// membership that chat needs, so someone who only reads a public board gets 403. The check and
 // the change run under the board lock, which dropWatchesWithoutMembership takes as well (see
 // there), so a watch cannot be added after the cleanup that follows a removal has run.
 func (s *Server) setWatch(object string, watching bool) handler {
@@ -34,9 +34,9 @@ func (s *Server) setWatch(object string, watching bool) handler {
 		var boardID string
 		if object == "board" {
 			boardID = objectID
-			_, err = s.requireBoardRole(r.Context(), me, boardID, roleObserver)
+			_, err = s.requireBoardRole(r.Context(), me, boardID, roleReader)
 		} else {
-			boardID, err = s.requireRoleFor(r.Context(), me, watchTargets[object], objectID, roleObserver)
+			boardID, err = s.requireRoleFor(r.Context(), me, watchTargets[object], objectID, roleReader)
 		}
 		if err != nil {
 			return err
@@ -47,7 +47,7 @@ func (s *Server) setWatch(object string, watching bool) handler {
 			}
 			var isMember bool
 			err := tx.QueryRow(r.Context(),
-				`SELECT EXISTS (SELECT 1 FROM boards b `+memberOfBoardJoin+` WHERE b.id = $2 AND `+isMemberOfBoard+`)`,
+				`SELECT EXISTS (SELECT 1 FROM boards b WHERE b.id = $2 AND `+isMemberOfBoard+`)`,
 				me.ID, boardID).Scan(&isMember)
 			if err != nil {
 				return err
@@ -80,7 +80,7 @@ func (s *Server) setWatch(object string, watching bool) handler {
 func autoWatch(ctx context.Context, tx pgx.Tx, setting, userID, objectKind, objectID, boardID string) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO watches (user_id, object_kind, object_id)
-		 SELECT u.id, $2, $3 FROM users u, boards b `+memberOfBoardJoin+`
+		 SELECT u.id, $2, $3 FROM users u, boards b
 		 WHERE u.id = $1::uuid AND b.id = $4 AND u.`+setting+` AND `+isMemberOfBoard+`
 		 ON CONFLICT DO NOTHING`,
 		userID, objectKind, objectID, boardID)
@@ -100,9 +100,7 @@ func dropWatchesWithoutMembership(ctx context.Context, tx pgx.Tx, boardWhere str
 	_, err := tx.Exec(ctx,
 		`DELETE FROM watches w USING boards b
 		 WHERE (`+boardWhere+`)
-		   AND NOT EXISTS (SELECT 1 FROM board_members bm WHERE bm.board_id = b.id AND bm.user_id = w.user_id)
-		   AND NOT (b.visibility = 'team' AND EXISTS (SELECT 1 FROM team_members tm
-		                                              WHERE tm.team_id = b.team_id AND tm.user_id = w.user_id))
+		   AND `+boardRoleBelowSQL("b.id", "w.user_id", roleViewer)+`
 		   AND ((w.object_kind = 'board' AND w.object_id = b.id)
 		     OR (w.object_kind = 'list' AND w.object_id IN (SELECT id FROM lists WHERE board_id = b.id))
 		     OR (w.object_kind = 'card' AND w.object_id IN (SELECT id FROM cards WHERE board_id = b.id)))`, args...)

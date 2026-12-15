@@ -52,12 +52,12 @@ func (s *Server) cardLinks(ctx context.Context, viewerID *string, cardID string,
 		`SELECT k.id, t.id, CASE WHEN k.from_card_id = $2 THEN t.outward_name ELSE t.inward_name END,
 		        CASE WHEN k.from_card_id = $2 THEN 'outward' ELSE 'inward' END, t.blocks_target,
 		        oc.id, oc.title, b.id, b.title, l.id, l.title, `+cardIsDone("oc", "l")+`,
-		        (`+isMemberOfBoard+` OR b.visibility = 'public')
+		        `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader)+`
 		 FROM card_links k
 		 JOIN link_types t ON t.id = k.link_type_id
 		 JOIN cards oc ON oc.id = CASE WHEN k.from_card_id = $2 THEN k.to_card_id ELSE k.from_card_id END
 		 JOIN lists l ON l.id = oc.list_id
-		 JOIN boards b ON b.id = oc.board_id `+memberOfBoardJoin+`
+		 JOIN boards b ON b.id = oc.board_id
 		 WHERE (k.from_card_id = $2 OR k.to_card_id = $2) AND ($3::uuid IS NULL OR k.id = $3)
 		 ORDER BY t.created_at, t.id, (k.from_card_id <> $2), k.created_at`, viewerID, cardID, onlyLinkID)
 	if err != nil {
@@ -97,7 +97,7 @@ func (s *Server) listCardLinks(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleObserver); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
 		return err
 	}
 	links, err := s.cardLinks(r.Context(), viewerIDOf(me), cardID, nil)
@@ -120,7 +120,7 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 		return err
 	}
 	cardID = strings.ToLower(cardID) // ids are compared as text below
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -142,7 +142,7 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 	if err := s.db.QueryRow(r.Context(), `SELECT id, board_id FROM cards WHERE id = $1`, otherID).Scan(&otherID, &otherBoardID); err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, otherBoardID, roleObserver); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, otherBoardID, roleReader); err != nil {
 		return err
 	}
 	if otherID == cardID {
@@ -272,7 +272,7 @@ func (s *Server) deleteCardLink(w http.ResponseWriter, r *http.Request, me *user
 	switch {
 	case bestRole == roleNone:
 		return errNotFound
-	case bestRole < roleMember:
+	case bestRole < roleEditor:
 		return errForbidden
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM card_links WHERE id = $1`, linkID); err != nil {

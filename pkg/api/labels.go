@@ -9,7 +9,7 @@ func (s *Server) createLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleMember); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
 	}
 	var body label
@@ -39,7 +39,7 @@ func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func (s *Server) deleteLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleEditor)
 	if err != nil {
 		return err
 	}

@@ -40,16 +40,10 @@ func canReadSQL(user string) string {
 	return `(EXISTS (SELECT 1 FROM users u WHERE u.id = ` + user + ` AND NOT u.deactivated) AND CASE
 	  WHEN a.chat_message_id IS NOT NULL THEN EXISTS (
 	    SELECT 1 FROM chat_messages m JOIN chat_channels ch ON ch.id = m.channel_id
-	    LEFT JOIN boards b ON b.id = ch.board_id
 	    WHERE m.id = a.chat_message_id AND (
-	      EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ` + user + `
-	              AND tm.team_id = coalesce(ch.team_id, CASE WHEN b.visibility = 'team' THEN b.team_id END))
-	      OR EXISTS (SELECT 1 FROM board_members bm WHERE bm.board_id = ch.board_id AND bm.user_id = ` + user + `)))
-	  WHEN a.board_id IS NOT NULL THEN EXISTS (
-	    SELECT 1 FROM boards b WHERE b.id = a.board_id AND (b.visibility = 'public'
-	      OR EXISTS (SELECT 1 FROM board_members bm WHERE bm.board_id = b.id AND bm.user_id = ` + user + `)
-	      OR (b.visibility = 'team' AND EXISTS (SELECT 1 FROM team_members tm
-	                                            WHERE tm.team_id = b.team_id AND tm.user_id = ` + user + `))))
+	      EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ` + user + ` AND tm.team_id = ch.team_id)
+	      OR (ch.board_id IS NOT NULL AND ` + boardRoleAtLeastSQL("ch.board_id", user, roleViewer) + `)))
+	  WHEN a.board_id IS NOT NULL THEN ` + boardRoleAtLeastSQL("a.board_id", user, roleReader) + `
 	  ELSE EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = a.team_id AND tm.user_id = ` + user + `)
 	END)`
 }

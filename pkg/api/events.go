@@ -81,9 +81,9 @@ func clientID(r *http.Request) string {
 // notifyTeamBoards sends an event of the given type for every board of the team.
 func (s *Server) notifyTeamBoards(r *http.Request, teamID, eventType string) {
 	_, err := s.db.Exec(r.Context(),
-		`SELECT pg_notify($1, json_build_object('board_id', id, 'type', $3::text, 'client_id', $4::text)::text)
-		 FROM boards WHERE team_id = $2`,
-		notifyChannel, teamID, eventType, clientID(r))
+		`SELECT pg_notify($2, json_build_object('board_id', b.id, 'type', $3::text, 'client_id', $4::text)::text)
+		 FROM boards b WHERE `+boardsOfTeamSQL,
+		teamID, notifyChannel, eventType, clientID(r))
 	if err != nil {
 		log.Error().Err(err).Str("type", eventType).Str("team", teamID).Msg("send team board events")
 	}
@@ -411,7 +411,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		if _, err := parseID(boardID); err != nil {
 			return err
 		}
-		if _, err := s.requireBoardRole(r.Context(), me, boardID, roleObserver); err != nil {
+		if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {
 			return err
 		}
 	} else if me == nil {

@@ -19,6 +19,17 @@ func (c *client) search(q string) []string {
 	return titles
 }
 
+// searchPublic is search with "include public boards" switched on.
+func (c *client) searchPublic(q string) []string {
+	c.t.Helper()
+	titles := []string{}
+	for _, found := range c.expectList(http.StatusOK, "GET", "/api/search?include_public=true&q="+url.QueryEscape(q), nil) {
+		titles = append(titles, found["title"].(string))
+	}
+	slices.Sort(titles)
+	return titles
+}
+
 // addCardTo creates a list with a card on the board and returns the card id.
 func addCardTo(c *client, boardID, title string) string {
 	c.t.Helper()
@@ -35,14 +46,16 @@ func TestSearchOnlyFindsCardsOnBoardsTheUserBelongsTo(t *testing.T) {
 	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
 
-	privateBoard := createBoard(ada, obj{"title": "Private", "team_id": teamID})
-	teamBoard := createBoard(ada, obj{"title": "Team", "team_id": teamID, "visibility": "team"})
-	publicBoard := createBoard(ada, obj{"title": "Public", "visibility": "public"})
+	privateBoard := createBoard(ada, obj{"title": "Private"})
+	teamBoard := createBoard(ada, obj{"title": "Team", "owner_team_id": teamID})
+	publicBoard := createBoard(ada, obj{"title": "Public", "visibility": "world"})
+	instanceBoard := createBoard(ada, obj{"title": "Instance", "visibility": "instance"})
 	sharedBoard := createBoard(ada, obj{"title": "Shared"})
-	ada.expect(http.StatusCreated, "POST", "/api/boards/"+sharedBoard+"/members", obj{"user_id": cy.id, "role": "observer"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+sharedBoard+"/members", obj{"user_id": cy.id, "role": "viewer"})
 	addCardTo(ada, privateBoard, "needle private")
 	addCardTo(ada, teamBoard, "needle team")
 	addCardTo(ada, publicBoard, "needle public")
+	addCardTo(ada, instanceBoard, "needle instance")
 	addCardTo(ada, sharedBoard, "needle shared")
 
 	cases := []struct {
@@ -50,9 +63,9 @@ func TestSearchOnlyFindsCardsOnBoardsTheUserBelongsTo(t *testing.T) {
 		who  *client
 		want []string
 	}{
-		{"owner sees all of her boards", ada, []string{"needle private", "needle public", "needle shared", "needle team"}},
-		{"team member sees only the team-visible board", bob, []string{"needle team"}},
-		{"explicit observer sees the shared board", cy, []string{"needle shared"}},
+		{"owner sees all of her boards", ada, []string{"needle instance", "needle private", "needle public", "needle shared", "needle team"}},
+		{"team member sees only the team's board", bob, []string{"needle team"}},
+		{"explicit viewer sees the shared board", cy, []string{"needle shared"}},
 		{"outsider sees nothing, not even public boards", outsider, []string{}},
 	}
 	for _, c := range cases {
@@ -61,10 +74,18 @@ func TestSearchOnlyFindsCardsOnBoardsTheUserBelongsTo(t *testing.T) {
 		}
 	}
 
-	// Leaving the team or turning the board private takes the cards out of the results at once.
-	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+teamBoard, obj{"visibility": "private"})
+	// "Include public boards" adds the instance and world boards the user only reads.
+	if got := outsider.searchPublic("needle"); !slices.Equal(got, []string{"needle instance", "needle public"}) {
+		t.Errorf("public boards of others: %v", got)
+	}
+	if got := bob.searchPublic("needle"); !slices.Equal(got, []string{"needle instance", "needle public", "needle team"}) {
+		t.Errorf("a member's own boards and public ones: %v", got)
+	}
+
+	// Leaving the team takes the team's cards out of the results at once.
+	bob.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+teamID+"/members/"+bob.id, nil)
 	if got := bob.search("needle"); len(got) != 0 {
-		t.Errorf("a board that is private again still shows up: %v", got)
+		t.Errorf("a board of a team the user left still shows up: %v", got)
 	}
 	e.newClient().expect(http.StatusUnauthorized, "GET", "/api/search?q=needle", nil)
 }

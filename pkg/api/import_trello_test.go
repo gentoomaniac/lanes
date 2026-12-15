@@ -100,7 +100,7 @@ func TestTrelloImportCreatesTheBoardWithEverything(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("status %d: %v", status, board)
 	}
-	if board["title"] != "Website Relaunch" || board["visibility"] != "private" || board["background"] != "color:#0079bf" || board["owner_id"] != ada.id {
+	if board["title"] != "Website Relaunch" || board["visibility"] != "members" || board["background"] != "color:#0079bf" || board["owner_user_id"] != ada.id || board["created_by"] != ada.id {
 		t.Fatalf("board %v", board)
 	}
 
@@ -113,7 +113,7 @@ func TestTrelloImportCreatesTheBoardWithEverything(t *testing.T) {
 	for _, member := range view["members"].([]any) {
 		members[member.(obj)["user_id"].(string)] = member.(obj)["role"].(string)
 	}
-	if members[ada.id] != "admin" || members[bob.id] != "member" || len(members) != 2 {
+	if members[ada.id] != "owner" || members[bob.id] != "editor" || len(members) != 2 {
 		t.Fatalf("members %v", members)
 	}
 	bob.expect(http.StatusOK, "GET", "/api/boards/"+id(board), nil)
@@ -155,19 +155,19 @@ func TestTrelloImportIntoATeam(t *testing.T) {
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
 	export := trelloFixture(t, "board.json")
 
-	if status, _ := cy.uploadTrello("/api/import/trello", export, obj{"team_id": teamID}); status != http.StatusNotFound {
+	if status, _ := cy.uploadTrello("/api/import/trello", export, obj{"owner_team_id": teamID}); status != http.StatusNotFound {
 		t.Fatalf("a non-member of the team gets the same answer as for creating a board: %d", status)
 	}
-	if status, _ := ada.uploadTrello("/api/import/trello", export, obj{"team_id": teamID, "mapping": obj{trelloBob: cy.id}}); status != http.StatusBadRequest {
+	if status, _ := ada.uploadTrello("/api/import/trello", export, obj{"owner_team_id": teamID, "mapping": obj{trelloBob: cy.id}}); status != http.StatusBadRequest {
 		t.Fatalf("mapping to a user outside the team: %d", status)
 	}
 
-	status, board := bob.uploadTrello("/api/import/trello", export, obj{"team_id": teamID, "mapping": obj{trelloAda: ada.id}})
-	if status != http.StatusCreated || board["visibility"] != "team" || board["team_id"] != teamID {
+	status, board := bob.uploadTrello("/api/import/trello", export, obj{"owner_team_id": teamID, "mapping": obj{trelloAda: ada.id}})
+	if status != http.StatusCreated || board["visibility"] != "members" || board["owner_team_id"] != teamID || board["owner_user_id"] != nil {
 		t.Fatalf("team import: %d %v", status, board)
 	}
-	status, external := ada.uploadTrello("/api/import/trello", export, obj{"team_id": teamID, "external": true})
-	if status != http.StatusCreated || external["visibility"] != "public" {
+	status, external := ada.uploadTrello("/api/import/trello", export, obj{"owner_team_id": teamID, "visibility": "world"})
+	if status != http.StatusCreated || external["visibility"] != "world" {
 		t.Fatalf("external import: %d %v", status, external)
 	}
 }

@@ -10,21 +10,21 @@ func createBoard(c *client, fields obj) string {
 	return id(c.expect(http.StatusCreated, "POST", "/api/boards", fields))
 }
 
-func TestNewBoardHasDefaultLabelsAndCreatorIsAdmin(t *testing.T) {
+func TestNewBoardHasDefaultLabelsAndCreatorIsOwner(t *testing.T) {
 	e := newEnv(t)
 	ada := e.register("ada")
 
 	boardID := createBoard(ada, obj{"title": "Roadmap"})
 	view := ada.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)
 
-	if view["my_role"] != "admin" {
-		t.Fatalf("creator should be admin: %v", view["my_role"])
+	if view["my_role"] != "owner" {
+		t.Fatalf("creator should be the owner: %v", view["my_role"])
 	}
 	if got := len(view["labels"].([]any)); got != 6 {
 		t.Fatalf("want 6 default labels, got %d", got)
 	}
 	board := view["board"].(obj)
-	if board["visibility"] != "private" || board["team_id"] != nil {
+	if board["visibility"] != "members" || board["owner_team_id"] != nil || board["owner_user_id"] != ada.id || board["created_by"] != ada.id {
 		t.Fatalf("defaults wrong: %v", board)
 	}
 	ada.expect(http.StatusBadRequest, "POST", "/api/boards", obj{"title": "  "})
@@ -42,7 +42,7 @@ func TestPrivateBoardIsHiddenFromOtherUsers(t *testing.T) {
 	e.newClient().expect(http.StatusUnauthorized, "GET", "/api/boards/"+boardID, nil)
 }
 
-func TestTeamMemberReadsTeamBoardAndTeamAdminAdministersIt(t *testing.T) {
+func TestTeamMembersEditTheirTeamsBoardAndTeamAdminsOwnIt(t *testing.T) {
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -52,23 +52,27 @@ func TestTeamMemberReadsTeamBoardAndTeamAdminAdministersIt(t *testing.T) {
 	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": cy.id, "role": "admin"})
-	boardID := createBoard(ada, obj{"title": "Sprint", "team_id": teamID, "visibility": "team"})
+	boardID := createBoard(ada, obj{"title": "Sprint", "owner_team_id": teamID})
 
 	view := bob.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)
-	if view["my_role"] != "member" {
-		t.Fatalf("team member should be board member: %v", view["my_role"])
+	if view["my_role"] != "editor" {
+		t.Fatalf("team member should be a board editor: %v", view["my_role"])
 	}
 	if got := len(view["members"].([]any)); got != 3 {
 		t.Fatalf("board should list the 3 team members, got %d", got)
 	}
-	bob.expect(http.StatusForbidden, "PATCH", "/api/boards/"+boardID, obj{"title": "Renamed"})
-	cy.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"title": "Renamed"})
+	bob.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"title": "Renamed"})
 	dee.expect(http.StatusNotFound, "GET", "/api/boards/"+boardID, nil)
-	dee.expect(http.StatusNotFound, "POST", "/api/boards", obj{"title": "x", "team_id": teamID, "visibility": "team"})
+	dee.expect(http.StatusNotFound, "POST", "/api/boards", obj{"title": "x", "owner_team_id": teamID})
 
-	// Switching the board to private hides it from team members without a board role.
-	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"visibility": "private"})
-	bob.expect(http.StatusNotFound, "GET", "/api/boards/"+boardID, nil)
+	// The team's owners and admins are "the owner"; the other members edit only.
+	if got := cy.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)["my_role"]; got != "owner" {
+		t.Fatalf("team admin's role: %v", got)
+	}
+	bob.expect(http.StatusForbidden, "PATCH", "/api/boards/"+boardID, obj{"visibility": "world"})
+	cy.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"visibility": "world"})
+	bob.expect(http.StatusForbidden, "DELETE", "/api/boards/"+boardID, nil)
+	cy.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID, nil)
 }
 
 func TestObserverCannotEdit(t *testing.T) {
@@ -77,14 +81,17 @@ func TestObserverCannotEdit(t *testing.T) {
 	bob := e.register("bob")
 	boardID := createBoard(ada, obj{"title": "Shared"})
 
-	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"email": "bob@example.com", "role": "observer"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"email": "bob@example.com", "role": "viewer"})
 	bob.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)
 	bob.expect(http.StatusForbidden, "POST", "/api/boards/"+boardID+"/labels", obj{"name": "Bug", "color": "red"})
 	bob.expect(http.StatusForbidden, "PATCH", "/api/boards/"+boardID, obj{"title": "Mine"})
 
-	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID+"/members/"+bob.id, obj{"role": "member"})
+	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID+"/members/"+bob.id, obj{"role": "editor"})
 	bob.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/labels", obj{"name": "Bug", "color": "red"})
-	bob.expect(http.StatusForbidden, "POST", "/api/boards/"+boardID+"/members", obj{"email": "ada@example.com", "role": "admin"})
+	bob.expect(http.StatusBadRequest, "POST", "/api/boards/"+boardID+"/members", obj{"email": "ada@example.com", "role": "admin"})
+	bob.expect(http.StatusConflict, "POST", "/api/boards/"+boardID+"/members", obj{"email": "ada@example.com", "role": "viewer"})
+	bob.expect(http.StatusForbidden, "PATCH", "/api/boards/"+boardID, obj{"visibility": "instance"})
+	bob.expect(http.StatusForbidden, "DELETE", "/api/boards/"+boardID, nil)
 
 	ada.expect(http.StatusConflict, "DELETE", "/api/boards/"+boardID+"/members/"+ada.id, nil)
 	bob.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/members/"+bob.id, nil)
@@ -94,12 +101,12 @@ func TestObserverCannotEdit(t *testing.T) {
 func TestPublicBoardIsReadableLoggedOutButNotWritable(t *testing.T) {
 	e := newEnv(t)
 	ada := e.register("ada")
-	boardID := createBoard(ada, obj{"title": "Open", "visibility": "public"})
+	boardID := createBoard(ada, obj{"title": "Open", "visibility": "world"})
 
 	visitor := e.newClient()
 	view := visitor.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)
-	if view["my_role"] != "observer" {
-		t.Fatalf("visitor should be observer: %v", view["my_role"])
+	if view["my_role"] != "reader" {
+		t.Fatalf("visitor should be a reader: %v", view["my_role"])
 	}
 	visitor.expect(http.StatusUnauthorized, "POST", "/api/boards/"+boardID+"/labels", obj{"color": "red"})
 
@@ -116,9 +123,9 @@ func TestBoardListingGroupsBoards(t *testing.T) {
 	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
 	personal := createBoard(ada, obj{"title": "Mine"})
-	createBoard(ada, obj{"title": "Team board", "team_id": teamID, "visibility": "team"})
+	createBoard(ada, obj{"title": "Team board", "owner_team_id": teamID})
 	sharedWithBob := createBoard(ada, obj{"title": "For Bob"})
-	ada.expect(http.StatusCreated, "POST", "/api/boards/"+sharedWithBob+"/members", obj{"user_id": bob.id, "role": "member"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+sharedWithBob+"/members", obj{"user_id": bob.id, "role": "editor"})
 	ada.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+personal+"/star", nil)
 
 	listing := ada.expect(http.StatusOK, "GET", "/api/boards", nil)

@@ -8,7 +8,7 @@ import (
 func TestChatStreamDeliversMessagesOfReadableChannelsOnly(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
-	createBoard(f.ada, obj{"title": "Secret", "team_id": f.teamID})
+	createBoard(f.ada, obj{"title": "Secret"})
 	secretChannel := f.ada.channelNamed("Secret")
 	stream := f.bob.mustOpenStream("")
 

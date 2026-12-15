@@ -562,7 +562,7 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		if leftOut > 0 {
 			plan.Warnings = append(plan.Warnings, fmt.Sprintf("%d mapped people are not added to this board: they are not members of its team.", leftOut))
 		}
-		if err := trelloimport.Import(ctx, tx, plan, importTarget(j.userID, board.TeamID, false)); err != nil {
+		if err := trelloimport.Import(ctx, tx, plan, importTarget(j.userID, board.TeamID, visibilityMembers)); err != nil {
 			return err
 		}
 		return unstageFiles(ctx, tx, j.id, files) // the board owns the files now

@@ -46,7 +46,7 @@ func TestNotificationPanelShowsResolvedEntriesAndMarksThemRead(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	card := f.addCard(f.todo, "Ship it")
 	bob.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/watch", nil)
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/comments", obj{"body": "first"})
@@ -80,7 +80,7 @@ func TestNotificationsArePaged(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	bob.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+f.boardID+"/watch", nil)
 	for _, title := range []string{"a", "b", "c", "d"} {
 		f.addCard(f.todo, title)
@@ -103,7 +103,7 @@ func TestNotificationsBelongToTheirRecipient(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob, cy := e.register("bob"), e.register("cy")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	entry := notificationsOf(bob, "")[0]
 	notificationPath := "/api/notifications/" + path("%v", entry["id"].(float64)) + "/read"
 
@@ -127,9 +127,9 @@ func TestWatchNeedsRealMembership(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "open to all")
-	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"visibility": "public"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"visibility": "world"})
 	viewer, stranger, observer := e.register("viewer"), e.newClient(), e.register("observer")
-	f.addBoardMember(observer, "observer")
+	f.addBoardMember(observer, "viewer")
 
 	for _, object := range []string{"/api/cards/" + card, "/api/lists/" + f.todo, "/api/boards/" + f.boardID} {
 		viewer.expectStatus(http.StatusForbidden, "PUT", object+"/watch", nil)
@@ -154,7 +154,7 @@ func TestWatchStateAppearsInBoardListsAndCards(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	watched, other := f.addCard(f.todo, "watched"), f.addCard(f.todo, "other")
 	bob.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+watched+"/watch", nil)
 	bob.expectStatus(http.StatusNoContent, "PUT", "/api/lists/"+f.done+"/watch", nil)
@@ -213,7 +213,7 @@ func TestNotificationSettingsControlAutoWatch(t *testing.T) {
 	}
 
 	bob := e.register("bob")
-	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": bob.id, "role": "member"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": bob.id, "role": "editor"})
 	ada.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+bob.id, nil)
 	if got := watchRows(e, bob); !slices.Equal(got, []string{"card"}) {
 		t.Fatalf("auto-watch when added to a card: %v", got)
@@ -230,7 +230,7 @@ func TestLosingBoardAccessDropsWatchesAndHidesNotifications(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	card := f.addCard(f.todo, "gone soon")
 	for _, object := range []string{"/api/cards/" + card, "/api/lists/" + f.todo, "/api/boards/" + f.boardID} {
 		bob.expectStatus(http.StatusNoContent, "PUT", object+"/watch", nil)
@@ -248,18 +248,18 @@ func TestLosingBoardAccessDropsWatchesAndHidesNotifications(t *testing.T) {
 		t.Fatal("notifications of a board the user cannot read must be hidden")
 	}
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/comments", obj{"body": "after"})
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	if got := e.notificationKinds(bob.id); !slices.Equal(got, []string{"board_member_added", "comment_added", "board_member_added"}) {
 		t.Fatalf("notifications after rejoining: %v", got)
 	}
 }
 
-func TestLosingTeamMembershipOrVisibilityDropsWatches(t *testing.T) {
+func TestLosingTeamMembershipDropsWatches(t *testing.T) {
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": bob.id, "role": "member"})
-	board := createBoard(ada, obj{"title": "Shared", "team_id": team, "visibility": "team"})
+	board := createBoard(ada, obj{"title": "Shared", "owner_team_id": team})
 	bob.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+board+"/watch", nil)
 
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+team+"/members/"+bob.id, nil)
@@ -267,12 +267,6 @@ func TestLosingTeamMembershipOrVisibilityDropsWatches(t *testing.T) {
 		t.Fatalf("watches after leaving the team: %v", got)
 	}
 
-	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": bob.id, "role": "member"})
-	bob.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+board+"/watch", nil)
-	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+board, obj{"visibility": "private"})
-	if got := watchRows(e, bob); len(got) != 0 {
-		t.Fatalf("watches after the board went private: %v", got)
-	}
 	// The creator stays a board member and keeps watching.
 	if got := watchRows(e, ada); !slices.Equal(got, []string{"board"}) {
 		t.Fatalf("ada's watches: %v", got)

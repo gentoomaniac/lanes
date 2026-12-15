@@ -14,10 +14,20 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/db"
 )
 
-// New creates an empty database on the server named by TEST_DATABASE_URL, applies the
-// migrations and returns a pool for it. The test is skipped when the variable is unset.
-// The database is dropped when the test ends.
+// New is NewUnmigrated with all migrations applied.
 func New(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool := NewUnmigrated(t)
+	if err := db.Migrate(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+// NewUnmigrated creates an empty database on the server named by TEST_DATABASE_URL and returns
+// a pool for it. The test is skipped when the variable is unset. The database is dropped when
+// the test ends.
+func NewUnmigrated(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	serverURL := os.Getenv("TEST_DATABASE_URL")
 	if serverURL == "" {
@@ -53,8 +63,5 @@ func New(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := db.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
 	return pool
 }

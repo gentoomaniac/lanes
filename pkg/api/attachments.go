@@ -85,7 +85,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
 	}
 	if _, err := s.receiveAttachment(r, me, boardID, nil, true); err != nil {
@@ -238,7 +238,7 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindAttachment, attachmentID, roleObserver); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindAttachment, attachmentID, roleReader); err != nil {
 		return err
 	}
 	var filename, contentType, key string
@@ -273,25 +273,20 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	return nil
 }
 
-// deleteAttachment is allowed for the uploader and for board admins.
+// deleteAttachment is allowed for every editor, not only the uploader.
 func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *user) error {
 	attachmentID, err := pathID(r, "id")
 	if err != nil {
 		return err
 	}
 	var boardID string
-	var cardID, uploadedBy *string
-	err = s.db.QueryRow(r.Context(), `SELECT board_id, card_id, uploaded_by FROM attachments WHERE id = $1`, attachmentID).
-		Scan(&boardID, &cardID, &uploadedBy)
+	var cardID *string
+	err = s.db.QueryRow(r.Context(), `SELECT board_id, card_id FROM attachments WHERE id = $1`, attachmentID).Scan(&boardID, &cardID)
 	if err != nil {
 		return err
 	}
-	role, err := s.requireBoardRole(r.Context(), me, boardID, roleMember)
-	if err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
-	}
-	if role < roleAdmin && (uploadedBy == nil || *uploadedBy != me.ID) {
-		return errForbidden
 	}
 	var keys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {

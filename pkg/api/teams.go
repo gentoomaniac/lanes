@@ -210,6 +210,19 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 	return s.writeTeam(w, r, http.StatusOK, teamID, role)
 }
 
+// boardsOfTeamSQL selects the boards b on which the team $1 matters: the boards it owns and the
+// boards it is a member of.
+const boardsOfTeamSQL = `(b.owner_team_id = $1 OR EXISTS (SELECT 1 FROM board_member_teams bt WHERE bt.board_id = b.id AND bt.team_id = $1))`
+
+// teamMemberBoardIDs lists the boards the team is a member of (not those it owns).
+func teamMemberBoardIDs(ctx context.Context, tx pgx.Tx, teamID string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT board_id FROM board_member_teams WHERE team_id = $1`, teamID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // deleteTeam also deletes the team's boards and tells their viewers once both are gone.
 func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) error {
 	teamID, err := pathID(r, "id")
@@ -219,21 +232,21 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleOwner); err != nil {
 		return err
 	}
-	var boardIDs, keys []string
+	var boardIDs, sharedBoardIDs, keys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		// Lock the team first so that no board is created in or moved into it from here on, then
 		// its boards (in id order) so that no upload lands after the keys are collected.
 		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM teams WHERE id = $1 FOR UPDATE`, teamID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards WHERE team_id = $1 ORDER BY id FOR UPDATE`, teamID); err != nil {
+		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards WHERE owner_team_id = $1 ORDER BY id FOR UPDATE`, teamID); err != nil {
 			return err
 		}
-		keys, err = deleteAttachmentRows(r.Context(), tx, `board_id IN (SELECT id FROM boards WHERE team_id = $1)`, teamID)
+		keys, err = deleteAttachmentRows(r.Context(), tx, `board_id IN (SELECT id FROM boards WHERE owner_team_id = $1)`, teamID)
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(r.Context(), `DELETE FROM boards WHERE team_id = $1 RETURNING id`, teamID)
+		rows, err := tx.Query(r.Context(), `DELETE FROM boards WHERE owner_team_id = $1 RETURNING id`, teamID)
 		if err != nil {
 			return err
 		}
@@ -241,8 +254,16 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID)
-		return err
+		// The boards the team was only a member of lose its people.
+		memberBoardIDs, err := teamMemberBoardIDs(r.Context(), tx, teamID)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
+			return err
+		}
+		sharedBoardIDs = memberBoardIDs
+		return dropWatchesWithoutMembership(r.Context(), tx, `b.id = ANY($1::uuid[])`, memberBoardIDs)
 	})
 	if err != nil {
 		return err
@@ -250,6 +271,9 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	s.removeFiles(r.Context(), keys)
 	for _, boardID := range boardIDs {
 		s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
+	}
+	for _, boardID := range sharedBoardIDs {
+		s.notify(r, event{BoardID: boardID, Type: "members.changed"})
 	}
 	s.notifyChannelsChanged(r, "")
 	w.WriteHeader(http.StatusNoContent)
@@ -379,7 +403,7 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 		if err != nil {
 			return err
 		}
-		return dropWatchesWithoutMembership(r.Context(), tx, `b.team_id = $1`, teamID)
+		return dropWatchesWithoutMembership(r.Context(), tx, boardsOfTeamSQL, teamID)
 	})
 	if err != nil {
 		return err

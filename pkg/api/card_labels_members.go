@@ -18,7 +18,7 @@ func (s *Server) addCardLabel(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ func (s *Server) removeCardLabel(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -71,8 +71,8 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	if role == roleNone {
-		return badRequest("user has no access to this board")
+	if role < roleViewer {
+		return badRequest("user is not a member of this board")
 	}
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
@@ -104,7 +104,7 @@ func (s *Server) removeCardMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}

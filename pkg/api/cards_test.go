@@ -164,7 +164,7 @@ func TestCardLabelsMembersChecklistsAndComments(t *testing.T) {
 	card := f.addCard(f.todo, "detailed")
 	cardPath := "/api/cards/" + card
 	reader := e.register("reader")
-	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": reader.id, "role": "observer"})
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": reader.id, "role": "viewer"})
 	stranger := e.register("stranger")
 
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
@@ -248,9 +248,9 @@ func TestCardEndpointsRejectForeignAndForbiddenRequests(t *testing.T) {
 	comment := id(f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/comments", obj{"body": "mine"}))
 
 	observer := e.register("observer")
-	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "observer"})
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "viewer"})
 	peer := e.register("peer")
-	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": peer.id, "role": "member"})
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": peer.id, "role": "editor"})
 	nonMember := e.register("nonmember")
 
 	otherBoard := createBoard(f.owner, obj{"title": "Other"})
@@ -289,7 +289,7 @@ func TestCardEndpointsRejectForeignAndForbiddenRequests(t *testing.T) {
 func TestEmailsAreHiddenFromLoggedOutViewers(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
-	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"visibility": "public"})
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"visibility": "world"})
 	card := f.addCard(f.todo, "public card")
 	f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+f.owner.id, nil)
 

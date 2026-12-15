@@ -45,9 +45,10 @@ api_tokens(id, user_id, name, token_hash unique, prefix, created_at, expires_at 
            revoked_at NULL)
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
-boards(id, title, team_id NULL, owner_id, visibility: private|team|public,
-       background, archived, created_at)
-board_members(board_id, user_id, role: admin|member|observer)
+boards(id, title, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
+       background, archived, created_at)      -- exactly one of owner_user_id and owner_team_id is set
+board_members(board_id, user_id, role: editor|viewer)
+board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
 lists(id, board_id, title, position, archived, is_done)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
@@ -75,7 +76,8 @@ object_id)` (no foreign key on `object_id`; triggers delete the watches of delet
 and the per-user settings `users.watch_created_boards`, `users.watch_created_cards`,
 `users.watch_cards_added_to`.
 
-- A board with `team_id IS NULL` is a **personal** board of `owner_id`.
+- A board is owned by an account (a **personal** board) or by a team; `created_by` is the account
+  that made it. See "Board ownership and access".
 - New boards get the six default label colours (green, yellow, orange, red, purple, blue),
   unnamed, like Trello.
 - `background` is a string: `color:#0079bf` or `gradient:<preset name>` or `image:<attachment id>` (an uploaded
@@ -84,19 +86,30 @@ and the per-user settings `users.watch_created_boards`, `users.watch_created_car
 
 ### Permissions
 
-Effective board role = the highest of:
-- the user's `board_members` row;
-- if `visibility = team`: team owner/admin → board `admin`, team member → board `member`;
-- if `visibility = public`: everyone (even logged out) → `observer` (read only).
+Built as described in "Board ownership and access". The effective role of a user on a board is
+the strongest of all the ways the user has access, and one SQL function decides it for the whole
+code base: `board_access_level(board_id, user_id)` (migration 14; `user_id` is `NULL` for a
+logged-out visitor). `boardRoleOf` in `pkg/api/permissions.go` calls it, and every list,
+search, notification and chat query uses it in SQL, so there is no second copy of the rule.
 
-Observers read only. Members edit lists/cards/labels/comments. Board admins also change board
-settings, visibility, members and delete the board. Team owners/admins manage team members.
-The board creator becomes its admin. The first registered user becomes instance admin
-(`is_admin`); instance admins choose the registration mode (see "Registration modes", planned).
+| Level | Role (`my_role`) | Who |
+|-------|------------------|-----|
+| 4 | `owner` | the owning account; owners and admins of the owning team |
+| 3 | `editor` | explicit `board_members` editors; editors of a member team; members of the owning team |
+| 2 | `viewer` | explicit viewers; viewers of a member team |
+| 1 | `reader` | not a member: any logged-in account on an `instance` board, anyone on a `world` board |
+| 0 | none | everybody else (`404`, or `401` when logged out) |
+
+Viewers and readers read only. Editors edit lists, cards, labels, comments, attachments and
+links, rename the board, change its background, close and restore it, and add and remove members
+(not the owner). Only the owner deletes the board, changes its visibility and transfers it; an
+editor who tries gets `403 "Only the board owner can change this"`. Members are owner, editors
+and viewers; readers are not members: they cannot watch, chat or see e-mail addresses. Team owners
+and admins manage team members.
 
 Instance admins have **no implicit access to board content**. They manage boards through the
-metadata-only admin panel (see "Admin boards panel") and read a board only after joining it as
-board admin, which is recorded in the board's activity.
+metadata-only admin panel (see "Admin boards panel") and read a board only after joining it as an
+editor, which is recorded in the board's activity.
 
 ## API
 
@@ -115,13 +128,14 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET/PATCH/DELETE /api/teams/{id}` | team with members |
 | `POST /api/teams/{id}/members` | `{user_id or email, role}` |
 | `PATCH/DELETE /api/teams/{id}/members/{userId}` | change role / remove (also leave) |
-| `GET /api/boards` | boards I can see: `{personal: [...], teams: [{team, boards}], starred: [...]}` |
-| `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}`, delete with `DELETE` (board admin) |
-| `POST /api/boards` | `{title, team_id?, visibility, background}` |
-| `GET /api/boards/{id}` | full board: board, my role, members, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
-| `PATCH/DELETE /api/boards/{id}` | `{title, visibility, background, archived, team_id}` |
+| `GET /api/boards` | boards I am a member of: `{personal, teams: [{team, boards}], shared, starred}` |
+| `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
+| `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members` |
+| `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
+| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived}` (editor), `{visibility}` and delete (owner only) |
+| `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar |
-| `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | board members |
+| `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
 | `POST /api/boards/{id}/labels`, `PATCH/DELETE /api/labels/{id}` | labels |
 | `POST /api/boards/{id}/lists` | `{title}` (appended) |
 | `PATCH /api/lists/{id}` | `{title, archived}` |
@@ -138,8 +152,8 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
 | `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
-| `GET/DELETE /api/attachments/{id}` | download (observer role) / delete (uploader or board admin) |
-| `POST /api/boards/{id}/background-image` | multipart upload of a board photo (board admin) → board |
+| `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
+| `POST /api/boards/{id}/background-image` | multipart upload of a board photo (editor) → board |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/notifications?unread=1&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, see "Notifications" |
@@ -155,9 +169,9 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
 | `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
-| `GET /api/admin/boards?q=&team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
+| `GET /api/admin/boards?q=&owner_team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
 | `GET /api/admin/teams` | instance admins only: `[{id, name}]` of all teams, for the boards panel |
-| `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, team_id, owner_id}` / delete / join as board admin |
+| `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` / delete / join as editor |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled}` for the login and register pages |
 | `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
 | `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
@@ -179,35 +193,39 @@ While `must_change_password` is true the server answers every request except `GE
 `PATCH /api/me` (password change only) and logout with 403 "password change required". Deactivated
 users cannot log in (403), their sessions are deleted and they do not show up in `/api/users`.
 Passwords are 8 to 72 bytes. Registration returns 403 unless the registration mode is `open`, except
-for the very first account. Sessions last 30 days; the cookie is `lanes_session`. Logged-out
-visitors of public boards never get email addresses, neither in `members` nor in the card
-detail's members.
+for the very first account. Sessions last 30 days; the cookie is `lanes_session`. People who only read a board (readers, also
+logged-out visitors of world boards) never get email addresses, neither in `members` nor in
+the card detail's members.
 
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
 member endpoints) include `members: [{user_id, name, email, avatar_color, role}]`. Deleting a team
 deletes its boards. Member add/change returns the whole team.
 
-**Boards**: `{id, title, team_id|null, owner_id, visibility, background, archived, created_at,
-starred}`. `GET /api/boards` returns `{personal, teams: [{team, boards}], shared, starred}`:
-`personal` are my own boards without a team, `teams` has every team I am in (also with no boards),
-`shared` are boards of others where I am an explicit board member, `starred` repeats starred
-boards from the other groups (the home page shows "(team name)" after the title of starred team
-boards whose team I am in; a team board shared with me from a team I am not in shows no name).
-Archived boards are not listed there; `GET /api/boards/archived`
-lists them (the home page shows them under "Archived boards", with restore and delete for
-admins). Public boards of others are not part of either list. `PATCH /api/boards/{id}` takes
-`team_id: null` to turn a team board into a personal one. Label `color` and card `cover_color` are
+**Boards**: `{id, title, owner_user_id|null, owner_team_id|null, created_by, visibility, background,
+archived, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
+`members`, `instance` or `world`. `GET /api/boards` returns `{personal, teams: [{team, boards}],
+shared, starred}`: `personal` are the boards I own, `teams` has every team I am in (also with no
+boards) with the boards that team owns, `shared` are the other boards I am a member of (added
+explicitly, or through a member team), `starred` repeats starred boards from the other groups
+(the home page shows "(team name)" after the title of starred team boards whose team I am in).
+Archived boards are not listed there; `GET /api/boards/archived` lists them (the home page shows
+them under "Archived boards", with restore for editors and delete for the owner). Boards I only
+read (`instance` and `world`) are part of neither list. Ownership changes only through
+`POST /api/boards/{id}/transfer` (or the admin panel). Label `color` and card `cover_color` are
 palette names or CSS colours chosen by the frontend; new boards get `green yellow orange red purple
 blue` labels with empty names.
 
-**`GET /api/boards/{id}`** (also for logged-out visitors of public boards):
+**`GET /api/boards/{id}`** (also for logged-out visitors of `world` boards):
 
 ```
-{ board, my_role: "admin"|"member"|"observer",
-  members: [{user_id, name, email, avatar_color, role, source}], // explicit members + team members if visibility=team;
-                                                           // source is "board" (explicit row, wins when both) or "team"
-                                                           // (only via team visibility: change it on the team page);
-                                                           // email is omitted for logged-out visitors
+{ board, my_role: "owner"|"editor"|"viewer"|"reader",
+  members: [{user_id, name, email, avatar_color, role, source}], // everybody with a role: the owner, explicit members and
+                                                           // the people of the owning and member teams; role is the
+                                                           // effective one ("owner"|"editor"|"viewer"); source is "owner"
+                                                           // (the owning account), "board" (an explicit row, managed on
+                                                           // the board) or "team" (via a team: change it on the team);
+                                                           // email is omitted unless the viewer is a member
+  teams:   [{team_id, name, role, source}],                // the owning team (source "owner") and member teams ("board")
   labels:  [{id, name, color}],
   lists:   [{id, title, position, archived}],             // not archived, by position
   cards:   [{id, list_id, title, position, has_description, due_at, due_complete, start_at,
@@ -708,10 +726,11 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
   team-visible boards. `last_activity` is the newest of the board's creation, its activity rows
   and its cards' `updated_at`; `card_count` ignores archived cards. Pages hold 50 boards ordered
   by `(last_activity, id)` descending; `next_cursor` is `<last_activity in microseconds>.<id>`.
-  Filters: `q` (title substring), `team_id` (an id or `personal`), `visibility`, `archived`,
-  `user_id` (boards the user owns, is an explicit member of, or reaches through the team on
-  team-visible boards, like `member_count`; `relation=owner` or `member` narrows it; an unknown
-  user gives an empty list).
+  Filters: `q` (title substring), `owner_team_id` (an id, or `personal` for boards owned by an
+  account), `visibility` (`members`, `instance`, `world`), `archived`, `user_id` (boards where
+  the user has a role, like `member_count`; `relation=owner` keeps those they own, as an account
+  or as an owner or admin of the owning team, `relation=member` is the default; an unknown user
+  gives an empty list).
 - **Join.** `POST /api/admin/boards/{id}/join` makes the admin explicit board admin (also lifting
   a lower board role) and inserts an `activity` row of kind `admin_joined`; a `members.changed`
   event and `channels.changed` for the admin follow. An admin who already administers the board changes nothing. Leaving is the

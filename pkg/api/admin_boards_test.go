@@ -73,7 +73,7 @@ func TestDemotedAdminLosesTheBoardEndpoints(t *testing.T) {
 func TestAdminBoardListShowsMetadataOnly(t *testing.T) {
 	f := newAdminBoardsFixture(t)
 	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
-	createBoard(f.bob, obj{"title": "Team board", "team_id": team, "visibility": "team"})
+	createBoard(f.bob, obj{"title": "Team board", "owner_team_id": team})
 
 	body := f.ada.expect(http.StatusOK, "GET", f.listPath, nil)
 	boards := body["boards"].([]any)
@@ -82,10 +82,10 @@ func TestAdminBoardListShowsMetadataOnly(t *testing.T) {
 	}
 	// The team board was created last and comes first.
 	teamBoard, secret := boards[0].(obj), boards[1].(obj)
-	if teamBoard["team"].(obj)["name"] != "Platform" || teamBoard["member_count"] != float64(1) {
+	if teamBoard["owner_team"].(obj)["name"] != "Platform" || teamBoard["member_count"] != float64(1) {
 		t.Errorf("team board: %v", teamBoard)
 	}
-	if secret["title"] != secretBoardTitle || secret["team"] != nil || secret["owner"].(obj)["name"] != "bob" ||
+	if secret["title"] != secretBoardTitle || secret["owner_team"] != nil || secret["owner_user"].(obj)["name"] != "bob" ||
 		secret["card_count"] != float64(1) || secret["member_count"] != float64(1) || secret["is_member"] != false ||
 		secret["last_activity"] == nil || secret["created_at"] == nil {
 		t.Errorf("personal board: %v", secret)
@@ -105,23 +105,23 @@ func TestAdminBoardListFiltersByUser(t *testing.T) {
 	f.bob.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": f.eve.id, "role": "member"})
 	const teamBoards = 52
 	for range teamBoards {
-		createBoard(f.bob, obj{"title": "Shared", "team_id": team, "visibility": "team"})
+		createBoard(f.bob, obj{"title": "Shared", "owner_team_id": team})
 	}
-	// Eve is in the team but cannot reach a private board of it.
-	createBoard(f.bob, obj{"title": "Hidden", "team_id": team, "visibility": "private"})
-	f.bob.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "eve@example.com", "role": "member"})
+	// Eve is in the team but cannot reach a personal board of Bob's.
+	createBoard(f.bob, obj{"title": "Hidden"})
+	f.bob.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "eve@example.com", "role": "editor"})
 	adaBoard := createBoard(f.ada, obj{"title": "Ada's"})
 
 	count := func(query string) int { return len(f.listed(query)) }
 	for query, want := range map[string]int{
 		"?user_id=" + f.bob.id: 50, // owner of 54 boards, one page
-		"?user_id=" + f.bob.id + "&relation=owner&team_id=personal": 1,
-		"?user_id=" + f.eve.id + "&relation=owner":                  0,
-		"?user_id=" + f.eve.id + "&relation=member&q=secret":        1,
-		"?user_id=" + f.eve.id + "&visibility=private":              1,
-		"?user_id=" + f.eve.id + "&q=hidden":                        0,
-		"?user_id=" + f.ada.id + "&relation=member":                 1,
-		"?user_id=" + missingID:                                     0,
+		"?user_id=" + f.bob.id + "&relation=owner&owner_team_id=personal": 2,
+		"?user_id=" + f.eve.id + "&relation=owner":                        0,
+		"?user_id=" + f.eve.id + "&relation=member&q=secret":              1,
+		"?user_id=" + f.eve.id + "&visibility=members&q=secret":           1,
+		"?user_id=" + f.eve.id + "&q=hidden":                              0,
+		"?user_id=" + f.ada.id + "&relation=member":                       1,
+		"?user_id=" + missingID:                                           0,
 	} {
 		if got := count(query); got != want {
 			t.Errorf("%s: %d boards, want %d", query, got, want)
@@ -146,9 +146,9 @@ func TestAdminBoardListFiltersAndPages(t *testing.T) {
 	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 	const teamBoards = 54
 	for range teamBoards {
-		createBoard(f.bob, obj{"title": "Filler", "team_id": team, "visibility": "team"})
+		createBoard(f.bob, obj{"title": "Filler", "owner_team_id": team})
 	}
-	createBoard(f.bob, obj{"title": "Public 100%", "visibility": "public"})
+	createBoard(f.bob, obj{"title": "Public 100%", "visibility": "world"})
 
 	seen := map[string]bool{}
 	path := f.listPath
@@ -174,14 +174,14 @@ func TestAdminBoardListFiltersAndPages(t *testing.T) {
 
 	const fullPage = 50
 	for query, want := range map[string]int{
-		"?q=secret":              1,
-		"?q=100%25":              1,
-		"?team_id=" + team:       fullPage,
-		"?team_id=personal":      2,
-		"?visibility=public":     1,
-		"?visibility=team":       fullPage,
-		"?archived=true":         0,
-		"?archived=false&q=plan": 1,
+		"?q=secret":               1,
+		"?q=100%25":               1,
+		"?owner_team_id=" + team:  fullPage,
+		"?owner_team_id=personal": 2,
+		"?visibility=world":       1,
+		"?visibility=members":     fullPage,
+		"?archived=true":          0,
+		"?archived=false&q=plan":  1,
 	} {
 		if got := len(f.listed(query)); got != want {
 			t.Errorf("%s: %d boards, want %d", query, got, want)
@@ -190,7 +190,7 @@ func TestAdminBoardListFiltersAndPages(t *testing.T) {
 	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?visibility=secret", nil)
 	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?archived=maybe", nil)
 	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?cursor=junk", nil)
-	f.ada.expect(http.StatusNotFound, "GET", f.listPath+"?team_id=junk", nil)
+	f.ada.expect(http.StatusNotFound, "GET", f.listPath+"?owner_team_id=junk", nil)
 }
 
 func TestAdminListsAllTeams(t *testing.T) {
@@ -212,7 +212,7 @@ func TestAdminJoinGrantsAccessAndRecordsActivity(t *testing.T) {
 	if joined["is_member"] != true || joined["member_count"] != float64(2) {
 		t.Errorf("joined board: %v", joined)
 	}
-	if role := f.ada.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "admin" {
+	if role := f.ada.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "editor" {
 		t.Errorf("role after joining: %v", role)
 	}
 	if e := stream.next(); e["type"] != "members.changed" {
@@ -251,26 +251,30 @@ func TestAdminPatchBoard(t *testing.T) {
 	}
 	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"archived": false})
 
-	// Moving into a team keeps the owner; team visibility then shows the board to the team.
-	moved := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"team_id": team, "visibility": "team"})
-	if moved["team"].(obj)["id"] != team || moved["visibility"] != "team" || moved["owner"].(obj)["name"] != "bob" || moved["member_count"] != float64(2) {
+	// Moving into a team: the team's people own the board, Bob stays on it as an editor.
+	moved := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_team_id": team})
+	if moved["owner_team"].(obj)["id"] != team || moved["owner_user"] != nil || moved["visibility"] != "members" || moved["member_count"] != float64(2) {
 		t.Errorf("moved board: %v", moved)
 	}
-	f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)
+	if role := f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "owner" {
+		t.Errorf("team owner's role: %v", role)
+	}
+	if role := f.bob.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "editor" {
+		t.Errorf("previous owner's role: %v", role)
+	}
 
-	// Placement rules: personal needs an owner and cannot stay team-visible.
-	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"team_id": nil})
-	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"team_id": nil, "owner_id": f.eve.id})
+	// A board has one owner and the visibility must be known.
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_team_id": team, "owner_user_id": f.eve.id})
 	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"visibility": "xyz"})
-	f.ada.expect(http.StatusNotFound, "PATCH", f.boardPath, obj{"team_id": missingID})
-	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"team_id": "junk"})
+	f.ada.expect(http.StatusNotFound, "PATCH", f.boardPath, obj{"owner_team_id": missingID})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_team_id": "junk"})
 	f.ada.expect(http.StatusNotFound, "PATCH", f.listPath+"/"+missingID, obj{"archived": true})
 
-	personal := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"team_id": nil, "owner_id": f.eve.id, "visibility": "private"})
-	if personal["team"] != nil || personal["owner"].(obj)["name"] != "eve" || personal["visibility"] != "private" {
+	personal := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_user_id": f.eve.id, "visibility": "instance"})
+	if personal["owner_team"] != nil || personal["owner_user"].(obj)["name"] != "eve" || personal["visibility"] != "instance" {
 		t.Errorf("personal board: %v", personal)
 	}
-	if role := f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "admin" {
+	if role := f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "owner" {
 		t.Errorf("new owner's role: %v", role)
 	}
 }
@@ -298,13 +302,13 @@ func TestEveryAccessGrantingChangeIsRecorded(t *testing.T) {
 	if kinds := f.adminActivityKinds(); len(kinds) != 0 {
 		t.Errorf("archiving records %v, want nothing", kinds)
 	}
-	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"visibility": "public"})
-	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"team_id": team})
-	// Transferring the board to oneself is joining it: it gives the admin explicit access, however the id is spelled.
-	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": strings.ToUpper(f.ada.id)})
-	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": f.bob.id})
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"visibility": "world"})
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_team_id": team})
+	// Transferring the board to oneself is joining it: it gives the admin access, however the id is spelled.
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_user_id": strings.ToUpper(f.ada.id)})
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_user_id": f.bob.id})
 
-	want := []string{"admin_visibility", "admin_moved", "admin_transferred", "admin_joined", "admin_transferred"}
+	want := []string{"admin_visibility", "admin_transferred", "admin_transferred", "admin_joined", "admin_transferred"}
 	if got := f.adminActivityKinds(); !slices.Equal(got, want) {
 		t.Errorf("recorded %v, want %v", got, want)
 	}
@@ -322,13 +326,13 @@ func TestAdminTransferNeedsAnActiveUser(t *testing.T) {
 	f := newAdminBoardsFixture(t)
 	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.eve.id, obj{"deactivated": true})
 
-	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_id": f.eve.id})
-	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_id": missingID})
-	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_id": "junk"})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_user_id": f.eve.id})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_user_id": missingID})
+	f.ada.expect(http.StatusBadRequest, "PATCH", f.boardPath, obj{"owner_user_id": "junk"})
 
 	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.eve.id, obj{"deactivated": false})
-	transferred := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_id": f.eve.id})
-	if transferred["owner"].(obj)["name"] != "eve" || transferred["member_count"] != float64(2) {
+	transferred := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_user_id": f.eve.id})
+	if transferred["owner_user"].(obj)["name"] != "eve" || transferred["member_count"] != float64(2) {
 		t.Errorf("transferred board: %v", transferred)
 	}
 }

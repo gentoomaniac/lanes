@@ -48,13 +48,13 @@ type trelloPreview struct {
 // trelloImportOptions is the "options" field of the import request. A Trello member mapped to
 // null (or left out) is not imported as a person.
 type trelloImportOptions struct {
-	// TeamID is the team to create the board in; null creates a personal board.
-	TeamID *string `json:"team_id"`
+	// OwnerTeamID is the team that owns the board; null makes the importer the owner.
+	OwnerTeamID *string `json:"owner_team_id"`
 	// Mapping maps Trello member ids to Lanes user ids.
 	Mapping map[string]*string `json:"mapping"`
-	// External makes the board visible to everybody with the link; Trello's own visibility is
-	// not carried over.
-	External bool `json:"external"`
+	// Visibility is members (the default), instance or world; Trello's own visibility is not
+	// carried over.
+	Visibility string `json:"visibility"`
 }
 
 // previewTrelloImport parses the uploaded export and reports what an import would create,
@@ -177,8 +177,14 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 			return badRequest("invalid options: " + err.Error())
 		}
 	}
-	if options.TeamID != nil && !isUUID(*options.TeamID) {
+	if options.OwnerTeamID != nil && !isUUID(*options.OwnerTeamID) {
 		return errNotFound
+	}
+	if options.Visibility == "" {
+		options.Visibility = visibilityMembers
+	}
+	if err := checkVisibility(options.Visibility); err != nil {
+		return err
 	}
 	mapping, mappedUserIDs, err := parseTrelloMapping(options)
 	if err != nil {
@@ -186,9 +192,9 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 	}
 
 	plan := trelloimport.BuildPlan(export, mapping, me.ID)
-	target := importTarget(me.ID, options.TeamID, options.External)
+	target := importTarget(me.ID, options.OwnerTeamID, options.Visibility)
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := checkImportAccess(r.Context(), tx, me.ID, options.TeamID, mappedUserIDs); err != nil {
+		if err := checkImportAccess(r.Context(), tx, me.ID, options.OwnerTeamID, mappedUserIDs); err != nil {
 			return err
 		}
 		return trelloimport.Import(r.Context(), tx, plan, target)
@@ -197,7 +203,7 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 
-	if target.Visibility == "team" || len(plan.BoardMemberIDs) > 0 {
+	if options.OwnerTeamID != nil || len(plan.BoardMemberIDs) > 0 {
 		s.notifyChannelsChanged(r, "")
 	} else {
 		s.notifyChannelsChanged(r, me.ID)
@@ -211,16 +217,9 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 }
 
 // importTarget is where an imported board goes: the one place that turns the choice "personal or
-// a team" into an owner and a visibility, for the file import and the account import alike.
-func importTarget(ownerID string, teamID *string, isExternal bool) trelloimport.Target {
-	visibility := "private"
-	switch {
-	case isExternal:
-		visibility = "public"
-	case teamID != nil:
-		visibility = "team"
-	}
-	return trelloimport.Target{OwnerID: ownerID, TeamID: teamID, Visibility: visibility}
+// a team" and a visibility into an owner, for the file import and the account import alike.
+func importTarget(createdBy string, teamID *string, visibility string) trelloimport.Target {
+	return trelloimport.Target{CreatedBy: createdBy, OwnerTeamID: teamID, Visibility: visibility}
 }
 
 func isUUID(value string) bool {

@@ -136,8 +136,8 @@ func newAttachmentFixture(t *testing.T) attachmentFixture {
 	e := newEnv(t)
 	f := attachmentFixture{boardFixture: newBoardFixture(e), e: e}
 	f.bob, f.cleo, f.eve = e.register("bob"), e.register("cleo"), e.register("eve")
-	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "bob@example.com", "role": "member"})
-	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "cleo@example.com", "role": "observer"})
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "bob@example.com", "role": "editor"})
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "cleo@example.com", "role": "viewer"})
 	f.cardID = f.addCard(f.todo, "Card")
 	return f
 }
@@ -174,16 +174,16 @@ func TestAttachmentPermissions(t *testing.T) {
 
 	f.cleo.expect(http.StatusForbidden, "DELETE", filePath, nil)
 	f.eve.expect(http.StatusNotFound, "DELETE", filePath, nil)
-	// Members delete their own files only; admins delete any.
+	// All editors are equal: Bob deletes the owner's file.
 	other := f.owner.uploadOK(uploadPath, "b.png", picture)
-	f.bob.expect(http.StatusForbidden, "DELETE", "/api/attachments/"+id(other), nil)
+	f.bob.expectStatus(http.StatusNoContent, "DELETE", "/api/attachments/"+id(other), nil)
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", filePath, nil)
 	f.bob.uploadOK(uploadPath, "c.png", picture)
 }
 
 func TestPublicBoardAttachmentsAreReadableLoggedOut(t *testing.T) {
 	f := newAttachmentFixture(t)
-	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"visibility": "public"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"visibility": "world"})
 	uploaded := f.owner.uploadOK("/api/cards/"+f.cardID+"/attachments", "a.png", pngBytes(t))
 
 	visitor := f.e.newClient()
@@ -349,8 +349,8 @@ func TestBoardBackgroundPhoto(t *testing.T) {
 	photoPath := "/api/boards/" + f.boardID + "/background-image"
 	picture := pngBytes(t)
 
-	if status, _ := f.bob.upload(photoPath, "bg.png", picture); status != http.StatusForbidden {
-		t.Errorf("member uploads a board photo: %d, want 403", status)
+	if status, _ := f.cleo.upload(photoPath, "bg.png", picture); status != http.StatusForbidden {
+		t.Errorf("viewer uploads a board photo: %d, want 403", status)
 	}
 	if status, _ := f.owner.upload(photoPath, "bg.txt", []byte("not an image")); status != http.StatusBadRequest {
 		t.Errorf("non-image board photo: %d, want 400", status)

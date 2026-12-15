@@ -15,15 +15,17 @@ const defaultBackground = "color:#0079bf"
 var defaultLabelColors = []string{"green", "yellow", "orange", "red", "purple", "blue"}
 
 type board struct {
-	ID         string    `json:"id"`
-	Title      string    `json:"title"`
-	TeamID     *string   `json:"team_id"`
-	OwnerID    string    `json:"owner_id"`
-	Visibility string    `json:"visibility" enum:"private,team,public"`
-	Background string    `json:"background" doc:"A colour or gradient key, or an image reference."`
-	Archived   bool      `json:"archived"`
-	CreatedAt  time.Time `json:"created_at"`
-	Starred    bool      `json:"starred"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// The owner is an account or a team: exactly one of the two is set.
+	OwnerUserID *string   `json:"owner_user_id"`
+	OwnerTeamID *string   `json:"owner_team_id"`
+	CreatedBy   string    `json:"created_by"`
+	Visibility  string    `json:"visibility" enum:"members,instance,world" doc:"members: only the members; instance: every logged-in account can read; world: anyone with the link, without login."`
+	Background  string    `json:"background" doc:"A colour or gradient key, or an image reference."`
+	Archived    bool      `json:"archived"`
+	CreatedAt   time.Time `json:"created_at"`
+	Starred     bool      `json:"starred"`
 }
 
 type boardMember struct {
@@ -31,10 +33,20 @@ type boardMember struct {
 	Name        string `json:"name"`
 	Email       string `json:"email,omitempty"`
 	AvatarColor string `json:"avatar_color"`
-	Role        string `json:"role" enum:"observer,member,admin"`
-	// Source is "board" for an explicit board_members row and "team" for members that only
-	// come from the team's visibility; the latter are managed on the team page.
-	Source string `json:"source" enum:"board,team" doc:"team: member only through the team (managed on the team page)."`
+	// Role is the effective role: owner, editor or viewer.
+	Role string `json:"role" enum:"owner,editor,viewer"`
+	// Source says where the role comes from: "owner" (the owning account), "board" (an
+	// explicit row, managed on the board) or "team" (the owning team or a member team).
+	Source string `json:"source" enum:"owner,board,team" doc:"team: member only through a team (managed on the team page)."`
+}
+
+// boardTeam is a team that owns a board or is a member of it.
+type boardTeam struct {
+	TeamID string `json:"team_id"`
+	Name   string `json:"name"`
+	Role   string `json:"role" enum:"editor,viewer"`
+	// Source is "owner" for the owning team (all its members edit) or "board" for a member team.
+	Source string `json:"source" enum:"owner,board"`
 }
 
 type label struct {
@@ -57,8 +69,9 @@ type list struct {
 // boardView is everything the board page needs in one response.
 type boardView struct {
 	Board   board         `json:"board"`
-	MyRole  string        `json:"my_role" enum:"observer,member,admin"`
+	MyRole  string        `json:"my_role" enum:"owner,editor,viewer,reader" doc:"reader: reads an instance or world board without being a member."`
 	Members []boardMember `json:"members"`
+	Teams   []boardTeam   `json:"teams"`
 	// Watching tells whether the viewer watches the board.
 	Watching bool          `json:"watching"`
 	Labels   []label       `json:"labels"`
@@ -79,22 +92,14 @@ type teamBoards struct {
 	Boards []board `json:"boards"`
 }
 
-const boardColumns = `b.id, b.title, b.team_id, b.owner_id, b.visibility, b.background, b.archived, b.created_at,
+const boardColumns = `b.id, b.title, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background,
+	b.archived, b.created_at,
 	EXISTS (SELECT 1 FROM board_stars bs WHERE bs.board_id = b.id AND bs.user_id = $1::uuid)`
-
-// memberOfBoardJoin and isMemberOfBoard select the boards a user belongs to: explicit board
-// members and, for team-visible boards, team members. Public boards are readable by everybody
-// but do not "belong" to anyone, so they are not part of it. Needs the board as b and the user
-// id as $1.
-const memberOfBoardJoin = `
-	LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $1::uuid
-	LEFT JOIN team_members tm ON tm.team_id = b.team_id AND tm.user_id = $1::uuid`
-
-const isMemberOfBoard = `(bm.user_id IS NOT NULL OR (tm.user_id IS NOT NULL AND b.visibility = 'team'))`
 
 func scanBoard(row pgx.Row) (board, error) {
 	var b board
-	err := row.Scan(&b.ID, &b.Title, &b.TeamID, &b.OwnerID, &b.Visibility, &b.Background, &b.Archived, &b.CreatedAt, &b.Starred)
+	err := row.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
+		&b.Archived, &b.CreatedAt, &b.Starred)
 	return b, err
 }
 
@@ -117,9 +122,10 @@ func (s *Server) registerBoardRoutes() {
 	s.routeAuthed("DELETE /api/labels/{id}", s.deleteLabel)
 }
 
-// listBoards returns the boards the user can open from the home page: personal boards, boards
-// of the user's teams (team-visible ones, plus those the user was added to explicitly) and
-// boards others shared with the user. Closed (archived) boards are left out.
+// listBoards returns the boards the user can open from the home page: boards the user owns,
+// boards owned by the user's teams, and boards others shared with the user (explicitly or
+// through a member team). Boards the user only reads (instance and world) and closed
+// (archived) boards are left out.
 func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) error {
 	teams, err := s.listTeamsOf(r.Context(), me)
 	if err != nil {
@@ -130,7 +136,7 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 
 	rows, err := s.db.Query(r.Context(),
 		`SELECT `+boardColumns+`
-		 FROM boards b `+memberOfBoardJoin+`
+		 FROM boards b
 		 WHERE NOT b.archived AND `+isMemberOfBoard+`
 		 ORDER BY lower(b.title)`, me.ID)
 	if err != nil {
@@ -147,9 +153,9 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 		switch {
-		case b.TeamID != nil && isMyTeam[*b.TeamID]:
-			boardsByTeam[*b.TeamID] = append(boardsByTeam[*b.TeamID], b)
-		case b.TeamID == nil && b.OwnerID == me.ID:
+		case b.OwnerTeamID != nil && isMyTeam[*b.OwnerTeamID]:
+			boardsByTeam[*b.OwnerTeamID] = append(boardsByTeam[*b.OwnerTeamID], b)
+		case b.OwnerUserID != nil && *b.OwnerUserID == me.ID:
 			listing.Personal = append(listing.Personal, b)
 		default:
 			listing.Shared = append(listing.Shared, b)
@@ -172,8 +178,8 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 	return nil
 }
 
-// archivedBoard is a closed board with what the caller may do to it (only admins can restore
-// or delete it).
+// archivedBoard is a closed board with what the caller may do to it (editors restore it, only
+// the owner deletes it).
 type archivedBoard struct {
 	board
 	MyRole string `json:"my_role"`
@@ -182,8 +188,8 @@ type archivedBoard struct {
 // listArchivedBoards returns the closed boards the user belongs to, for restoring or deleting.
 func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *user) error {
 	rows, err := s.db.Query(r.Context(),
-		`SELECT `+boardColumns+`, coalesce(bm.role, ''), coalesce(tm.role, '')
-		 FROM boards b `+memberOfBoardJoin+`
+		`SELECT `+boardColumns+`, board_access_level(b.id, $1::uuid)
+		 FROM boards b
 		 WHERE b.archived AND `+isMemberOfBoard+`
 		 ORDER BY lower(b.title)`, me.ID)
 	if err != nil {
@@ -193,13 +199,13 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 	boards := []archivedBoard{}
 	for rows.Next() {
 		var b archivedBoard
-		var boardRoleName, teamRoleName string
-		err := rows.Scan(&b.ID, &b.Title, &b.TeamID, &b.OwnerID, &b.Visibility, &b.Background, &b.Archived, &b.CreatedAt, &b.Starred,
-			&boardRoleName, &teamRoleName)
+		var role boardRole
+		err := rows.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
+			&b.Archived, &b.CreatedAt, &b.Starred, &role)
 		if err != nil {
 			return err
 		}
-		b.MyRole = effectiveBoardRole(b.Visibility, boardRoleName, teamRoleName).String()
+		b.MyRole = role.String()
 		boards = append(boards, b)
 	}
 	if err := rows.Err(); err != nil {
@@ -210,10 +216,10 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 }
 
 type createBoardRequest struct {
-	Title      string  `json:"title"`
-	TeamID     *string `json:"team_id"`
-	Visibility string  `json:"visibility" enum:"private,team,public"`
-	Background string  `json:"background"`
+	Title       string  `json:"title"`
+	OwnerTeamID *string `json:"owner_team_id" doc:"The team that owns the board; omit to own it yourself."`
+	Visibility  string  `json:"visibility" enum:"members,instance,world" doc:"Defaults to members."`
+	Background  string  `json:"background"`
 }
 
 func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -226,7 +232,7 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 		return badRequest("title is required")
 	}
 	if body.Visibility == "" {
-		body.Visibility = "private"
+		body.Visibility = visibilityMembers
 	}
 	if body.Background == "" {
 		body.Background = defaultBackground
@@ -234,29 +240,29 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if strings.HasPrefix(body.Background, photoPrefix) {
 		return badRequest("a photo background is set by uploading the photo")
 	}
-	if err := checkBoardPlacement(body.Visibility, body.TeamID); err != nil {
+	if err := checkVisibility(body.Visibility); err != nil {
 		return err
 	}
-	if body.TeamID != nil {
-		if _, err := s.requireTeamRole(r.Context(), me, *body.TeamID, teamRoleMember); err != nil {
+	// Without a team the board is owned by its creator.
+	ownerUserID := &me.ID
+	if body.OwnerTeamID != nil {
+		ownerUserID = nil
+		if _, err := s.requireTeamRole(r.Context(), me, *body.OwnerTeamID, teamRoleMember); err != nil {
 			return err
 		}
 	}
 
 	var boardID string
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if body.TeamID != nil {
-			if err := lockTeam(r.Context(), tx, *body.TeamID); err != nil {
+		if body.OwnerTeamID != nil {
+			if err := lockTeam(r.Context(), tx, *body.OwnerTeamID); err != nil {
 				return err
 			}
 		}
 		err := tx.QueryRow(r.Context(),
-			`INSERT INTO boards (title, team_id, owner_id, visibility, background) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			title, body.TeamID, me.ID, body.Visibility, body.Background).Scan(&boardID)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(r.Context(), `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'admin')`, boardID, me.ID)
+			`INSERT INTO boards (title, owner_user_id, owner_team_id, created_by, visibility, background)
+			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			title, ownerUserID, body.OwnerTeamID, me.ID, body.Visibility, body.Background).Scan(&boardID)
 		if err != nil {
 			return err
 		}
@@ -274,7 +280,7 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	if body.Visibility == "team" {
+	if body.OwnerTeamID != nil {
 		s.notifyChannelsChanged(r, "")
 	} else {
 		s.notifyChannelsChanged(r, me.ID)
@@ -283,17 +289,19 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	return nil
 }
 
-func checkBoardPlacement(visibility string, teamID *string) error {
+// The visibility of a board says who besides its members may read it.
+const (
+	visibilityMembers  = "members"  // only members
+	visibilityInstance = "instance" // every logged-in account, shown as "Public"
+	visibilityWorld    = "world"    // anyone with the link, also without an account
+)
+
+func checkVisibility(visibility string) error {
 	switch visibility {
-	case "private", "public":
-	case "team":
-		if teamID == nil {
-			return badRequest("team visibility needs a team_id")
-		}
-	default:
-		return badRequest("visibility must be private, team or public")
+	case visibilityMembers, visibilityInstance, visibilityWorld:
+		return nil
 	}
-	return nil
+	return badRequest("visibility must be members, instance or world")
 }
 
 // loadBoard reads the board row; viewerID may be empty (logged out) and only affects "starred".
@@ -310,7 +318,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
-	role, err := s.requireBoardRole(r.Context(), me, boardID, roleObserver)
+	role, err := s.requireBoardRole(r.Context(), me, boardID, roleReader)
 	if err != nil {
 		return err
 	}
@@ -322,10 +330,14 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if view.Board, err = s.loadBoard(r.Context(), viewerID, boardID); err != nil {
 		return err
 	}
-	if view.Members, err = s.boardMembers(r.Context(), view.Board); err != nil {
+	if view.Members, err = s.boardMembers(r.Context(), boardID, nil); err != nil {
 		return err
 	}
-	if me == nil {
+	if view.Teams, err = s.boardTeams(r.Context(), boardID); err != nil {
+		return err
+	}
+	// Only members see e-mail addresses, not those who merely read a public board.
+	if role < roleViewer {
 		for i := range view.Members {
 			view.Members[i].Email = ""
 		}
@@ -357,50 +369,6 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 	return nil
 }
 
-// boardMembers lists everybody with a role on the board: explicit members, plus the members
-// of the team when the board is visible to the team.
-func (s *Server) boardMembers(ctx context.Context, b board) ([]boardMember, error) {
-	rows, err := s.db.Query(ctx,
-		`SELECT u.id, u.name, u.email, u.avatar_color, bm.role
-		 FROM board_members bm JOIN users u ON u.id = bm.user_id WHERE bm.board_id = $1`, b.ID)
-	if err != nil {
-		return nil, err
-	}
-	members, err := pgx.CollectRows(rows, scanBoardMember)
-	if err != nil {
-		return nil, err
-	}
-	for i := range members {
-		members[i].Source = memberSourceBoard
-	}
-	if b.Visibility == "team" && b.TeamID != nil {
-		rows, err := s.db.Query(ctx,
-			`SELECT u.id, u.name, u.email, u.avatar_color, tm.role
-			 FROM team_members tm JOIN users u ON u.id = tm.user_id WHERE tm.team_id = $1`, *b.TeamID)
-		if err != nil {
-			return nil, err
-		}
-		teamMembers, err := pgx.CollectRows(rows, scanBoardMember)
-		if err != nil {
-			return nil, err
-		}
-		members = mergeMembers(members, teamMembers)
-	}
-	sortMembersByName(members)
-	return members, nil
-}
-
-const (
-	memberSourceBoard = "board"
-	memberSourceTeam  = "team"
-)
-
-func scanBoardMember(row pgx.CollectableRow) (boardMember, error) {
-	var m boardMember
-	err := row.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.Role)
-	return m, err
-}
-
 func (s *Server) boardLabels(ctx context.Context, boardID string) ([]label, error) {
 	rows, err := s.db.Query(ctx, `SELECT id, name, color FROM labels WHERE board_id = $1 ORDER BY color, id`, boardID)
 	if err != nil {
@@ -427,75 +395,59 @@ func (s *Server) boardLists(ctx context.Context, boardID string, archived bool) 
 	return lists, err
 }
 
+// patchBoardRequest: editors rename the board, change its background and close or restore it;
+// the visibility is the owner's to change.
 type patchBoardRequest struct {
-	Title      *string          `json:"title"`
-	Visibility *string          `json:"visibility" enum:"private,team,public"`
-	Background *string          `json:"background"`
-	Archived   *bool            `json:"archived"`
-	TeamID     optional[string] `json:"team_id"`
+	Title      *string `json:"title"`
+	Visibility *string `json:"visibility" enum:"members,instance,world"`
+	Background *string `json:"background"`
+	Archived   *bool   `json:"archived"`
 }
 
+// patchBoard renames the board, changes its background and closes or restores it, which every
+// editor may do. The visibility is the owner's to change.
 func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) error {
 	boardID, err := pathID(r, "id")
 	if err != nil {
-		return err
-	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
 		return err
 	}
 	var body patchBoardRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
+	minRole := roleEditor
+	if body.Visibility != nil {
+		minRole = roleOwner
+	}
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, minRole); err != nil {
+		return err
+	}
 	if body.Title != nil && strings.TrimSpace(*body.Title) == "" {
 		return badRequest("title must not be empty")
 	}
-
-	if body.TeamID.Set && body.TeamID.Value != nil {
-		if _, err := s.requireTeamRole(r.Context(), me, *body.TeamID.Value, teamRoleMember); err != nil {
+	if body.Visibility != nil {
+		if err := checkVisibility(*body.Visibility); err != nil {
 			return err
 		}
 	}
-
 	if body.Background != nil && strings.HasPrefix(*body.Background, photoPrefix) {
 		return badRequest("a photo background is set by uploading the photo")
 	}
+
 	var photoKeys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if body.TeamID.Set && body.TeamID.Value != nil {
-			if err := lockTeam(r.Context(), tx, *body.TeamID.Value); err != nil {
-				return err
-			}
-		}
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		// Read the placement under the lock, so that a concurrent change is not written back.
-		var visibility string
-		var teamID *string
-		err := tx.QueryRow(r.Context(), `SELECT visibility, team_id FROM boards WHERE id = $1`, boardID).Scan(&visibility, &teamID)
-		if err != nil {
+		if err := recheckBoardRole(r.Context(), tx, me, boardID, minRole); err != nil {
 			return err
 		}
-		if body.Visibility != nil {
-			visibility = *body.Visibility
-		}
-		if body.TeamID.Set {
-			teamID = body.TeamID.Value
-		}
-		if err := checkBoardPlacement(visibility, teamID); err != nil {
-			return err
-		}
-		_, err = tx.Exec(r.Context(),
-			`UPDATE boards SET title = coalesce($2, title), visibility = $3, background = coalesce($4, background),
-			        archived = coalesce($5, archived), team_id = CASE WHEN $6 THEN $7::uuid ELSE team_id END
+		_, err := tx.Exec(r.Context(),
+			`UPDATE boards SET title = coalesce($2, title), visibility = coalesce($3, visibility),
+			        background = coalesce($4, background), archived = coalesce($5, archived)
 			 WHERE id = $1`,
-			boardID, body.Title, visibility, body.Background, body.Archived, body.TeamID.Set, teamID)
+			boardID, body.Title, body.Visibility, body.Background, body.Archived)
 		if err != nil {
-			return err
-		}
-		// Making a board private or moving it to another team can leave team members outside.
-		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID); err != nil {
 			return err
 		}
 		if body.Background == nil {
@@ -519,15 +471,22 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 	return nil
 }
 
+// deleteBoard is for the owner only.
 func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) error {
 	boardID, err := pathID(r, "id")
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleOwner); err != nil {
 		return err
 	}
-	if err := s.deleteBoardAfter(r, boardID, nil); err != nil {
+	err = s.deleteBoardAfter(r, boardID, func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		return recheckBoardRole(r.Context(), tx, me, boardID, roleOwner)
+	})
+	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -568,7 +527,7 @@ func (s *Server) starBoard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleObserver); err != nil {
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {
 		return err
 	}
 	_, err = s.db.Exec(r.Context(),

@@ -115,7 +115,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -171,14 +171,14 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleObserver); err != nil {
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
 		return err
 	}
 	return s.writeCard(w, r, me, http.StatusOK, cardID)
 }
 
-// writeCard writes the card with its details. me is nil for logged-out visitors of public boards,
-// who do not get to see email addresses.
+// writeCard writes the card with its details. me is nil for logged-out visitors of world boards;
+// like everybody who only reads the board, they do not get to see email addresses.
 func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, status int, cardID string) error {
 	ctx := r.Context()
 	summaries, err := s.queryCards(ctx, `c.id = $1`, cardID)
@@ -223,14 +223,24 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 	if card.Attachments, err = s.cardAttachments(ctx, cardID); err != nil {
 		return err
 	}
-	if me == nil {
+	userID := ""
+	if me != nil {
+		userID = me.ID
+		err := s.db.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM watches WHERE user_id = $1 AND object_kind = 'card' AND object_id = $2)`,
+			me.ID, cardID).Scan(&card.Watching)
+		if err != nil {
+			return err
+		}
+	}
+	role, err := boardRoleOf(ctx, s.db, userID, card.BoardID)
+	if err != nil {
+		return err
+	}
+	if role < roleViewer {
 		for i := range card.Members {
 			card.Members[i].Email = ""
 		}
-	} else if err := s.db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM watches WHERE user_id = $1 AND object_kind = 'card' AND object_id = $2)`,
-		me.ID, cardID).Scan(&card.Watching); err != nil {
-		return err
 	}
 	writeJSON(w, status, card)
 	return nil
@@ -253,7 +263,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -354,7 +364,7 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -394,7 +404,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}

@@ -10,7 +10,7 @@ func TestListCanOnlyBeDeletedWhenArchivedAndTakesItsCardsAlong(t *testing.T) {
 	f := newBoardFixture(e)
 	card := f.addCard(f.done, "goes with the list")
 	observer := e.register("observer")
-	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "observer"})
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "viewer"})
 	stream := f.owner.mustOpenStream(f.boardID)
 
 	f.owner.expect(http.StatusConflict, "DELETE", "/api/lists/"+f.done, nil)
@@ -34,7 +34,7 @@ func TestListCanBeMarkedAsDoneList(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	observer := e.register("observer")
-	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "observer"})
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "viewer"})
 	stream := f.owner.mustOpenStream(f.boardID)
 
 	if f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.done, obj{"title": "Shipped"})["is_done"] != false {

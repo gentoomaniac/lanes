@@ -125,9 +125,9 @@ func (s *Server) requireChannel(ctx context.Context, me *user, channelID string,
 	return nil
 }
 
-// channelsOf lists the channels of the teams the user is in and of the boards they really
-// belong to (see memberOfBoardJoin: a board_members row, or team membership on a team-visible
-// board). Seeing a public board does not give access to its channel. This is the one place that
+// channelsOf lists the channels of the teams the user is in and of the boards they are a
+// member of (see isMemberOfBoard). Reading an instance or world board does not give access to
+// its channel. Editors write, viewers read. This is the one place that
 // decides who may read or write a channel. The list leaves out archived boards; with onlyID
 // the result is that channel alone, archived or not: members keep reading the history of an
 // archived board but cannot write there.
@@ -146,10 +146,10 @@ func (s *Server) channelsOf(ctx context.Context, userID, onlyID string) ([]chatC
 		   WHERE ($2::uuid IS NULL OR ch.id = $2)
 		   UNION ALL
 		   SELECT ch.id, ch.kind, ch.team_id, ch.board_id, b.title, t.name,
-		          (NOT b.archived AND (coalesce(bm.role, '') <> 'observer' OR (tm.user_id IS NOT NULL AND b.visibility = 'team')))
+		          (NOT b.archived AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleEditor)+`)
 		   FROM chat_channels ch
-		   JOIN boards b ON b.id = ch.board_id `+memberOfBoardJoin+`
-		   LEFT JOIN teams t ON t.id = b.team_id
+		   JOIN boards b ON b.id = ch.board_id
+		   LEFT JOIN teams t ON t.id = b.owner_team_id
 		   WHERE ($2::uuid IS NULL OR ch.id = $2) AND (NOT b.archived OR $2::uuid IS NOT NULL) AND `+isMemberOfBoard+`
 		 ) c
 		 CROSS JOIN LATERAL (
@@ -225,8 +225,8 @@ func (s *Server) resolveChatRefs(ctx context.Context, readerID string, messages 
 	if len(cardIDs) > 0 {
 		rows, err := s.db.Query(ctx,
 			`SELECT c.id, c.title, c.board_id
-			 FROM cards c JOIN boards b ON b.id = c.board_id `+memberOfBoardJoin+`
-			 WHERE c.id = ANY($2::uuid[]) AND (`+isMemberOfBoard+` OR b.visibility = 'public')`, readerID, cardIDs)
+			 FROM cards c JOIN boards b ON b.id = c.board_id
+			 WHERE c.id = ANY($2::uuid[]) AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader), readerID, cardIDs)
 		if err != nil {
 			return err
 		}
@@ -344,24 +344,30 @@ func (s *Server) listChatMembers(w http.ResponseWriter, r *http.Request, me *use
 	if err := s.requireChannel(r.Context(), me, channelID, false); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(),
-		`SELECT u.id, u.name, u.avatar_color
-		 FROM chat_channels ch
-		 LEFT JOIN boards b ON b.id = ch.board_id
-		 JOIN users u ON u.id IN (
-		   SELECT user_id FROM team_members WHERE team_id = coalesce(ch.team_id, CASE WHEN b.visibility = 'team' THEN b.team_id END)
-		   UNION SELECT user_id FROM board_members WHERE board_id = ch.board_id)
-		 WHERE ch.id = $1
-		 ORDER BY lower(u.name), u.id`, channelID)
+	var teamID, boardID *string
+	err = s.db.QueryRow(r.Context(), `SELECT team_id, board_id FROM chat_channels WHERE id = $1`, channelID).Scan(&teamID, &boardID)
 	if err != nil {
 		return err
 	}
-	members, err := pgx.CollectRows(rows, pgx.RowToStructByPos[chatMember])
-	if members == nil {
-		members = []chatMember{}
-	}
-	if err != nil {
-		return err
+	members := []chatMember{}
+	if boardID != nil {
+		boardMembers, err := s.boardMembers(r.Context(), *boardID, nil)
+		if err != nil {
+			return err
+		}
+		for _, m := range boardMembers {
+			members = append(members, chatMember{ID: m.UserID, Name: m.Name, AvatarColor: m.AvatarColor})
+		}
+	} else {
+		rows, err := s.db.Query(r.Context(),
+			`SELECT u.id, u.name, u.avatar_color FROM team_members tm JOIN users u ON u.id = tm.user_id
+			 WHERE tm.team_id = $1 ORDER BY lower(u.name), u.id`, *teamID)
+		if err != nil {
+			return err
+		}
+		if members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[chatMember]); err != nil {
+			return err
+		}
 	}
 	writeJSON(w, http.StatusOK, members)
 	return nil

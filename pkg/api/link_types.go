@@ -47,7 +47,7 @@ func (s *Server) listLinkTypes(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		if _, err := s.requireBoardRole(r.Context(), me, id, roleObserver); err != nil {
+		if _, err := s.requireBoardRole(r.Context(), me, id, roleReader); err != nil {
 			return err
 		}
 		boardID = &id
@@ -89,7 +89,7 @@ func (s *Server) requireLinkTypeEditor(ctx context.Context, me *user, typeID str
 		}
 		return t, nil
 	}
-	_, err = s.requireBoardRole(ctx, me, *t.BoardID, roleMember)
+	_, err = s.requireBoardRole(ctx, me, *t.BoardID, roleEditor)
 	return t, err
 }
 
@@ -141,7 +141,7 @@ func (s *Server) createLinkType(w http.ResponseWriter, r *http.Request, me *user
 		if err != nil {
 			return badRequest("invalid board_id")
 		}
-		if _, err := s.requireBoardRole(r.Context(), me, boardID, roleMember); err != nil {
+		if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 			return err
 		}
 		body.BoardID = &boardID

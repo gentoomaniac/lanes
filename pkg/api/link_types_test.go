@@ -43,7 +43,7 @@ func TestLinkTypePermissions(t *testing.T) {
 	observer := e.register("observer")
 	outsider := e.register("outsider")
 	boardID := createBoard(ada, obj{"title": "Work"})
-	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": observer.id, "role": "observer"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": observer.id, "role": "viewer"})
 	newType := obj{"outward_name": "causes", "inward_name": "is caused by"}
 
 	// Global types: instance admins only.

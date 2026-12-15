@@ -61,7 +61,7 @@ func TestDeletingTeamRacingBoardCreationLeavesNoBoards(t *testing.T) {
 		teamID := id(owner.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Doomed"}))
 		statuses := raceStatuses(
 			func() int { return owner.do("DELETE", "/api/teams/"+teamID, nil, nil) },
-			func() int { return owner.do("POST", "/api/boards", obj{"title": "late", "team_id": teamID}, nil) },
+			func() int { return owner.do("POST", "/api/boards", obj{"title": "late", "owner_team_id": teamID}, nil) },
 		)
 		if statuses[0] != http.StatusNoContent {
 			t.Fatalf("deleting the team: status %d", statuses[0])
@@ -71,7 +71,7 @@ func TestDeletingTeamRacingBoardCreationLeavesNoBoards(t *testing.T) {
 		}
 		owner.expect(http.StatusNotFound, "GET", "/api/teams/"+teamID, nil)
 		var left int
-		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM boards WHERE team_id = $1`, teamID).Scan(&left); err != nil {
+		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM boards WHERE owner_team_id = $1`, teamID).Scan(&left); err != nil {
 			t.Fatal(err)
 		}
 		if left != 0 {

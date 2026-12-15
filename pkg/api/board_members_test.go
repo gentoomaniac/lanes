@@ -13,10 +13,16 @@ func TestBoardMembersSayWhetherTheyComeFromTheBoardOrTheTeam(t *testing.T) {
 	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": cy.id, "role": "member"})
-	boardID := createBoard(ada, obj{"title": "Sprint", "team_id": teamID, "visibility": "team"})
-	added := ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": cy.id, "role": "observer"})
-	if added["source"] != "board" {
+	dee := e.register("dee")
+	boardID := createBoard(ada, obj{"title": "Sprint", "owner_team_id": teamID})
+	added := ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": dee.id, "role": "viewer"})
+	if added["source"] != "board" || added["role"] != "viewer" {
 		t.Fatalf("added member: %v", added)
+	}
+	// Cy is in the team too: the strongest role wins, here the team's editor.
+	added = ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": cy.id, "role": "viewer"})
+	if added["source"] != "team" || added["role"] != "editor" {
+		t.Fatalf("member who is in the team: %v", added)
 	}
 
 	sources := map[string]string{}
@@ -24,9 +30,8 @@ func TestBoardMembersSayWhetherTheyComeFromTheBoardOrTheTeam(t *testing.T) {
 		member := m.(obj)
 		sources[member["name"].(string)] = member["source"].(string)
 	}
-	// Cy is in the team too, but the explicit row wins.
-	want := map[string]string{"ada": "board", "bob": "team", "cy": "board"}
-	if len(sources) != len(want) || sources["ada"] != want["ada"] || sources["bob"] != want["bob"] || sources["cy"] != want["cy"] {
+	want := map[string]string{"ada": "team", "bob": "team", "cy": "team", "dee": "board"}
+	if len(sources) != len(want) || sources["ada"] != want["ada"] || sources["bob"] != want["bob"] || sources["cy"] != want["cy"] || sources["dee"] != want["dee"] {
 		t.Fatalf("sources %v, want %v", sources, want)
 	}
 }

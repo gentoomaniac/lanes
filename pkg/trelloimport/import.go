@@ -8,26 +8,30 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Target says where the imported board goes and who owns it.
+// Target says where the imported board goes and who owns it: the team when there is one, else
+// the importer (CreatedBy), who is the board's creator either way.
 type Target struct {
-	OwnerID    string
-	TeamID     *string
-	Visibility string
+	CreatedBy   string
+	OwnerTeamID *string
+	Visibility  string
 }
 
 // Import writes the plan into tx, which the caller commits or rolls back: the board either
 // arrives whole or not at all.
 func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
-	err := exec(ctx, tx, `INSERT INTO boards (id, title, team_id, owner_id, visibility, background) VALUES ($1, $2, $3, $4, $5, $6)`,
-		plan.BoardID, plan.Title, target.TeamID, target.OwnerID, target.Visibility, plan.Background)
+	var ownerUserID *string
+	if target.OwnerTeamID == nil {
+		ownerUserID = &target.CreatedBy
+	}
+	err := exec(ctx, tx,
+		`INSERT INTO boards (id, title, owner_user_id, owner_team_id, created_by, visibility, background)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		plan.BoardID, plan.Title, ownerUserID, target.OwnerTeamID, target.CreatedBy, target.Visibility, plan.Background)
 	if err != nil {
 		return err
 	}
-	if err := exec(ctx, tx, `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'admin')`, plan.BoardID, target.OwnerID); err != nil {
-		return err
-	}
 	for _, userID := range plan.BoardMemberIDs {
-		if err := exec(ctx, tx, `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'member')`, plan.BoardID, userID); err != nil {
+		if err := exec(ctx, tx, `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'editor')`, plan.BoardID, userID); err != nil {
 			return err
 		}
 	}
@@ -56,7 +60,7 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 			return err
 		}
 		for _, card := range list.Cards {
-			if err := insertCard(ctx, tx, plan.BoardID, listID, target.OwnerID, card); err != nil {
+			if err := insertCard(ctx, tx, plan.BoardID, listID, target.CreatedBy, card); err != nil {
 				return fmt.Errorf("import card %q: %w", card.Title, err)
 			}
 		}
@@ -67,7 +71,7 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 		return err
 	}
 	err = exec(ctx, tx, `INSERT INTO activity (board_id, user_id, kind, data) VALUES ($1, $2, 'board_imported', $3)`,
-		plan.BoardID, target.OwnerID, activity)
+		plan.BoardID, target.CreatedBy, activity)
 	return err
 }
 

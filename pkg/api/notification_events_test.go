@@ -9,8 +9,8 @@ func TestNewNotificationsArriveOnEveryStreamOfTheRecipient(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob, cy := e.register("bob"), e.register("cy")
-	f.addBoardMember(bob, "member")
-	f.addBoardMember(cy, "member")
+	f.addBoardMember(bob, "editor")
+	f.addBoardMember(cy, "editor")
 	card := f.addCard(f.todo, "live")
 	bob.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/watch", nil)
 
@@ -41,7 +41,7 @@ func TestChatMentionArrivesAsNotificationFrame(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
-	f.addBoardMember(bob, "member")
+	f.addBoardMember(bob, "editor")
 	stream := bob.mustOpenStream("")
 
 	channel := f.owner.channelNamed("Work")
