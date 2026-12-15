@@ -215,8 +215,20 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleOwner); err != nil {
 		return err
 	}
-	var boardIDs []string
+	var boardIDs, keys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		// Lock the team first so that no board is created in or moved into it from here on, then
+		// its boards (in id order) so that no upload lands after the keys are collected.
+		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM teams WHERE id = $1 FOR UPDATE`, teamID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards WHERE team_id = $1 ORDER BY id FOR UPDATE`, teamID); err != nil {
+			return err
+		}
+		keys, err = deleteAttachmentRows(r.Context(), tx, `board_id IN (SELECT id FROM boards WHERE team_id = $1)`, teamID)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(), `DELETE FROM boards WHERE team_id = $1 RETURNING id`, teamID)
 		if err != nil {
 			return err
@@ -231,6 +243,7 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
+	s.removeFiles(r.Context(), keys)
 	for _, boardID := range boardIDs {
 		s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
 	}

@@ -11,21 +11,24 @@ import (
 
 // cardSummary is a card as shown on the board: no description text, no comments.
 type cardSummary struct {
-	ID             string     `json:"id"`
-	ListID         string     `json:"list_id"`
-	Title          string     `json:"title"`
-	Position       float64    `json:"position"`
-	HasDescription bool       `json:"has_description"`
-	DueAt          *time.Time `json:"due_at"`
-	DueComplete    bool       `json:"due_complete"`
-	StartAt        *time.Time `json:"start_at"`
-	CoverColor     *string    `json:"cover_color"`
-	Archived       bool       `json:"archived"`
-	LabelIDs       []string   `json:"label_ids"`
-	MemberIDs      []string   `json:"member_ids"`
-	ChecklistTotal int        `json:"checklist_total"`
-	ChecklistDone  int        `json:"checklist_done"`
-	CommentCount   int        `json:"comment_count"`
+	ID              string     `json:"id"`
+	ListID          string     `json:"list_id"`
+	Title           string     `json:"title"`
+	Position        float64    `json:"position"`
+	HasDescription  bool       `json:"has_description"`
+	DueAt           *time.Time `json:"due_at"`
+	DueComplete     bool       `json:"due_complete"`
+	StartAt         *time.Time `json:"start_at"`
+	CoverColor      *string    `json:"cover_color"`
+	Archived        bool       `json:"archived"`
+	LabelIDs        []string   `json:"label_ids"`
+	MemberIDs       []string   `json:"member_ids"`
+	ChecklistTotal  int        `json:"checklist_total"`
+	ChecklistDone   int        `json:"checklist_done"`
+	CommentCount    int        `json:"comment_count"`
+	AttachmentCount int        `json:"attachment_count"`
+	// CoverAttachmentID is an image attachment of the card that is shown as its cover.
+	CoverAttachmentID *string `json:"cover_attachment_id"`
 }
 
 // queryCards returns card summaries ordered by position. where is a constant SQL condition on
@@ -40,7 +43,9 @@ func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]c
 		          WHERE cl.card_id = c.id),
 		        (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
 		          WHERE cl.card_id = c.id AND ci.done),
-		        (SELECT count(*) FROM comments WHERE card_id = c.id)
+		        (SELECT count(*) FROM comments WHERE card_id = c.id),
+		        (SELECT count(*) FROM attachments WHERE card_id = c.id),
+		        c.cover_attachment_id
 		 FROM cards c JOIN lists l ON l.id = c.list_id
 		 WHERE `+where+` ORDER BY c.position`, args...)
 	if err != nil {
@@ -65,6 +70,7 @@ type cardDetail struct {
 	Members     []cardMember `json:"members"`
 	Checklists  []checklist  `json:"checklists"`
 	Comments    []comment    `json:"comments"`
+	Attachments []attachment `json:"attachments"`
 }
 
 type cardMember struct {
@@ -100,21 +106,28 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if title == "" {
 		return badRequest("title is required")
 	}
-	var listArchived bool
-	if err := s.db.QueryRow(r.Context(), `SELECT archived FROM lists WHERE id = $1`, listID).Scan(&listArchived); err != nil {
-		return err
-	}
-	if listArchived {
-		return badRequest("the list is archived")
-	}
-	position, err := s.nextPosition(r.Context(), "cards", "list_id", listID)
-	if err != nil {
-		return err
-	}
 	var cardID string
-	err = s.db.QueryRow(r.Context(),
-		`INSERT INTO cards (list_id, board_id, title, position, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		listID, boardID, title, position, me.ID).Scan(&cardID)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		// Lock the board before the insert takes its foreign key locks on list and board;
+		// deleteList locks in this order too.
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		var listArchived bool
+		if err := tx.QueryRow(r.Context(), `SELECT archived FROM lists WHERE id = $1`, listID).Scan(&listArchived); err != nil {
+			return err
+		}
+		if listArchived {
+			return badRequest("the list is archived")
+		}
+		position, err := nextPosition(r.Context(), tx, "cards", "list_id", listID)
+		if err != nil {
+			return err
+		}
+		return tx.QueryRow(r.Context(),
+			`INSERT INTO cards (list_id, board_id, title, position, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			listID, boardID, title, position, me.ID).Scan(&cardID)
+	})
 	if err != nil {
 		return err
 	}
@@ -177,6 +190,9 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 	if card.Comments, err = s.cardComments(ctx, cardID); err != nil {
 		return err
 	}
+	if card.Attachments, err = s.cardAttachments(ctx, cardID); err != nil {
+		return err
+	}
 	if me == nil {
 		for i := range card.Members {
 			card.Members[i].Email = ""
@@ -203,6 +219,8 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		StartAt     optional[time.Time] `json:"start_at"`
 		CoverColor  optional[string]    `json:"cover_color"`
 		Archived    *bool               `json:"archived"`
+		// CoverAttachmentID must name an image attachment of this card, or be null.
+		CoverAttachmentID optional[string] `json:"cover_attachment_id"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -210,16 +228,39 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if body.Title != nil && strings.TrimSpace(*body.Title) == "" {
 		return badRequest("title must not be empty")
 	}
-	_, err = s.db.Exec(r.Context(),
-		`UPDATE cards SET title = coalesce($2, title), description = coalesce($3, description),
+	// Under the board lock like attachment deletion, which would otherwise lock attachment and
+	// card in the opposite order.
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if body.CoverAttachmentID.Value != nil {
+			var isCoverImage bool
+			err := tx.QueryRow(r.Context(),
+				`SELECT EXISTS (SELECT 1 FROM attachments WHERE id::text = $1 AND card_id = $2 AND content_type = ANY($3))`,
+				*body.CoverAttachmentID.Value, cardID, inlineTypeList()).Scan(&isCoverImage)
+			if err != nil {
+				return err
+			}
+			if !isCoverImage {
+				return badRequest("cover_attachment_id must be an image attached to this card")
+			}
+		}
+		_, err := tx.Exec(r.Context(),
+			`UPDATE cards SET title = coalesce($2, title), description = coalesce($3, description),
 		        due_at = CASE WHEN $4 THEN $5::timestamptz ELSE due_at END,
 		        due_complete = coalesce($6, due_complete),
 		        start_at = CASE WHEN $7 THEN $8::timestamptz ELSE start_at END,
 		        cover_color = CASE WHEN $9 THEN $10::text ELSE cover_color END,
-		        archived = coalesce($11, archived), updated_at = now()
+		        archived = coalesce($11, archived),
+		        cover_attachment_id = CASE WHEN $12 THEN $13::uuid ELSE cover_attachment_id END,
+		        updated_at = now()
 		 WHERE id = $1`,
-		cardID, body.Title, body.Description, body.DueAt.Set, body.DueAt.Value, body.DueComplete,
-		body.StartAt.Set, body.StartAt.Value, body.CoverColor.Set, body.CoverColor.Value, body.Archived)
+			cardID, body.Title, body.Description, body.DueAt.Set, body.DueAt.Value, body.DueComplete,
+			body.StartAt.Set, body.StartAt.Value, body.CoverColor.Set, body.CoverColor.Value, body.Archived,
+			body.CoverAttachmentID.Set, body.CoverAttachmentID.Value)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -241,13 +282,27 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(r.Context(), `DELETE FROM cards WHERE id = $1 AND archived`, cardID)
+	var keys []string
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if keys, err = deleteAttachmentRows(r.Context(), tx, `card_id = $1`, cardID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(r.Context(), `DELETE FROM cards WHERE id = $1 AND archived`, cardID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return newError(http.StatusConflict, "only archived cards can be deleted")
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return newError(http.StatusConflict, "only archived cards can be deleted")
-	}
+	s.removeFiles(r.Context(), keys)
 	s.notify(r, event{BoardID: boardID, Type: "card.deleted", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil

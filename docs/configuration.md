@@ -7,6 +7,8 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
 | `DATABASE_URL` | required | PostgreSQL connection URL |
 | `LISTEN_ADDR` | `:8000` | Address the HTTP server listens on |
 | `COOKIE_SECURE` | `false` | Mark the session cookie Secure (set `true` behind HTTPS) |
+| `ATTACHMENTS_DIR` | `/var/lib/lanes/files` | Directory where uploaded files are stored |
+| `MAX_UPLOAD_MB` | `25` | Largest accepted upload in megabytes |
 | `REGISTRATION_MODE` | `open` | Initial registration mode: `open`, `invite` or `admin`. Instance admins change it later in the server settings, and the stored value wins. The first account can always register |
 | `REGISTRATION_OPEN` | `true` | Deprecated: `false` means `REGISTRATION_MODE=admin`; `REGISTRATION_MODE` wins when both are set |
 

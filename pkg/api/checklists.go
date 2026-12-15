@@ -92,7 +92,7 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if title == "" {
 		return badRequest("title is required")
 	}
-	position, err := s.nextPosition(r.Context(), "checklists", "card_id", cardID)
+	position, err := nextPosition(r.Context(), s.db, "checklists", "card_id", cardID)
 	if err != nil {
 		return err
 	}
@@ -183,7 +183,7 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if text == "" {
 		return badRequest("text is required")
 	}
-	position, err := s.nextPosition(r.Context(), "checklist_items", "checklist_id", checklistID)
+	position, err := nextPosition(r.Context(), s.db, "checklist_items", "checklist_id", checklistID)
 	if err != nil {
 		return err
 	}

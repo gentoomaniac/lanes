@@ -42,7 +42,7 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 	if title == "" {
 		return badRequest("title is required")
 	}
-	position, err := s.nextPosition(r.Context(), "lists", "board_id", boardID)
+	position, err := nextPosition(r.Context(), s.db, "lists", "board_id", boardID)
 	if err != nil {
 		return err
 	}
@@ -102,13 +102,28 @@ func (s *Server) deleteList(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(r.Context(), `DELETE FROM lists WHERE id = $1 AND archived`, listID)
+	var keys []string
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		keys, err = deleteAttachmentRows(r.Context(), tx, `card_id IN (SELECT id FROM cards WHERE list_id = $1)`, listID)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(r.Context(), `DELETE FROM lists WHERE id = $1 AND archived`, listID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return newError(http.StatusConflict, "only archived lists can be deleted")
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return newError(http.StatusConflict, "only archived lists can be deleted")
-	}
+	s.removeFiles(r.Context(), keys)
 	s.notify(r, event{BoardID: boardID, Type: "list.deleted", ListID: listID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil

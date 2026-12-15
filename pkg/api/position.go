@@ -20,9 +20,18 @@ type positionedRow struct {
 }
 
 // lockBoard serialises concurrent moves and membership changes on one board until the
-// transaction ends.
+// transaction ends. Lock order everywhere: team (lockTeam), then board, then lists and cards.
+// Take the board lock before any insert under a list, because the insert's foreign key locks
+// would otherwise lock the list before the board.
 func lockBoard(ctx context.Context, tx pgx.Tx, boardID string) error {
 	_, err := tx.Exec(ctx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID)
+	return err
+}
+
+// lockTeam keeps a team from being deleted while a board is created in it or moved into it;
+// deleteTeam takes the exclusive lock on the team row.
+func lockTeam(ctx context.Context, tx pgx.Tx, teamID string) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, teamID)
 	return err
 }
 
@@ -90,10 +99,12 @@ func renumberSiblings(ctx context.Context, tx pgx.Tx, table string, siblings []p
 	return err
 }
 
-// nextPosition is the position after the last row (archived ones included) of a parent.
-func (s *Server) nextPosition(ctx context.Context, table, parentColumn, parentID string) (float64, error) {
+// nextPosition is the position after the last row (archived ones included) of a parent. Inside
+// a transaction that holds a lock, pass the transaction: a pool query can wait for a free
+// connection while all of them wait for the lock.
+func nextPosition(ctx context.Context, q rowQuerier, table, parentColumn, parentID string) (float64, error) {
 	var position float64
-	err := s.db.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT coalesce(max(position), 0) + $2 FROM `+table+` WHERE `+parentColumn+` = $1`,
 		parentID, positionStep).Scan(&position)
 	return position, err

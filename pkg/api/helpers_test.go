@@ -14,6 +14,7 @@ import (
 	"github.com/gentoomaniac/trello/pkg/api"
 	"github.com/gentoomaniac/trello/pkg/config"
 	"github.com/gentoomaniac/trello/pkg/dbtest"
+	"github.com/gentoomaniac/trello/pkg/storage"
 )
 
 // obj is a decoded JSON object.
@@ -24,19 +25,26 @@ type env struct {
 	t    *testing.T
 	url  string
 	pool *pgxpool.Pool
+	// filesDir is where the server stores attachments.
+	filesDir string
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	return newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen})
+	return newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1})
 }
 
 func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
 	t.Helper()
 	pool := dbtest.New(t)
-	server := httptest.NewServer(api.New(t.Context(), pool, cfg))
+	filesDir := t.TempDir()
+	store, err := storage.NewFilesystem(filesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(api.New(t.Context(), pool, cfg, store))
 	t.Cleanup(server.Close)
-	return &env{t: t, url: server.URL, pool: pool}
+	return &env{t: t, url: server.URL, pool: pool, filesDir: filesDir}
 }
 
 // client is one browser: it keeps its own cookies.

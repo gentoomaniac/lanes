@@ -17,6 +17,7 @@ import (
 	"github.com/gentoomaniac/trello/pkg/config"
 	"github.com/gentoomaniac/trello/pkg/db"
 	"github.com/gentoomaniac/trello/pkg/logging"
+	"github.com/gentoomaniac/trello/pkg/storage"
 )
 
 var (
@@ -61,15 +62,17 @@ func main() {
 	case "migrate":
 		log.Info().Msg("migrations are up to date")
 	default:
-		ctx.FatalIfErrorf(serve(runCtx, pool))
+		store, err := storage.NewFilesystem(args.AttachmentsDir)
+		ctx.FatalIfErrorf(err)
+		ctx.FatalIfErrorf(serve(runCtx, pool, store))
 	}
 }
 
 // serve runs the HTTP server until the context is cancelled, then lets requests finish.
-func serve(ctx context.Context, pool *pgxpool.Pool) error {
+func serve(ctx context.Context, pool *pgxpool.Pool, store storage.Store) error {
 	server := &http.Server{
 		Addr:              args.ListenAddr,
-		Handler:           api.New(ctx, pool, args.Config),
+		Handler:           api.New(ctx, pool, args.Config, store),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

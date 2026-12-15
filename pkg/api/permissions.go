@@ -112,6 +112,7 @@ const (
 	kindChecklist
 	kindItem
 	kindComment
+	kindAttachment
 )
 
 // boardIDQueries finds the board a child object belongs to, indexed by objectKind.
@@ -122,11 +123,12 @@ var boardIDQueries = [...]string{
 	kindChecklist: `SELECT c.board_id FROM checklists cl JOIN cards c ON c.id = cl.card_id WHERE cl.id = $1`,
 	kindItem: `SELECT c.board_id FROM checklist_items ci
 	           JOIN checklists cl ON cl.id = ci.checklist_id JOIN cards c ON c.id = cl.card_id WHERE ci.id = $1`,
-	kindComment: `SELECT c.board_id FROM comments co JOIN cards c ON c.id = co.card_id WHERE co.id = $1`,
+	kindComment:    `SELECT c.board_id FROM comments co JOIN cards c ON c.id = co.card_id WHERE co.id = $1`,
+	kindAttachment: `SELECT board_id FROM attachments WHERE id = $1`,
 }
 
 // requireRoleFor is requireBoardRole for the board that owns the list, card, label, checklist,
-// item or comment with the given id. It returns that board's id.
+// item, comment or attachment with the given id. It returns that board's id.
 func (s *Server) requireRoleFor(ctx context.Context, me *user, kind objectKind, objectID string, minRole boardRole) (string, error) {
 	var boardID string
 	if err := s.db.QueryRow(ctx, boardIDQueries[kind], objectID).Scan(&boardID); err != nil {

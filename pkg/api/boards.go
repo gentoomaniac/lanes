@@ -223,6 +223,9 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if body.Background == "" {
 		body.Background = defaultBackground
 	}
+	if strings.HasPrefix(body.Background, photoPrefix) {
+		return badRequest("a photo background is set by uploading the photo")
+	}
 	if err := checkBoardPlacement(body.Visibility, body.TeamID); err != nil {
 		return err
 	}
@@ -234,6 +237,11 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 
 	var boardID string
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if body.TeamID != nil {
+			if err := lockTeam(r.Context(), tx, *body.TeamID); err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRow(r.Context(),
 			`INSERT INTO boards (title, team_id, owner_id, visibility, background) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
 			title, body.TeamID, me.ID, body.Visibility, body.Background).Scan(&boardID)
@@ -420,34 +428,57 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		return badRequest("title must not be empty")
 	}
 
-	current, err := s.loadBoard(r.Context(), me.ID, boardID)
-	if err != nil {
-		return err
-	}
-	visibility, teamID := current.Visibility, current.TeamID
-	if body.Visibility != nil {
-		visibility = *body.Visibility
-	}
-	if body.TeamID.Set {
-		teamID = body.TeamID.Value
-	}
-	if err := checkBoardPlacement(visibility, teamID); err != nil {
-		return err
-	}
-	if body.TeamID.Set && teamID != nil {
-		if _, err := s.requireTeamRole(r.Context(), me, *teamID, teamRoleMember); err != nil {
+	if body.TeamID.Set && body.TeamID.Value != nil {
+		if _, err := s.requireTeamRole(r.Context(), me, *body.TeamID.Value, teamRoleMember); err != nil {
 			return err
 		}
 	}
 
-	_, err = s.db.Exec(r.Context(),
-		`UPDATE boards SET title = coalesce($2, title), visibility = $3, background = coalesce($4, background),
-		        archived = coalesce($5, archived), team_id = $6
-		 WHERE id = $1`,
-		boardID, body.Title, visibility, body.Background, body.Archived, teamID)
+	if body.Background != nil && strings.HasPrefix(*body.Background, photoPrefix) {
+		return badRequest("a photo background is set by uploading the photo")
+	}
+	var photoKeys []string
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if body.TeamID.Set && body.TeamID.Value != nil {
+			if err := lockTeam(r.Context(), tx, *body.TeamID.Value); err != nil {
+				return err
+			}
+		}
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		// Read the placement under the lock, so that a concurrent change is not written back.
+		var visibility string
+		var teamID *string
+		err := tx.QueryRow(r.Context(), `SELECT visibility, team_id FROM boards WHERE id = $1`, boardID).Scan(&visibility, &teamID)
+		if err != nil {
+			return err
+		}
+		if body.Visibility != nil {
+			visibility = *body.Visibility
+		}
+		if body.TeamID.Set {
+			teamID = body.TeamID.Value
+		}
+		if err := checkBoardPlacement(visibility, teamID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(),
+			`UPDATE boards SET title = coalesce($2, title), visibility = $3, background = coalesce($4, background),
+			        archived = coalesce($5, archived), team_id = CASE WHEN $6 THEN $7::uuid ELSE team_id END
+			 WHERE id = $1`,
+			boardID, body.Title, visibility, body.Background, body.Archived, body.TeamID.Set, teamID)
+		if err != nil || body.Background == nil {
+			return err
+		}
+		// A photo that is no longer the background is not reachable any more.
+		photoKeys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1 AND card_id IS NULL`, boardID)
+		return err
+	})
 	if err != nil {
 		return err
 	}
+	s.removeFiles(r.Context(), photoKeys)
 	updated, err := s.loadBoard(r.Context(), me.ID, boardID)
 	if err != nil {
 		return err
@@ -466,9 +497,21 @@ func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleAdmin); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID); err != nil {
+	var keys []string
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if keys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1`, boardID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
+	s.removeFiles(r.Context(), keys)
 	s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
 	s.notifyChannelsChanged(r, "")
 	w.WriteHeader(http.StatusNoContent)

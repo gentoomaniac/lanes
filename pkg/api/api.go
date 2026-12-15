@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/gentoomaniac/trello/pkg/config"
+	"github.com/gentoomaniac/trello/pkg/storage"
 )
 
 const (
@@ -28,15 +29,17 @@ const (
 type Server struct {
 	db  *pgxpool.Pool
 	cfg config.Config
-	mux *http.ServeMux
+	// store keeps the contents of attachments.
+	store storage.Store
+	mux   *http.ServeMux
 	// ctx ends the event streams and the listener when the server shuts down.
 	ctx context.Context
 	hub *hub
 }
 
 // New returns the API handler. Live updates (see events.go) run until ctx is done.
-func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) http.Handler {
-	s := &Server{db: pool, cfg: cfg, mux: http.NewServeMux(), ctx: ctx, hub: newHub()}
+func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
+	s := &Server{db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub()}
 	go s.hub.listen(ctx, pool)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
@@ -50,6 +53,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) http.Handle
 	s.registerCardLinkRoutes()
 	s.registerChecklistRoutes()
 	s.registerCommentRoutes()
+	s.registerAttachmentRoutes()
 	s.registerSearchRoutes()
 	s.registerEventRoutes()
 	s.registerChatRoutes()
@@ -61,17 +65,23 @@ type handler func(w http.ResponseWriter, r *http.Request, me *user) error
 
 // routeOpen registers an endpoint that also serves logged-out visitors.
 func (s *Server) routeOpen(pattern string, h handler) {
-	s.mux.HandleFunc(pattern, s.wrap(h, false))
+	s.mux.HandleFunc(pattern, s.wrap(h, false, maxBodyBytes))
 }
 
 // routeAuthed registers an endpoint that needs a logged-in user.
 func (s *Server) routeAuthed(pattern string, h handler) {
-	s.mux.HandleFunc(pattern, s.wrap(h, true))
+	s.mux.HandleFunc(pattern, s.wrap(h, true, maxBodyBytes))
 }
 
-func (s *Server) wrap(h handler, loginRequired bool) http.HandlerFunc {
+// routeUpload registers a logged-in endpoint that takes a file upload, so its body may be as
+// large as the upload limit allows.
+func (s *Server) routeUpload(pattern string, h handler) {
+	s.mux.HandleFunc(pattern, s.wrap(h, true, s.maxUploadBytes()+maxBodyBytes))
+}
+
+func (s *Server) wrap(h handler, loginRequired bool, maxBody int64) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		err := s.serve(w, r, h, loginRequired)
 		if err != nil {
 			writeError(w, r, err)
@@ -143,6 +153,9 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &apiErr):
 	case errors.Is(err, pgx.ErrNoRows):
+		apiErr = errNotFound
+	case errors.As(err, &pgErr) && pgErr.Code == "23503":
+		// A row this request refers to was deleted while it ran.
 		apiErr = errNotFound
 	case errors.As(err, &pgErr) && pgErr.Code == "23505":
 		apiErr = newError(http.StatusConflict, "already exists")
