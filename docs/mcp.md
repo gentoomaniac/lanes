@@ -1,0 +1,87 @@
+# MCP: let agents keep your boards up to date
+
+Lanes speaks the [Model Context Protocol](https://modelcontextprotocol.io), so Claude Code and
+other agents can read boards, create, move and update cards, comment and chat. The tools act as
+the owner of an API token and have exactly that user's rights: a board the user cannot see does
+not exist for the agent. Admin routes and token management are not reachable with a token.
+
+## 1. Create a token
+
+Open the profile dialog, "API tokens", pick a name and an expiry and copy the secret
+(`lanes_...`; it is shown once). Revoke it there when the agent is done. Give agents their own
+token, so that you can revoke it alone.
+
+## 2. Connect an agent
+
+**Streamable HTTP** (`/mcp` on your Lanes address; nothing to install):
+
+```
+claude mcp add --transport http lanes https://lanes.example.com/mcp \
+  --header "Authorization: Bearer lanes_..."
+```
+
+**stdio** (`lanes mcp` runs on the agent's machine and calls the Lanes API; it needs no
+database):
+
+```
+claude mcp add lanes -- lanes mcp --url https://lanes.example.com --token lanes_...
+```
+
+`--url` and `--token` can also be given as `LANES_URL` and `LANES_TOKEN`, which keeps the token
+out of the process list:
+
+```json
+{
+  "mcpServers": {
+    "lanes": {
+      "command": "lanes",
+      "args": ["mcp"],
+      "env": { "LANES_URL": "https://lanes.example.com", "LANES_TOKEN": "lanes_..." }
+    }
+  }
+}
+```
+
+The container image contains the binary, so no install is needed there either:
+`podman run -i --rm -e LANES_URL=... -e LANES_TOKEN=... ghcr.io/gentoomaniac/lanes-server:latest mcp`
+(use `localhost/lanes-server:latest` for a local build).
+
+## Tools
+
+Boards and lists can be named by title instead of id (case does not matter; an ambiguous title
+is an error that asks for the id). Cards are addressed by id, which `get_board` and
+`search_cards` return. Errors come back as tool errors with the API's message, for example
+"not found" for a board you cannot see.
+
+| Tool | What it does |
+|------|--------------|
+| `list_boards` | Boards you can see: id, title, visibility, team (paged) |
+| `get_board` | Lists with their cards (id, title, labels, due date, members), the board's labels and members; long lists are cut |
+| `create_board` | New board, optionally for a team and with a visibility |
+| `search_cards` | Cards by words in title or description, optionally on one board |
+| `get_card` | One card in full: description, checklists, latest comments, links, attachment metadata |
+| `create_card` | Card at the bottom of a list, with description, labels, due date, members |
+| `update_card` | Title, description, due date, labels and members (add/remove), archive |
+| `move_card` | To another list of the same board, at the top, bottom or an index |
+| `add_comment` | Comment on a card |
+| `create_list`, `rename_list`, `archive_list` | List management |
+| `add_checklist`, `set_checklist_item` | Checklists; check, uncheck or add an item |
+| `list_link_types`, `link_cards` | Relations such as "blocks" between cards |
+| `post_chat_message` | Message in a board's chat channel |
+| `list_notifications` | Your unread notifications |
+
+Labels are chosen by name from those the board has; creating labels and moving cards between
+boards are not offered.
+
+## Example: track your projects
+
+Give the agent a standing instruction, for example in `CLAUDE.md`:
+
+> Keep the Lanes board "My project" up to date. At the start of a task, `get_board` and find or
+> create the card for it (`create_card` in "To do"). When you start, `move_card` it to "Doing";
+> record decisions and findings with `add_comment`; tick checklist items with
+> `set_checklist_item`; when the work is merged, move it to "Done". Split larger work into a
+> checklist (`add_checklist`).
+
+You then see the progress live in the web app, and your own changes (a card moved back, a new
+priority in a comment) are what the agent reads next time.

@@ -162,6 +162,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
 | `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
 | `GET /api/healthz` | liveness, checks DB |
+| `POST /mcp` | MCP over streamable HTTP, bearer token only (see [mcp.md](mcp.md)) |
 
 ### API details
 
@@ -454,7 +455,7 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   ("mark as world"), the admin boards panel, the UI (member list with editor / viewer, board settings
   with owner, visibility and transfer).
 
-## API tokens, bot accounts and MCP (step 1 built)
+## API tokens, bot accounts and MCP (steps 1 and 3 built)
 
 Asked by the user on 2026-12-15 ("an MCP connection to have agents use it and move cards; a
 separate user type for those"). Today the JSON API under `/api` is complete for the web app,
@@ -515,10 +516,28 @@ contract. Plan, in three steps:
    write boards, chat), allowed boards, and whether it may create boards. Activity and
    notifications name the bot and its owner (person or team). A team bot can only be added to
    boards and teams it is allowed into by that team's admins.
-3. **MCP server.** `lanes mcp` (stdio, for local agents) and `/mcp` (streamable HTTP, bearer
-   token) exposing tools over the same API: list boards, read a board, search cards, create,
-   update and move cards, comment, set labels, due dates and members, link cards, post to chat.
-   It acts with the token's user or bot permissions only.
+3. **MCP server.** Built (`pkg/mcp`, user docs in [mcp.md](mcp.md)). `lanes mcp --url --token`
+   (stdio, for local agents; needs no database) and `/mcp` (streamable HTTP, bearer token).
+   - **SDK:** the official `github.com/modelcontextprotocol/go-sdk`, pinned at v1.9.1 (stable,
+     maintained with the protocol authors, typed tool handlers with JSON schemas inferred from
+     the Go structs, stdio and streamable HTTP transports built in) instead of
+     `mark3labs/mcp-go`.
+   - **One tool layer over the REST API.** The tools use a small `Client` (bearer token, JSON,
+     API errors as `APIError`). `lanes mcp` gives it an HTTP transport; `/mcp` gives it a
+     round tripper that calls the API mux directly, with the caller's own `Authorization`
+     header. So both go through the same authentication, token checks, rate limit and permission
+     checks as the REST API, with no second permission model. The tools never name roles or
+     visibilities; they pass them through.
+   - `/mcp` is stateless (no sessions; every request carries its token) and answers 401 without
+     a valid token, checked with `GET /api/me` before any MCP handling. The SDK's DNS rebinding
+     check is off because requests arrive from nginx on localhost with the public Host header,
+     and the server trusts a bearer token, not the network.
+   - Tools take boards and lists by id or title (ambiguity is an error), cards by id, labels and
+     members by name; outputs are compact. API errors become tool errors with the API's message.
+   - Limits of the API show through: moving a card to another board is not possible, search has
+     no board filter (the tool filters), and the board view carries `has_description` instead
+     of a description excerpt. Not built: MCP resources and prompts, creating labels, bot
+     accounts and scopes (step 2).
 
 ## Registration modes
 

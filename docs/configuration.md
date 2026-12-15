@@ -1,10 +1,10 @@
 # Configuration
 
-Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
+Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; `lanes mcp` takes only the two MCP variables below):
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `DATABASE_URL` | required | PostgreSQL connection URL |
+| `DATABASE_URL` | required by `serve` and `migrate` | PostgreSQL connection URL |
 | `LISTEN_ADDR` | `:8000` | Address the HTTP server listens on |
 | `COOKIE_SECURE` | `false` | Mark the session cookie Secure (set `true` behind HTTPS) |
 | `ATTACHMENTS_DIR` | `/var/lib/lanes/files` | Directory where uploaded files are stored |
@@ -18,6 +18,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
 | `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
 | `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail |
+| `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
 
 The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the
 "Email" tab of the server settings (with a "Send test mail" button), and the stored values win.
@@ -40,7 +41,8 @@ a time, five starts per user and hour, 2 GiB of downloads per import and 20 GiB 
 constants and assume one server process; the queue and the rate limit are kept in memory.
 
 `-v` / `-vv` give more log output (the pod runs the server with `-vv`). `lanes migrate` only
-applies the database migrations.
+applies the database migrations. `lanes mcp` is a client of the API and needs no database. The server
+also serves MCP over HTTP at `/mcp` (bearer token); see [mcp.md](mcp.md).
 
 ## Deployment
 

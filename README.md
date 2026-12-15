@@ -83,7 +83,8 @@ It serves on port 8080 too (`LANES_PORT` changes that). The default database pas
 ## Documentation
 
 More in [docs/](docs/README.md): [architecture](docs/architecture.md),
-[configuration](docs/configuration.md), [development](docs/development.md),
+[configuration](docs/configuration.md), [agents through MCP](docs/mcp.md),
+[development](docs/development.md),
 [CI and releases](docs/ci.md), [design and decisions](docs/design.md). The task queue is in
 [TASKS.md](TASKS.md), open questions in [QUESTIONS.md](QUESTIONS.md).
 

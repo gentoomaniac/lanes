@@ -5,6 +5,7 @@
 | [architecture.md](architecture.md) | How the parts fit together |
 | [configuration.md](configuration.md) | Server settings, environment variables, deployment options |
 | [development.md](development.md) | Building, checks, running locally |
+| [mcp.md](mcp.md) | Connecting agents (Claude Code and others) through MCP: tokens, setup, tools |
 | [ci.md](ci.md) | GitHub Actions workflows and how to cut a release |
 | [design.md](design.md) | Design and decisions: data model, permissions, API, features and plans |
 | [research.md](research.md) | Research on Trello's look and features behind the feature set |
