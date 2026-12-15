@@ -400,7 +400,10 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   account; on a team board the owner is the team and the creator is the team member.
 - **Members.** People and teams can be added to a board. Members of a member team are board
   members. The owner is always a member (for a team owner: all its members).
-- **One permission level.** All members have the same permissions: edit lists, cards, labels,
+- **Viewers** (user, 2026-12-15: "rename observer role to viewer"): the read-only role stays,
+  renamed from `observer` to `viewer` in API, database and UI. A member is either a full
+  member or a viewer; viewers read, never write.
+- **One permission level.** All full members have the same permissions: edit lists, cards, labels,
   comments, attachments and links, rename the board, change its background, add and remove
   members (except the owner). Only the owner deletes the board, changes its visibility and
   transfers it. "The owner" is the account for a personal board and the team's owners and
@@ -424,7 +427,29 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   ("mark as world"), the admin boards panel, the UI (member list without roles, board settings
   with owner, visibility and transfer).
 
-## Registration modes
+## API tokens, bot accounts and MCP (planned)
+
+Asked by the user on 2026-12-15 ("an MCP connection to have agents use it and move cards; a
+separate user type for those"). Today the JSON API under `/api` is complete for the web app,
+but only usable with a browser session (cookie plus CSRF header) and not documented as a
+contract. Plan, in three steps:
+
+1. **API tokens and API docs.** Personal access tokens (`Authorization: Bearer lanes_...`,
+   stored hashed, named, optional expiry, last-used time, revocable in the profile) that act as
+   their user; no CSRF for token requests; per-token rate limit. An OpenAPI description of
+   `/api` served at `/api/openapi.json` and checked in tests against the registered routes.
+2. **Bot accounts** (the separate user type). Created by a user or an admin, owned by that
+   user; no password and no login page, token only; shown with a "bot" badge; cannot be
+   instance admin. Added to boards and teams like people (member or viewer), so the board
+   decides what a bot may touch. Settings per bot: scopes on its tokens (read, write cards,
+   write boards, chat), allowed boards, and whether it may create boards. Activity and
+   notifications name the bot and its owner.
+3. **MCP server.** `lanes mcp` (stdio, for local agents) and `/mcp` (streamable HTTP, bearer
+   token) exposing tools over the same API: list boards, read a board, search cards, create,
+   update and move cards, comment, set labels, due dates and members, link cards, post to chat.
+   It acts with the token's user or bot permissions only.
+
+
 
 Built. An instance-wide setting stored in `server_settings`
 (`registration_mode`, edited by instance admins through `GET/PATCH /api/admin/settings` and the

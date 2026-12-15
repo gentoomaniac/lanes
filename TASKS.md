@@ -26,7 +26,8 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    visibility and transfers; visibility members | instance ("Public") | world (with link,
    without login), replacing public boards and board roles. Covers the earlier "external
    boards" and "team admins manage all team boards" tasks. See "Board ownership and access" in
-   docs/design.md. After notifications and the admin boards panel merge (both build on the
+   docs/design.md. Includes renaming the observer role to viewer (user, 2026-12-15). After
+   notifications and the admin boards panel merge (both build on the
    current roles and get adapted here).
 7. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
    updates etc.; which notifications to send can be set in the user settings"). Desktop/system
@@ -39,6 +40,13 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    (reverse proxy or the self-signed flag); the settings page says so when unavailable. Web Push
    (notifications with no tab open, service worker + VAPID keys) is a later step. After
    notifications merges.
+8. **API tokens and API docs** (user, 2026-12-15, for agents). Personal access tokens and an
+   OpenAPI description; see "API tokens, bot accounts and MCP" in docs/design.md. After board
+   ownership and access.
+9. **Bot accounts** (user, 2026-12-15: "a separate user type"). Token-only users owned by a
+   person, with scoped tokens and board/team membership. After API tokens.
+10. **MCP server** (user, 2026-12-15: "agents use it and move cards"). `lanes mcp` (stdio) and
+   `/mcp` (HTTP) over the API with the token's permissions. After bot accounts.
 
 ## Later
 
