@@ -334,8 +334,8 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   stream for everything (decided 2026-12-15; before, each tab had a board and a chat stream and
   three tabs stalled every further request). `GET /api/me/events` carries the chat events of the
   logged-in user (see Chat) and, with `?board=<id>`, the events of that one board. Logged-out
-  visitors use the same endpoint with the `board` of a public board and get no chat events;
-  without a board they get `401`. The board needs the `observer` role (`401`/`404` as for the
+  visitors use the same endpoint with the `board` of a world board and get no chat events;
+  without a board they get `401`. The board needs at least the `reader` role (`401`/`404` as for the
   board itself, a malformed id is a `404`), checked before the stream starts. The old
   `GET /api/boards/{id}/events` and `GET /api/chat/events` are gone (there were no other clients).
   Notifications go through this stream too (frames named `notification`).
@@ -726,13 +726,13 @@ Built: the mailer and settings, invite mails, password reset links.
 Built. The "Boards" tab of `/admin` (instance admins) lists and manages every board.
 
 - **Metadata only.** `GET /api/admin/boards` returns `{boards, next_cursor}`: per board `id, title,
-  team {id, name} | null, owner {id, name}, visibility, archived, member_count, card_count,
-  last_activity, created_at, is_member`. No card titles, lists or comments. Reading a board's
+  owner_user {id, name} | null, owner_team {id, name} | null, created_by {id, name}, visibility,
+  archived, member_count, card_count, last_activity, created_at, is_member`. No card titles, lists or comments. Reading a board's
   content needs the explicit **join** (decided with the user, 2026-12-15): instance admins get no
   implicit read access, so that looking at a board leaves a trace.
 - **One query.** Counts and the last activity are scalar subqueries in a single statement, not a
-  query per board. `member_count` counts explicit members plus the team's members of
-  team-visible boards. `last_activity` is the newest of the board's creation, its activity rows
+  query per board. `member_count` counts the people with a role on the board: the owner, explicit
+  members and the people of the owning and member teams. `last_activity` is the newest of the board's creation, its activity rows
   and its cards' `updated_at`; `card_count` ignores archived cards. Pages hold 50 boards ordered
   by `(last_activity, id)` descending; `next_cursor` is `<last_activity in microseconds>.<id>`.
   Filters: `q` (title substring), `owner_team_id` (an id, or `personal` for boards owned by an
@@ -740,30 +740,29 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
   the user has a role, like `member_count`; `relation=owner` keeps those they own, as an account
   or as an owner or admin of the owning team, `relation=member` is the default; an unknown user
   gives an empty list).
-- **Join.** `POST /api/admin/boards/{id}/join` makes the admin explicit board admin (also lifting
-  a lower board role) and inserts an `activity` row of kind `admin_joined`; a `members.changed`
-  event and `channels.changed` for the admin follow. An admin who already administers the board changes nothing. Leaving is the
+- **Join.** `POST /api/admin/boards/{id}/join` makes the admin an explicit editor (also lifting
+  a viewer) and inserts an `activity` row of kind `admin_joined`; a `members.changed`
+  event and `channels.changed` for the admin follow. An admin who is already an editor or the owner changes nothing. Leaving is the
   normal member removal.
-- **Change.** `PATCH` takes `archived`, `visibility`, `team_id` (a team, or `null` for personal)
-  and `owner_id`. Making a team board personal needs `owner_id`; team visibility needs a team;
-  an `owner_id` must be an active user and becomes board admin (the old owner keeps their
-  role). Every change that gives someone access is recorded in the same transaction (an admin
-  could otherwise transfer a board to themselves and back): `admin_transferred` {from, to} (plus
-  `admin_joined` when the new owner is the admin), `admin_moved` {from_team, to_team},
+- **Change.** `PATCH` takes `archived`, `visibility` and a transfer: `owner_user_id` (an active
+  user) or `owner_team_id` (not both). The previous owner stays on the board as an editor, like
+  after a transfer by the owner. Every change that gives someone access is recorded in the same
+  transaction (an admin could otherwise transfer a board to themselves and back):
+  `admin_transferred` {from, to} (plus `admin_joined` when the new owner is the admin),
   `admin_visibility` {from, to}; archiving records nothing. Sends `board.updated`, `members.changed` and `channels.changed` (chat channels follow
   boards).
-- **Delete.** Same path as the board admin's delete (`deleteBoardAfter` in `boards.go`): rows,
+- **Delete.** Same path as the owner's delete (`deleteBoardAfter` in `boards.go`): rows,
   then attachment files after the commit, then `board.deleted`.
 - **Locks.** Every request (the two GETs too) runs `requireActiveAdminTx` in its transaction. A
   change that names an owner first locks the admin and the owner user rows together in id order
-  (`lockUsersInOrder`), then team, then board. Rule for every transaction that locks several user
+  (`lockUsersInOrder`), then the team, then the board. Rule for every transaction that locks several user
   rows: take all of them in one statement ordered by id (`patchUser` locks the active admins and
   its target that way), so that no two transactions wait for each other's row.
   `lockTeam` and `lockBoard` answer 404 when the row is gone.
-- **Frontend.** `web/src/pages/BoardsTab.tsx`: a table (team and owner columns) with search, team, user
-  (a picker over all accounts, deactivated ones marked, with an owner or member role), visibility and
-  archived filters, "Load more" paging and a row menu (open, join, archive/restore, visibility,
-  move to team, make personal, transfer owner, delete). Join and delete confirm in a dialog
+- **Frontend.** `web/src/pages/BoardsTab.tsx`: a table (owner column) with search, owner (team or
+  "personal"), user (a picker over all accounts, deactivated ones marked, with an owner or member
+  role), visibility and archived filters, "Load more" paging and a row menu (open, join,
+  archive/restore, visibility, transfer to a team, transfer to a person, delete). Join and delete confirm in a dialog
   (join says it is recorded; delete asks for the board title). On a phone the rows stack.
 
 ## Chat
@@ -777,10 +776,10 @@ indicators come in a later round.
   unread badge. Clicking it opens a ~360 px side panel that pushes the page content aside (the
   board stays usable); on phones it covers the screen. Open/closed and the last channel are
   remembered per browser (localStorage).
-- **Channels.** Every team has a channel (team members) and every board has one (its real
-  members, not people who merely view an external board). No direct messages (user,
-  2026-12-15). Reading needs membership; writing needs team membership or board role member
-  (observers read only, as in Permissions). The panel lists the channels with unread
+- **Channels.** Every team has a channel (team members) and every board has one (its members:
+  the owner, editors and viewers, also through teams; not people who merely read an instance or
+  world board). No direct messages (user, 2026-12-15). Reading needs membership; writing needs
+  team membership or the board role editor (viewers read only, as in Permissions). The panel lists the channels with unread
   counts; on a board page the board's channel is preselected.
 - **Messages and history.** Stored in Postgres, loaded newest first in pages of 50 with
   infinite scroll back. Markdown like card comments (sanitized). Own messages can be edited and
@@ -820,10 +819,10 @@ Backend decisions taken while building:
   deletes its channel and messages (`ON DELETE CASCADE`).
 - **Who may do what.** Chat needs a login; logged-out visitors get `401` everywhere. Only real
   members have access (user, 2026-12-15): a team channel needs team membership; a board channel
-  needs an explicit `board_members` row or, on a team-visible board, team membership (the
-  `memberOfBoardJoin` / `isMemberOfBoard` predicate). Seeing a public/external board gives no
-  access to its channel (`404` on every endpoint, no events). Write needs, on top of that,
-  the effective role member (observers read only) and an open board; members keep reading the
+  needs a member role on the board, the `isMemberOfBoard` predicate, which asks
+  `board_access_level` (owner, editor, viewer, also through the owning or a member team). Reading an
+  instance or world board gives no access to its channel (`404` on every endpoint, no events).
+  Write needs, on top of that, the effective role editor (viewers read only) and an open board; members keep reading the
   history of an archived board but cannot write there (`403`). A channel the user cannot read
   is a `404`. One query (`channelsOf`) decides all of this for the channel list, the REST
   handlers and the event stream, so they cannot drift apart. The list leaves out archived boards.
@@ -853,7 +852,7 @@ API (all under `/api/chat`, all need a login):
 | `GET /channels` | `[{id, kind, team_id, board_id, name, team_name, can_write, unread, unread_mentions}]`, teams first, then boards by name |
 | `GET /channels/{id}/messages?before=&limit=` | top-level messages, `{messages (oldest first), has_more}`; the newest page by default, `before` is the id of the oldest message already loaded; `limit` 1 to 50 (default 50) |
 | `POST /channels/{id}/messages` | `{body, parent_id?}` creates a message or a reply; `201` with the message |
-| `GET /channels/{id}/members` | `[{id, name, avatar_color}]`, the people the `@` picker offers (team members, or board members plus the team's members on team-visible boards) |
+| `GET /channels/{id}/members` | `[{id, name, avatar_color}]`, the people the `@` picker offers (team members, or the people with a role on the board) |
 | `PUT /channels/{id}/read` | marks everything as read; `204` |
 | `GET /messages/{id}` | one message (the client fetches it when an event arrives, so that refs are resolved for it) |
 | `GET /messages/{id}/replies` | all replies of a message, oldest first (threads are not paged) |
@@ -901,7 +900,7 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
   chip opens the card route (`/b/<board>/c/<id>`); `null` refs render as "#hidden card".
   Chips carry only an in-app path in `data-href`, which the click handler accepts only if it
   starts with `/`.
-- Known gaps: on a board the user only views (public) the panel has no channel; threads are not paged; the
+- Known gaps: on a board the user only reads (instance or world) the panel has no channel; threads are not paged; the
   message toolbar (reply, edit, delete) is shown on hover, and always on phones.
 
 ## Card links
@@ -964,13 +963,13 @@ API (all need a login except the card's links, which follow the card's read acce
 
 | Method & path | Notes |
 |---------------|-------|
-| `GET /api/link-types[?board_id=]` | global types, plus the board's types when `board_id` is given (observer on that board); each has `link_count`: instance admins get the full count, everybody else only the links that touch the requested board (0 without `board_id`), so counts do not reveal activity on boards they cannot see |
+| `GET /api/link-types[?board_id=]` | global types, plus the board's types when `board_id` is given (reader on that board); each has `link_count`: instance admins get the full count, everybody else only the links that touch the requested board (0 without `board_id`), so counts do not reveal activity on boards they cannot see |
 | `POST /api/link-types` | `{board_id?, outward_name, inward_name, symmetric, blocks_target}`; global: instance admin (403 otherwise), board: board member. A symmetric type has one name (inward is set to outward); `symmetric` and `blocks_target` together is 400 |
 | `PATCH /api/link-types/{id}` | names and flags; the flags of a type that has links are fixed (409), because stored directions only mean something for the flags they were created under |
 | `DELETE /api/link-types/{id}[?move_to=]` | 409 while links use it and no `move_to`; `move_to` must have the same flags and be global, or a type of the same board (400); a moved link that would duplicate an existing one of the target type is dropped |
 | `GET /api/cards/{id}/links` | `[{id, link_type_id, name, direction, blocks_target, other}]`: `name` is the type's name seen from this card, `other` is `{hidden:false, id, title, board_id, board_title, list_id, list_title, done}` or, without read access, `{hidden:true}` only |
 | `POST /api/cards/{id}/links` | `{link_type_id, other_card_id, direction: outward\|inward}` ("this card blocks other" = outward); 201 with the link as seen from this card; 409 for a duplicate or a blocking cycle; 400 for a self link or a board type used between cards of other boards |
-| `DELETE /api/card-links/{id}` | member of the board of either card (404 without any access, 403 as observer) |
+| `DELETE /api/card-links/{id}` | editor of the board of either card (404 without any access, 403 as viewer or reader) |
 | `PATCH /api/lists/{id}` | gains `is_done` |
 
 - **Access.** Creating needs member rights on the card's board and read access to the other card
@@ -1035,7 +1034,7 @@ Built. Files of cards and photos for board backgrounds.
   multipart framing. Response: `{id, card_id, filename, content_type, size_bytes, uploaded_by,
   created_at}`; the card detail has them as `attachments`, the card summaries on the board have
   `attachment_count` and `cover_attachment_id`.
-- **Download.** `GET /api/attachments/{id}` needs the observer role of the board, so public
+- **Download.** `GET /api/attachments/{id}` needs the reader role of the board, so world
   boards work logged out. It uses `http.ServeContent` (Range, `If-None-Match`; the ETag is the
   attachment id, `Cache-Control: private, no-cache`). The type is **sniffed from the first 512
   bytes** (`http.DetectContentType`) when the file is uploaded; the filename and the client's
@@ -1043,14 +1042,14 @@ Built. Files of cards and photos for board backgrounds.
   `Content-Security-Policy: sandbox`; only PNG, JPEG, GIF and WebP are `Content-Disposition:
   inline`, everything else (SVG, HTML, text, ...) is `attachment`, so uploaded files cannot run
   script on the app's origin.
-- **Delete.** `DELETE /api/attachments/{id}`: the uploader or a board admin (a member may
-  delete only their own files). Deleting a card, list, board or team deletes its attachment rows
+- **Delete.** `DELETE /api/attachments/{id}`: any editor of the board (all editors are equal,
+  not only the uploader). Deleting a card, list, board or team deletes its attachment rows
   in the same transaction and the files after the commit; a failure there is logged and leaves
   an orphan file, which is harmless.
 - **Cover.** `PATCH /api/cards/{id}` with `cover_attachment_id` (an image attachment of that
   card, or `null`); deleting the attachment clears it (`ON DELETE SET NULL`). The card front shows the
   image above the colour cover.
-- **Board photo.** `POST /api/boards/{id}/background-image` (board admin, images only) stores the
+- **Board photo.** `POST /api/boards/{id}/background-image` (editor, images only) stores the
   photo with `card_id NULL` and sets `background` to `image:<id>`; the previous photo is
   deleted, as is the photo when the background is changed to a colour or gradient. `image:`
   cannot be set through `PATCH`/`POST /api/boards`.
@@ -1119,9 +1118,8 @@ cards you create. Built as part of the activity log task. Defaults taken:
   transaction inserts notifications for the watchers and the directly affected users.
   Due-soon notifications come from a small periodic job in the server. Notifications older than
   90 days are deleted.
-- **Who can watch.** Only real members (explicit board member, or team member of a
-  team-visible board), the same rule as board chat; outsiders viewing an external board can't
-  watch it. Losing access drops the watches and stops notifications.
+- **Who can watch.** Only members of the board (owner, editor, viewer, also through
+  teams), the same rule as board chat; readers of an instance or world board can't watch it. Losing access drops the watches and stops notifications.
 - **Live.** New notifications go to the tab's one stream, `GET /api/me/events` (built, see
   Live updates), as frames named `notification` next to `board` and `chat`.
 - **Email** copies (per-user setting, off by default) come with the SMTP task. The hook: every
@@ -1163,11 +1161,14 @@ cards you create. Built as part of the activity log task. Defaults taken:
 - **Watch locks.** Every path that adds a watch (the watch endpoints, `autoWatch`) holds
   `lockBoard` on the board, and `dropWatchesWithoutMembership` locks the affected boards `FOR
   UPDATE` (id order, after any team lock) before deleting, so a watch cannot appear after the
-  cleanup of a removal. Unwatching needs membership too (`403` for those who only view a public
+  cleanup of a removal. Unwatching needs membership too (`403` for those who only read a public
   board).
-- **Access loss.** Removing a board member, a team member, or changing a board's visibility or
-  team deletes the watches of users who are no longer members of that board
-  (`dropWatchesWithoutMembership`). Deleting a card, list or board deletes its watches (triggers).
+- **Access loss.** Removing a board member or a member team, removing a person from the owning or a
+  member team, and deleting a team delete the watches of users who are no longer members of that
+  board (`dropWatchesWithoutMembership`, which asks `board_access_level`). A change of visibility
+  or ownership takes nobody out of the members (a transfer keeps the previous owner as an
+  editor), so it drops no watches; readers cannot watch anyway. What a user can read is checked
+  again for every notification (`canReadSQL`), so no entry outlives the access. Deleting a card, list or board deletes its watches (triggers).
 - **Jobs** (`pkg/api/notification_jobs.go`). Every server process runs them at start and then
   every 5 minutes, under the session advisory lock `NotificationJobsLockID` (a process that does
   not get it skips the round). A run is capped at 30 s and works in batches of their own
@@ -1213,8 +1214,8 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   not the `MAX_UPLOAD_MB` setting of the attachments.
 - **Target:** a new board owned by the importing user, personal or in a team where the user can
   create boards; title, background colour (Trello `prefs.background` colour names mapped to the
-  nearest preset, photos become a gradient) and visibility (private for personal boards, team for
-  team boards; Trello "public" becomes external only if the user ticks it).
+  nearest preset, photos become a gradient) and visibility (`members` unless the importer
+  chooses `instance` or `world` in the dialog; Trello's own visibility is not carried over).
 - **Mapping:** lists (order from `pos`, `closed` → archived), cards (order, `closed` → archived,
   name, desc, `start`, `due`, `dueComplete`, cover colour), labels (Trello colours incl.
   `_dark`/`_light` variants mapped to the nearest Lanes colour; unnamed labels kept), checklists
@@ -1245,10 +1246,11 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
     email starts with the username (at most 3, found with one query for all members; no email
     or admin flag is returned). Nothing is stored.
   - `POST /api/import/trello` takes the same `file` plus a JSON field `options`:
-    `{team_id: uuid|null, external: bool, mapping: {trello_member_id: user_id|null}}` and
+    `{owner_team_id: uuid|null, visibility: "members"|"instance"|"world", mapping: {trello_member_id: user_id|null}}` and
     answers 201 with the new board. Everything is written in one transaction
-    (`trelloimport.Import`); a failure leaves nothing behind. The board owner and admin is the
-    importer; mapped users become board members (role member) and card members. Chat channels
+    (`trelloimport.Import`); a failure leaves nothing behind. The board owner is the importer, or
+    the team when `owner_team_id` is set (the importer is the creator either way); mapped users
+    become board members (role editor) and card members. Chat channels
     are notified after the commit. Errors on a card or list name it.
   - **Permissions.** Logged in. A team target needs the same role as creating a board there
     (team member; a non-member gets 404 like for board creation, not 403). The role and the
@@ -1257,8 +1259,7 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
     cannot slip in between check and write. Mapped users must exist; for a team board they must be members of the team (400 otherwise); for a personal
     board anybody can be mapped, they become board members, which is how the board is shared.
     (There is no deactivated-user flag yet; when it exists, mapping to such a user is refused.)
-  - **Visibility:** `team_id` set gives `team`, otherwise `private`; `external: true` gives
-    `public` (the external setting of the "External boards" task renames it later).
+  - **Visibility:** the `visibility` option, `members` by default.
   - **Limits** (an export is untrusted input). Upload 25 MB. Counted while decoding, 400 when
     exceeded: labels 1,000, lists 1,000, members 1,000, cards 20,000, checklists 20,000,
     actions 100,000 (nulls count). Everything nested in those items (attachments, check items,
@@ -1288,8 +1289,8 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
     `*Originally by <full name>*` followed by the text.
   - **Frontend:** "Import from Trello" in the Create menu opens `/import/trello`: export
     instructions, a drop zone, the preview with warnings, the member table (suggestion
-    preselected when there is exactly one, "Someone else…" searches users), owner and external
-    options and the Import button, which opens the new board.
+    preselected when there is exactly one, "Someone else…" searches users), owner (me or one of my teams)
+    and visibility options and the Import button, which opens the new board.
   - An activity row of kind `board_imported` records the import (`data` has the summary).
 - Importing a whole Trello account through the API is built, see below.
 
