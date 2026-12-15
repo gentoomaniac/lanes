@@ -28,3 +28,8 @@
    `REGISTRATION_OPEN=false` kept as alias), invite links (expiry, uses, team invites,
    revocation), admin user management (create, reset password with forced change, deactivate),
    revocation that closes live streams; see "Registration modes" in docs/design.md.
+9. **Attachments** (2026-12-15). Pluggable storage with files on disk in a bind-mounted host
+   directory (`ATTACHMENTS_DIR`, `MAX_UPLOAD_MB`), upload with server-side type sniffing,
+   image previews, card covers, board background photos, safe downloads (sandbox CSP,
+   attachment disposition), streamed uploads through nginx, board-lock serialisation of
+   uploads and deletes; see "Attachments" in docs/design.md.

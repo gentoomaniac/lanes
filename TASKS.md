@@ -19,11 +19,10 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 3. **Activity log and notifications** (notifications detailed by the user 2026-12-15). Board and
    card activity, notification bell and panel, watch/unwatch cards, lists and boards, auto-watch
    settings, @mentions (cards and chat), due-soon. See "Notifications" in docs/design.md.
-4. **Attachments and the new card view** (asked by the user 2026-12-15, after a screenshot of
-   the Trello Android card view). Attachments through a pluggable storage interface, first
-   backend files on disk in a bind-mounted host directory (upload, image preview, set as cover,
-   board background photos), card activity section, quick actions row, compact header with
-   board/list and Move, phone layout with full-width rows. See "Card view" in docs/design.md.
+4. **New card view** (asked by the user 2026-12-15, after a screenshot of the Trello Android
+   card view; attachments are done). Card activity section, quick actions row, compact header
+   with board/list and Move, phone layout with full-width rows. See "Card view" in
+   docs/design.md.
 5. **External boards** (user, 2026-12-15). Rename "public" visibility to "external" (API,
    migration, UI, docs); search option "include external boards".
 6. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server

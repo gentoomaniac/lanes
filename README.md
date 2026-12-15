@@ -44,7 +44,7 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Chat side panel with channels, threads, `#card` links and `@mentions` | Done |
 | Card dependencies (blocks, relates to, parent of, with editable link types) | Planned |
 | Activity log and notifications | Planned |
-| Attachments | In progress |
+| Attachments (files, image previews, covers, board background photos) | Done |
 | New card view (quick actions, activity, phone layout) | Planned |
 | Registration modes (open, invite-only, admin-created) and server settings | Done |
 | External boards (the current "public" visibility, renamed) | Planned |
