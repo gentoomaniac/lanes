@@ -1,0 +1,54 @@
+# Alternative to the podman pod (deploy/pod.yaml): `docker compose up -d` pulls the released
+# images; add `--build` to build them from this checkout instead. The app is at
+# http://<host>:${LANES_PORT:-8080}.
+#
+# The defaults below are for a LAN test. Set POSTGRES_PASSWORD (and COOKIE_SECURE=true behind
+# HTTPS) before exposing this anywhere else. The password cannot be changed after the first
+# start without also changing it inside the database.
+services:
+  postgres:
+    image: docker.io/library/postgres:17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lanes}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lanes}
+      POSTGRES_DB: ${POSTGRES_DB:-lanes}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  server:
+    image: ghcr.io/gentoomaniac/lanes-server:latest
+    build:
+      context: .
+      dockerfile: deploy/Containerfile.server
+    command: ["-vv", "serve"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-lanes}:${POSTGRES_PASSWORD:-lanes}@postgres:5432/${POSTGRES_DB:-lanes}?sslmode=disable
+      LISTEN_ADDR: ":8000"
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    image: ghcr.io/gentoomaniac/lanes-web:latest
+    build:
+      context: .
+      dockerfile: deploy/Containerfile.web
+    environment:
+      LANES_SERVER_ADDR: server:8000
+    ports:
+      - "${LANES_PORT:-8080}:80"
+    depends_on:
+      - server
+    restart: unless-stopped
+
+volumes:
+  pgdata:

@@ -462,6 +462,22 @@ inside the pod and this is a LAN setup. The server retries its database connecti
 minutes, so it survives Postgres starting later. nginx proxies `/api/` to `127.0.0.1:8000`, with
 buffering off and a one hour read timeout for `/api/boards/{id}/events` (SSE).
 
+#### docker-compose alternative
+
+`docker-compose.yml` (docker compose or `podman-compose`) runs the same three containers:
+`docker compose up -d` pulls `ghcr.io/gentoomaniac/lanes-{server,web}:latest` (see
+[ci.md](ci.md)), `docker compose up -d --build` builds them from the checkout. Settings come
+from the environment or an `.env` file: `LANES_PORT` (host port, default `8080`),
+`POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB` (default `lanes`), `COOKIE_SECURE`,
+`REGISTRATION_OPEN`. The defaults match `deploy/pod.yaml` and are only fine for a LAN test:
+set a real `POSTGRES_PASSWORD` before the first start and `COOKIE_SECURE=true` behind HTTPS.
+Data lives in the named volume `pgdata`.
+
+Unlike in the pod, the server is a separate host there, so nginx reads its upstream from
+`LANES_SERVER_ADDR` (the nginx image renders `deploy/nginx.conf` as a template at start). It
+defaults to `127.0.0.1:8000` for the pod; compose sets it to `server:8000`. nginx resolves the
+name once at start, so restart `web` after recreating `server`.
+
 `deploy/Containerfile.web` is a two-stage build: a node stage runs `npm ci && npm run build` in
 `web/`, and nginx serves the resulting `web/dist`.
 
