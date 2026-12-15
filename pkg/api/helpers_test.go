@@ -45,6 +45,8 @@ type client struct {
 	url  string
 	http *http.Client
 	id   string
+	// clientID is sent as X-Client-Id when set, like a browser tab does.
+	clientID string
 }
 
 func (e *env) newClient() *client {
@@ -83,6 +85,9 @@ func (c *client) send(method, path string, body any, withCSRF bool, out any) (in
 	req, err := http.NewRequest(method, c.url+path, &reader)
 	if err != nil {
 		c.t.Fatal(err)
+	}
+	if c.clientID != "" {
+		req.Header.Set("X-Client-Id", c.clientID)
 	}
 	if withCSRF {
 		req.Header.Set("X-Requested-With", "lanes")

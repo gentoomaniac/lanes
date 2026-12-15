@@ -213,6 +213,7 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleOwner); err != nil {
 		return err
 	}
+	s.notifyTeamBoards(r, teamID, "board.deleted") // before the cascade removes the boards
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
 		return err
 	}
@@ -248,6 +249,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
+	s.notifyTeamBoards(r, teamID, "members.changed")
 	return s.writeTeam(w, r, http.StatusCreated, teamID, actorRole)
 }
 
@@ -296,6 +298,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
+	s.notifyTeamBoards(r, teamID, "members.changed")
 	return s.writeTeam(w, r, http.StatusOK, teamID, actorRole)
 }
 
@@ -331,6 +334,7 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
+	s.notifyTeamBoards(r, teamID, "members.changed")
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

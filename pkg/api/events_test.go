@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -155,7 +156,6 @@ func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
 	stream := bob.mustOpenStream(boardID)
 
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/members/"+bob.id, nil)
-	e.notifyBoard(boardID, "members.changed")
 
 	stream.expectClosed()
 	stream.expectNoEvent()
@@ -178,4 +178,55 @@ func TestAnonymousVisitorsCanFollowPublicBoardsOnly(t *testing.T) {
 	if _, status := e.register("bob").openStream(privateID); status != http.StatusNotFound {
 		t.Fatalf("stranger on private board: status %d", status)
 	}
+}
+
+func TestCardMoveByAnotherUserReachesTheSubscriberWithTheClientID(t *testing.T) {
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	bob := e.register("bob")
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": bob.id, "role": "member"})
+	cardID := f.addCard(f.todo, "Ship it")
+	stream := bob.mustOpenStream(f.boardID)
+
+	f.owner.clientID = "tab-of-owner"
+	f.owner.expect(http.StatusOK, "POST", "/api/cards/"+cardID+"/move", obj{"list_id": f.done, "index": 0})
+
+	got := stream.next()
+	want := obj{"board_id": f.boardID, "type": "card.moved", "card_id": cardID, "list_id": f.done, "client_id": "tab-of-owner"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	stream.expectNoEvent()
+}
+
+func TestChangesToWhatACardShowsEmitEvents(t *testing.T) {
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	cardID := f.addCard(f.todo, "Plan")
+	stream := f.owner.mustOpenStream(f.boardID)
+
+	checklist := f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+cardID+"/checklists", obj{"title": "Steps"})
+	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+cardID+"/comments", obj{"body": "Looks good"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+cardID, obj{"title": "Plan B"})
+	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/checklists/"+id(checklist), nil)
+
+	for _, want := range []string{"card.detail", "card.detail", "card.updated", "card.detail"} {
+		if got := stream.next(); got["type"] != want {
+			t.Fatalf("got %v, want type %s", got, want)
+		}
+	}
+}
+
+func TestRemovingATeamMemberEndsTheirStreamOnTeamBoards(t *testing.T) {
+	e := newEnv(t)
+	ada := e.register("ada")
+	bob := e.register("bob")
+	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
+	boardID := createBoard(ada, obj{"title": "Sprint", "team_id": teamID, "visibility": "team"})
+	stream := bob.mustOpenStream(boardID)
+
+	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+teamID+"/members/"+bob.id, nil)
+
+	stream.expectClosed()
 }

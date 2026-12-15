@@ -180,6 +180,40 @@ board view (cards: archived ones, including those in archived lists).
 `activity` table (`kind` = `card_created`, `card_moved`, `card_archived`, `list_created`,
 `comment_added`); there is no endpoint to read it yet.
 
+### Live updates
+
+Changes reach everybody who has the board open through Server-Sent Events, without reloading.
+
+- **Sending.** After a change is committed, the handler calls `s.notify(r, event{...})`
+  (`pkg/api/events.go`), which runs `pg_notify('board_events', payload)`. The notify is a separate
+  statement right after the change, not part of its transaction (the handlers mostly run single
+  autocommit statements); if it fails it is logged and clients catch up on their next reconnect.
+- **Payload** (JSON, ids only): `{board_id, type, card_id?, list_id?, client_id?}`. Types:
+  `board.updated` (board settings, labels), `board.deleted` (also sent for each board of a deleted
+  team), `members.changed` (board members, and the members of the team for every board of that
+  team), `list.created|updated|moved`, `card.created|updated|moved|deleted`, `card.detail`
+  (card labels, members, checklists, comments). `card_id` on `card.detail` is left out when the
+  handler did not resolve it (checklist items, comment edits); clients treat that as "any card".
+  Stars and team renames are not events: nobody else's view shows them.
+- **Receiving.** Each server process keeps one dedicated `LISTEN board_events` connection and
+  fans events out in process to the open streams of the board (`hub`). A stream that falls 32
+  events behind is dropped, so a slow client cannot block the others. If the LISTEN connection
+  breaks, all streams are closed and it reconnects with backoff (1s to 30s); browsers reconnect
+  and refetch.
+- **`GET /api/boards/{id}/events`** needs the `observer` role (public boards work logged out;
+  `401`/`404` as for the board itself). Response is `text/event-stream`; the first line
+  `: connected` is sent once LISTEN is active, then one `data: <payload>` frame per event and a
+  `: ping` comment every 25s. Before each event the server checks the subscriber's access again;
+  if it is gone the stream ends without sending it. `board.deleted` is sent and ends the stream.
+- **`client_id`.** The frontend sends a random per-tab id as `X-Client-Id` on its requests; it is
+  copied into the events that request causes, so the tab can skip its own events (its optimistic
+  updates are already applied). Streams do not need the header.
+- **Frontend.** The board page opens an `EventSource`; on events from other tabs it refetches the
+  board (debounced, and not during a drag). The open card dialog refetches its card on events for
+  that card (or without a card id) and closes with a toast if the card was deleted or archived.
+  `board.deleted` or a lost stream with `401`/`404` on refetch sends the user home with a toast.
+  After a reconnect the board is refetched once.
+
 ## Repository layout
 
 ```

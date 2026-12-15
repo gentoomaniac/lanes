@@ -78,7 +78,8 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	if err != nil {
 		return err
 	}
 	var body struct {
@@ -101,6 +102,7 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -110,7 +112,8 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember)
+	if err != nil {
 		return err
 	}
 	var body struct {
@@ -135,6 +138,7 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	}
 	for _, c := range checklists {
 		if c.ID == checklistID {
+			s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 			writeJSON(w, http.StatusOK, c)
 			return nil
 		}
@@ -147,12 +151,14 @@ func (s *Server) deleteChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember)
+	if err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM checklists WHERE id = $1`, checklistID); err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -162,7 +168,8 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleMember)
+	if err != nil {
 		return err
 	}
 	var body struct {
@@ -187,6 +194,7 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -196,7 +204,8 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindItem, itemID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindItem, itemID, roleMember)
+	if err != nil {
 		return err
 	}
 	var body struct {
@@ -217,6 +226,7 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -226,12 +236,14 @@ func (s *Server) deleteChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindItem, itemID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindItem, itemID, roleMember)
+	if err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM checklist_items WHERE id = $1`, itemID); err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

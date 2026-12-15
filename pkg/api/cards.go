@@ -119,6 +119,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	s.logActivity(r.Context(), boardID, &cardID, me, "card_created", map[string]any{"list_id": listID, "title": title})
+	s.notify(r, event{BoardID: boardID, Type: "card.created", CardID: cardID, ListID: listID})
 	return s.writeCard(w, r, me, http.StatusCreated, cardID)
 }
 
@@ -225,6 +226,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if body.Archived != nil && *body.Archived {
 		s.logActivity(r.Context(), boardID, &cardID, me, "card_archived", map[string]any{})
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.updated", CardID: cardID})
 	return s.writeCard(w, r, me, http.StatusOK, cardID)
 }
 
@@ -235,7 +237,8 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleMember)
+	if err != nil {
 		return err
 	}
 	tag, err := s.db.Exec(r.Context(), `DELETE FROM cards WHERE id = $1 AND archived`, cardID)
@@ -245,6 +248,7 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if tag.RowsAffected() == 0 {
 		return newError(http.StatusConflict, "only archived cards can be deleted")
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.deleted", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -294,6 +298,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 	}
 	s.logActivity(r.Context(), boardID, &cardID, me, "card_moved",
 		map[string]any{"from_list_id": fromListID, "to_list_id": body.ListID})
+	s.notify(r, event{BoardID: boardID, Type: "card.moved", CardID: cardID, ListID: body.ListID})
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }

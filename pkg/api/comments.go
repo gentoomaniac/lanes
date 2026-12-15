@@ -61,6 +61,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	s.logActivity(r.Context(), boardID, &cardID, me, "comment_added", map[string]any{"comment_id": commentID})
+	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	return s.writeComment(w, r, http.StatusCreated, commentID)
 }
 
@@ -69,7 +70,8 @@ func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	if err := s.requireOwnComment(r, me, commentID); err != nil {
+	boardID, err := s.requireOwnComment(r, me, commentID)
+	if err != nil {
 		return err
 	}
 	body, err := readCommentBody(r)
@@ -80,6 +82,7 @@ func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) 
 		commentID, body); err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	return s.writeComment(w, r, http.StatusOK, commentID)
 }
 
@@ -88,29 +91,32 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	if err := s.requireOwnComment(r, me, commentID); err != nil {
+	boardID, err := s.requireOwnComment(r, me, commentID)
+	if err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM comments WHERE id = $1`, commentID); err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 // requireOwnComment allows only the author, and only while they can still comment on the board.
-func (s *Server) requireOwnComment(r *http.Request, me *user, commentID string) error {
-	if _, err := s.requireRoleFor(r.Context(), me, kindComment, commentID, roleMember); err != nil {
-		return err
+func (s *Server) requireOwnComment(r *http.Request, me *user, commentID string) (boardID string, err error) {
+	boardID, err = s.requireRoleFor(r.Context(), me, kindComment, commentID, roleMember)
+	if err != nil {
+		return "", err
 	}
 	var authorID string
 	if err := s.db.QueryRow(r.Context(), `SELECT user_id FROM comments WHERE id = $1`, commentID).Scan(&authorID); err != nil {
-		return err
+		return "", err
 	}
 	if authorID != me.ID {
-		return newError(http.StatusForbidden, "only the author can change a comment")
+		return "", newError(http.StatusForbidden, "only the author can change a comment")
 	}
-	return nil
+	return boardID, nil
 }
 
 func readCommentBody(r *http.Request) (string, error) {

@@ -390,6 +390,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -405,6 +406,7 @@ func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID); err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

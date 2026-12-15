@@ -55,6 +55,7 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 		boardID, userID, body.Role); err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
 	return s.writeBoardMember(w, http.StatusCreated, r, boardID, userID)
 }
 
@@ -104,6 +105,7 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
 	return s.writeBoardMember(w, http.StatusOK, r, boardID, targetID)
 }
 
@@ -146,6 +148,7 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

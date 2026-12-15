@@ -24,6 +24,7 @@ func (s *Server) createLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
 	writeJSON(w, http.StatusCreated, body)
 	return nil
 }
@@ -33,7 +34,8 @@ func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleMember)
+	if err != nil {
 		return err
 	}
 	var body struct {
@@ -53,6 +55,7 @@ func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -62,12 +65,14 @@ func (s *Server) deleteLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindLabel, labelID, roleMember)
+	if err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(r.Context(), `DELETE FROM labels WHERE id = $1`, labelID); err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

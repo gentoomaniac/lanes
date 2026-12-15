@@ -53,6 +53,7 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	s.logActivity(r.Context(), boardID, nil, me, "list_created", map[string]any{"list_id": created.ID, "title": title})
+	s.notify(r, event{BoardID: boardID, Type: "list.created", ListID: created.ID})
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -62,7 +63,8 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember)
+	if err != nil {
 		return err
 	}
 	var body struct {
@@ -83,6 +85,7 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "list.updated", ListID: listID})
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -115,6 +118,7 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
+	s.notify(r, event{BoardID: boardID, Type: "list.moved", ListID: listID})
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }
