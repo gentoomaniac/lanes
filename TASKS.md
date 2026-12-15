@@ -33,6 +33,17 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    boards" and "team admins manage all team boards" tasks. See "Board ownership and access" in
    docs/design.md. After notifications and the admin boards panel merge (both build on the
    current roles and get adapted here).
+9. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
+   updates etc.; which notifications to send can be set in the user settings"). Desktop/system
+   notifications through the browser's Notification API while Lanes is open in any tab, fed by
+   the `notification` and `chat` frames of `GET /api/me/events`; one tab shows them (no
+   duplicates across tabs), clicking one focuses the tab and opens the card or chat. Per-user
+   settings on the profile page, per kind: chat messages in my channels, @mentions, card
+   updates on watched cards, added to card/board/team, due soon; plus "only when the tab is
+   hidden". Needs a secure context (HTTPS or localhost), so on the LAN it works once TLS is on
+   (reverse proxy or the self-signed flag); the settings page says so when unavailable. Web Push
+   (notifications with no tab open, service worker + VAPID keys) is a later step. After
+   notifications merges.
 
 ## Later
 
