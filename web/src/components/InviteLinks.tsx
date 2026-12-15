@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
+import { useRegistrationInfo } from "../registration";
 import type { Invite, Team } from "../types";
 
 const EXPIRY_CHOICES = [
@@ -7,6 +8,9 @@ const EXPIRY_CHOICES = [
   { hours: 7 * 24, label: "7 days" },
   { hours: 30 * 24, label: "30 days" },
 ];
+
+/** What the server did with the addresses of a new invite. */
+type CreatedInvite = Invite & { mailed?: string[]; mail_failed?: string[] };
 
 interface InviteLinksProps {
   /** Fixed team (team page). Without it, the admin picks one of `teams` or the whole server. */
@@ -21,6 +25,9 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
   const [hours, setHours] = useState(7 * 24);
   const [maxUses, setMaxUses] = useState(1);
   const [newLink, setNewLink] = useState("");
+  const [emails, setEmails] = useState("");
+  const [mailResult, setMailResult] = useState("");
+  const canMail = useRegistrationInfo()?.mail_enabled ?? false;
   const [error, setError] = useState("");
   const linkInput = useRef<HTMLInputElement>(null);
 
@@ -34,8 +41,18 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
     setError("");
     try {
       const team = teamId ?? (chosenTeamId || undefined);
-      const created = await api.post<Invite>("/invites", { team_id: team, expires_in_hours: hours, max_uses: maxUses });
+      const addresses = emails.split(/[\s,;]+/).filter(Boolean);
+      const created = await api.post<CreatedInvite>("/invites", { team_id: team, expires_in_hours: hours, max_uses: maxUses, emails: addresses });
       setNewLink(`${window.location.origin}/register?invite=${created.token}`);
+      setEmails("");
+      setMailResult(
+        [
+          created.mailed?.length ? `Sent to ${created.mailed.join(", ")}.` : "",
+          created.mail_failed?.length ? `Could not send to ${created.mail_failed.join(", ")}. Copy the link and send it yourself.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
       load();
     } catch (e) {
       setError(errorMessage(e));
@@ -87,12 +104,19 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
           Uses
           <input type="number" min={1} max={1000} value={maxUses} onChange={(e) => setMaxUses(Number(e.target.value))} required />
         </label>
-        <button className="button primary">Create link</button>
+        {canMail && (
+          <label>
+            Send the link to (optional, up to 20 addresses)
+            <textarea rows={2} value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="ann@example.com, bob@example.com" />
+          </label>
+        )}
+        <button className="button primary">{emails.trim() ? "Create link and send" : "Create link"}</button>
       </form>
       {error && <p className="form-error">{error}</p>}
 
       {newLink && (
         <div className="invite-new">
+          {mailResult && <p className="hint">{mailResult}</p>}
           <p className="hint">Copy the link now, it is not shown again.</p>
           <div className="row">
             <input ref={linkInput} readOnly aria-label="Invite link" value={newLink} onFocus={(e) => e.target.select()} />

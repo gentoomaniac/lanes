@@ -10,8 +10,13 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"math/big"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
+	netmail "net/mail"
 	"net/textproto"
 	"strings"
 	"sync"
@@ -28,6 +33,32 @@ type Received struct {
 	Data string
 	// Username and Password are those of the AUTH PLAIN login, empty without one.
 	Username, Password string
+}
+
+// Text returns the decoded plain text body of the message.
+func (r Received) Text(t *testing.T) string {
+	t.Helper()
+	parsed, err := netmail.ReadMessage(strings.NewReader(r.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaType, params, err := mime.ParseMediaType(parsed.Header.Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := io.Reader(parsed.Body)
+	if strings.HasPrefix(mediaType, "multipart/") {
+		part, err := multipart.NewReader(parsed.Body, params["boundary"]).NextPart() // the text comes first
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = part
+	}
+	decoded, err := io.ReadAll(quotedprintable.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(decoded)
 }
 
 // Server listens on a random localhost port until the test ends.

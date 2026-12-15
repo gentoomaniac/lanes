@@ -3,12 +3,18 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"html"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/rs/zerolog/log"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/mail"
 )
 
 const (
@@ -17,6 +23,7 @@ const (
 	defaultInviteUses  = 1
 	maxInviteUses      = 1000
 	inviteListLimit    = 200
+	maxInviteEmails    = 20
 )
 
 // invite is a link that lets people register in the mode "invite". Token is only set in the
@@ -44,6 +51,14 @@ const inviteSelect = `
 	FROM invites i
 	LEFT JOIN teams t ON t.id = i.team_id
 	LEFT JOIN users u ON u.id = i.created_by`
+
+// createdInvite is the response of creating an invite: the invite with its token, and which of
+// the requested emails went out. Failures are only named by address; the reason is logged.
+type createdInvite struct {
+	invite
+	Mailed     []string `json:"mailed,omitempty"`
+	MailFailed []string `json:"mail_failed,omitempty"`
+}
 
 func scanInvite(row pgx.CollectableRow) (invite, error) {
 	var inv invite
@@ -95,6 +110,8 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) 
 		TeamID         *string `json:"team_id"`
 		ExpiresInHours *int    `json:"expires_in_hours"`
 		MaxUses        *int    `json:"max_uses"`
+		// Emails get the link by mail; needs email to be set up.
+		Emails []string `json:"emails"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -119,8 +136,21 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) 
 	if uses < 1 || uses > maxInviteUses {
 		return badRequest("max_uses must be between 1 and 1000")
 	}
+	emails, err := cleanInviteEmails(body.Emails)
+	if err != nil {
+		return err
+	}
 	if err := s.requireInviteManager(r.Context(), me, body.TeamID); err != nil {
 		return err
+	}
+	var inviteMailer *mailer
+	if len(emails) > 0 {
+		if inviteMailer, err = s.requireMailer(r.Context()); err != nil {
+			return err
+		}
+		if !s.mailLimit.allow(me.ID, len(emails)) {
+			return errTooManyMails
+		}
 	}
 
 	token, err := newToken()
@@ -145,8 +175,58 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 	created.Token = token
-	writeJSON(w, http.StatusCreated, created)
+	response := createdInvite{invite: created}
+	if len(emails) > 0 {
+		response.Mailed, response.MailFailed = s.mailInvite(r.Context(), inviteMailer, me, created, emails)
+	}
+	writeJSON(w, http.StatusCreated, response)
 	return nil
+}
+
+// cleanInviteEmails validates the addresses an invite is mailed to and drops duplicates.
+func cleanInviteEmails(raw []string) ([]string, error) {
+	if len(raw) > maxInviteEmails {
+		return nil, badRequest(fmt.Sprintf("an invite can be mailed to at most %d addresses", maxInviteEmails))
+	}
+	var emails []string
+	seen := map[string]bool{}
+	for _, email := range raw {
+		email, err := mail.ValidateAddress(email)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		if !seen[strings.ToLower(email)] {
+			seen[strings.ToLower(email)] = true
+			emails = append(emails, email)
+		}
+	}
+	return emails, nil
+}
+
+// mailInvite sends the link to each address, after the invite is committed. It returns who got
+// the mail and who did not.
+func (s *Server) mailInvite(ctx context.Context, m *mailer, sender *user, inv invite, emails []string) (mailed, failed []string) {
+	ctx, cancel := context.WithTimeout(ctx, mailSendTimeout)
+	defer cancel()
+	link := m.link("/register?invite=" + url.QueryEscape(inv.Token))
+	where := "Lanes"
+	if inv.TeamName != nil {
+		where = "the team " + *inv.TeamName + " on Lanes"
+	}
+	text := fmt.Sprintf("%s invited you to join %s.\n\nCreate your account here:\n%s\n\nThe link works until %s.\n",
+		sender.Name, where, link, inv.ExpiresAt.UTC().Format("2006-01-02 15:04 MST"))
+	htmlBody := fmt.Sprintf(`<p>%s invited you to join %s.</p><p><a href="%s">Create your account</a></p><p>The link works until %s.</p>`,
+		html.EscapeString(sender.Name), html.EscapeString(where), html.EscapeString(link), inv.ExpiresAt.UTC().Format("2006-01-02 15:04 MST"))
+	for _, email := range emails {
+		err := m.Send(ctx, mail.Message{To: email, Subject: sender.Name + " invited you to Lanes", Text: text, HTML: htmlBody})
+		if err != nil {
+			log.Warn().Err(err).Str("invite", inv.ID).Msg("invite mail failed")
+			failed = append(failed, email)
+			continue
+		}
+		mailed = append(mailed, email)
+	}
+	return mailed, failed
 }
 
 func (s *Server) loadInvite(ctx context.Context, id string) (invite, error) {

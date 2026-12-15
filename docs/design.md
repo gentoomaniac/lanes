@@ -496,12 +496,18 @@ Built in three steps: the mailer and settings, invite mails, password reset link
   `GET /api/auth/registration` reports `mail_enabled`, so the login page and the invite form can
   hide mail-only actions. The password is write-only: `smtp_password_set` says whether one is
   stored, an empty `smtp_password` removes it, an absent one keeps it.
+- **Invite mails:** `POST /api/invites` takes `emails` (up to 20 plain addresses, duplicates
+  dropped, `400` if one is invalid or email is off). The invite is created first, then each
+  address gets its own mail with `<public_url>/register?invite=<token>` (the token is in a mail
+  only because the creator asked for it). The response adds `mailed` and `mail_failed` (addresses
+  only), so the creator can copy the link for the failed ones. The invite form shows the field
+  only while `mail_enabled`.
 - **Sending** goes through `Server.loadMailer`, always after the database transaction is done.
   Notification mails (a later task) use the same entry point; they add a per-user setting and a
   queue, nothing here. Admins see the SMTP error of a failed test mail (it is their setup);
   other users never get SMTP details, failures are only logged.
-- **Rate limit:** every mail a user makes the server send (test mail, invite mails) counts
-  against 50 per user and hour. The counters live in memory, so a restart resets them.
+- **Rate limit:** every mail a user makes the server send (test mail, invite mails; one per
+  address) counts against 50 per user and hour, `429` beyond that. The counters live in memory, so a restart resets them.
 
 ## Chat
 
