@@ -219,3 +219,20 @@ export interface Invite {
   uses: number;
   status: InviteStatus;
 }
+
+/** Answer of POST /api/import/trello/preview. */
+export interface TrelloPreview {
+  board_name: string;
+  is_public: boolean;
+  summary: {
+    lists: number;
+    cards: number;
+    archived_cards: number;
+    labels: number;
+    checklists: number;
+    checklist_items: number;
+    comments: number;
+  };
+  members: { id: string; full_name: string; username: string; suggestions: Pick<User, "id" | "name" | "avatar_color">[] }[];
+  warnings: string[];
+}

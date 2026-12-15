@@ -7,6 +7,7 @@ import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
 import { ForcedPasswordChange } from "./pages/ForcedPasswordChange";
 import { HomePage } from "./pages/HomePage";
+import { ImportTrelloPage } from "./pages/ImportTrelloPage";
 import { TeamPage } from "./pages/TeamPage";
 import { useSession } from "./session";
 
@@ -48,6 +49,7 @@ export function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/t/:teamId" element={<TeamPage />} />
           <Route path="/admin" element={<AdminPage />} />
+          <Route path="/import/trello" element={<ImportTrelloPage />} />
         </Route>
       </Route>
     </Routes>

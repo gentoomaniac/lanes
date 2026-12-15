@@ -1,0 +1,107 @@
+.import-page {
+  max-width: 760px;
+}
+
+.import-steps {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.import-drop {
+  align-items: center;
+  justify-content: center;
+  min-height: 96px;
+  padding: 16px;
+  border: 2px dashed var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: center;
+  cursor: pointer;
+}
+
+.import-drop:hover,
+.import-drop.is-dragging {
+  border-color: var(--primary);
+  background: var(--surface-hover);
+}
+
+.import-drop input {
+  /* The whole drop zone is the click target; the native control stays for keyboards. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.import-drop:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.import-warnings {
+  margin: 8px 0 0;
+  padding: 8px 12px 8px 28px;
+  background: var(--surface);
+  border-left: 3px solid var(--warning);
+  border-radius: 4px;
+}
+
+.import-members {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+}
+
+.import-members th {
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.import-members th,
+.import-members td {
+  padding: 6px 8px 6px 0;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.import-members select {
+  width: 100%;
+}
+
+.import-target {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.import-target label {
+  width: 100%;
+  max-width: 420px;
+}
+
+.import-target .import-checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.import-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.import-page h1 {
+  margin-bottom: 20px;
+}

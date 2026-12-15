@@ -48,6 +48,9 @@ export function TopBar() {
                 >
                   Create team
                 </button>
+                <Link className="menu-item" to="/import/trello" onClick={close}>
+                  Import from Trello
+                </Link>
               </div>
             )}
           </Popover>

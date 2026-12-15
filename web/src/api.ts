@@ -29,9 +29,10 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
     headers: {
       "X-Requested-With": "lanes",
       "X-Client-Id": clientId,
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      // A FormData body sets its own multipart Content-Type, with the boundary.
+      ...(body === undefined || body instanceof FormData ? {} : { "Content-Type": "application/json" }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
   });
   if (response.status === 401) onUnauthorized();
   if (!response.ok) {
