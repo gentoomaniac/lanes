@@ -447,8 +447,7 @@ contract. Plan, in three steps:
    managed by its person. Instance admins can manage all bots. No password and no login page,
    token only; instance admins and the bot's owner can disable it; shown with a "bot" badge;
    cannot be instance admin. Added to boards and teams like people (editor or viewer), so the
-   board
-   decides what a bot may touch. Settings per bot: scopes on its tokens (read, write cards,
+   board decides what a bot may touch. Settings per bot: scopes on its tokens (read, write cards,
    write boards, chat), allowed boards, and whether it may create boards. Activity and
    notifications name the bot and its owner (person or team). A team bot can only be added to
    boards and teams it is allowed into by that team's admins.
