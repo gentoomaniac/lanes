@@ -61,6 +61,9 @@ checklist_items(id, checklist_id, text, done, position)
 comments(id, card_id, user_id, body, created_at, edited_at)
 attachments(id, board_id, card_id NULL, filename, content_type, size_bytes, storage_key,
             uploaded_by NULL, created_at)
+link_previews(board_id, url, fetched_at, expires_at, last_used_at, error NULL, title, description,
+              site_name, image_key NULL, favicon_key NULL, size_bytes)  -- pk (board_id, url); the
+              cache of fetched pages, see "Link previews"
 link_types(id, board_id NULL, outward_name, inward_name, is_symmetric, blocks_target, created_at)
 card_links(id, from_card_id, to_card_id, link_type_id, created_by, created_at)
 activity(id, board_id NULL, team_id NULL, card_id NULL, chat_message_id NULL, user_id NULL, kind,
@@ -156,6 +159,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
 | `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
+| `GET /api/cards/{id}/link-preview-image?url=&kind=image\|favicon` | the stored picture or icon of a link preview of the card (reader of its board); see "Link previews" |
 | `POST /api/boards/{id}/background-image` | multipart upload of a board photo (editor) → board |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
@@ -166,7 +170,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, smtp_*, public_url, mail_enabled}`, see "Registration modes" and "Email" |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, link_previews_enabled, link_preview_cache_mb, smtp_*, public_url, mail_enabled}`, see "Registration modes" and "Email" |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
@@ -1260,6 +1264,55 @@ fetches the pages, so the browser never contacts the third-party site.
   Tests reach local servers only through the option `AllowForTests(func(hostPort) bool)`, which
   skips the address and port rules for the "ip:port" pairs it accepts; no setting or environment
   variable of a normal build can turn it on (see the e2e build tag below). `pkg/trello` uses the same address check for the Trello API.
+
+- **Where previews come from.** `cards.link_urls` holds up to three normalised addresses per
+  card: the title when the whole title is one http(s) address, then the addresses in the
+  description (found by pattern; parentheses end an address, which keeps the bracket of a
+  Markdown `[text](url)` out). It is worked out in the transaction that creates or changes the
+  title or description; NULL means "not yet", and the sweep fills it for cards that existed
+  before and for imports (imported Trello link attachments are links in the description, so
+  they get previews too). Lanes has no link attachment type; file attachments never get
+  previews.
+- **Cache and fetching.** `link_previews` has one entry per **board and normalised address**,
+  so what one board fetched is never shown on another (someone who knows an address cannot read
+  another board's snapshot of it); the pages are public ones, fetched without credentials, so a
+  preview shows what any visitor of the page would see. The pictures are in the file store
+  (`image_key`, `favicon_key`). A fetched page lives 7 days, a failed one (the `error` column)
+  1 day; entries past `expires_at` are not shown, neither their text nor their pictures, until
+  they are refreshed. A failed fetch clears the old content (and deletes its files), so that
+  retries cannot keep stale content alive. After the change is committed, `queueCardPreviews` queues the
+  card's addresses that have no fresh entry. Two workers take jobs from a bounded queue (256;
+  duplicates are collapsed; what does not fit is found by the sweep), never in the request path.
+  Budgets: this instance fetches at most 60 pages per minute (a job over the limit waits for its
+  turn), one board at most 100 addresses per hour (a job over it is dropped, the sweep queues it
+  again later, so one board cannot use up the instance limit), each fetch takes at most 30 s and
+  downloads at most 8 MB, and the cache is limited by the server setting
+  `link_preview_cache_mb` (default 1024, General tab): after each stored entry the least recently
+  used entries with pictures (`last_used_at`, set when a picture is served, at most hourly) are
+  deleted, files included, until it fits. A sweep runs at start and every 10 minutes: it fills
+  `link_urls`, queues addresses without an entry and, through the index on `expires_at`, expired
+  ones (archived cards and boards are skipped), and deletes entries (and their files) that no
+  card of the board links to for a day. When an entry is stored, one `board.updated` event goes
+  out for its board, so open boards and dialogs refetch.
+- **Serving.** `link_preview` (the first shown one, on the board's card summaries) and
+  `link_previews` (up to three, on the card detail) hold `{url, title, description, site_name,
+  has_image, has_favicon, is_title}`, so they reach exactly the people who can read the card;
+  `is_title` says the card's title is just that address (the server compares normalised
+  addresses). The pictures are `GET /api/cards/{id}/link-preview-image?url=&kind=image|favicon`
+  with the reader role on the card's board (logged-out visitors of world boards included: the
+  content is public, and they share the per-address limit of public reads) and only for an
+  unexpired entry of the card's own board for an address the card links to now, with `nosniff`, `Content-Security-Policy: sandbox`,
+  `inline`, an ETag and `private, no-cache` like attachments. The browser therefore never
+  contacts the linked site.
+- **Switch.** The server setting `link_previews_enabled` (default on; General tab of the server
+  settings) stops fetching and hides every preview and picture; cached rows stay and show again
+  when it is turned back on. A host deny list was left out for now.
+- **Tests and the SSRF exemption.** Go tests inject a fetcher built with `AllowForTests`
+  (`api.NewWithFetcher` in `export_test.go`). The browser test builds its own server with
+  `go build -tags e2e` (`web/e2e/run.sh`): `pkg/api/link_previews_e2e.go`, compiled only with that
+  tag, reads `LANES_E2E_PREVIEW_ADDRESS` and exempts exactly that `ip:port` (the test page
+  server). A normal build has no flag, setting or variable that reaches loopback; a test
+  checks that its fetcher options are empty.
 
 ## Card view
 

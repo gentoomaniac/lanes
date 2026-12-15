@@ -20,6 +20,15 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail |
 | `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
 
+**Link previews.** A card whose title or description holds web addresses shows a preview (picture,
+title, description, site). The server fetches the pages itself (only public addresses on ports 80
+and 443, at most 60 pages per minute) and stores the pictures, so browsers never contact the
+linked sites. Instance admins can turn the feature off on the General tab of the server settings
+(`link_previews_enabled`, on by default). Previews are cached per board for 7 days (failures for
+1 day). The pictures use the attachment directory; the cache may grow to `link_preview_cache_mb`
+(1024 MB by default, also on the General tab), after which the least recently used pictures are
+deleted. One board gets at most 100 new fetches per hour.
+
 The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the
 "Email" tab of the server settings (with a "Send test mail" button), and the stored values win.
 The SMTP password is write-only there (never shown again) and stored in plain text in the

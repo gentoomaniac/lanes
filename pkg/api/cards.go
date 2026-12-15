@@ -34,6 +34,8 @@ type cardSummary struct {
 	Blocked   bool `json:"blocked"`
 	Blocking  bool `json:"blocking"`
 	LinkCount int  `json:"link_count"`
+	// LinkPreview is the first preview of the addresses in the title and description, if one was fetched.
+	LinkPreview *linkPreview `json:"link_preview"`
 	// Watching tells whether the viewer watches the card itself; the board and card detail
 	// responses set it, queryCards does not know the viewer.
 	Watching bool `json:"watching" db:"-"`
@@ -64,7 +66,8 @@ func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]c
 		                JOIN cards oc ON oc.id = k.to_card_id JOIN lists ol ON ol.id = oc.list_id
 		                WHERE k.from_card_id = c.id AND NOT `+cardIsDone("oc", "ol")+`),
 		        (SELECT count(*) FROM card_links k WHERE k.from_card_id = c.id)
-		          + (SELECT count(*) FROM card_links k WHERE k.to_card_id = c.id)
+		          + (SELECT count(*) FROM card_links k WHERE k.to_card_id = c.id),
+		        `+firstLinkPreviewSQL+`
 		 FROM cards c JOIN lists l ON l.id = c.list_id
 		 WHERE `+where+` ORDER BY c.position`, args...)
 	if err != nil {
@@ -74,7 +77,27 @@ func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]c
 	if cards == nil {
 		cards = []cardSummary{}
 	}
-	return cards, err
+	if err != nil {
+		return nil, err
+	}
+	enabled, err := s.linkPreviewsEnabled(ctx)
+	if err != nil || enabled {
+		markTitleLinks(cards)
+		return cards, err
+	}
+	for i := range cards {
+		cards[i].LinkPreview = nil
+	}
+	return cards, nil
+}
+
+// markTitleLinks sets IsTitle on the cards' first previews.
+func markTitleLinks(cards []cardSummary) {
+	for i := range cards {
+		if cards[i].LinkPreview != nil {
+			markTitleLink(cards[i].Title, cards[i].LinkPreview)
+		}
+	}
 }
 
 // cardDetail is a card as shown in the card dialog: the summary plus everything on the card.
@@ -90,6 +113,8 @@ type cardDetail struct {
 	Checklists  []checklist  `json:"checklists"`
 	Comments    []comment    `json:"comments"`
 	Attachments []attachment `json:"attachments"`
+	// LinkPreviews are the previews of up to three addresses in the title and description.
+	LinkPreviews []linkPreview `json:"link_previews"`
 }
 
 type cardMember struct {
@@ -152,6 +177,9 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
+		if err := refreshCardLinks(r.Context(), tx, cardID); err != nil {
+			return err
+		}
 		if err := autoWatch(r.Context(), tx, settingWatchCreatedCards, me.ID, "card", cardID, boardID); err != nil {
 			return err
 		}
@@ -164,6 +192,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "card.created", CardID: cardID, ListID: listID})
+	s.queueCardPreviews(r.Context(), cardID)
 	return s.writeCard(w, r, me, http.StatusCreated, cardID)
 }
 
@@ -222,6 +251,9 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 		return err
 	}
 	if card.Attachments, err = s.cardAttachments(ctx, cardID); err != nil {
+		return err
+	}
+	if card.LinkPreviews, err = s.cardLinkPreviews(ctx, cardID, card.Title); err != nil {
 		return err
 	}
 	userID := ""
@@ -324,6 +356,11 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: kind, Data: data,
 			})
 		}
+		if body.Title != nil || body.Description != nil {
+			if err := refreshCardLinks(r.Context(), tx, cardID); err != nil {
+				return err
+			}
+		}
 		if body.Archived != nil && *body.Archived != before.archived {
 			kind := "card_restored"
 			if *body.Archived {
@@ -347,6 +384,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "card.updated", CardID: cardID})
+	s.queueCardPreviews(r.Context(), cardID)
 	return s.writeCard(w, r, me, http.StatusOK, cardID)
 }
 

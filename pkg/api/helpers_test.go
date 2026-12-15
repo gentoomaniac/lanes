@@ -14,6 +14,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
+	"github.com/gentoomaniac/lanes/pkg/linkpreview"
 	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
@@ -36,13 +37,23 @@ func newEnv(t *testing.T) *env {
 
 func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
 	t.Helper()
+	return newEnvWithFetcher(t, cfg, nil)
+}
+
+// newEnvWithFetcher is newEnvWithConfig with the link preview fetcher given (nil: the server's own).
+func newEnvWithFetcher(t *testing.T, cfg config.Config, fetcher *linkpreview.Fetcher) *env {
+	t.Helper()
 	pool := dbtest.New(t)
 	filesDir := t.TempDir()
 	store, err := storage.NewFilesystem(filesDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(api.New(t.Context(), pool, cfg, store))
+	handler := api.New(t.Context(), pool, cfg, store)
+	if fetcher != nil {
+		handler = api.NewWithFetcher(t.Context(), pool, cfg, store, fetcher)
+	}
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return &env{t: t, url: server.URL, pool: pool, filesDir: filesDir}
 }

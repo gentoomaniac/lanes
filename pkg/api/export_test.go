@@ -2,9 +2,14 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/linkpreview"
+	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
 // LimitTrelloDownloads shrinks the download budgets of the Trello import for one test.
@@ -21,3 +26,19 @@ func ReserveTrelloDailyBytes(ctx context.Context, pool *pgxpool.Pool, bytes int6
 	_, isReserved, err := job.reserveDailyBytes(ctx, bytes)
 	return isReserved, err
 }
+
+// NewWithFetcher is New with the link preview fetcher given, so that tests can reach local servers.
+func NewWithFetcher(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, fetcher *linkpreview.Fetcher) http.Handler {
+	return newHandler(ctx, pool, cfg, store, fetcher)
+}
+
+// LimitLinkPreviewsPerBoard changes the hourly fetch quota of a board for one test.
+func LimitLinkPreviewsPerBoard(t *testing.T, limit int) {
+	t.Helper()
+	old := linkPreviewFetchesPerBoardHour
+	linkPreviewFetchesPerBoardHour = limit
+	t.Cleanup(func() { linkPreviewFetchesPerBoardHour = old })
+}
+
+// ExtractLinkURLs exposes the link address extraction of cards.
+var ExtractLinkURLs = extractLinkURLs

@@ -19,6 +19,9 @@ const (
 	settingRegistrationMode = "registration_mode"
 	settingMaxUploadMB      = "max_upload_mb"
 	settingTrelloAPIKey     = "trello_api_key"
+	settingLinkPreviews     = "link_previews_enabled"
+
+	settingLinkPreviewCacheMB = "link_preview_cache_mb"
 )
 
 // maxTrelloAPIKeyBytes is generous: Trello keys have 32 characters.
@@ -38,6 +41,11 @@ type serverSettings struct {
 	// TrelloAPIKey lets people import their Trello account. It is not a secret (it is part of
 	// the address of Trello's authorize page), so it is sent back as it is.
 	TrelloAPIKey string `json:"trello_api_key"`
+	// LinkPreviewsEnabled turns the fetching and showing of link previews on cards on or off.
+	LinkPreviewsEnabled bool `json:"link_previews_enabled"`
+	// LinkPreviewCacheMB is the size the cache of preview pictures may reach before the least
+	// recently used entries are deleted.
+	LinkPreviewCacheMB int `json:"link_preview_cache_mb"`
 	mailSettings
 	// SMTPPasswordSet tells whether a password is stored; the password itself is never sent.
 	SMTPPasswordSet bool `json:"smtp_password_set"`
@@ -72,14 +80,24 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 	if err != nil {
 		return serverSettings{}, err
 	}
+	linkPreviews, err := getSetting(ctx, q, settingLinkPreviews, true)
+	if err != nil {
+		return serverSettings{}, err
+	}
+	cacheMB, err := getSetting(ctx, q, settingLinkPreviewCacheMB, defaultLinkPreviewCacheMB)
+	if err != nil {
+		return serverSettings{}, err
+	}
 	mailConfig, err := s.loadMailSettings(ctx, q)
 	return serverSettings{
-		TrelloAPIKey:     trelloAPIKey,
-		RegistrationMode: mode,
-		MaxUploadMB:      maxUploadMB,
-		mailSettings:     mailConfig,
-		SMTPPasswordSet:  mailConfig.Password != "",
-		MailEnabled:      mailConfig.isEnabled(),
+		LinkPreviewsEnabled: linkPreviews,
+		LinkPreviewCacheMB:  cacheMB,
+		TrelloAPIKey:        trelloAPIKey,
+		RegistrationMode:    mode,
+		MaxUploadMB:         maxUploadMB,
+		mailSettings:        mailConfig,
+		SMTPPasswordSet:     mailConfig.Password != "",
+		MailEnabled:         mailConfig.isEnabled(),
 	}, err
 }
 
@@ -112,6 +130,8 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		RegistrationMode *string `json:"registration_mode"`
 		MaxUploadMB      *int    `json:"max_upload_mb"`
 		TrelloAPIKey     *string `json:"trello_api_key"`
+		LinkPreviews     *bool   `json:"link_previews_enabled"`
+		LinkPreviewCache *int    `json:"link_preview_cache_mb"`
 		mailPatch
 	}
 	if err := readJSON(r, &body); err != nil {
@@ -122,6 +142,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	if mb := body.MaxUploadMB; mb != nil && (*mb < minUploadMB || *mb > maxUploadMB) {
 		return badRequest(fmt.Sprintf("max_upload_mb must be between %d and %d", minUploadMB, maxUploadMB))
+	}
+	if mb := body.LinkPreviewCache; mb != nil && (*mb < minLinkPreviewCacheMB || *mb > maxLinkPreviewCacheMB) {
+		return badRequest(fmt.Sprintf("link_preview_cache_mb must be between %d and %d", minLinkPreviewCacheMB, maxLinkPreviewCacheMB))
 	}
 	if key := body.TrelloAPIKey; key != nil {
 		*key = strings.TrimSpace(*key)
@@ -150,6 +173,16 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if body.TrelloAPIKey != nil {
 			if err := setSetting(r.Context(), tx, settingTrelloAPIKey, *body.TrelloAPIKey, me.ID); err != nil {
+				return err
+			}
+		}
+		if body.LinkPreviews != nil {
+			if err := setSetting(r.Context(), tx, settingLinkPreviews, *body.LinkPreviews, me.ID); err != nil {
+				return err
+			}
+		}
+		if body.LinkPreviewCache != nil {
+			if err := setSetting(r.Context(), tx, settingLinkPreviewCacheMB, *body.LinkPreviewCache, me.ID); err != nil {
 				return err
 			}
 		}

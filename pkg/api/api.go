@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/linkpreview"
 	"github.com/gentoomaniac/lanes/pkg/mcp"
 	"github.com/gentoomaniac/lanes/pkg/storage"
 )
@@ -67,12 +68,20 @@ type Server struct {
 	trelloQueue chan *trelloImportJob
 	// trelloStartLimit caps how often one user can start account imports.
 	trelloStartLimit *rateLimiter
+	// previews holds the link preview addresses that wait for a worker, see link_previews.go.
+	previews *linkPreviewJobs
 	// instanceID names this server process in the rows of the jobs it runs.
 	instanceID string
 }
 
 // New returns the API handler. Live updates (see events.go) run until ctx is done.
 func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
+	return newHandler(ctx, pool, cfg, store, linkpreview.New(fetcherOptions...))
+}
+
+// newHandler is New with the fetcher for link previews given; the tests give one that can reach
+// their local servers.
+func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, fetcher *linkpreview.Fetcher) http.Handler {
 	s := &Server{
 		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
 		mailLimit:          newRateLimiter(mailsPerUserPerHour, rateWindow),
@@ -89,9 +98,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 		trelloStartLimit:   newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
 		instanceID:         rand.Text(),
 	}
+	s.previews = newLinkPreviewJobs(fetcher)
 	go s.hub.listen(ctx, pool)
 	go runNotificationJobs(ctx, pool)
 	s.startTrelloImportWorkers(ctx)
+	s.startLinkPreviewWorkers(ctx)
 	go s.cleanUpTrello(ctx)
 	s.registerRoutes()
 	// Not a Server.handle route: it is no part of the JSON API (openapi.json) and does its own
@@ -124,6 +135,7 @@ func (s *Server) registerRoutes() {
 	s.registerCommentRoutes()
 	s.registerAttachmentRoutes()
 	s.registerAvatarRoutes()
+	s.registerLinkPreviewRoutes()
 	s.registerSearchRoutes()
 	s.registerEventRoutes()
 	s.registerNotificationRoutes()
