@@ -19,7 +19,8 @@ type positionedRow struct {
 	position float64
 }
 
-// lockBoard serialises concurrent moves on one board.
+// lockBoard serialises concurrent moves and membership changes on one board until the
+// transaction ends.
 func lockBoard(ctx context.Context, tx pgx.Tx, boardID string) error {
 	_, err := tx.Exec(ctx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID)
 	return err

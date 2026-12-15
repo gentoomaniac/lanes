@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -78,18 +79,27 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 	if parseBoardRole(body.Role) == roleNone {
 		return badRequest("role must be admin, member or observer")
 	}
-	if body.Role != roleAdmin.String() {
-		if err := s.requireAnotherBoardAdmin(r, boardID, targetID); err != nil {
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-	}
-	tag, err := s.db.Exec(r.Context(), `UPDATE board_members SET role = $3 WHERE board_id = $1 AND user_id = $2`,
-		boardID, targetID, body.Role)
+		if body.Role != roleAdmin.String() {
+			if err := requireAnotherBoardAdmin(r.Context(), tx, boardID, targetID); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(r.Context(), `UPDATE board_members SET role = $3 WHERE board_id = $1 AND user_id = $2`,
+			boardID, targetID, body.Role)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return errNotFound
 	}
 	return s.writeBoardMember(w, http.StatusOK, r, boardID, targetID)
 }
@@ -111,25 +121,35 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, minRole); err != nil {
 		return err
 	}
-	if err := s.requireAnotherBoardAdmin(r, boardID, targetID); err != nil {
-		return err
-	}
-	tag, err := s.db.Exec(r.Context(), `DELETE FROM board_members WHERE board_id = $1 AND user_id = $2`, boardID, targetID)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if err := requireAnotherBoardAdmin(r.Context(), tx, boardID, targetID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(r.Context(), `DELETE FROM board_members WHERE board_id = $1 AND user_id = $2`, boardID, targetID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return errNotFound
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 // requireAnotherBoardAdmin stops the last explicit admin from being demoted or removed.
-func (s *Server) requireAnotherBoardAdmin(r *http.Request, boardID, changingUserID string) error {
+// Call it after lockBoard, so that two changes cannot both see the other admin.
+func requireAnotherBoardAdmin(ctx context.Context, tx pgx.Tx, boardID, changingUserID string) error {
 	var otherAdmins int
 	var changingIsAdmin bool
-	err := s.db.QueryRow(r.Context(),
+	err := tx.QueryRow(ctx,
 		`SELECT count(*) FILTER (WHERE role = 'admin' AND user_id <> $2),
 		        coalesce(bool_or(role = 'admin' AND user_id = $2), false)
 		 FROM board_members WHERE board_id = $1`, boardID, changingUserID).Scan(&otherAdmins, &changingIsAdmin)

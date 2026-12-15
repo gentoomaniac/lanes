@@ -260,10 +260,6 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	actorRole, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleAdmin)
-	if err != nil {
-		return err
-	}
 	var body struct {
 		Role string `json:"role"`
 	}
@@ -274,23 +270,30 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 		return badRequest("role must be owner, admin or member")
 	}
 
-	var targetRole string
-	err = s.db.QueryRow(r.Context(), `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
-		teamID, targetID).Scan(&targetRole)
-	if err != nil {
-		return err
-	}
-	touchesOwner := targetRole == teamRoleOwner || body.Role == teamRoleOwner
-	if touchesOwner && actorRole != teamRoleOwner {
-		return errForbidden
-	}
-	if targetRole == teamRoleOwner && body.Role != teamRoleOwner {
-		if err := s.requireAnotherOwner(r.Context(), teamID, targetID); err != nil {
+	var actorRole string
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		var targetRole string
+		actorRole, targetRole, err = lockTeamRoles(r.Context(), tx, teamID, me.ID, targetID)
+		if err != nil {
 			return err
 		}
-	}
-	if _, err := s.db.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
-		teamID, targetID, body.Role); err != nil {
+		if teamRank(actorRole) < teamRank(teamRoleAdmin) {
+			return errForbidden
+		}
+		touchesOwner := targetRole == teamRoleOwner || body.Role == teamRoleOwner
+		if touchesOwner && actorRole != teamRoleOwner {
+			return errForbidden
+		}
+		if targetRole == teamRoleOwner && body.Role != teamRoleOwner {
+			if err := requireAnotherOwner(r.Context(), tx, teamID, targetID); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
+			teamID, targetID, body.Role)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	return s.writeTeam(w, r, http.StatusOK, teamID, actorRole)
@@ -306,37 +309,56 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	actorRole, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember)
-	if err != nil {
-		return err
-	}
-	var targetRole string
-	err = s.db.QueryRow(r.Context(), `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
-		teamID, targetID).Scan(&targetRole)
-	if err != nil {
-		return err
-	}
-	if targetID != me.ID {
-		if teamRank(actorRole) < teamRank(teamRoleAdmin) || (targetRole == teamRoleOwner && actorRole != teamRoleOwner) {
-			return errForbidden
-		}
-	}
-	if targetRole == teamRoleOwner {
-		if err := s.requireAnotherOwner(r.Context(), teamID, targetID); err != nil {
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		actorRole, targetRole, err := lockTeamRoles(r.Context(), tx, teamID, me.ID, targetID)
+		if err != nil {
 			return err
 		}
-	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM team_members WHERE team_id = $1 AND user_id = $2`,
-		teamID, targetID); err != nil {
+		if targetID != me.ID {
+			if teamRank(actorRole) < teamRank(teamRoleAdmin) || (targetRole == teamRoleOwner && actorRole != teamRoleOwner) {
+				return errForbidden
+			}
+		}
+		if targetRole == teamRoleOwner {
+			if err := requireAnotherOwner(r.Context(), tx, teamID, targetID); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(r.Context(), `DELETE FROM team_members WHERE team_id = $1 AND user_id = $2`,
+			teamID, targetID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
-func (s *Server) requireAnotherOwner(ctx context.Context, teamID, leavingUserID string) error {
+// lockTeamRoles locks the team row, so that concurrent membership changes of one team run one
+// after the other, and then reads the roles of the acting and the affected member. The roles
+// are read after the lock because the decision to allow the change depends on them.
+// A missing actor is a 404 like in requireTeamRole, a missing target a pgx.ErrNoRows (404).
+func lockTeamRoles(ctx context.Context, tx pgx.Tx, teamID, actorID, targetID string) (actorRole, targetRole string, err error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR UPDATE`, teamID); err != nil {
+		return "", "", err
+	}
+	err = tx.QueryRow(ctx, `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
+		teamID, actorID).Scan(&actorRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", errNotFound
+	}
+	if err != nil {
+		return "", "", err
+	}
+	err = tx.QueryRow(ctx, `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
+		teamID, targetID).Scan(&targetRole)
+	return actorRole, targetRole, err
+}
+
+func requireAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID string) error {
 	var otherOwners int
-	err := s.db.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner' AND user_id <> $2`,
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner' AND user_id <> $2`,
 		teamID, leavingUserID).Scan(&otherOwners)
 	if err != nil {
 		return err
