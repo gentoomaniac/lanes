@@ -32,7 +32,7 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Light and dark themes, board backgrounds, phone layout | Done |
 | Live updates (Server-Sent Events fed by Postgres `LISTEN/NOTIFY`) | Done |
 | Archive and restore, card search, board filter by label, member and due date | Done |
-| Chat side panel with channels, threads, `#card` links and `@mentions` | In review |
+| Chat side panel with channels, threads, `#card` links and `@mentions` | Done |
 | Card dependencies (blocks, relates to, parent of, with editable link types) | Planned |
 | Activity log and notifications | Planned |
 | Attachments | In progress |

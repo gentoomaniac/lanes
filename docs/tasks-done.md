@@ -15,3 +15,11 @@
    board filter by label/member/due. Also the gaps found while building the frontend: delete
    for good for archived lists, a list of archived boards to restore, board members say whether
    they are explicit or come from the team, and the list rename rolls back when the PATCH fails.
+5. **CI and compose** (2026-12-15). GitHub Actions tests on every push and releases on `v*`
+   tags (goreleaser binaries, multi-arch ghcr images), docker-compose.yml, configurable nginx
+   upstream; see docs/ci.md.
+6. **Repo presentation** (2026-12-15). Logo, wordmark, banner, social preview, README with
+   status and screenshots, docs/brand.md.
+7. **Chat** (2026-12-15). Side panel with team and board channels (members only), history,
+   threads, `#card` and `@person` references resolved per reader, unread and mention counts,
+   live events; see "Chat" in docs/design.md.
