@@ -67,6 +67,8 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 
 ## Later
 
+- **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way
+  sync; see "Linked Trello boards" in docs/design.md. After the Trello account import.
 - Calendar and table views, workspace-wide views
 - Board and card templates
 - Personal inbox, automation rules

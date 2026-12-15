@@ -1080,6 +1080,22 @@ log in to Trello, then select which boards to import".
   ones stay links), and card references between imported boards become "relates to" links.
 
 
+
+### Linked Trello boards (idea)
+
+The user on 2026-12-15: "based on that we might want to build linked boards that mirror or even
+sync Trello on updates". Builds on the account import (same connection, same mapping code):
+
+1. **Mirror (one way, Trello → Lanes).** An imported board can stay linked: Lanes pulls changes
+   from Trello (lists, cards, comments, labels, checklists, attachments, members by the saved
+   mapping) on a schedule and on demand, read-only in Lanes, with a "linked to Trello" badge and
+   the last sync time. Needs a long-lived token (`expiration=never`, stored encrypted, revocable)
+   and per-object Trello ids for updates and deletes. Trello webhooks can replace polling when
+   the instance is reachable from the internet.
+2. **Two-way sync.** Lanes edits are written back to Trello (needs `scope=read,write`). Conflict
+   rule needed (last writer wins per field, or Trello wins); moves and positions are the hard
+   part. Only after the mirror proves itself.
+3. **Unlink** turns a linked board into a normal Lanes board.
 ## Repository layout
 
 ```
