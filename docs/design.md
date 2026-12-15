@@ -127,7 +127,8 @@ last owner/admin, deleting a card that is not archived).
 
 **Users** are `{id, email, name, avatar_color, theme, is_admin, created_at}`. Passwords are 8 to
 72 bytes. Registration returns 403 when `REGISTRATION_OPEN=false`, except for the very first
-account. Sessions last 30 days; the cookie is `lanes_session`.
+account. Sessions last 30 days; the cookie is `lanes_session`. Logged-out visitors of public
+boards never get email addresses, neither in `members` nor in the card detail's members.
 
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
 member endpoints) include `members: [{user_id, name, email, avatar_color, role}]`. Deleting a team
@@ -146,7 +147,8 @@ blue` labels with empty names.
 
 ```
 { board, my_role: "admin"|"member"|"observer",
-  members: [{user_id, name, email, avatar_color, role}],   // explicit members + team members if visibility=team
+  members: [{user_id, name, email, avatar_color, role}],   // explicit members + team members if visibility=team;
+                                                           // email is omitted for logged-out visitors
   labels:  [{id, name, color}],
   lists:   [{id, title, position, archived}],             // not archived, by position
   cards:   [{id, list_id, title, position, has_description, due_at, due_complete, start_at,

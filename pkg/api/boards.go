@@ -29,7 +29,7 @@ type board struct {
 type boardMember struct {
 	UserID      string `json:"user_id"`
 	Name        string `json:"name"`
-	Email       string `json:"email"`
+	Email       string `json:"email,omitempty"`
 	AvatarColor string `json:"avatar_color"`
 	Role        string `json:"role"`
 }
@@ -254,6 +254,11 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 	}
 	if view.Members, err = s.boardMembers(r.Context(), view.Board); err != nil {
 		return err
+	}
+	if me == nil {
+		for i := range view.Members {
+			view.Members[i].Email = ""
+		}
 	}
 	if view.Labels, err = s.boardLabels(r.Context(), boardID); err != nil {
 		return err

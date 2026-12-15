@@ -70,7 +70,7 @@ type cardDetail struct {
 type cardMember struct {
 	UserID      string `json:"user_id"`
 	Name        string `json:"name"`
-	Email       string `json:"email"`
+	Email       string `json:"email,omitempty"`
 	AvatarColor string `json:"avatar_color"`
 }
 
@@ -119,7 +119,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	s.logActivity(r.Context(), boardID, &cardID, me, "card_created", map[string]any{"list_id": listID, "title": title})
-	return s.writeCard(w, r, http.StatusCreated, cardID)
+	return s.writeCard(w, r, me, http.StatusCreated, cardID)
 }
 
 func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -130,10 +130,12 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error
 	if _, err := s.requireRoleFor(r.Context(), me, "card", cardID, roleObserver); err != nil {
 		return err
 	}
-	return s.writeCard(w, r, http.StatusOK, cardID)
+	return s.writeCard(w, r, me, http.StatusOK, cardID)
 }
 
-func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, status int, cardID string) error {
+// writeCard writes the card with its details. me is nil for logged-out visitors of public boards,
+// who do not get to see email addresses.
+func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, status int, cardID string) error {
 	ctx := r.Context()
 	summaries, err := s.queryCards(ctx, `c.id = $1`, cardID)
 	if err != nil {
@@ -173,6 +175,11 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, status int, c
 	}
 	if card.Comments, err = s.cardComments(ctx, cardID); err != nil {
 		return err
+	}
+	if me == nil {
+		for i := range card.Members {
+			card.Members[i].Email = ""
+		}
 	}
 	writeJSON(w, status, card)
 	return nil
@@ -218,7 +225,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if body.Archived != nil && *body.Archived {
 		s.logActivity(r.Context(), boardID, &cardID, me, "card_archived", map[string]any{})
 	}
-	return s.writeCard(w, r, http.StatusOK, cardID)
+	return s.writeCard(w, r, me, http.StatusOK, cardID)
 }
 
 // deleteCard deletes for good; cards have to be archived first so that a stray click cannot
