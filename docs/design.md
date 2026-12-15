@@ -924,7 +924,7 @@ Built: the mailer and settings, invite mails, password reset links.
   waited cannot issue one for an account deactivated meanwhile; a token issued right after a
   password change stays valid (the user asked for it before the change). `/api/auth/reset` is cheap before bcrypt: a
   malformed token (not 43 base64url characters), a client over 20 attempts per hour or an unknown
-  or expired token is refused first, and at most 4 password hashes run at once. Limits: 3
+  or expired token is refused first, and the password hash waits for a bcrypt slot (see "Abuse limits"). Limits: 3
   mails per account and hour (counted in the background after the account is found, so made-up
   addresses use up only the per-client budget), 20 requests per client address and hour. A full
   limiter (50,000 keys) evicts an arbitrary old key instead of refusing new ones. The client address is `Server.clientIP`, see "Client address" below.
@@ -2063,6 +2063,21 @@ Design notes behind them:
   as a template): in the pod everything shares localhost, in compose the server is its own host.
   nginx resolves the name once at start, so `web` needs a restart after `server` is recreated.
   The SSE location (`/api/me/events`) has buffering off and a one hour read timeout.
+
+## Abuse limits
+
+Added 2026-12-15 (architecture review). The limits of the routes anyone can reach and of password
+hashing are the `limits` struct in pkg/api/abuse_limits.go: hard-coded defaults, no settings, and
+a struct (not globals) so that tests shrink them for one server. All state is in memory (a
+restart resets it; fine for one server process, see "Scale target"). The avatar decoding slots
+and the link preview and import limits are still constants of their own files. Clients are
+counted by `Server.clientIP`, see "Client address" below.
+
+- **bcrypt admission:** at most 4 hashes or compares run at once, shared by login, sign-up,
+  password change, sudo, password reset and the admin's password setting
+  (`Server.acquireHashSlot`, pkg/api/hash_slots.go). A request waits 2 seconds for a slot, then
+  gets `503 busy, try again`, so a burst cannot pin every CPU. Cheap checks (limits, validation)
+  run before the wait.
 
 ## Client address
 

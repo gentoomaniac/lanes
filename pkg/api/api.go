@@ -62,8 +62,9 @@ type Server struct {
 	passwordChecks *rateLimiter
 	// anonymousReadsByIP caps what logged-out visitors read of world boards, see routePublicRead.
 	anonymousReadsByIP *rateLimiter
-	// resetSlots holds a token while a password reset hashes its new password.
-	resetSlots chan struct{}
+	// hashSlots holds a token while a bcrypt hash or compare runs, see hash_slots.go.
+	hashSlots    chan struct{}
+	hashSlotWait time.Duration
 	// avatarSlots limits the pictures decoded at once, avatarLimit how often one user uploads.
 	avatarSlots    chan struct{}
 	avatarSlotWait time.Duration
@@ -80,12 +81,12 @@ type Server struct {
 
 // New returns the API handler. Live updates (see events.go) run until ctx is done.
 func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
-	return newHandler(ctx, pool, cfg, store, linkpreview.New(fetcherOptions...))
+	return newHandler(ctx, pool, cfg, store, linkpreview.New(fetcherOptions...), defaultLimits())
 }
 
 // newHandler is New with the fetcher for link previews given; the tests give one that can reach
-// their local servers.
-func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, fetcher *linkpreview.Fetcher) http.Handler {
+// their local servers, and the limits given, which the tests shrink.
+func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, fetcher *linkpreview.Fetcher, lim limits) http.Handler {
 	s := &Server{
 		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
 		mailLimit:          newRateLimiter(mailsPerUserPerHour, rateWindow),
@@ -95,7 +96,8 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		passwordChecks:     newRateLimiter(passwordChecksPerUserPerHour, rateWindow),
 		resetAttemptsByIP:  newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
 		anonymousReadsByIP: newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
-		resetSlots:         make(chan struct{}, maxConcurrentResets),
+		hashSlots:          make(chan struct{}, lim.HashSlots),
+		hashSlotWait:       lim.HashSlotWait,
 		avatarSlots:        make(chan struct{}, maxConcurrentAvatarUploads),
 		avatarSlotWait:     avatarSlotWait,
 		avatarLimit:        newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),

@@ -4,10 +4,14 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/gentoomaniac/lanes/pkg/api"
 )
 
 func TestConcurrentLoginsOfOneUserAllSucceed(t *testing.T) {
-	e := newEnv(t)
+	// The race detector makes bcrypt slow enough for ten logins to outwait the default slot wait.
+	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) { l.HashSlotWait = time.Minute }))
 	e.register("ada")
 
 	const logins = 10

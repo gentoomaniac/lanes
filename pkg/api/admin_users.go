@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // adminUser is a user as instance admins see them in the user list.
@@ -89,7 +88,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, me *user) er
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	signup, err := newAccount(body.Email, body.Name, body.Password)
+	signup, err := s.newAccount(r.Context(), body.Email, body.Name, body.Password)
 	if err != nil {
 		return err
 	}
@@ -148,12 +147,11 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		if err := checkPassword(*body.Password); err != nil {
 			return err
 		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(*body.Password), bcrypt.DefaultCost)
+		hash, err := s.hashPassword(r.Context(), *body.Password)
 		if err != nil {
 			return err
 		}
-		hashString := string(hash)
-		newHash = &hashString
+		newHash = &hash
 	}
 
 	var updated adminUser

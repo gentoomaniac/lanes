@@ -77,7 +77,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	signup, err := newAccount(body.Email, body.Name, body.Password)
+	signup, err := s.newAccount(r.Context(), body.Email, body.Name, body.Password)
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	// from running between the checks below and the new session, which it would not delete. It
 	// is NO KEY UPDATE rather than SHARE because two logins would deadlock upgrading a shared
 	// lock for last_login_at.
-	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+	release, err := s.acquireHashSlot(r.Context())
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		var passwordHash string
 		var isDeactivated bool
 		err := tx.QueryRow(r.Context(),
@@ -267,6 +272,12 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		if err := s.takePasswordCheck(me.ID); err != nil {
 			return err
 		}
+		// Held until the handler ends: the transaction below compares the passwords too.
+		release, err := s.acquireHashSlot(r.Context())
+		if err != nil {
+			return err
+		}
+		defer release()
 		hash, err := bcrypt.GenerateFromPassword([]byte(*body.Password), bcrypt.DefaultCost)
 		if err != nil {
 			return err
@@ -502,7 +513,7 @@ type account struct {
 }
 
 // newAccount validates what a new user types in and hashes the password.
-func newAccount(email, name, password string) (account, error) {
+func (s *Server) newAccount(ctx context.Context, email, name, password string) (account, error) {
 	email = normalizeEmail(email)
 	name = strings.TrimSpace(name)
 	if !strings.Contains(email, "@") {
@@ -514,8 +525,8 @@ func newAccount(email, name, password string) (account, error) {
 	if err := checkPassword(password); err != nil {
 		return account{}, err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	return account{email: email, name: name, passwordHash: string(hash)}, err
+	hash, err := s.hashPassword(ctx, password)
+	return account{email: email, name: name, passwordHash: hash}, err
 }
 
 func checkPassword(password string) error {

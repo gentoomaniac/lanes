@@ -29,7 +29,18 @@ func ReserveTrelloDailyBytes(ctx context.Context, pool *pgxpool.Pool, bytes int6
 
 // NewWithFetcher is New with the link preview fetcher given, so that tests can reach local servers.
 func NewWithFetcher(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, fetcher *linkpreview.Fetcher) http.Handler {
-	return newHandler(ctx, pool, cfg, store, fetcher)
+	return newHandler(ctx, pool, cfg, store, fetcher, defaultLimits())
+}
+
+// Limits are the abuse limits of the server; tests shrink them per server instead of per process.
+type Limits = limits
+
+// DefaultLimits are the limits of a real server.
+var DefaultLimits = defaultLimits
+
+// NewWithLimits is New with the limits given.
+func NewWithLimits(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, lim Limits) http.Handler {
+	return newHandler(ctx, pool, cfg, store, linkpreview.New(fetcherOptions...), lim)
 }
 
 // LimitLinkPreviewsPerBoard changes the hourly fetch quota of a board for one test.
