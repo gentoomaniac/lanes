@@ -14,10 +14,14 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
   const cards = cardsOfList(view.cards, list.id);
 
   const rename = async (title: string) => {
-    setView((current) => ({ ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, title } : item)) }));
+    const setTitle = (newTitle: string) =>
+      setView((current) => ({ ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, title: newTitle } : item)) }));
+    const previousTitle = list.title;
+    setTitle(title);
     try {
       await api.patch(`/lists/${list.id}`, { title });
     } catch (e) {
+      setTitle(previousTitle);
       showError(errorMessage(e));
     }
   };
