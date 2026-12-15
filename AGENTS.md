@@ -20,5 +20,7 @@ project specifics.
 - The host already runs another Postgres on `127.0.0.1:5432` (`ows-postgres`); don't use or
   publish that port. Test Postgres publishes a random free port.
 - The coordinator runs `make up` after merges; workers don't restart the live pod.
-- Nothing is pushed until the user gives the remotes. Push with the git-ignored deploy key:
+- Remote `origin` is `ssh://git@git.srv.gentoomaniac.net:222/marco/lanes.git` (given by the user
+  2026-12-15). The coordinator pushes `main` after each merge with the git-ignored deploy key:
   `GIT_SSH_COMMAND="ssh -i /home/marco/git/trello/deploy_key -o IdentitiesOnly=yes" git push`.
+  Workers never push; worker branches stay local.
