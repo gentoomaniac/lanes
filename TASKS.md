@@ -10,8 +10,12 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    card view; attachments are done). Card activity section, quick actions row, compact header
    with board/list and Move, phone layout with full-width rows. See "Card view" in
    docs/design.md.
-3. **External boards** (user, 2026-12-15). Rename "public" visibility to "external" (API,
-   migration, UI, docs); search option "include external boards".
+3. **External boards** (user, 2026-12-15: "public is actually just a setting on boards").
+   Visibility becomes private | team only; "external" is a separate board setting (boolean) that
+   makes any board readable without login by link, read-only. Migration turns `public` boards
+   into external ones (private for personal boards, team for team boards); API, permissions,
+   UI, importer ("mark external"), admin boards panel and docs follow. Search option "include
+   external boards".
 4. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server
    settings; local accounts as fallback; link accounts by email. Then Google, then GitHub
    (OAuth2 adapter), in that order (user, 2026-12-15).
@@ -29,10 +33,12 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    restore, delete, change visibility, move to a team or transfer ownership. Reading a board's
    content still needs adding yourself as a member (one click, recorded in the activity log).
 9. **Team boards and team admins** (user, 2026-12-15: "boards visible in the team, team admin
-   that can manage the team's internal boards"). The team page lists the team's boards; team
-   owners/admins get board admin on every board of the team, private ones included, and manage
-   them from the team page (rename, archive, delete, visibility, members). After notifications
-   (it changes the board role rule that watching relies on).
+   that can manage the team's internal boards"; confirmed: "team admin can see and manage all
+   team boards"). The team page lists the team's boards; team owners/admins get board admin on
+   every board of the team, private ones included, and manage them from the team page (rename,
+   archive, delete, visibility, members). After notifications (it changes the board role rule
+   that watching relies on). Do it together with external boards (item 3), which touches the
+   same role rule.
 
 ## Later
 

@@ -348,8 +348,9 @@ Answers from the user (2026-12-15 question form):
   host directory bind-mounted into the server container. Other backends (S3/MinIO) may come
   later depending on performance. Board background photos come with attachments.
 - **External boards** (replaces "public" visibility): a board setting marks a board as external,
-  which makes it visible read-only without login to anyone with the link. Planned: rename the
-  `public` visibility to `external` in API, database and UI.
+  which makes it visible read-only without login to anyone with the link. Planned, refined later
+  that day ("public is actually just a setting on boards"): visibility is only private or team,
+  and `external` is a separate boolean on the board, so a team board can also be external.
 - **Login and email:** add OIDC / SSO (local accounts stay as fallback) and SMTP email (invites,
   password reset, notifications), both configured in server settings.
 - **Reverse proxy / TLS:** support running behind a reverse proxy under a hostname with HTTPS
@@ -379,7 +380,8 @@ Answers from the user (2026-12-15, second question form):
 Later on 2026-12-15:
 
 - **Team boards:** being in a team lets a member create the team's boards as private, team or
-  public (built: the create dialog offers all three when a team is chosen).
+  public (built: the create dialog offers all three when a team is chosen; with external boards
+  "public" becomes the separate external setting).
 - **Team admins** (team owners and admins) see and manage all of the team's boards, private ones
   included (planned: "Team boards and team admins" in TASKS.md).
 
