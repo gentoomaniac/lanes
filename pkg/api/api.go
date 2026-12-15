@@ -127,6 +127,7 @@ func (s *Server) registerRoutes() {
 	s.registerBoardRoutes()
 	s.registerBoardOwnershipRoutes()
 	s.registerListRoutes()
+	s.registerArchiveRoutes()
 	s.registerCardRoutes()
 	s.registerCardLabelMemberRoutes()
 	s.registerLinkTypeRoutes()

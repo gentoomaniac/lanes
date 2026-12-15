@@ -19,14 +19,16 @@ type board struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	// The owner is an account or a team: exactly one of the two is set.
-	OwnerUserID *string   `json:"owner_user_id"`
-	OwnerTeamID *string   `json:"owner_team_id"`
-	CreatedBy   *string   `json:"created_by" doc:"The account that made the board; null once that account is gone."`
-	Visibility  string    `json:"visibility" enum:"members,instance,world" doc:"members: only the members; instance: every logged-in account can read; world: anyone with the link, without login."`
-	Background  string    `json:"background" doc:"A colour or gradient key, or an image reference."`
-	Archived    bool      `json:"archived"`
-	CreatedAt   time.Time `json:"created_at"`
-	Starred     bool      `json:"starred"`
+	OwnerUserID *string `json:"owner_user_id"`
+	OwnerTeamID *string `json:"owner_team_id"`
+	CreatedBy   *string `json:"created_by" doc:"The account that made the board; null once that account is gone."`
+	Visibility  string  `json:"visibility" enum:"members,instance,world" doc:"members: only the members; instance: every logged-in account can read; world: anyone with the link, without login."`
+	Background  string  `json:"background" doc:"A colour or gradient key, or an image reference."`
+	Archived    bool    `json:"archived"`
+	// ShowArchiveLane makes the board show its archived cards and lists as a last lane, for everybody.
+	ShowArchiveLane bool      `json:"show_archive_lane"`
+	CreatedAt       time.Time `json:"created_at"`
+	Starred         bool      `json:"starred"`
 }
 
 type boardMember struct {
@@ -98,13 +100,13 @@ type teamBoards struct {
 }
 
 const boardColumns = `b.id, b.title, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background,
-	b.archived, b.created_at,
+	b.archived, b.show_archive_lane, b.created_at,
 	EXISTS (SELECT 1 FROM board_stars bs WHERE bs.board_id = b.id AND bs.user_id = $1::uuid)`
 
 func scanBoard(row pgx.Row) (board, error) {
 	var b board
 	err := row.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
-		&b.Archived, &b.CreatedAt, &b.Starred)
+		&b.Archived, &b.ShowArchiveLane, &b.CreatedAt, &b.Starred)
 	return b, err
 }
 
@@ -209,7 +211,7 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 		var b archivedBoard
 		var role boardRole
 		err := rows.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
-			&b.Archived, &b.CreatedAt, &b.Starred, &role)
+			&b.Archived, &b.ShowArchiveLane, &b.CreatedAt, &b.Starred, &role)
 		if err != nil {
 			return err
 		}
@@ -413,6 +415,8 @@ type patchBoardRequest struct {
 	Visibility *string `json:"visibility" enum:"members,instance,world"`
 	Background *string `json:"background"`
 	Archived   *bool   `json:"archived"`
+	// ShowArchiveLane shows or hides the board's archive lane.
+	ShowArchiveLane *bool `json:"show_archive_lane"`
 }
 
 // patchBoard renames the board, changes its background and closes or restores it, which every
@@ -474,9 +478,10 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		}
 		_, err := tx.Exec(r.Context(),
 			`UPDATE boards SET title = coalesce($2, title), visibility = coalesce($3, visibility),
-			        background = coalesce($4, background), archived = coalesce($5, archived)
+			        background = coalesce($4, background), archived = coalesce($5, archived),
+			        show_archive_lane = coalesce($6, show_archive_lane)
 			 WHERE id = $1`,
-			boardID, body.Title, body.Visibility, background, body.Archived)
+			boardID, body.Title, body.Visibility, background, body.Archived, body.ShowArchiveLane)
 		return err
 	})
 	if err != nil {

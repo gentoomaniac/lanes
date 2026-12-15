@@ -139,7 +139,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members` |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
-| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived}` (editor), `{visibility}` and delete (owner only) |
+| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility}` and delete (owner only) |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
@@ -166,7 +166,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/{id}/background-photos` | the photo library of the board's owner (editor), newest first |
 | `GET/DELETE /api/background-photos/{id}` | download / delete (library managers; 409 while a board uses it) |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
-| `GET /api/boards/{id}/archived` | archived lists and cards |
+| `GET /api/boards/{id}/archived?kind=&q=&limit=&before=` | archived lists and cards, or one page of a kind, see below |
 | `GET /api/notifications?unread=1&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, see "Notifications" |
 | `GET /api/notifications/unread-count` | `{unread}`, the badge |
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
@@ -227,7 +227,7 @@ member endpoints) include `members: [{user_id, name, email, avatar_color, avatar
 deletes its boards. Member add/change returns the whole team.
 
 **Boards**: `{id, title, owner_user_id|null, owner_team_id|null, created_by, visibility, background,
-archived, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
+archived, show_archive_lane, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
 `members`, `instance` or `world`. `GET /api/boards` returns `{personal, teams: [{team, boards}],
 shared, starred}`: `personal` are the boards I own, `teams` has every team I am in (also with no
 boards) with the boards that team owns, `shared` are the other boards I am a member of (added
@@ -276,8 +276,16 @@ create/PATCH the comment. `PATCH /api/cards/{id}` accepts `null` for `due_at`, `
 needs a user with access to the board. Only comment authors can edit or delete their comments,
 and commenting needs the `member` role.
 
-**`GET /api/boards/{id}/archived`**: `{lists: [...], cards: [...]}` with the same shapes as in the
-board view (cards: archived ones, including those in archived lists).
+**`GET /api/boards/{id}/archived?kind=cards|lists&q=&limit=&before=`** (readers too): one page of
+the archived cards or of the archived lists, `{lists, cards, next}` with the other kind empty.
+Without `kind` the answer is not paged (the other parameters are ignored): the archived lists and the archived cards including those of archived lists, at most 1000 of each, with `truncated: true` when it was cut (page with `kind` for the rest). With `kind`, `q` keeps the titles that contain it (case-insensitive, `%` and `_` literal);
+`limit` is 50 by default, at most 200; `next` is the `before` of the following page, `null` on the
+last. Cards (only those archived themselves, not the open cards of an archived list) are the board-view
+summary plus `list_title`, `archived_at` and `archived_by {user_id, name, avatar_color, avatar_url}|null`,
+newest archived first. `archived_at` is the time of the card's last `card_archived` activity (else its
+`updated_at`) and `archived_by` its user, so they follow the activity log. Lists are the board-view
+list plus `card_count` (all cards in them), by position. Restoring is `PATCH` with `archived:false`;
+a card whose list is archived goes to the end of the board's first open list (409 when there is none).
 
 **Search.** `GET /api/search?q=` (login required) returns an array of at most 50 cards,
 `{id, title, board_id, board_title, list_id, list_title, labels: [{id, name, color}]}`, whose
@@ -456,6 +464,8 @@ Later on 2026-12-15:
   "Archive" lane at the end of the board, hidden by default and switched on for the whole board
   in board settings (a board setting, not a personal one), and in a searchable "Archive" side
   panel any member can open from the board menu, like Trello's activity panel.
+  `boards.show_archive_lane` (default false) is the board setting; any editor changes it with
+  `PATCH /api/boards/{id}` and the usual `board.updated` event updates open boards.
 
 ## Board ownership and access
 

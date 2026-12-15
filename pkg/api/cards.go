@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -335,6 +337,11 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		if err != nil {
 			return err
 		}
+		if before.archived && body.Archived != nil && !*body.Archived {
+			if err := leaveArchivedList(r.Context(), tx, boardID, cardID); err != nil {
+				return err
+			}
+		}
 		_, err = tx.Exec(r.Context(),
 			`UPDATE cards SET title = coalesce($2, title), description = coalesce($3, description),
 		        due_at = CASE WHEN $4 THEN $5::timestamptz ELSE due_at END,
@@ -386,6 +393,28 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	s.notify(r, event{BoardID: boardID, Type: "card.updated", CardID: cardID})
 	s.queueCardPreviews(r.Context(), cardID)
 	return s.writeCard(w, r, me, http.StatusOK, cardID)
+}
+
+// leaveArchivedList moves a card that is about to be restored to the end of the board's first
+// open list when its own list is archived (it would stay invisible there). A card whose list is
+// open is restored in place.
+func leaveArchivedList(ctx context.Context, tx pgx.Tx, boardID, cardID string) error {
+	var listArchived bool
+	err := tx.QueryRow(ctx, `SELECT l.archived FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, cardID).Scan(&listArchived)
+	if err != nil || !listArchived {
+		return err
+	}
+	var firstListID string
+	err = tx.QueryRow(ctx, `SELECT id FROM lists WHERE board_id = $1 AND NOT archived ORDER BY position, id LIMIT 1`, boardID).
+		Scan(&firstListID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return newError(http.StatusConflict, "the card's list is archived and the board has no other list: restore a list first")
+	}
+	if err != nil {
+		return err
+	}
+	_, _, err = moveTo(ctx, tx, "cards", "list_id", firstListID, cardID, math.MaxInt32)
+	return err
 }
 
 // sameInstant compares two optional times by the instant they denote.

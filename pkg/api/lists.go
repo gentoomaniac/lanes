@@ -15,19 +15,12 @@ type moveResult struct {
 	Renumbered bool    `json:"renumbered"`
 }
 
-// archivedContent is what getArchived returns: the archived lists and cards of a board.
-type archivedContent struct {
-	Lists []list        `json:"lists"`
-	Cards []cardSummary `json:"cards"`
-}
-
 func (s *Server) registerListRoutes() {
 	s.routeAuthed("POST /api/boards/{id}/lists", s.createList)
 	s.routeAuthed("PATCH /api/lists/{id}", s.patchList)
 	s.routeAuthed("DELETE /api/lists/{id}", s.deleteList)
 	s.routeAuthed("POST /api/lists/{id}/move", s.moveList)
 	s.routeAuthed("POST /api/lists/{id}/cards", s.createCard)
-	s.routePublicRead("GET /api/boards/{id}/archived", s.getArchived)
 }
 
 type createListRequest struct {
@@ -182,26 +175,5 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 	}
 	s.notify(r, event{BoardID: boardID, Type: "list.moved", ListID: listID})
 	writeJSON(w, http.StatusOK, result)
-	return nil
-}
-
-// getArchived returns the archived lists and cards of a board, for the "restore" view.
-func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) error {
-	boardID, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {
-		return err
-	}
-	lists, err := s.boardLists(r.Context(), boardID, true)
-	if err != nil {
-		return err
-	}
-	cards, err := s.queryCards(r.Context(), `c.board_id = $1 AND (c.archived OR l.archived)`, boardID)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, archivedContent{Lists: lists, Cards: cards})
 	return nil
 }
