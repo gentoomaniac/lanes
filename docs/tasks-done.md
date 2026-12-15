@@ -98,3 +98,10 @@
    read-only to members. Access is rechecked under the board lock on every change, with a
    documented lock order and retries on deadlocks. Migration 00014 (reversible). Reviewed by
    Opus twice and five GPT 6.1 Sol rounds.
+26. **User avatars** (2026-12-15). Upload in the profile (PNG, JPEG, GIF, WebP; re-encoded to a
+   256 px square PNG, metadata dropped), served with nosniff, CSP and ETag revalidation; initials
+   as fallback; admins can remove one; overlapping avatar stacks. Bounded decoding (2 slots,
+   upload deadline), per-user rate limit, rechecks in the transaction. Migration 00015. Reviewed
+   by Sonnet and three GPT 6.1 Sol rounds.
+27. **Board header on phones** (2026-12-15). The member row hides when it only shows you, and
+   on phones for logged-in people.
