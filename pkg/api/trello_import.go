@@ -180,35 +180,36 @@ func (s *Server) cancelTrelloImport(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(r.Context(),
-		`UPDATE trello_imports SET cancel_requested = true,
-		        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
-		        finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
-		 WHERE id = $1 AND user_id = $2 AND status IN ('queued', 'running')`, importID, me.ID)
-	if err != nil {
+	// A waiting import never runs, so nobody else drops its token; that happens in the same
+	// transaction as the status change, before a new import or connection can start.
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		var status string
+		err := tx.QueryRow(r.Context(),
+			`UPDATE trello_imports SET cancel_requested = true,
+			        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
+			        finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
+			 WHERE id = $1 AND user_id = $2 AND status IN ('queued', 'running') RETURNING status`, importID, me.ID).Scan(&status)
+		if err != nil || status != importCancelled {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `DELETE FROM trello_connections WHERE user_id = $1`, me.ID)
 		return err
-	}
-	if tag.RowsAffected() == 0 {
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := s.loadTrelloImport(r.Context(), me.ID, importID); err != nil {
 			return err
 		}
 		return newError(http.StatusConflict, "the import is over already")
 	}
+	if err != nil {
+		return err
+	}
 	view, err := s.loadTrelloImport(r.Context(), me.ID, importID)
 	if err != nil {
 		return err
 	}
-	if view.Status == importCancelled { // it never ran, so nobody else drops the token
-		s.dropTrelloConnection(r.Context(), me.ID)
-	}
 	writeJSON(w, http.StatusOK, view)
 	return nil
-}
-
-func (s *Server) dropTrelloConnection(ctx context.Context, userID string) {
-	if _, err := s.db.Exec(ctx, `DELETE FROM trello_connections WHERE user_id = $1`, userID); err != nil {
-		log.Error().Err(err).Msg("delete a Trello connection")
-	}
 }
 
 // startTrelloImport records the import and queues it for a worker. Who may create boards in
@@ -285,25 +286,35 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 // checked in the same statement that fails the job, so a job whose server is alive is never
 // failed by another server that looked a moment too early.
 func (s *Server) failTrelloImport(ctx context.Context, importID, reason string, onlyIfAbandoned bool) bool {
-	var userID string
 	var staged []string
-	err := s.db.QueryRow(ctx,
-		`WITH old AS (SELECT staged_keys FROM trello_imports WHERE id = $1 FOR UPDATE)
-		 UPDATE trello_imports t SET status = 'failed', error = $2, finished_at = now(), staged_keys = '{}'
-		 FROM old
-		 WHERE t.id = $1 AND t.status IN ('queued', 'running')
-		   AND (NOT $3 OR t.heartbeat_at < now() - make_interval(secs => $4))
-		 RETURNING t.user_id, old.staged_keys`, importID, reason, onlyIfAbandoned, trelloHeartbeatTimeout.Seconds()).Scan(&userID, &staged)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false
-	}
+	isFailed := false
+	// The token goes in the transaction that frees the user's slot: a new import or connection
+	// started right after cannot lose its token to this cleanup.
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var userID string
+		err := tx.QueryRow(ctx,
+			`WITH old AS (SELECT staged_keys FROM trello_imports WHERE id = $1 FOR UPDATE)
+			 UPDATE trello_imports t SET status = 'failed', error = $2, finished_at = now(), staged_keys = '{}'
+			 FROM old
+			 WHERE t.id = $1 AND t.status IN ('queued', 'running')
+			   AND (NOT $3 OR t.heartbeat_at < now() - make_interval(secs => $4))
+			 RETURNING t.user_id, old.staged_keys`, importID, reason, onlyIfAbandoned, trelloHeartbeatTimeout.Seconds()).Scan(&userID, &staged)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		isFailed = true
+		_, err = tx.Exec(ctx, `DELETE FROM trello_connections WHERE user_id = $1`, userID)
+		return err
+	})
 	if err != nil {
 		log.Error().Err(err).Str("import", importID).Msg("fail a Trello import")
 		return false
 	}
 	s.removeFiles(ctx, staged)
-	s.dropTrelloConnection(ctx, userID)
-	return true
+	return isFailed
 }
 
 // releaseStagedFiles deletes the files that no board took over, whatever way the job ended.
@@ -663,7 +674,8 @@ func (j *trelloImportJob) reserveDailyBytes(ctx context.Context, bytes int64) (d
 	return day, err == nil, err
 }
 
-// refundDailyBytes gives back what a download reserved but did not read.
+// refundDailyBytes gives back what a download reserved but did not read. A download reads at
+// most what it reserved, so the amount is never negative.
 func (j *trelloImportJob) refundDailyBytes(ctx context.Context, day time.Time, bytes int64) {
 	if bytes <= 0 {
 		return
@@ -714,7 +726,10 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 				tooLarge++
 				continue
 			}
-			day, isReserved, err := j.reserveDailyBytes(ctx, allowance)
+			// One byte more than the file may have is read to tell that it is too large, so that
+			// byte is reserved too.
+			reserved := allowance + 1
+			day, isReserved, err := j.reserveDailyBytes(ctx, reserved)
 			if err != nil {
 				return files, nil, err
 			}
@@ -724,7 +739,7 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 			}
 			bytesBefore := j.bytesDownloaded
 			stored, err := j.downloadFile(ctx, card.ID, attachment, allowance)
-			j.refundDailyBytes(context.WithoutCancel(ctx), day, allowance-(j.bytesDownloaded-bytesBefore))
+			j.refundDailyBytes(context.WithoutCancel(ctx), day, reserved-(j.bytesDownloaded-bytesBefore))
 			j.save(ctx) // the bytes count even when the download failed
 			switch {
 			case errors.Is(err, errTrelloNotConnected) || context.Cause(ctx) != nil:

@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,8 +152,8 @@ func TestDownloadsStopAtTheImportBudget(t *testing.T) {
 	if err := e.pool.QueryRow(context.Background(), `SELECT bytes_downloaded FROM trello_imports`).Scan(&bytesRead); err != nil {
 		t.Fatal(err)
 	}
-	if bytesRead != 5 {
-		t.Errorf("bytes counted: %d", bytesRead)
+	if bytesRead != 5 || dayUsed(t, e) != 5 {
+		t.Errorf("bytes counted %d, taken from the day %d", bytesRead, dayUsed(t, e))
 	}
 }
 
@@ -163,16 +165,51 @@ func TestAFileThatLiesAboutItsSizeIsCutAndCounted(t *testing.T) {
 	waitForImport(t, ada)
 	// The small file (5 bytes) and the 2 MB file that announced 10 bytes: read up to one byte
 	// beyond the announcement, which shows that it is too large.
-	var bytesRead, reserved int64
-	if err := e.pool.QueryRow(context.Background(), `SELECT bytes_downloaded, (SELECT sum(used) FROM trello_download_budget) FROM trello_imports`).Scan(&bytesRead, &reserved); err != nil {
+	var bytesRead int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT bytes_downloaded FROM trello_imports`).Scan(&bytesRead); err != nil {
 		t.Fatal(err)
 	}
-	if bytesRead != 5+11 || reserved < 5+10 || reserved > 5+11 {
-		t.Errorf("bytes counted %d, reserved from the day %d", bytesRead, reserved)
+	// The budget settles exactly: what was read is what the day was charged, the probe byte
+	// included, and the download that failed without reading anything was refunded in full.
+	if bytesRead != 5+11 || dayUsed(t, e) != bytesRead {
+		t.Errorf("bytes counted %d, taken from the day %d", bytesRead, dayUsed(t, e))
 	}
 }
 
-func TestTheDailyBudgetIsSharedByImportsAtTheSameTime(t *testing.T) {
+func dayUsed(t *testing.T, e *env) int64 {
+	t.Helper()
+	var used int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT COALESCE(sum(used), 0) FROM trello_download_budget`).Scan(&used); err != nil {
+		t.Fatal(err)
+	}
+	return used
+}
+
+func TestConcurrentReservationsNeverExceedTheDailyBudget(t *testing.T) {
+	e := newEnv(t)
+	api.LimitTrelloDownloads(t, 1<<30, 100)
+	const attempts, size = 60, 7
+
+	var wg sync.WaitGroup
+	var succeeded atomic.Int32
+	for range attempts {
+		wg.Go(func() {
+			isReserved, err := api.ReserveTrelloDailyBytes(context.Background(), e.pool, size)
+			if err != nil {
+				t.Error(err)
+			}
+			if isReserved {
+				succeeded.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if succeeded.Load() != 100/size || dayUsed(t, e) != int64(succeeded.Load())*size || dayUsed(t, e) > 100 {
+		t.Errorf("%d reservations of %d bytes succeeded against 100, day used %d", succeeded.Load(), size, dayUsed(t, e))
+	}
+}
+
+func TestTheDailyBudgetIsSharedByTheBoardsOfAnImport(t *testing.T) {
 	e, fake, ada := connectedFixture(t)
 	api.LimitTrelloDownloads(t, 1<<30, 8)
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "One"), "http://127.0.0.1:1")
