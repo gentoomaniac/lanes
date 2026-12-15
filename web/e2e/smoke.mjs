@@ -94,6 +94,9 @@ async function filterBoardsByUser(name, pickerShot) {
   await page.type('input[aria-label="Filter by user"]', name);
   await page.waitForSelector(".user-filter-results .menu-item");
   await page.keyboard.press("Enter");
+  // Ines is in the team, so she is a member of all its boards; she owns one.
+  const relation = await page.waitForSelector('.board-filters select:has(option[value="owner"])');
+  await relation.select("owner");
   await page.waitForFunction(() => document.querySelectorAll(".admin-boards tbody tr").length === 1);
 }
 
