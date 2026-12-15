@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/gentoomaniac/trello/pkg/db"
-	"github.com/gentoomaniac/trello/pkg/dbtest"
+	"github.com/gentoomaniac/lanes/pkg/db"
+	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
 
 func TestMigrateIsRepeatable(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/gentoomaniac/trello/pkg/dbtest"
-	"github.com/gentoomaniac/trello/pkg/trelloimport"
+	"github.com/gentoomaniac/lanes/pkg/dbtest"
+	"github.com/gentoomaniac/lanes/pkg/trelloimport"
 )
 
 func TestFailedImportLeavesNothingBehind(t *testing.T) {

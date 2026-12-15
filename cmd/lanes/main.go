@@ -12,12 +12,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 
-	"github.com/gentoomaniac/trello/pkg/api"
-	"github.com/gentoomaniac/trello/pkg/cli"
-	"github.com/gentoomaniac/trello/pkg/config"
-	"github.com/gentoomaniac/trello/pkg/db"
-	"github.com/gentoomaniac/trello/pkg/logging"
-	"github.com/gentoomaniac/trello/pkg/storage"
+	"github.com/gentoomaniac/lanes/pkg/api"
+	"github.com/gentoomaniac/lanes/pkg/cli"
+	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/db"
+	"github.com/gentoomaniac/lanes/pkg/logging"
+	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
 var (

@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 
-	"github.com/gentoomaniac/trello/pkg/config"
-	"github.com/gentoomaniac/trello/pkg/storage"
+	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
 const (

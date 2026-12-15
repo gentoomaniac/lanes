@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/gentoomaniac/trello/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 // Keys of the server_settings table. A setting that is not stored has the default given where

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/gentoomaniac/trello/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 func (e *env) setRegistrationMode(admin *client, mode string) {

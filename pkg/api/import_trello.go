@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/gentoomaniac/trello/pkg/trelloimport"
+	"github.com/gentoomaniac/lanes/pkg/trelloimport"
 )
 
 const (

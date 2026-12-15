@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 
-	"github.com/gentoomaniac/trello/pkg/storage"
+	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
 const (

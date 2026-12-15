@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/gentoomaniac/trello/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 func TestRegisterLoginLogout(t *testing.T) {

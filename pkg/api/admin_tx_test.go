@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/gentoomaniac/trello/pkg/dbtest"
+	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
 
 // TestRequireActiveAdminTxSeesChangesSinceTheRequestWasAuthenticated plays the race of a demoted

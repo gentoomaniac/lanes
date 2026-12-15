@@ -3,7 +3,7 @@ package config_test
 import (
 	"testing"
 
-	"github.com/gentoomaniac/trello/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 func TestInitialRegistrationMode(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gentoomaniac/trello/pkg/storage"
+	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
 func newStore(t *testing.T) (*storage.Filesystem, string) {

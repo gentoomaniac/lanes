@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/gentoomaniac/trello/pkg/db"
+	"github.com/gentoomaniac/lanes/pkg/db"
 )
 
 // New creates an empty database on the server named by TEST_DATABASE_URL, applies the

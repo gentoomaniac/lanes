@@ -1,4 +1,4 @@
-module github.com/gentoomaniac/trello
+module github.com/gentoomaniac/lanes
 
 go 1.27
 
