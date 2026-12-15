@@ -38,6 +38,9 @@ type Plan struct {
 	TrelloID   string
 	Title      string
 	Background string
+	// BackgroundPhoto is the stored photo that becomes the board's background, replacing
+	// Background (the fallback).
+	BackgroundPhoto *StoredFile
 	// BoardMemberIDs are the mapped Lanes users to add as board members (not the importer).
 	BoardMemberIDs []string
 	Labels         []PlannedLabel
@@ -141,17 +144,20 @@ func BuildPlan(export *Export, memberMapping map[string]string, importerID strin
 	return BuildPlanWithFiles(export, memberMapping, importerID, nil)
 }
 
-// BuildPlanWithFiles is BuildPlan for attachments whose files are stored already (account
-// import): files maps the Trello attachment id to the stored file. Those become attachments of
-// their card instead of lines in its description.
+// BackgroundFileKey is the key of the board's photo background in the files of
+// BuildPlanWithFiles; Trello's attachment ids are 24 hex digits, so it cannot clash.
+const BackgroundFileKey = "background"
+
+// BuildPlanWithFiles is BuildPlan for files that are stored already: files maps the Trello
+// attachment id to the stored file, and BackgroundFileKey to the board's photo. Files of
+// attachments become attachments of their card instead of lines in its description.
 func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importerID string, files map[string]StoredFile) *Plan {
 	plan := &Plan{BoardID: newUUID(), TrelloID: export.ID, Title: clip(strings.TrimSpace(export.Name), maxNameBytes)}
 	warn := func(format string, args ...any) { plan.Warnings = append(plan.Warnings, fmt.Sprintf(format, args...)) }
 
-	var isPhoto bool
-	plan.Background, isPhoto = mapBackground(export)
-	if isPhoto {
-		warn("The board has a photo background; it is replaced by a gradient.")
+	plan.Background = mapBackground(export)
+	if photo, isStored := files[BackgroundFileKey]; isStored {
+		plan.BackgroundPhoto = &photo
 	}
 	if len(export.Actions) >= exportedActionLimit {
 		warn("The export holds %d actions, the most Trello includes: older comments may be missing.", len(export.Actions))

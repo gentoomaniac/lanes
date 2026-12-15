@@ -43,6 +43,19 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 	if err := recordTrelloID(ctx, tx, plan.BoardID, "board", plan.BoardID, plan.TrelloID); err != nil {
 		return err
 	}
+	if photo := plan.BackgroundPhoto; photo != nil {
+		var photoID string
+		err := tx.QueryRow(ctx,
+			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by)
+			 VALUES ($1, NULL, $2, $3, $4, $5, $6) RETURNING id`,
+			plan.BoardID, photo.Name, photo.ContentType, photo.Size, photo.StorageKey, target.CreatedBy).Scan(&photoID)
+		if err != nil {
+			return err
+		}
+		if err := exec(ctx, tx, `UPDATE boards SET background = $2 WHERE id = $1`, plan.BoardID, "image:"+photoID); err != nil {
+			return err
+		}
+	}
 	for _, label := range plan.Labels {
 		err := exec(ctx, tx, `INSERT INTO labels (id, board_id, name, color) VALUES ($1, $2, $3, $4)`,
 			label.ID, plan.BoardID, label.Name, label.Color)

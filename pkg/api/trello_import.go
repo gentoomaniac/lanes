@@ -708,6 +708,17 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 	if err != nil {
 		return files, []string{"Attachment files could not be downloaded."}, nil
 	}
+	var warnings []string
+	photo, backgroundWarning, err := j.downloadBackground(ctx, export, maxFileBytes)
+	if err != nil {
+		return files, nil, err
+	}
+	if photo != nil {
+		files[trelloimport.BackgroundFileKey] = *photo
+	}
+	if backgroundWarning != "" {
+		warnings = append(warnings, backgroundWarning)
+	}
 	listIDs := make(map[string]bool, len(export.Lists))
 	for _, list := range export.Lists {
 		listIDs[list.ID] = true
@@ -769,7 +780,6 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 			}
 		}
 	}
-	var warnings []string
 	if tooLarge > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d files are larger than the upload limit (%s) or than what this import or the server may still download, and stay links in the card descriptions.", tooLarge, formatMB(maxFileBytes)))
 	}
@@ -812,9 +822,30 @@ func (j *trelloImportJob) downloadFile(ctx context.Context, cardID string, attac
 		return trelloimport.StoredFile{}, err
 	}
 	defer body.Close()
+	return j.stageDownload(ctx, body, cleanFilename(attachment.Name), maxBytes, nil)
+}
+
+// stageDownload stores a downloaded body (see storeDownload) and records its key on the job row.
+func (j *trelloImportJob) stageDownload(ctx context.Context, body io.Reader, name string, maxBytes int64, isAccepted func(contentType string) bool) (trelloimport.StoredFile, error) {
+	file, err := j.s.storeDownload(ctx, body, name, maxBytes, &j.bytesDownloaded, isAccepted)
+	if err != nil {
+		return trelloimport.StoredFile{}, err
+	}
+	_, err = j.s.db.Exec(ctx, `UPDATE trello_imports SET staged_keys = array_append(staged_keys, $2) WHERE id = $1`, j.id, file.StorageKey)
+	if err != nil {
+		j.s.removeFiles(context.WithoutCancel(ctx), []string{file.StorageKey})
+		return trelloimport.StoredFile{}, err
+	}
+	return file, nil
+}
+
+// storeDownload stores a downloaded body of at most maxBytes, adding the bytes read to bytesRead.
+// The type comes from the first bytes; with isAccepted, other types are refused (errNotAPhoto)
+// before anything is stored.
+func (s *Server) storeDownload(ctx context.Context, body io.Reader, name string, maxBytes int64, bytesRead *int64, isAccepted func(contentType string) bool) (trelloimport.StoredFile, error) {
 	// One byte more than allowed tells the file store that the file is too large; nothing beyond
 	// is read.
-	counted := countingReader{reader: io.LimitReader(body, maxBytes+1), count: &j.bytesDownloaded}
+	counted := countingReader{reader: io.LimitReader(body, maxBytes+1), count: bytesRead}
 	head := make([]byte, sniffLength)
 	n, err := io.ReadFull(counted, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
@@ -822,16 +853,74 @@ func (j *trelloImportJob) downloadFile(ctx context.Context, cardID string, attac
 	}
 	head = head[:n]
 	contentType, _, _ := strings.Cut(http.DetectContentType(head), ";")
-	stored, err := j.s.store.Put(ctx, io.MultiReader(bytes.NewReader(head), counted), maxBytes, contentType)
+	if isAccepted != nil && !isAccepted(contentType) {
+		return trelloimport.StoredFile{}, errNotAPhoto
+	}
+	stored, err := s.store.Put(ctx, io.MultiReader(bytes.NewReader(head), counted), maxBytes, contentType)
 	if err != nil {
 		return trelloimport.StoredFile{}, err
 	}
-	_, err = j.s.db.Exec(ctx, `UPDATE trello_imports SET staged_keys = array_append(staged_keys, $2) WHERE id = $1`, j.id, stored.Key)
+	return trelloimport.StoredFile{Name: name, ContentType: contentType, StorageKey: stored.Key, Size: stored.Size}, nil
+}
+
+// errNotAPhoto means a background photo is not a JPEG, PNG or WebP image.
+var errNotAPhoto = errors.New("the background is not a JPEG, PNG or WebP image")
+
+func isPhotoType(contentType string) bool {
+	return contentType == "image/jpeg" || contentType == "image/png" || contentType == "image/webp"
+}
+
+// photoWarning is the import warning for a board whose photo background became a gradient. It
+// names the board only: addresses of photos carry query strings that do not belong in warnings.
+func photoWarning(boardName string) string {
+	return fmt.Sprintf("Board %q: the photo background could not be copied; it is replaced by a gradient.", clipText(boardName, maxBoardNameRunes))
+}
+
+// downloadBackground fetches the board's photo background into the file store, within the same
+// byte budgets as the attachment files. Without a photo it returns nothing; a photo that could not
+// be copied comes back as a warning.
+func (j *trelloImportJob) downloadBackground(ctx context.Context, export *trelloimport.Export, maxFileBytes int64) (photo *trelloimport.StoredFile, warning string, err error) {
+	photoURL := export.BackgroundPhotoURL()
+	if photoURL == "" {
+		return nil, "", nil
+	}
+	allowance := min(maxFileBytes, maxDownloadBytesPerImport-j.bytesDownloaded)
+	if allowance <= 0 {
+		return nil, photoWarning(export.Name), nil
+	}
+	reserved := allowance + 1 // one byte more is read to tell that the photo is too large
+	day, isReserved, err := j.reserveDailyBytes(ctx, reserved)
 	if err != nil {
-		j.s.removeFiles(context.WithoutCancel(ctx), []string{stored.Key})
+		return nil, "", err
+	}
+	if !isReserved {
+		return nil, photoWarning(export.Name), nil
+	}
+	bytesBefore := j.bytesDownloaded
+	file, err := j.downloadPhoto(ctx, photoURL, allowance)
+	j.refundDailyBytes(context.WithoutCancel(ctx), day, reserved-(j.bytesDownloaded-bytesBefore))
+	j.save(ctx)
+	switch {
+	case errors.Is(err, errTrelloNotConnected) || context.Cause(ctx) != nil:
+		return nil, "", cmpError(err, context.Cause(ctx))
+	case err != nil:
+		log.Warn().Err(err).Str("import", j.id).Msg("download a Trello background photo")
+		return nil, photoWarning(export.Name), nil
+	}
+	return &file, "", nil
+}
+
+func (j *trelloImportJob) downloadPhoto(ctx context.Context, photoURL string, maxBytes int64) (trelloimport.StoredFile, error) {
+	client, err := j.client(ctx)
+	if err != nil {
 		return trelloimport.StoredFile{}, err
 	}
-	return trelloimport.StoredFile{Name: cleanFilename(attachment.Name), ContentType: contentType, StorageKey: stored.Key, Size: stored.Size}, nil
+	body, err := client.DownloadPhoto(ctx, photoURL, maxBytes)
+	if err != nil {
+		return trelloimport.StoredFile{}, err
+	}
+	defer body.Close()
+	return j.stageDownload(ctx, body, "background", maxBytes, isPhotoType)
 }
 
 // clipText cuts text to at most maxRunes characters.

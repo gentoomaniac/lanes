@@ -349,6 +349,12 @@ export interface TrelloImport {
   boards: TrelloImportBoard[];
 }
 
+/** Answer of POST /api/import/trello: the new board and what could not be carried over. */
+export interface TrelloImportResult {
+  board: Board;
+  warnings: string[];
+}
+
 /** Answer of POST /api/import/trello/preview. */
 export interface TrelloPreview {
   board_name: string;

@@ -147,7 +147,7 @@ var operationDocs = map[string]operationDoc{
 
 	// Trello import
 	"POST /api/import/trello/preview": {ID: "previewTrelloImport", Desc: "Read a Trello board JSON export (multipart part \"file\") and report what an import would create, with Lanes users that might match the Trello members.", Upload: true, Response: trelloPreview{}},
-	"POST /api/import/trello":         {ID: "importTrello", Desc: "Import a Trello board JSON export (multipart part \"file\") as a new board owned by the user. Returns the new board.", Upload: true, Response: board{}, Status: http.StatusCreated},
+	"POST /api/import/trello":         {ID: "importTrello", Desc: "Import a Trello board JSON export (multipart part \"file\") as a new board owned by the user. Returns the new board and the import warnings.", Upload: true, Response: trelloImportResult{}, Status: http.StatusCreated},
 
 	"GET /api/import/trello/account":              {ID: "getTrelloConnection", Desc: "Tell whether the user's Trello account is connected for importing, and the instance's Trello API key.", Response: trelloAccountStatus{}},
 	"POST /api/import/trello/connect-state":       {ID: "createTrelloConnectState", Desc: "Get the one-time state to send to Trello's authorize page before connecting an account.", Response: connectStateResponse{}},

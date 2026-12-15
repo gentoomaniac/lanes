@@ -1,9 +1,9 @@
 import { useEffect, useState, type DragEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
 import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
 import { VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
-import type { Board, Team, TrelloPreview, Visibility } from "../types";
+import type { Team, TrelloImportResult, TrelloPreview, Visibility } from "../types";
 import { TrelloAccountImport } from "./TrelloAccountImport";
 import "./import-trello.css";
 
@@ -16,6 +16,8 @@ export function ImportTrelloPage() {
   const [teamId, setTeamId] = useState("");
   const [visibility, setVisibility] = useState<Visibility>("members");
   const [mapping, setMapping] = useState<MemberMapping>({});
+  // The result of an import that has notes to show before the person opens the board.
+  const [imported, setImported] = useState<TrelloImportResult | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -52,8 +54,13 @@ export function ImportTrelloPage() {
       const form = new FormData();
       form.append("options", JSON.stringify({ owner_team_id: teamId || null, visibility, mapping: nullIfSkipped(mapping) }));
       form.append("file", file);
-      const board = await api.post<Board>("/import/trello", form);
-      navigate(`/b/${board.id}`);
+      const result = await api.post<TrelloImportResult>("/import/trello", form);
+      if (result.warnings.length === 0) {
+        navigate(`/b/${result.board.id}`);
+        return;
+      }
+      setImported(result);
+      setIsBusy(false);
     } catch (e) {
       setError(errorMessage(e));
       setIsBusy(false);
@@ -65,6 +72,24 @@ export function ImportTrelloPage() {
     setIsDragging(false);
     void chooseFile(event.dataTransfer.files[0]);
   };
+
+  if (imported) {
+    return (
+      <main className="page import-page">
+        <h1>Import from Trello</h1>
+        <section className="home-section">
+          <p>
+            <Link to={`/b/${imported.board.id}`}>{imported.board.title}</Link> was imported, with {imported.warnings.length === 1 ? "1 note" : `${imported.warnings.length} notes`}:
+          </p>
+          <ul className="import-warnings">
+            {imported.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main className="page import-page">

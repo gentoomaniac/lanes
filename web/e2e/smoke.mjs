@@ -1266,6 +1266,9 @@ try {
   await mapFirstTrelloMemberToErin();
   await shot("08c-import-trello-mapped-dark");
   await clickText(".import-target button", "Import board");
+  // The export has notes (unsupported attachments), so the page lists them before the board opens.
+  await page.waitForSelector(".import-page .import-warnings");
+  await clickText(".import-page a", "Website Relaunch");
   await page.waitForSelector(".board-page .list");
   await sleep(500);
   const importedLists = await page.$$eval(".list", (lists) => lists.map((list) => list.getAttribute("aria-label")));

@@ -42,6 +42,18 @@ func (c *client) uploadTrello(path string, export []byte, options any) (int, obj
 	return resp.StatusCode, out
 }
 
+// importTrelloFile imports the export and returns the status, the board and the warnings of the
+// answer. Failed imports have no board.
+func (c *client) importTrelloFile(export []byte, options any) (int, obj, []string) {
+	c.t.Helper()
+	status, result := c.uploadTrello("/api/import/trello", export, options)
+	board, _ := result["board"].(obj)
+	if status != http.StatusCreated {
+		board = result
+	}
+	return status, board, toStrings(result["warnings"])
+}
+
 func trelloFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile("../../testdata/trello/" + name)
@@ -95,7 +107,7 @@ func TestTrelloImportCreatesTheBoardWithEverything(t *testing.T) {
 	ada := e.register("ada")
 	bob := e.register("bob")
 
-	status, board := ada.uploadTrello("/api/import/trello", trelloFixture(t, "board.json"),
+	status, board, _ := ada.importTrelloFile(trelloFixture(t, "board.json"),
 		obj{"mapping": obj{trelloBob: bob.id, trelloCarol: nil}})
 	if status != http.StatusCreated {
 		t.Fatalf("status %d: %v", status, board)
@@ -162,11 +174,11 @@ func TestTrelloImportIntoATeam(t *testing.T) {
 		t.Fatalf("mapping to a user outside the team: %d", status)
 	}
 
-	status, board := bob.uploadTrello("/api/import/trello", export, obj{"owner_team_id": teamID, "mapping": obj{trelloAda: ada.id}})
+	status, board, _ := bob.importTrelloFile(export, obj{"owner_team_id": teamID, "mapping": obj{trelloAda: ada.id}})
 	if status != http.StatusCreated || board["visibility"] != "members" || board["owner_team_id"] != teamID || board["owner_user_id"] != nil {
 		t.Fatalf("team import: %d %v", status, board)
 	}
-	status, external := ada.uploadTrello("/api/import/trello", export, obj{"owner_team_id": teamID, "visibility": "world"})
+	status, external, _ := ada.importTrelloFile(export, obj{"owner_team_id": teamID, "visibility": "world"})
 	if status != http.StatusCreated || external["visibility"] != "world" {
 		t.Fatalf("external import: %d %v", status, external)
 	}

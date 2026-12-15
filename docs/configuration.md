@@ -42,11 +42,13 @@ reachable through the proxy (trusted-proxy settings come with the reverse proxy 
 their Trello account on "Import from Trello" and choose boards; without a key they paste their
 own key and token; the page walks them through it ("Get a token" opens Trello's authorize page
 for the pasted key). To get a key, create a Power-Up at trello.com/power-ups/admin, add the
-address Lanes is served from as an allowed origin and copy its API key. The server calls `api.trello.com`
-only. Tokens are kept encrypted for at most an hour and deleted when the import ends; the
+address Lanes is served from as an allowed origin and copy its API key. The server calls
+`api.trello.com` (and `trello-backgrounds.s3.amazonaws.com` and `images.unsplash.com` for board
+photos) only. Tokens are kept encrypted for at most an hour and deleted when the import ends; the
 encryption key is generated on first use and stored in the `server_settings` table. Attachment
-files are downloaded within the upload limit (`MAX_UPLOAD_MB`). The import limits (two imports at
-a time, five starts per user and hour, 2 GiB of downloads per import and 20 GiB per day) are
+files and board background photos are downloaded within the upload limit (`MAX_UPLOAD_MB`). The
+import limits (two imports at a time, five starts per user and hour, 2 GiB of downloads per
+import and 20 GiB per day) are
 constants and assume one server process; the queue and the rate limit are kept in memory.
 
 `-v` / `-vv` give more log output (the pod runs the server with `-vv`). `lanes migrate` only

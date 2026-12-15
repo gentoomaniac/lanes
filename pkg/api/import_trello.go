@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/rs/zerolog/log"
 
+	"github.com/gentoomaniac/lanes/pkg/trello"
 	"github.com/gentoomaniac/lanes/pkg/trelloimport"
 )
 
@@ -192,7 +195,11 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 
-	plan := trelloimport.BuildPlan(export, mapping, me.ID)
+	files, backgroundWarning := s.downloadPublicBackground(r.Context(), export)
+	plan := trelloimport.BuildPlanWithFiles(export, mapping, me.ID, files)
+	if backgroundWarning != "" {
+		plan.Warnings = append(plan.Warnings, backgroundWarning)
+	}
 	target := importTarget(me.ID, options.OwnerTeamID, options.Visibility)
 	err = s.inTxLockingUsers(r.Context(), append([]string{me.ID}, mappedUserIDs...), func(tx pgx.Tx) error {
 		if err := checkImportAccess(r.Context(), tx, me.ID, options.OwnerTeamID, mappedUserIDs); err != nil {
@@ -201,6 +208,7 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		return trelloimport.Import(r.Context(), tx, plan, target)
 	})
 	if err != nil {
+		s.removeFiles(context.WithoutCancel(r.Context()), fileKeys(files))
 		return err
 	}
 
@@ -213,8 +221,56 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusCreated, imported)
+	writeJSON(w, http.StatusCreated, trelloImportResult{Board: imported, Warnings: append([]string{}, plan.Warnings...)})
 	return nil
+}
+
+// trelloImportResult is the answer to a file import: the new board and the notes the page shows.
+type trelloImportResult struct {
+	Board    board    `json:"board"`
+	Warnings []string `json:"warnings"`
+}
+
+// photoDownloadTimeout bounds the download of a photo during the file import, which has no job
+// to cancel it.
+const photoDownloadTimeout = 2 * time.Minute
+
+// downloadPublicBackground fetches the board's photo background for the file import. Photos
+// are public, so no Trello credentials are needed; the client only fetches from the photo
+// hosts. A photo that cannot be fetched is left out and the second result is the warning.
+func (s *Server) downloadPublicBackground(ctx context.Context, export *trelloimport.Export) (map[string]trelloimport.StoredFile, string) {
+	files := map[string]trelloimport.StoredFile{}
+	photoURL := export.BackgroundPhotoURL()
+	if photoURL == "" {
+		return files, ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, photoDownloadTimeout)
+	defer cancel()
+	file, err := s.fetchPhoto(ctx, photoURL)
+	if err != nil {
+		log.Warn().Err(err).Msg("download a Trello background photo")
+		return files, photoWarning(export.Name)
+	}
+	files[trelloimport.BackgroundFileKey] = file
+	return files, ""
+}
+
+func (s *Server) fetchPhoto(ctx context.Context, photoURL string) (trelloimport.StoredFile, error) {
+	maxBytes, err := s.maxUploadBytes(ctx, s.db)
+	if err != nil {
+		return trelloimport.StoredFile{}, err
+	}
+	client, err := trello.New(s.trelloBaseURL(), "", "")
+	if err != nil {
+		return trelloimport.StoredFile{}, err
+	}
+	body, err := client.DownloadPhoto(ctx, photoURL, maxBytes)
+	if err != nil {
+		return trelloimport.StoredFile{}, err
+	}
+	defer body.Close()
+	var bytesRead int64
+	return s.storeDownload(ctx, body, "background", maxBytes, &bytesRead, isPhotoType)
 }
 
 // importTarget is where an imported board goes: the one place that turns the choice "personal or

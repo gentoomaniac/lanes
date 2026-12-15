@@ -38,26 +38,55 @@ var (
 	defaultGradientKey = "ocean"
 )
 
-// mapBackground picks the preset nearest to the board's Trello background. Photo backgrounds
-// cannot be copied, so they become the gradient nearest to the photo's top colour; the second
-// result says so.
-func mapBackground(export *Export) (background string, isPhoto bool) {
+// mapBackground picks the preset nearest to the board's Trello background. A photo background
+// becomes the gradient nearest to the photo's top colour; that is what the board keeps when the
+// photo itself cannot be copied (Plan.BackgroundPhoto).
+func mapBackground(export *Export) string {
 	prefs := export.Prefs
-	if prefs.BackgroundImage != "" {
+	if export.BackgroundPhotoURL() != "" {
 		gradient := defaultGradientKey
 		if rgb, ok := parseHexColor(prefs.BackgroundTopColor); ok {
 			gradient = nearest(rgb, gradientAnchors)
 		}
-		return "gradient:" + gradient, true
+		return "gradient:" + gradient
 	}
 	if rgb, ok := parseHexColor(prefs.BackgroundColor); ok {
 		anchors := make(map[string]string, len(presetColors))
 		for _, preset := range presetColors {
 			anchors[preset] = preset
 		}
-		return "color:" + nearest(rgb, anchors), false
+		return "color:" + nearest(rgb, anchors)
 	}
-	return defaultBackground, false
+	return defaultBackground
+}
+
+// photoWidth is the width a board photo should have at least: a full-screen background.
+const photoWidth = 1920
+
+// BackgroundPhotoURL is the address of the board's photo background, or "" for a board without
+// one: the smallest scaled image that is at least photoWidth wide, else the largest, else the
+// unscaled image.
+func (e *Export) BackgroundPhotoURL() string {
+	best, bestWidth := "", 0
+	for _, scaled := range e.Prefs.BackgroundImageScaled {
+		var isBetter bool
+		switch {
+		case scaled.URL == "":
+		case best == "":
+			isBetter = true
+		case bestWidth < photoWidth:
+			isBetter = scaled.Width > bestWidth
+		default:
+			isBetter = scaled.Width >= photoWidth && scaled.Width < bestWidth
+		}
+		if isBetter {
+			best, bestWidth = scaled.URL, scaled.Width
+		}
+	}
+	if best == "" {
+		return e.Prefs.BackgroundImage
+	}
+	return best
 }
 
 type rgb [3]int

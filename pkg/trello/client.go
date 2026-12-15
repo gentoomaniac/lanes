@@ -48,6 +48,8 @@ var (
 	ErrUnauthorized = errors.New("trello refused the API key or token")
 	// ErrTooLarge means a file is bigger than the limit that was given.
 	ErrTooLarge = errors.New("file too large")
+	// ErrHostNotAllowed means a photo address is not on a host the client may fetch from.
+	ErrHostNotAllowed = errors.New("photo host is not allowed")
 	// ErrNotFound means Trello does not know the object, or the token cannot see it.
 	ErrNotFound = errors.New("trello does not have it")
 )
@@ -96,7 +98,7 @@ type Client struct {
 	isStrict bool
 }
 
-// trelloHosts are the only hosts the client talks to or follows redirects to. api.trello.com
+// trelloHosts are the only hosts the credentialed requests go to or follow redirects to. api.trello.com
 // answers the API calls and the attachment downloads, trello.com serves the web addresses the
 // API sometimes redirects to, and Trello keeps older uploaded files on its S3 bucket. The list
 // is a best effort from Trello's documentation (it cannot be checked offline): a download that
@@ -105,6 +107,14 @@ var trelloHosts = map[string]bool{
 	"api.trello.com":                      true,
 	"trello.com":                          true,
 	"trello-attachments.s3.amazonaws.com": true,
+}
+
+// photoHosts serve the public board background photos: Trello's own bucket and Unsplash, whose
+// photos can be picked as backgrounds. They are fetched without credentials and only through
+// DownloadPhoto, never with the API calls.
+var photoHosts = map[string]bool{
+	"trello-backgrounds.s3.amazonaws.com": true,
+	"images.unsplash.com":                 true,
 }
 
 // New returns a client for the API at base (APIBase, or a fake server in tests).
@@ -130,7 +140,7 @@ func New(base, apiKey, token string) (*Client, error) {
 			if len(via) >= 5 {
 				return errors.New("too many redirects")
 			}
-			if !client.isAllowed(req.URL) {
+			if !client.isAllowedHost(req.URL, redirectHosts(via[0].URL)) {
 				return fmt.Errorf("refusing to follow a redirect to %s", req.URL.Host)
 			}
 			return nil
@@ -139,13 +149,24 @@ func New(base, apiKey, token string) (*Client, error) {
 	return client, nil
 }
 
-// isAllowed says whether the client may talk to the address.
-func (c *Client) isAllowed(address *url.URL) bool {
+// redirectHosts are the hosts a request may be redirected to: a photo request stays on the photo
+// hosts, so it never reaches the API, and everything else (which carries credentials) stays on
+// trelloHosts.
+func redirectHosts(first *url.URL) map[string]bool {
+	if photoHosts[strings.ToLower(first.Hostname())] {
+		return photoHosts
+	}
+	return trelloHosts
+}
+
+// isAllowedHost says whether the address is on one of the hosts, over https on port 443 (a client
+// that is not strict only allows its fake server).
+func (c *Client) isAllowedHost(address *url.URL, hosts map[string]bool) bool {
 	if !c.isStrict {
 		return address.Scheme == c.base.Scheme && address.Host == c.base.Host
 	}
 	port := address.Port()
-	return address.Scheme == "https" && (port == "" || port == "443") && trelloHosts[strings.ToLower(address.Hostname())]
+	return address.Scheme == "https" && (port == "" || port == "443") && hosts[strings.ToLower(address.Hostname())]
 }
 
 // get sends an authorized GET and returns the open response for a 200; other statuses become
@@ -305,6 +326,33 @@ func (c *Client) Download(ctx context.Context, cardID, attachmentID, filename st
 	response, err := c.get(ctx, "/1/cards/"+cardID+"/attachments/"+attachmentID+"/download/"+url.PathEscape(filename), nil)
 	if err != nil {
 		return nil, err
+	}
+	if response.ContentLength > maxBytes {
+		response.Body.Close()
+		return nil, ErrTooLarge
+	}
+	return response.Body, nil
+}
+
+// DownloadPhoto opens a board background photo from its public address, without credentials.
+// Only the photo hosts are fetched from; a photo that is announced as larger than maxBytes is
+// refused, and the caller limits the read too. The caller closes the body.
+func (c *Client) DownloadPhoto(ctx context.Context, photoURL string, maxBytes int64) (io.ReadCloser, error) {
+	address, err := url.Parse(photoURL)
+	if err != nil || address.User != nil || !c.isAllowedHost(address, photoHosts) {
+		return nil, ErrHostNotAllowed
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, withoutAddress(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		response.Body.Close()
+		return nil, fmt.Errorf("photo host answered %s", response.Status)
 	}
 	if response.ContentLength > maxBytes {
 		response.Body.Close()

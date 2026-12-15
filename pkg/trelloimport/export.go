@@ -23,10 +23,12 @@ type Export struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Prefs struct {
-		BackgroundColor    string `json:"backgroundColor"`
-		BackgroundImage    string `json:"backgroundImage"`
-		BackgroundTopColor string `json:"backgroundTopColor"`
-		PermissionLevel    string `json:"permissionLevel"`
+		BackgroundColor string `json:"backgroundColor"`
+		BackgroundImage string `json:"backgroundImage"`
+		// BackgroundImageScaled lists the photo in several sizes.
+		BackgroundImageScaled []ScaledImage `json:"backgroundImageScaled"`
+		BackgroundTopColor    string        `json:"backgroundTopColor"`
+		PermissionLevel       string        `json:"permissionLevel"`
 	} `json:"prefs"`
 	Labels     []Label     `json:"labels"`
 	Lists      []List      `json:"lists"`
@@ -34,6 +36,12 @@ type Export struct {
 	Checklists []Checklist `json:"checklists"`
 	Members    []Member    `json:"members"`
 	Actions    []Action    `json:"actions"`
+}
+
+// ScaledImage is one size of a photo.
+type ScaledImage struct {
+	Width int    `json:"width"`
+	URL   string `json:"url"`
 }
 
 type Label struct {

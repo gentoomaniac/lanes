@@ -42,7 +42,7 @@ func TestTrelloBoardListingMarksImportedBoards(t *testing.T) {
 	}
 
 	// A JSON file import of the same Trello board counts as imported, for its owner only.
-	status, board := ada.uploadTrello("/api/import/trello", trelloFixture(t, "board.json"), obj{})
+	status, board, _ := ada.importTrelloFile(trelloFixture(t, "board.json"), obj{})
 	if status != http.StatusCreated {
 		t.Fatalf("import: %d %v", status, board)
 	}
@@ -61,7 +61,7 @@ func TestTrelloBoardListingMarksImportedBoards(t *testing.T) {
 func TestImportRecordsTheTrelloIDOfEveryObject(t *testing.T) {
 	e := newEnv(t)
 	ada := e.register("ada")
-	status, board := ada.uploadTrello("/api/import/trello", trelloFixture(t, "board.json"), obj{})
+	status, board, _ := ada.importTrelloFile(trelloFixture(t, "board.json"), obj{})
 	if status != http.StatusCreated {
 		t.Fatalf("import: %d %v", status, board)
 	}

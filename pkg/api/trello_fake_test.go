@@ -26,11 +26,19 @@ type fakeTrello struct {
 	requests []string
 	// handlers answer by request path; the credentials are checked before.
 	handlers map[string]http.HandlerFunc
+	// publicHandlers answer without credentials, like the hosts of background photos.
+	publicHandlers map[string]http.HandlerFunc
+}
+
+func (f *fakeTrello) handlePublic(path string, handler http.HandlerFunc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.publicHandlers[path] = handler
 }
 
 func newFakeTrello(t *testing.T) *fakeTrello {
 	t.Helper()
-	f := &fakeTrello{handlers: map[string]http.HandlerFunc{}}
+	f := &fakeTrello{handlers: map[string]http.HandlerFunc{}, publicHandlers: map[string]http.HandlerFunc{}}
 	f.handle("/1/members/me", func(w http.ResponseWriter, r *http.Request) {
 		writeFakeJSON(w, obj{"id": "5f0000000000000000000099", "username": "trellouser", "fullName": "Trello User"})
 	})
@@ -38,7 +46,15 @@ func newFakeTrello(t *testing.T) *fakeTrello {
 		f.mu.Lock()
 		f.requests = append(f.requests, r.URL.Path)
 		handler := f.handlers[r.URL.Path]
+		public := f.publicHandlers[r.URL.Path]
 		f.mu.Unlock()
+		if public != nil { // public files are fetched without credentials, which must not be sent
+			if r.Header.Get("Authorization") != "" {
+				t.Errorf("credentials sent to a public file: %s", r.URL.Path)
+			}
+			public(w, r)
+			return
+		}
 		wanted := `OAuth oauth_consumer_key="` + fakeTrelloKey + `", oauth_token="` + fakeTrelloToken + `"`
 		if r.Header.Get("Authorization") != wanted {
 			http.Error(w, "invalid key", http.StatusUnauthorized)

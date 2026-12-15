@@ -1466,7 +1466,7 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   not the `MAX_UPLOAD_MB` setting of the attachments.
 - **Target:** a new board owned by the importing user, personal or in a team where the user can
   create boards; title, background colour (Trello `prefs.background` colour names mapped to the
-  nearest preset, photos become a gradient) and visibility (`members` unless the importer
+  nearest preset, photos are copied, see Background below) and visibility (`members` unless the importer
   chooses `instance` or `world` in the dialog; Trello's own visibility is not carried over).
 - **Mapping:** lists (order from `pos`, `closed` → archived), cards (order, `closed` → archived,
   name, desc, `start`, `due`, `dueComplete`, cover colour), labels (Trello colours incl.
@@ -1499,7 +1499,7 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
     or admin flag is returned). Nothing is stored.
   - `POST /api/import/trello` takes the same `file` plus a JSON field `options`:
     `{owner_team_id: uuid|null, visibility: "members"|"instance"|"world", mapping: {trello_member_id: user_id|null}}` and
-    answers 201 with the new board. Everything is written in one transaction
+    answers 201 with `{board, warnings}`. Everything is written in one transaction
     (`trelloimport.Import`); a failure leaves nothing behind. The board owner is the importer, or
     the team when `owner_team_id` is set (the importer is the creator either way); mapped users
     become board members (role editor) and card members. Chat channels
@@ -1535,14 +1535,27 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
     ones. `_dark`/`_light` variants map to the base colour, `black`, no colour and unknown
     colours become gray (unknown ones with a warning). Cover colours map the same way.
   - **Background:** `prefs.backgroundColor` is mapped to the nearest colour preset (Trello's
-    named colours are exactly the presets); a photo becomes the gradient nearest to
-    `backgroundTopColor` (or ocean) with a warning.
+    named colours are exactly the presets). A photo (`prefs.backgroundImageScaled`: the smallest
+    image at least 1920 px wide, else the largest, else `backgroundImage`) is downloaded, stored as
+    a card-less attachment of the board (like an uploaded board photo, within the upload limit)
+    and set as `image:<id>`. Only JPEG, PNG and WebP content (sniffed, not trusted from the
+    header) is kept. Both imports do it: the photos are public, so the file import downloads
+    them too, without credentials; the account import counts them in its download budgets. When
+    the download fails (host not allowed, too large, not an image, network) the board gets the
+    gradient nearest to `backgroundTopColor` (or ocean) and the import warning names the board
+    (never the address, whose query string is a signature). The preview does not download and
+    shows no photo warning. Importing a board twice does not reuse the photo. Only the account
+    import counts photos in the download budgets: the file import has no per-day budget, because
+    it fetches at most one photo per request, capped at the upload limit, from two fixed hosts,
+    for a logged-in user.
   - **Comments** without a mapped author are written by the importer as
     `*Originally by <full name>*` followed by the text.
   - **Frontend:** "Import from Trello" in the Create menu opens `/import/trello`: export
     instructions, a drop zone, the preview with warnings, the member table (suggestion
     preselected when there is exactly one, "Someone else…" searches users), owner (me or one of my teams)
-    and visibility options and the Import button, which opens the new board.
+    and visibility options and the Import button, which opens the new board; when the import has
+    warnings (for example a photo that could not be copied) the page shows them with a link to the
+    board instead.
   - An activity row of kind `board_imported` records the import (`data` has the summary).
 - Importing a whole Trello account through the API is built, see below.
 
@@ -1582,7 +1595,11 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   the address of a fake server through the hidden `Config.TrelloBaseURL`; such a client is not
   strict and only reaches that server). The real client talks https on port 443 to an exact host
   list only (`api.trello.com`, `trello.com`, `trello-attachments.s3.amazonaws.com`: a best effort
-  from Trello's documentation; a download that ends elsewhere fails and the file stays a link),
+  from Trello's documentation; a download that ends elsewhere fails and the file stays a link;
+  plus the photo hosts `trello-backgrounds.s3.amazonaws.com` and `images.unsplash.com`, which
+  only `DownloadPhoto` requests directly, without the Authorization header; a redirect stays on
+  the host list of the first request, so a photo never leads to the API and the API never to a
+  photo host; photo addresses with userinfo are refused),
   for requests and redirects alike, and its dialer refuses private, loopback, link-local,
   carrier-grade NAT and other special addresses after name resolution, at connect time, so DNS
   rebinding cannot lead it into the local network. Whole request

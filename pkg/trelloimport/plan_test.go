@@ -3,6 +3,7 @@ package trelloimport
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -207,7 +208,7 @@ func TestBackgroundAndVisibilityInputs(t *testing.T) {
 	} {
 		export := &Export{Name: "x"}
 		export.Prefs.BackgroundColor = tc.hex
-		if got, _ := mapBackground(export); got != tc.want {
+		if got := mapBackground(export); got != tc.want {
 			t.Errorf("background %s -> %q, want %q", tc.hex, got, tc.want)
 		}
 	}
@@ -238,7 +239,7 @@ func TestSparseBoardWithMissingFieldsAndUnknownColours(t *testing.T) {
 		t.Fatalf("labels %+v", plan.Labels)
 	}
 	joined := strings.Join(plan.Warnings, "\n")
-	for _, fragment := range []string{"photo background", `"chartreuse"`} {
+	for _, fragment := range []string{`"chartreuse"`} {
 		if !strings.Contains(joined, fragment) {
 			t.Errorf("warnings lack %q: %v", fragment, plan.Warnings)
 		}
@@ -296,5 +297,30 @@ func TestParseRejectsTooLargeExports(t *testing.T) {
 	huge := `{"name": "x", "desc": "` + strings.Repeat("a", MaxExportBytes) + `"}`
 	if _, err := Parse(strings.NewReader(huge)); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestBackgroundPhotoURLPrefersTheSmallestImageThatIsWideEnough(t *testing.T) {
+	scaled := func(widths ...int) *Export {
+		export := &Export{}
+		export.Prefs.BackgroundImage = "unscaled"
+		for _, width := range widths {
+			export.Prefs.BackgroundImageScaled = append(export.Prefs.BackgroundImageScaled, ScaledImage{width, strconv.Itoa(width)})
+		}
+		return export
+	}
+	for _, tc := range []struct {
+		export *Export
+		want   string
+	}{
+		{scaled(2560, 400, 1920, 3840), "1920"},
+		{scaled(2560, 3840), "2560"},
+		{scaled(400, 1280, 800), "1280"}, // none wide enough: the largest
+		{scaled(), "unscaled"},
+		{&Export{}, ""},
+	} {
+		if got := tc.export.BackgroundPhotoURL(); got != tc.want {
+			t.Errorf("%+v: got %q, want %q", tc.export.Prefs.BackgroundImageScaled, got, tc.want)
+		}
 	}
 }

@@ -20,13 +20,20 @@ const (
 
 func newClient(t *testing.T, handler http.Handler) *trello.Client {
 	t.Helper()
+	client, _ := newClientAt(t, handler)
+	return client
+}
+
+// newClientAt is newClient that also returns the address of the fake server.
+func newClientAt(t *testing.T, handler http.Handler) (*trello.Client, string) {
+	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	client, err := trello.New(server.URL, "the-key", "the-token")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client
+	return client, server.URL
 }
 
 func TestCredentialsGoInTheHeaderNotTheAddress(t *testing.T) {
@@ -138,6 +145,60 @@ func TestRedirectsStayOnTrelloHosts(t *testing.T) {
 	_, err := client.Download(t.Context(), cardID, attachmentID, "a.txt", 100)
 	if err == nil || !strings.Contains(err.Error(), "refusing to follow a redirect") {
 		t.Fatalf("redirect to another host: %v", err)
+	}
+}
+
+func TestDownloadPhotoSendsNoCredentialsAndOnlyReachesPhotoHosts(t *testing.T) {
+	var requests atomic.Int32
+	client, base := newClientAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("credentials sent with a photo request")
+		}
+		io.WriteString(w, "photo")
+	}))
+	// The test client only reaches its fake server, which stands in for a photo host.
+	body, err := client.DownloadPhoto(t.Context(), base+"/photo.jpg", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Close()
+
+	// The real client refuses every address that is not https on a photo host, before any request.
+	real, err := trello.New(trello.APIBase, "k", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{
+		"https://evil.example/photo.jpg",
+		"http://images.unsplash.com/photo.jpg",
+		"https://images.unsplash.com:8443/photo.jpg",
+		"https://api.trello.com/1/members/me",
+		"https://images.unsplash.com.evil.example/photo.jpg",
+		"https://u:p@images.unsplash.com/x",
+	} {
+		if _, err := real.DownloadPhoto(t.Context(), address, 100); !errors.Is(err, trello.ErrHostNotAllowed) {
+			t.Errorf("%s: want a refused host, got %v", address, err)
+		}
+	}
+	if requests.Load() != 1 {
+		t.Errorf("%d requests", requests.Load())
+	}
+}
+
+func TestDownloadPhotoRefusesTooLargeAndFailedAnswers(t *testing.T) {
+	client, base := newClientAt(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/missing.jpg" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(make([]byte, 200))
+	}))
+	if _, err := client.DownloadPhoto(t.Context(), base+"/big.jpg", 100); !errors.Is(err, trello.ErrTooLarge) {
+		t.Errorf("large photo: %v", err)
+	}
+	if _, err := client.DownloadPhoto(t.Context(), base+"/missing.jpg", 100); err == nil {
+		t.Error("a 404 must fail")
 	}
 }
 
