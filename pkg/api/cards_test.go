@@ -145,7 +145,8 @@ func TestCardPatchSetsAndClearsNullableFields(t *testing.T) {
 	cardPath := "/api/cards/" + card
 
 	updated := f.owner.expect(http.StatusOK, "PATCH", cardPath, obj{
-		"description": "# Notes", "due_at": "2030-01-02T03:04:05Z", "cover_color": "green"})
+		"description": "# Notes", "due_at": "2030-01-02T03:04:05Z", "cover_color": "green",
+	})
 	dueAt, _ := time.Parse(time.RFC3339, updated["due_at"].(string))
 	if updated["description"] != "# Notes" || !dueAt.Equal(time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)) || updated["cover_color"] != "green" {
 		t.Fatalf("fields not set: %v", updated)
