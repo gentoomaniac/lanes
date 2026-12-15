@@ -29,6 +29,9 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    notification mails.
 10. **Reverse proxy / TLS** (user, 2026-12-15). Public URL setting, secure cookies, trusted proxy
     headers; optional TLS in nginx with a provided certificate.
+11. **Go module path** (2026-12-15). Rename `github.com/gentoomaniac/trello` to
+    `github.com/gentoomaniac/lanes` to match the repos. Run when no worker branch is open, as it
+    touches every Go import.
 
 ## Later
 
