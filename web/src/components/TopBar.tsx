@@ -7,6 +7,7 @@ import { CreateBoardDialog } from "./CreateBoardDialog";
 import { CreateTeamDialog } from "./CreateTeamDialog";
 import { Popover } from "./Popover";
 import { ProfileDialog } from "./ProfileDialog";
+import { SearchBox } from "./SearchBox";
 
 export function TopBar() {
   const { user, logout } = useSession();
@@ -50,6 +51,7 @@ export function TopBar() {
             )}
           </Popover>
           <span className="spacer" />
+          <SearchBox />
           <Popover button={<Avatar name={user.name} color={user.avatar_color} />} buttonClassName="avatar-button" buttonTitle="Account" align="right" title={user.name}>
             {(close) => (
               <div className="menu">

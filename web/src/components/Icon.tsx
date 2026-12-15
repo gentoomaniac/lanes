@@ -15,6 +15,8 @@ const PATHS = {
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
   image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4",
   move: "M4 12h16M15 7l5 5-5 5",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5",
+  filter: "M3 5h18l-7 8v6l-4-2v-4z",
 } as const;
 
 export type IconName = keyof typeof PATHS;

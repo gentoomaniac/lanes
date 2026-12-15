@@ -185,6 +185,18 @@ try {
   if (!front.includes("1/2")) problems.push(`card front misses the checklist badge: "${front}"`);
   await shot("05-board-with-badges");
 
+  step("search finds a card and opens it");
+  await page.keyboard.press("/");
+  await page.keyboard.type("write the SPEC");
+  await page.waitForSelector(".search-result");
+  await shot("05a-search");
+  await page.click(".search-result");
+  await page.waitForSelector(".card-dialog");
+  if (!page.url().includes("/c/")) problems.push("search result did not open the card dialog");
+  if (!(await page.$eval(".card-dialog-title", (el) => el.textContent)).includes("Write the spec")) problems.push("search opened the wrong card");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".card-dialog", { hidden: true });
+
   step("board settings: background, archive and restore");
   const boardId = page.url().split("/b/")[1].split("/")[0];
   await page.click('[aria-label="Board menu"]');

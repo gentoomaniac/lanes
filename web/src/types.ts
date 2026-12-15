@@ -150,6 +150,17 @@ export interface MoveResult {
   list_id?: string;
 }
 
+/** A card found by the global search, with where it lives. */
+export interface SearchResult {
+  id: string;
+  title: string;
+  board_id: string;
+  board_title: string;
+  list_id: string;
+  list_title: string;
+  labels: Label[];
+}
+
 export interface ArchivedItems {
   lists: List[];
   cards: CardSummary[];

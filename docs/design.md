@@ -113,6 +113,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/cards/{id}/checklists`, `PATCH/DELETE /api/checklists/{id}` | checklists |
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
+| `GET /api/search?q=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/boards/{id}/events` | SSE stream of change events, see Live updates |
 | `GET /api/healthz` | liveness, checks DB |
@@ -181,6 +182,18 @@ and commenting needs the `member` role.
 
 **`GET /api/boards/{id}/archived`**: `{lists: [...], cards: [...]}` with the same shapes as in the
 board view (cards: archived ones, including those in archived lists).
+
+**Search.** `GET /api/search?q=` (login required) returns an array of at most 50 cards,
+`{id, title, board_id, board_title, list_id, list_title, labels: [{id, name, color}]}`, whose
+title or description contains `q` (case-insensitive substring; `%` and `_` are literal; a blank
+`q` gives `[]`). Title matches come first, then the most recently updated. Only non-archived
+cards in non-archived lists on non-archived boards are searched, and only on boards the user
+*belongs to*: an explicit board member, or a team member of a team-visible board (the same
+rule as the home listing). Public boards of others are readable by link but not searched,
+so that search does not turn them into a browsable index (QUESTIONS.md 15). Migration 2 adds
+`pg_trgm` GIN indexes on `cards.title` and `cards.description`, which ILIKE uses for 3+
+characters. The top bar search box (`/` focuses it, arrows and Enter pick, Esc closes) opens a
+result at `/b/{board}/c/{card}`.
 
 **Activity.** Card created/moved/archived, list created and comment added are written to the
 `activity` table (`kind` = `card_created`, `card_moved`, `card_archived`, `list_created`,
