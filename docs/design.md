@@ -1227,8 +1227,13 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   is deleted on "Disconnect", when the import ends and when a restart finds the import
   interrupted.
 - **Client** (`pkg/trello`). Talks to `api.trello.com` over HTTPS (`trello.APIBase`; tests pass
-  the address of a fake server through the hidden `Config.TrelloBaseURL`). Redirects are followed
-  only to the same host or `trello.com`/`*.trello.com`, with the same scheme. Whole request
+  the address of a fake server through the hidden `Config.TrelloBaseURL`; such a client is not
+  strict and only reaches that server). The real client talks https on port 443 to an exact host
+  list only (`api.trello.com`, `trello.com`, `trello-attachments.s3.amazonaws.com`: a best effort
+  from Trello's documentation; a download that ends elsewhere fails and the file stays a link),
+  for requests and redirects alike, and its dialer refuses private, loopback, link-local,
+  carrier-grade NAT and other special addresses after name resolution, at connect time, so DNS
+  rebinding cannot lead it into the local network. Whole request
   timeout 10 minutes (downloads), 30 s for the answer to start; a 429 is retried three times
   after `Retry-After` (at most 30 s, 5 s without the header); answers are capped (8 MB lists, the
   export budgets for boards). A board is fetched with one call

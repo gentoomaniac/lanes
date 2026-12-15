@@ -61,20 +61,38 @@ type Client struct {
 	base       *url.URL
 	authHeader string
 	http       *http.Client
+	// isStrict is true for Trello's real API: https on port 443 to the hosts in trelloHosts only,
+	// and no connection to special addresses. Tests talk to a fake server on localhost, which
+	// is not strict and only reaches that server.
+	isStrict bool
 }
 
-// New returns a client for the API at base (APIBase, or a fake server in tests). Requests and
-// redirects only go to the base host and to trello.com and its subdomains.
+// trelloHosts are the only hosts the client talks to or follows redirects to. api.trello.com
+// answers the API calls and the attachment downloads, trello.com serves the web addresses the
+// API sometimes redirects to, and Trello keeps older uploaded files on its S3 bucket. The list
+// is a best effort from Trello's documentation (it cannot be checked offline): a download that
+// ends up elsewhere fails and the file stays a link.
+var trelloHosts = map[string]bool{
+	"api.trello.com":                      true,
+	"trello.com":                          true,
+	"trello-attachments.s3.amazonaws.com": true,
+}
+
+// New returns a client for the API at base (APIBase, or a fake server in tests).
 func New(base, apiKey, token string) (*Client, error) {
 	baseURL, err := url.Parse(base)
 	if err != nil || baseURL.Host == "" {
 		return nil, fmt.Errorf("trello base address %q is not valid", base)
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = headerTimeout
 	client := &Client{
 		base:       baseURL,
 		authHeader: fmt.Sprintf(`OAuth oauth_consumer_key=%q, oauth_token=%q`, apiKey, token),
+		isStrict:   base == APIBase,
+	}
+	transport := safeTransport()
+	if !client.isStrict {
+		transport = http.DefaultTransport.(*http.Transport).Clone()
+		transport.ResponseHeaderTimeout = headerTimeout
 	}
 	client.http = &http.Client{
 		Transport: transport,
@@ -83,7 +101,7 @@ func New(base, apiKey, token string) (*Client, error) {
 			if len(via) >= 5 {
 				return errors.New("too many redirects")
 			}
-			if !client.isTrelloAddress(req.URL) {
+			if !client.isAllowed(req.URL) {
 				return fmt.Errorf("refusing to follow a redirect to %s", req.URL.Host)
 			}
 			return nil
@@ -92,14 +110,13 @@ func New(base, apiKey, token string) (*Client, error) {
 	return client, nil
 }
 
-// isTrelloAddress says whether the client may talk to the address: same scheme as the base and
-// the base host, or Trello's own domain.
-func (c *Client) isTrelloAddress(address *url.URL) bool {
-	if address.Scheme != c.base.Scheme {
-		return false
+// isAllowed says whether the client may talk to the address.
+func (c *Client) isAllowed(address *url.URL) bool {
+	if !c.isStrict {
+		return address.Scheme == c.base.Scheme && address.Host == c.base.Host
 	}
-	host := address.Hostname()
-	return address.Host == c.base.Host || host == "trello.com" || strings.HasSuffix(host, ".trello.com")
+	port := address.Port()
+	return address.Scheme == "https" && (port == "" || port == "443") && trelloHosts[strings.ToLower(address.Hostname())]
 }
 
 // get sends an authorized GET and returns the open response for a 200; other statuses become
