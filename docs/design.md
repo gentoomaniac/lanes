@@ -477,7 +477,7 @@ contract. Plan, in three steps:
    update and move cards, comment, set labels, due dates and members, link cards, post to chat.
    It acts with the token's user or bot permissions only.
 
-
+## Registration modes
 
 Built. An instance-wide setting stored in `server_settings`
 (`registration_mode`, edited by instance admins through `GET/PATCH /api/admin/settings` and the
