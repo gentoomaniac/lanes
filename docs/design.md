@@ -37,7 +37,8 @@ browser ──HTTP :8080──▶ nginx (web container)
 ## Data model
 
 ```
-users(id, email unique, name, password_hash, avatar_color, theme, is_admin, created_at)
+users(id, email unique, name, password_hash, avatar_color, theme, is_admin, created_at,
+      must_change_password, deactivated, last_login_at)
 sessions(token_hash pk, user_id, created_at, expires_at)
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
@@ -124,6 +125,8 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/{id}/events` | SSE stream of change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads, read markers and `GET /api/chat/events`, see Chat |
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode}`, see "Registration modes" |
+| `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
+| `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions, like deactivating; the last active admin cannot be demoted or deactivated (409) |
 | `GET /api/healthz` | liveness, checks DB |
 
 ### API details
@@ -136,9 +139,12 @@ are not public), `403` role too low or CSRF header missing, `404` unknown id *or
 of boards/teams you cannot see are not revealed), `409` conflict (duplicate email or member,
 last owner/admin, deleting a card or list that is not archived).
 
-**Users** are `{id, email, name, avatar_color, theme, is_admin, created_at}`. Passwords are 8 to
-72 bytes. Registration returns 403 unless the registration mode is `open`, except for the very
-first account. Sessions last 30 days; the cookie is `lanes_session`. Logged-out visitors of public
+**Users** are `{id, email, name, avatar_color, theme, is_admin, created_at, must_change_password}`.
+While `must_change_password` is true the server answers every request except `GET /api/me`,
+`PATCH /api/me` (password change only) and logout with 403 "password change required". Deactivated
+users cannot log in (403), their sessions are deleted and they do not show up in `/api/users`.
+Passwords are 8 to 72 bytes. Registration returns 403 unless the registration mode is `open`, except
+for the very first account. Sessions last 30 days; the cookie is `lanes_session`. Logged-out visitors of public
 boards never get email addresses, neither in `members` nor in the card detail's members.
 
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
@@ -257,6 +263,14 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   `: connected` is sent once LISTEN is active, then one `data: <payload>` frame per event and a
   `: ping` comment every 25s. Before each event the server checks the subscriber's access again;
   if it is gone the stream ends without sending it. `board.deleted` is sent and ends the stream.
+- **Revoked users.** Deactivating a user or resetting their password deletes their sessions and, in
+  the same transaction, sends `pg_notify('user_events', {type: "user.revoked", user_id})`; every
+  server process then closes all board and chat streams of that user. Each ping also checks that
+  the stream's session still exists, as a backstop for a missed notification.
+- **Revoked users.** Deactivating a user or resetting their password deletes their sessions and, in
+  the same transaction, sends `pg_notify('user_events', {type: "user.revoked", user_id})`; every
+  server process then closes all board and chat streams of that user. Each ping also checks that
+  the stream's session still exists, as a backstop for a missed notification.
 - **`client_id`.** The frontend sends a random per-tab id as `X-Client-Id` on its requests (at most 64 characters, longer ones are ignored); it is
   copied into the events that request causes, so the tab can skip its own events (its optimistic
   updates are already applied). Streams do not need the header.

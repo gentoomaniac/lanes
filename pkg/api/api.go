@@ -41,6 +41,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) http.Handle
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
 	s.registerAdminRoutes()
+	s.registerAdminUserRoutes()
 	s.registerTeamRoutes()
 	s.registerBoardRoutes()
 	s.registerListRoutes()
@@ -89,7 +90,20 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginR
 	if loginRequired && me == nil {
 		return errUnauthorized
 	}
+	if me != nil && me.MustChangePassword && !allowedWhilePasswordChangeIsDue[r.Pattern] {
+		return newError(http.StatusForbidden, errPasswordChangeRequired)
+	}
 	return h(w, r, me)
+}
+
+const errPasswordChangeRequired = "password change required"
+
+// allowedWhilePasswordChangeIsDue are the routes a user with must_change_password may call:
+// read the profile, change the password (patchMe refuses everything else) and log out.
+var allowedWhilePasswordChangeIsDue = map[string]bool{
+	"GET /api/me":           true,
+	"PATCH /api/me":         true,
+	"POST /api/auth/logout": true,
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request, _ *user) error {

@@ -113,7 +113,7 @@ func (s *Server) streamChatEvents(w http.ResponseWriter, r *http.Request, me *us
 		case <-s.ctx.Done():
 			return nil
 		case <-ping.C:
-			if !write(": ping\n\n") {
+			if !s.hasValidSession(r) || !write(": ping\n\n") {
 				return nil
 			}
 		case e, open := <-sub.events:

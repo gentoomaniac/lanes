@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/gentoomaniac/trello/pkg/config"
@@ -34,16 +36,19 @@ type user struct {
 	Theme       string    `json:"theme"`
 	IsAdmin     bool      `json:"is_admin"`
 	CreatedAt   time.Time `json:"created_at"`
+	// MustChangePassword is set for accounts with a password an admin chose; until the user
+	// replaces it, serve only allows the calls in allowedWhilePasswordChangeIsDue.
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 // registrationLockID is the key of the advisory lock that serializes registrations.
 const registrationLockID = 7_368_201
 
-const userColumns = `id, email, name, avatar_color, theme, is_admin, created_at`
+const userColumns = `id, email, name, avatar_color, theme, is_admin, created_at, must_change_password`
 
 func scanUser(row pgx.Row) (*user, error) {
 	var u user
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.Theme, &u.IsAdmin, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword)
 	return &u, err
 }
 
@@ -65,18 +70,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	email := normalizeEmail(body.Email)
-	name := strings.TrimSpace(body.Name)
-	if !strings.Contains(email, "@") {
-		return badRequest("email is not valid")
-	}
-	if name == "" {
-		return badRequest("name is required")
-	}
-	if err := checkPassword(body.Password); err != nil {
-		return err
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
+	signup, err := newAccount(body.Email, body.Name, body.Password)
 	if err != nil {
 		return err
 	}
@@ -98,7 +92,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 			 INSERT INTO users (email, name, password_hash, is_admin)
 			 SELECT $1, $2, $3, is_first FROM first WHERE is_first OR $4
 			 RETURNING `+userColumns,
-			email, name, string(hash), settings.RegistrationMode == config.RegistrationOpen))
+			signup.email, signup.name, signup.passwordHash, settings.RegistrationMode == config.RegistrationOpen))
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -122,24 +116,40 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	var passwordHash string
-	row := s.db.QueryRow(r.Context(), `SELECT password_hash, `+userColumns+` FROM users WHERE lower(email) = $1`,
-		normalizeEmail(body.Email))
-	var u user
-	err := row.Scan(&passwordHash, &u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.Theme, &u.IsAdmin, &u.CreatedAt)
 	invalid := newError(http.StatusUnauthorized, "wrong email or password")
-	if errors.Is(err, pgx.ErrNoRows) {
-		return invalid
-	}
+	var u user
+	var token string
+	var expires time.Time
+	// The row lock keeps a concurrent deactivation or password reset (FOR UPDATE, see patchUser)
+	// from running between the checks below and the new session, which it would not delete. It
+	// is NO KEY UPDATE rather than SHARE because two logins would deadlock upgrading a shared
+	// lock for last_login_at.
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		var passwordHash string
+		var isDeactivated bool
+		err := tx.QueryRow(r.Context(),
+			`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 FOR NO KEY UPDATE`,
+			normalizeEmail(body.Email)).Scan(&passwordHash, &isDeactivated, &u.ID, &u.Email, &u.Name, &u.AvatarColor,
+			&u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return invalid
+		}
+		if err != nil {
+			return err
+		}
+		if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.Password)) != nil {
+			return invalid
+		}
+		if isDeactivated {
+			return newError(http.StatusForbidden, "this account is deactivated")
+		}
+		token, expires, err = createSession(r.Context(), tx, u.ID)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.Password)) != nil {
-		return invalid
-	}
-	if err := s.startSession(w, r, u.ID); err != nil {
-		return err
-	}
+	s.setSessionCookie(w, token, expires)
 	writeJSON(w, http.StatusOK, u)
 	return nil
 }
@@ -171,6 +181,9 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
+	if me.MustChangePassword && body.Password == nil {
+		return newError(http.StatusForbidden, errPasswordChangeRequired)
+	}
 	if body.Name != nil && strings.TrimSpace(*body.Name) == "" {
 		return badRequest("name must not be empty")
 	}
@@ -183,14 +196,6 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		if err := checkPassword(*body.Password); err != nil {
 			return err
 		}
-		var currentHash string
-		err := s.db.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1`, me.ID).Scan(&currentHash)
-		if err != nil {
-			return err
-		}
-		if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(body.CurrentPassword)) != nil {
-			return newError(http.StatusForbidden, "current password is wrong")
-		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(*body.Password), bcrypt.DefaultCost)
 		if err != nil {
 			return err
@@ -201,10 +206,16 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 
 	var updated *user
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if newHash != nil {
+			if err := s.checkPasswordChange(r, tx, me.ID, body.CurrentPassword, *body.Password); err != nil {
+				return err
+			}
+		}
 		var err error
 		updated, err = scanUser(tx.QueryRow(r.Context(),
 			`UPDATE users SET name = coalesce($2, name), theme = coalesce($3, theme),
-			        avatar_color = coalesce($4, avatar_color), password_hash = coalesce($5, password_hash)
+			        avatar_color = coalesce($4, avatar_color), password_hash = coalesce($5, password_hash),
+			        must_change_password = must_change_password AND $5::text IS NULL
 			 WHERE id = $1 RETURNING `+userColumns,
 			me.ID, body.Name, body.Theme, body.AvatarColor, newHash))
 		if err != nil || newHash == nil {
@@ -226,13 +237,42 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	return nil
 }
 
+// checkPasswordChange runs inside the update's transaction with the user row locked, so an admin's
+// password reset or deactivation cannot slip in between the checks and the update. The session
+// must still exist: the reset deletes it.
+func (s *Server) checkPasswordChange(r *http.Request, tx pgx.Tx, userID, currentPassword, newPassword string) error {
+	var currentHash string
+	err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated FOR UPDATE`,
+		userID).Scan(&currentHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errUnauthorized
+	}
+	if err != nil {
+		return err
+	}
+	hasLiveSession, err := hasSession(r, tx, userID)
+	if err != nil {
+		return err
+	}
+	if !hasLiveSession {
+		return errUnauthorized
+	}
+	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(currentPassword)) != nil {
+		return newError(http.StatusForbidden, "current password is wrong")
+	}
+	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(newPassword)) == nil {
+		return badRequest("the new password must differ from the current one")
+	}
+	return nil
+}
+
 func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) error {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	found := []user{}
 	if query != "" {
 		rows, err := s.db.Query(r.Context(),
 			`SELECT `+userColumns+` FROM users
-			 WHERE name ILIKE '%' || $1 || '%' OR email ILIKE '%' || $1 || '%'
+			 WHERE NOT deactivated AND (name ILIKE '%' || $1 || '%' OR email ILIKE '%' || $1 || '%')
 			 ORDER BY lower(name) LIMIT $2`, escapeLike(query), userSearchLimit)
 		if err != nil {
 			return err
@@ -261,7 +301,7 @@ func (s *Server) currentUser(r *http.Request) (*user, error) {
 	}
 	u, err := scanUser(s.db.QueryRow(r.Context(),
 		`SELECT `+userColumns+` FROM users
-		 WHERE id = (SELECT user_id FROM sessions WHERE token_hash = $1 AND expires_at > now())`,
+		 WHERE NOT deactivated AND id = (SELECT user_id FROM sessions WHERE token_hash = $1 AND expires_at > now())`,
 		hashToken(cookie.Value)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -269,20 +309,52 @@ func (s *Server) currentUser(r *http.Request) (*user, error) {
 	return u, err
 }
 
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID string) error {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return err
+// hasSession tells whether the request's session cookie is a live session of the user.
+func hasSession(r *http.Request, q rowQuerier, userID string) (bool, error) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return false, nil
 	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
-	expires := time.Now().Add(sessionTTL)
+	var found bool
+	err = q.QueryRow(r.Context(),
+		`SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1 AND user_id = $2 AND expires_at > now())`,
+		hashToken(cookie.Value), userID).Scan(&found)
+	return found, err
+}
 
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
-		return err
+// hasValidSession is the check open event streams repeat on every ping, in case a revocation
+// event was missed. A database error does not end the stream.
+func (s *Server) hasValidSession(r *http.Request) bool {
+	me, err := s.currentUser(r)
+	return err != nil || me != nil
+}
+
+// execer is satisfied by both the pool and a transaction.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// createSession stores a new session for the user and returns its secret and expiry.
+func createSession(ctx context.Context, db execer, userID string) (token string, expires time.Time, err error) {
+	raw := make([]byte, 32)
+	if _, err = rand.Read(raw); err != nil {
+		return "", time.Time{}, err
 	}
-	_, err := s.db.Exec(r.Context(),
-		`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
-		hashToken(token), userID, expires)
+	token = base64.RawURLEncoding.EncodeToString(raw)
+	expires = time.Now().Add(sessionTTL)
+	if _, err := db.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
+		return "", time.Time{}, err
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
+		hashToken(token), userID, expires); err != nil {
+		return "", time.Time{}, err
+	}
+	_, err = db.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, userID)
+	return token, expires, err
+}
+
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID string) error {
+	token, expires, err := createSession(r.Context(), s.db, userID)
 	if err != nil {
 		return err
 	}
@@ -310,6 +382,28 @@ func hashToken(token string) []byte {
 
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
+}
+
+// account is a validated sign-up, ready to be inserted.
+type account struct {
+	email, name, passwordHash string
+}
+
+// newAccount validates what a new user types in and hashes the password.
+func newAccount(email, name, password string) (account, error) {
+	email = normalizeEmail(email)
+	name = strings.TrimSpace(name)
+	if !strings.Contains(email, "@") {
+		return account{}, badRequest("email is not valid")
+	}
+	if name == "" {
+		return account{}, badRequest("name is required")
+	}
+	if err := checkPassword(password); err != nil {
+		return account{}, err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	return account{email: email, name: name, passwordHash: string(hash)}, err
 }
 
 func checkPassword(password string) error {

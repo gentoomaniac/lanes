@@ -1,0 +1,214 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/bcrypt"
+)
+
+// adminUser is a user as instance admins see them in the user list.
+type adminUser struct {
+	user
+	Deactivated bool       `json:"deactivated"`
+	LastLoginAt *time.Time `json:"last_login_at"`
+}
+
+const adminUserColumns = userColumns + `, deactivated, last_login_at`
+
+func scanAdminUser(row pgx.Row) (adminUser, error) {
+	var u adminUser
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.Theme, &u.IsAdmin, &u.CreatedAt,
+		&u.MustChangePassword, &u.Deactivated, &u.LastLoginAt)
+	return u, err
+}
+
+func (s *Server) registerAdminUserRoutes() {
+	s.routeAuthed("GET /api/admin/users", s.listUsers)
+	s.routeAuthed("POST /api/admin/users", s.createUser)
+	s.routeAuthed("PATCH /api/admin/users/{id}", s.patchUser)
+}
+
+func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, me *user) error {
+	if err := requireInstanceAdmin(me); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT `+adminUserColumns+` FROM users ORDER BY lower(name)`)
+	if err != nil {
+		return err
+	}
+	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (adminUser, error) { return scanAdminUser(row) })
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, users)
+	return nil
+}
+
+// requireActiveAdminTx is the admin check for mutations, run first inside their transaction: the
+// check at the top of a handler ran before the body was read, and the caller may have been
+// demoted, deactivated or logged out since. FOR SHARE makes a concurrent demotion wait for us.
+// patchUser does the same with its own, stronger locks.
+func requireActiveAdminTx(r *http.Request, tx pgx.Tx, me *user) error {
+	var isActiveAdmin bool
+	err := tx.QueryRow(r.Context(), `SELECT is_admin AND NOT deactivated FROM users WHERE id = $1 FOR SHARE`, me.ID).
+		Scan(&isActiveAdmin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errForbidden
+	}
+	if err != nil {
+		return err
+	}
+	hasLiveSession, err := hasSession(r, tx, me.ID)
+	if err != nil {
+		return err
+	}
+	if !isActiveAdmin || !hasLiveSession {
+		return errForbidden
+	}
+	return nil
+}
+
+// createUser makes an account with a password the admin chose; the user must replace it on the
+// first login. This is how accounts come to exist in the registration mode "admin".
+func (s *Server) createUser(w http.ResponseWriter, r *http.Request, me *user) error {
+	if err := requireInstanceAdmin(me); err != nil {
+		return err
+	}
+	var body struct {
+		Email    string `json:"email"`
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	signup, err := newAccount(body.Email, body.Name, body.Password)
+	if err != nil {
+		return err
+	}
+	var created adminUser
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := requireActiveAdminTx(r, tx, me); err != nil {
+			return err
+		}
+		created, err = scanAdminUser(tx.QueryRow(r.Context(),
+			`INSERT INTO users (email, name, password_hash, must_change_password) VALUES ($1, $2, $3, true)
+			 RETURNING `+adminUserColumns, signup.email, signup.name, signup.passwordHash))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusCreated, created)
+	return nil
+}
+
+// notifyUserRevoked tells every server process to end the user's open event streams. Inside the
+// transaction, NOTIFY is only sent once the sessions are really gone.
+func notifyUserRevoked(ctx context.Context, tx pgx.Tx, userID string) error {
+	payload, err := json.Marshal(userEvent{Type: "user.revoked", UserID: userID})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `SELECT pg_notify($1, $2)`, userNotifyChannel, string(payload))
+	return err
+}
+
+// patchUser changes admin rights, deactivates or reactivates a user, or resets the password
+// (which forces the user to choose a new one). Deactivating and resetting end the user's sessions.
+func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) error {
+	if err := requireInstanceAdmin(me); err != nil {
+		return err
+	}
+	targetID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		IsAdmin     *bool   `json:"is_admin"`
+		Deactivated *bool   `json:"deactivated"`
+		Password    *string `json:"password"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	var newHash *string
+	if body.Password != nil {
+		if err := checkPassword(*body.Password); err != nil {
+			return err
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(*body.Password), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		hashString := string(hash)
+		newHash = &hashString
+	}
+
+	var updated adminUser
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		// Locking every active admin makes concurrent demotions take turns, so the count of
+		// remaining admins below cannot be outdated.
+		rows, err := tx.Query(r.Context(), `SELECT id FROM users WHERE is_admin AND NOT deactivated ORDER BY id FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		activeAdmins, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		// The admin check at the top ran before the body was read and may be outdated: an admin who
+		// was demoted or deactivated meanwhile (and so lost the session) must not go on.
+		hasLiveSession, err := hasSession(r, tx, me.ID)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(activeAdmins, me.ID) || !hasLiveSession {
+			return errForbidden
+		}
+		var wasAdmin, wasDeactivated bool
+		err = tx.QueryRow(r.Context(), `SELECT is_admin, deactivated FROM users WHERE id = $1 FOR UPDATE`, targetID).
+			Scan(&wasAdmin, &wasDeactivated)
+		if err != nil {
+			return err
+		}
+		isAdmin, isDeactivated := wasAdmin, wasDeactivated
+		if body.IsAdmin != nil {
+			isAdmin = *body.IsAdmin
+		}
+		if body.Deactivated != nil {
+			isDeactivated = *body.Deactivated
+		}
+		isLastAdmin := len(activeAdmins) == 1 && activeAdmins[0] == targetID
+		if isLastAdmin && (!isAdmin || isDeactivated) {
+			return newError(http.StatusConflict, "there must be at least one active instance admin")
+		}
+
+		updated, err = scanAdminUser(tx.QueryRow(r.Context(),
+			`UPDATE users SET is_admin = $2, deactivated = $3, password_hash = coalesce($4, password_hash),
+			        must_change_password = must_change_password OR $4::text IS NOT NULL
+			 WHERE id = $1 RETURNING `+adminUserColumns, targetID, isAdmin, isDeactivated, newHash))
+		if err != nil {
+			return err
+		}
+		// Reactivating deletes too: cookies that raced the deactivation must not come back to life.
+		if isDeactivated == wasDeactivated && newHash == nil {
+			return nil
+		}
+		if _, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, targetID); err != nil {
+			return err
+		}
+		return notifyUserRevoked(r.Context(), tx, targetID)
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, updated)
+	return nil
+}

@@ -14,6 +14,9 @@ import (
 const (
 	notifyChannel     = "board_events"
 	chatNotifyChannel = "chat_events"
+	// userNotifyChannel carries userEvents: a user whose sessions were ended must lose their
+	// open streams too, on every server process.
+	userNotifyChannel = "user_events"
 	clientIDHeader    = "X-Client-Id"
 
 	// subscriberBuffer is how many events a stream may lag behind before it is dropped; the
@@ -78,7 +81,16 @@ func (s *Server) notifyTeamBoards(r *http.Request, teamID, eventType string) {
 // subscriber is one open board event stream. Its channel is closed when it falls behind or the
 // connection to Postgres is lost.
 type subscriber struct {
+	// userID is empty for logged-out viewers of public boards.
+	userID string
 	events chan event
+}
+
+// userEvent is the payload on userNotifyChannel.
+type userEvent struct {
+	// Type is user.revoked.
+	Type   string `json:"type"`
+	UserID string `json:"user_id"`
 }
 
 // hub fans the events that arrive from Postgres out to the streams of the boards they are for.
@@ -98,8 +110,8 @@ func newHub() *hub {
 		chatSubs: make(map[*chatSubscriber]struct{}), listening: make(chan struct{})}
 }
 
-func (h *hub) subscribe(boardID string) *subscriber {
-	sub := &subscriber{events: make(chan event, subscriberBuffer)}
+func (h *hub) subscribe(boardID, userID string) *subscriber {
+	sub := &subscriber{userID: userID, events: make(chan event, subscriberBuffer)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.subs[boardID] == nil {
@@ -137,6 +149,24 @@ func (h *hub) publish(e event) {
 		case sub.events <- e:
 		default:
 			h.remove(e.BoardID, sub)
+		}
+	}
+}
+
+// revokeUser ends every board and chat stream of the user.
+func (h *hub) revokeUser(userID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.chatSubs {
+		if sub.userID == userID {
+			h.removeChat(sub)
+		}
+	}
+	for boardID, subs := range h.subs {
+		for sub := range subs {
+			if sub.userID == userID {
+				h.remove(boardID, sub)
+			}
 		}
 	}
 }
@@ -191,7 +221,7 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 		defer cancel()
 		conn.Close(closeCtx) //nolint:errcheck // the connection is gone either way
 	}()
-	for _, channel := range []string{notifyChannel, chatNotifyChannel} {
+	for _, channel := range []string{notifyChannel, chatNotifyChannel, userNotifyChannel} {
 		if _, err := conn.Exec(ctx, "LISTEN "+channel); err != nil {
 			return false, err
 		}
@@ -204,6 +234,15 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 		n, err := conn.WaitForNotification(ctx)
 		if err != nil {
 			return true, err
+		}
+		if n.Channel == userNotifyChannel {
+			var e userEvent
+			if err := json.Unmarshal([]byte(n.Payload), &e); err != nil {
+				log.Error().Err(err).Msg("decode user event")
+				continue
+			}
+			h.revokeUser(e.UserID)
+			continue
 		}
 		if n.Channel == chatNotifyChannel {
 			var e chatEvent
@@ -270,7 +309,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		userID = me.ID
 	}
 
-	sub := s.hub.subscribe(boardID)
+	sub := s.hub.subscribe(boardID, userID)
 	defer s.hub.unsubscribe(boardID, sub)
 
 	write := s.startStream(w, r)
@@ -287,6 +326,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		case <-s.ctx.Done():
 			return nil
 		case <-ping.C:
+			if me != nil && !s.hasValidSession(r) {
+				return nil
+			}
 			if !write(": ping\n\n") {
 				return nil
 			}

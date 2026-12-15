@@ -67,6 +67,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 
 	var updated serverSettings
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := requireActiveAdminTx(r, tx, me); err != nil {
+			return err
+		}
 		if body.RegistrationMode != nil {
 			if err := setSetting(r.Context(), tx, settingRegistrationMode, *body.RegistrationMode, me.ID); err != nil {
 				return err
