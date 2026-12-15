@@ -193,11 +193,26 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		newHash = &hashString
 	}
 
-	updated, err := scanUser(s.db.QueryRow(r.Context(),
-		`UPDATE users SET name = coalesce($2, name), theme = coalesce($3, theme),
-		        avatar_color = coalesce($4, avatar_color), password_hash = coalesce($5, password_hash)
-		 WHERE id = $1 RETURNING `+userColumns,
-		me.ID, body.Name, body.Theme, body.AvatarColor, newHash))
+	var updated *user
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		var err error
+		updated, err = scanUser(tx.QueryRow(r.Context(),
+			`UPDATE users SET name = coalesce($2, name), theme = coalesce($3, theme),
+			        avatar_color = coalesce($4, avatar_color), password_hash = coalesce($5, password_hash)
+			 WHERE id = $1 RETURNING `+userColumns,
+			me.ID, body.Name, body.Theme, body.AvatarColor, newHash))
+		if err != nil || newHash == nil {
+			return err
+		}
+		// A changed password logs out every other device; the current session stays.
+		cookie, err := r.Cookie(sessionCookie)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`,
+			me.ID, hashToken(cookie.Value))
+		return err
+	})
 	if err != nil {
 		return err
 	}
