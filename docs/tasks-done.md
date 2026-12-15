@@ -7,3 +7,7 @@
 2. **Frontend MVP** (2026-12-15). React SPA: login/register, home, create board, board view
    with drag and drop, card detail, teams, board settings, light/dark theme, phone layout;
    `make e2e` headless browser check.
+3. **Live updates** (2026-12-15). Board changes reach everybody viewing the board without a
+   reload: Postgres NOTIFY from the handlers, one LISTEN connection and in-process hub per
+   server, SSE endpoint `GET /api/boards/{id}/events`, frontend refetch; see "Live updates" in
+   docs/design.md.
