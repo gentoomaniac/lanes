@@ -1,0 +1,57 @@
+.team-description {
+  color: var(--text-muted);
+  margin: 4px 0 24px;
+  max-width: 640px;
+}
+
+.member-list {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.member-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.member-row + .member-row {
+  border-top: 1px solid var(--border);
+}
+
+.member-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.role-badge {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.add-member {
+  max-width: 420px;
+}
+
+.add-member h3 {
+  margin-bottom: 8px;
+}
+
+.user-search input {
+  width: 100%;
+}
+
+.user-results {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}

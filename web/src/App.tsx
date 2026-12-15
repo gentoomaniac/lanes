@@ -2,6 +2,7 @@ import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { TopBar } from "./components/TopBar";
 import { AuthPage } from "./pages/AuthPage";
 import { HomePage } from "./pages/HomePage";
+import { TeamPage } from "./pages/TeamPage";
 import { useSession } from "./session";
 
 /** Pages that need a login: logged-out visitors are sent to /login and back afterwards. */
@@ -30,6 +31,7 @@ export function App() {
       <Route element={<WithTopBar />}>
         <Route element={<RequireLogin />}>
           <Route path="/" element={<HomePage />} />
+          <Route path="/t/:teamId" element={<TeamPage />} />
         </Route>
       </Route>
     </Routes>

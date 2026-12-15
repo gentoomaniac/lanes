@@ -4,6 +4,7 @@ import { useSession } from "../session";
 import { Avatar } from "./Avatar";
 import { Logo } from "./Logo";
 import { CreateBoardDialog } from "./CreateBoardDialog";
+import { CreateTeamDialog } from "./CreateTeamDialog";
 import { Popover } from "./Popover";
 import { ProfileDialog } from "./ProfileDialog";
 
@@ -12,6 +13,7 @@ export function TopBar() {
   const location = useLocation();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isCreateBoardOpen, setIsCreateBoardOpen] = useState(false);
+  const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
 
   return (
     <header className="topbar">
@@ -34,6 +36,15 @@ export function TopBar() {
                   }}
                 >
                   Create board
+                </button>
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    close();
+                    setIsCreateTeamOpen(true);
+                  }}
+                >
+                  Create team
                 </button>
               </div>
             )}
@@ -59,6 +70,7 @@ export function TopBar() {
             )}
           </Popover>
           {isCreateBoardOpen && <CreateBoardDialog initialTeamId={null} onClose={() => setIsCreateBoardOpen(false)} />}
+          {isCreateTeamOpen && <CreateTeamDialog onClose={() => setIsCreateTeamOpen(false)} />}
           {isProfileOpen && <ProfileDialog onClose={() => setIsProfileOpen(false)} />}
         </>
       ) : (
