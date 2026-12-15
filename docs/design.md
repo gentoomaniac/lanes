@@ -517,6 +517,40 @@ features, not the look one to one:
 - On phones the dialog is a full screen sheet with these rows; on desktop the existing two
   column layout gains the same sections.
 
+## Trello import
+
+Asked for by the user on 2026-12-15: an importer to move data over from Trello. Planned.
+
+- **Source:** a Trello board JSON export (Board menu → Print, export and share → Export as
+  JSON), uploaded on an "Import from Trello" page (from the Create menu). No Trello credentials
+  are needed for the board data. Max upload size as for attachments.
+- **Target:** a new board owned by the importing user, personal or in a team where the user can
+  create boards; title, background colour (Trello `prefs.background` colour names mapped to the
+  nearest preset, photos become a gradient) and visibility (private for personal boards, team for team boards; Trello "public" becomes external
+  only if the user ticks it).
+- **Mapping:** lists (order from `pos`, `closed` → archived), cards (order, `closed` → archived,
+  name, desc, `start`, `due`, `dueComplete`, cover colour), labels (Trello colours incl.
+  `_dark`/`_light` variants mapped to the nearest Lanes colour; unnamed labels kept), checklists
+  and items (order, state), comments from `actions` of type `commentCard` (author = the mapped
+  Lanes user, or the importing user with an "Originally by <full name>" prefix when the author
+  isn't mapped; `created_at` = the Trello date), card members and label assignments. Note that
+  Trello exports may cut off old actions, so very old comments can be missing.
+- **People:** Trello exports carry no email addresses. A preview step lists the Trello members
+  with their full name and username; each can be mapped to an existing Lanes user (suggested by
+  name) or skipped. Mapped users become board members (role member) and card members.
+- **Attachments:** link attachments become links in a "Trello attachments" section appended
+  to the description. File attachments need authentication to download; the
+  page takes an optional Trello API key and token, used only for that import request and never
+  stored, to download the files into Lanes attachments (needs the attachment system).
+- **Card references:** Trello card URLs (matched by the card's `shortLink`) in descriptions and
+  link attachments that point to cards of the same export are rewritten to the imported cards; once card links exist they become
+  "relates to" links.
+- **How it runs:** a two-step API, `POST /api/import/trello/preview` (parse, validate, return
+  counts and members) and `POST /api/import/trello` (with the mapping), running in one
+  transaction; big boards are fine as a single request at LAN scale. Import errors name the
+  Trello object. An activity row of kind `board.imported` records the import.
+- **Later:** importing a whole Trello workspace through the Trello API with key and token.
+
 ## Repository layout
 
 ```
