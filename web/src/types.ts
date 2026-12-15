@@ -13,6 +13,8 @@ export interface User {
   theme: Theme;
   is_admin: boolean;
   created_at: string;
+  /** Set until the user replaces a password an admin chose; the server blocks everything else. */
+  must_change_password: boolean;
 }
 
 /** Someone shown as an avatar: board member, team member or card member. */
@@ -164,4 +166,43 @@ export interface SearchResult {
 export interface ArchivedItems {
   lists: List[];
   cards: CardSummary[];
+}
+
+export type RegistrationMode = "open" | "invite" | "admin";
+
+/** Public: how people can sign up (GET /auth/registration). */
+export interface RegistrationInfo {
+  mode: RegistrationMode;
+  is_first_account: boolean;
+}
+
+/** Public: what an invite link leads to (GET /invites/{token}). */
+export interface InviteInfo {
+  valid: boolean;
+  team_name: string | null;
+}
+
+export interface ServerSettings {
+  registration_mode: RegistrationMode;
+}
+
+export interface AdminUser extends User {
+  deactivated: boolean;
+  last_login_at: string | null;
+}
+
+export type InviteStatus = "active" | "expired" | "used" | "revoked";
+
+export interface Invite {
+  id: string;
+  /** Only in the response that creates the invite. */
+  token?: string;
+  team_id: string | null;
+  team_name: string | null;
+  created_by_name: string | null;
+  created_at: string;
+  expires_at: string;
+  max_uses: number;
+  uses: number;
+  status: InviteStatus;
 }

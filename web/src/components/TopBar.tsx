@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { useSession } from "../session";
 import { Avatar } from "./Avatar";
 import { Logo } from "./Logo";
@@ -12,6 +12,7 @@ import { SearchBox } from "./SearchBox";
 export function TopBar() {
   const { user, logout } = useSession();
   const location = useLocation();
+  const navigate = useNavigate();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isCreateBoardOpen, setIsCreateBoardOpen] = useState(false);
   const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
@@ -65,6 +66,17 @@ export function TopBar() {
                 >
                   Profile and settings
                 </button>
+                {user.is_admin && (
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      close();
+                      navigate("/admin");
+                    }}
+                  >
+                    Server settings
+                  </button>
+                )}
                 <button className="menu-item" onClick={() => void logout()}>
                   Log out
                 </button>

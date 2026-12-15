@@ -1,0 +1,89 @@
+.admin-tabs {
+  margin: 8px 0 24px;
+}
+
+.admin-section {
+  max-width: 720px;
+}
+
+.admin-section h2 {
+  margin-top: 8px;
+}
+
+.mode-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.mode-option.selected {
+  border-color: var(--primary);
+}
+
+.mode-option span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.invite-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.invite-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.invite-form input[type="number"] {
+  width: 80px;
+}
+
+.invite-new {
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.status-active {
+  color: var(--success);
+}
+
+.status-revoked,
+.status-expired,
+.status-used {
+  color: var(--danger);
+}
+
+.user-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.user-row + .user-row {
+  border-top: 1px solid var(--border);
+}
+
+.user-actions {
+  flex-wrap: wrap;
+}

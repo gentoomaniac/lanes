@@ -1,0 +1,91 @@
+import { useEffect, useState } from "react";
+import { api, errorMessage } from "../api";
+import { InviteLinks } from "../components/InviteLinks";
+import { useSession } from "../session";
+import type { RegistrationMode, ServerSettings, Team } from "../types";
+import { UsersTab } from "./UsersTab";
+import "./admin.css";
+
+const TABS = ["General", "Users", "Invites"] as const;
+type Tab = (typeof TABS)[number];
+
+const MODES: { value: RegistrationMode; label: string; help: string }[] = [
+  { value: "open", label: "Open", help: "Anyone can create an account." },
+  { value: "invite", label: "Invite only", help: "New accounts need an invite link from an admin or a team admin." },
+  { value: "admin", label: "Admins only", help: "Only instance admins create accounts; people change the password at their first login." },
+];
+
+/** Settings of the whole server; instance admins only. New settings become more tabs or fields. */
+export function AdminPage() {
+  const { user } = useSession();
+  const [tab, setTab] = useState<Tab>("General");
+  if (!user?.is_admin) return <p className="page-message">Only instance admins can open the server settings.</p>;
+
+  return (
+    <main className="page">
+      <h1>Server settings</h1>
+      <div className="segmented admin-tabs" role="tablist">
+        {TABS.map((name) => (
+          <button key={name} role="tab" aria-selected={tab === name} className={tab === name ? "selected" : ""} onClick={() => setTab(name)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      {tab === "General" && <GeneralTab />}
+      {tab === "Users" && <UsersTab />}
+      {tab === "Invites" && <InvitesTab />}
+    </main>
+  );
+}
+
+function GeneralTab() {
+  const [settings, setSettings] = useState<ServerSettings | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api.get<ServerSettings>("/admin/settings").then(setSettings, (e) => setError(errorMessage(e)));
+  }, []);
+
+  const changeMode = async (mode: RegistrationMode) => {
+    setError("");
+    try {
+      setSettings(await api.patch<ServerSettings>("/admin/settings", { registration_mode: mode }));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  if (!settings) return error ? <p className="form-error">{error}</p> : <p className="page-message">Loading…</p>;
+  return (
+    <section className="admin-section stack">
+      <h2>Registration</h2>
+      <div className="mode-options">
+        {MODES.map((mode) => (
+          <label key={mode.value} className={`mode-option ${settings.registration_mode === mode.value ? "selected" : ""}`}>
+            <input type="radio" name="registration-mode" checked={settings.registration_mode === mode.value} onChange={() => void changeMode(mode.value)} />
+            <span>
+              <strong>{mode.label}</strong>
+              <span className="hint">{mode.help}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="hint">The very first account can always register and becomes an instance admin.</p>
+      {error && <p className="form-error">{error}</p>}
+    </section>
+  );
+}
+
+function InvitesTab() {
+  const [teams, setTeams] = useState<Team[]>([]);
+  useEffect(() => {
+    api.get<Team[]>("/teams").then(setTeams, () => setTeams([]));
+  }, []);
+  return (
+    <section className="admin-section">
+      <h2>Invite links</h2>
+      <p className="hint">Links for the whole server, or for one of your teams (the new user joins it).</p>
+      <InviteLinks teams={teams} />
+    </section>
+  );
+}

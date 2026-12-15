@@ -3,6 +3,7 @@ import { ChatDock } from "./chat/ChatDock";
 import { TopBar } from "./components/TopBar";
 import { BoardPage } from "./board/BoardPage";
 import { CardModal } from "./board/card/CardModal";
+import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
 import { HomePage } from "./pages/HomePage";
 import { TeamPage } from "./pages/TeamPage";
@@ -43,6 +44,7 @@ export function App() {
         <Route element={<RequireLogin />}>
           <Route path="/" element={<HomePage />} />
           <Route path="/t/:teamId" element={<TeamPage />} />
+          <Route path="/admin" element={<AdminPage />} />
         </Route>
       </Route>
     </Routes>
