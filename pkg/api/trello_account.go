@@ -22,6 +22,9 @@ const (
 	// trelloConnectionLifetime is how long a token is kept; it matches the expiration=1hour
 	// that the authorize page asks Trello for.
 	trelloConnectionLifetime = time.Hour
+	// trelloConnectStateLifetime is how long the person has to get through Trello's authorize page.
+	trelloConnectStateLifetime = 10 * time.Minute
+	trelloConnectStateBytes    = 32
 	// trelloCleanupInterval is how often expired connections are deleted. Reading ignores them
 	// anyway, so this only bounds how long their ciphertext stays in the database.
 	trelloCleanupInterval = 10 * time.Minute
@@ -58,6 +61,7 @@ type trelloAccountStatus struct {
 
 func (s *Server) registerTrelloAccountRoutes() {
 	s.routeAuthed("GET /api/import/trello/account", s.getTrelloAccount)
+	s.routeAuthed("POST /api/import/trello/connect-state", s.createTrelloConnectState)
 	s.routeAuthed("PUT /api/import/trello/connection", s.connectTrello)
 	s.routeAuthed("DELETE /api/import/trello/connection", s.disconnectTrello)
 }
@@ -81,12 +85,35 @@ func (s *Server) getTrelloAccount(w http.ResponseWriter, r *http.Request, me *us
 	return nil
 }
 
+// createTrelloConnectState makes the single-use value that the person's browser carries through
+// Trello's authorize page and back. Without it anybody could send a victim to
+// /import/trello/connect#token=... and replace the victim's connection with their own account.
+func (s *Server) createTrelloConnectState(w http.ResponseWriter, r *http.Request, me *user) error {
+	raw := make([]byte, trelloConnectStateBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	state := base64.RawURLEncoding.EncodeToString(raw)
+	_, err := s.db.Exec(r.Context(),
+		`INSERT INTO trello_connect_states (user_id, state, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))
+		 ON CONFLICT (user_id) DO UPDATE SET state = $2, expires_at = excluded.expires_at`,
+		me.ID, state, trelloConnectStateLifetime.Seconds())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"state": state})
+	return nil
+}
+
 // connectTrello checks the token with Trello and keeps it, encrypted, for an hour. The key is the
-// instance's; when none is set the person brings their own.
+// instance's; when none is set the person brings their own and pastes it with the token, which is
+// an explicit action on the page. Every other connection must come back from Trello's authorize
+// page with the state that createTrelloConnectState handed out.
 func (s *Server) connectTrello(w http.ResponseWriter, r *http.Request, me *user) error {
 	var body struct {
 		APIKey string `json:"api_key"`
 		Token  string `json:"token"`
+		State  string `json:"state"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -97,6 +124,17 @@ func (s *Server) connectTrello(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	if apiKey == "" {
 		apiKey = body.APIKey
+	} else {
+		var consumed string
+		err := s.db.QueryRow(r.Context(),
+			`DELETE FROM trello_connect_states WHERE user_id = $1 AND state = $2 AND expires_at > now() RETURNING state`,
+			me.ID, body.State).Scan(&consumed)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return badRequest("this connection request is not valid or has expired: start again from the import page")
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if !trelloKeyPattern.MatchString(apiKey) {
 		return badRequest("the Trello API key is missing or not valid")
@@ -244,7 +282,7 @@ func (s *Server) cleanUpTrello(ctx context.Context) {
 	ticker := time.NewTicker(trelloCleanupInterval)
 	defer ticker.Stop()
 	for {
-		if _, err := s.db.Exec(ctx, `DELETE FROM trello_connections WHERE expires_at <= now()`); err != nil && ctx.Err() == nil {
+		if _, err := s.db.Exec(ctx, `WITH old AS (DELETE FROM trello_connect_states WHERE expires_at <= now()) DELETE FROM trello_connections WHERE expires_at <= now()`); err != nil && ctx.Err() == nil {
 			log.Error().Err(err).Msg("delete expired Trello connections")
 		}
 		select {

@@ -7,8 +7,12 @@ import "./import-trello.css";
 /** Where Trello's authorize page sends the person back to, with the token in the URL fragment. */
 export const CONNECT_PATH = "/import/trello/connect";
 
-/** The address of Trello's authorize page that returns the token to CONNECT_PATH. */
-export function trelloAuthorizeUrl(apiKey: string): string {
+/**
+ * The address of Trello's authorize page that returns the token to CONNECT_PATH. The state comes
+ * from the server and comes back with the token: only a connection that this browser started is
+ * accepted.
+ */
+export function trelloAuthorizeUrl(apiKey: string, state: string): string {
   const query = new URLSearchParams({
     expiration: "1hour",
     scope: "read",
@@ -16,7 +20,7 @@ export function trelloAuthorizeUrl(apiKey: string): string {
     name: "Lanes",
     key: apiKey,
     callback_method: "fragment",
-    return_url: window.location.origin + CONNECT_PATH,
+    return_url: `${window.location.origin}${CONNECT_PATH}?state=${state}`,
   });
   return `https://trello.com/1/authorize?${query}`;
 }
@@ -30,6 +34,7 @@ export function TrelloConnectPage() {
   const [error, setError] = useState("");
   // Read once: the fragment is cleared below, and effects may run twice in development.
   const [token] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("token"));
+  const [state] = useState(() => new URLSearchParams(window.location.search).get("state"));
 
   useEffect(() => {
     window.history.replaceState(null, "", CONNECT_PATH);
@@ -37,11 +42,11 @@ export function TrelloConnectPage() {
       setError("Trello did not send a token. Go back and connect again.");
       return;
     }
-    api.put<TrelloAccount>("/import/trello/connection", { token }).then(
+    api.put<TrelloAccount>("/import/trello/connection", { token, state }).then(
       () => navigate("/import/trello", { replace: true }),
       (e) => setError(errorMessage(e)),
     );
-  }, [navigate, token]);
+  }, [navigate, token, state]);
 
   return (
     <main className="page import-page">

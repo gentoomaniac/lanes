@@ -81,6 +81,18 @@ func (f *fakeTrello) config() config.Config {
 	}
 }
 
+// newTrelloState asks for the single-use value that goes through Trello's authorize page.
+func (c *client) newTrelloState() string {
+	c.t.Helper()
+	return c.expect(http.StatusOK, "POST", "/api/import/trello/connect-state", nil)["state"].(string)
+}
+
+// connectTrello connects like the authorize flow does: a fresh state, then the token.
+func (c *client) connectTrello() obj {
+	c.t.Helper()
+	return c.expect(http.StatusOK, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken, "state": c.newTrelloState()})
+}
+
 func writeFakeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)

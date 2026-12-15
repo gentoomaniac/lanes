@@ -218,7 +218,7 @@ func TestAccountImportAllowsOneRunningImportPerUser(t *testing.T) {
 
 	// Another user is not held back.
 	bob := e.register("bob")
-	bob.expect(http.StatusOK, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken})
+	bob.connectTrello()
 	bob.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
 
 	close(release)
@@ -227,7 +227,7 @@ func TestAccountImportAllowsOneRunningImportPerUser(t *testing.T) {
 	}
 	waitForImport(t, bob)
 	// The user can import again once the first one is over.
-	ada.expect(http.StatusOK, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken})
+	ada.connectTrello()
 	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", request)
 	waitForImport(t, ada)
 }

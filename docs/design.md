@@ -1204,10 +1204,15 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   key is public (it is part of the authorize address), so `GET /api/admin/settings` returns it.
   "Import from Trello" then offers "Connect Trello account": a link to Trello's authorize page
   (`scope=read`, `expiration=1hour`, `name=Lanes`, `callback_method=fragment`, `return_url` =
-  `<origin>/import/trello/connect`). Trello returns to that page with `#token=...`; the page
-  reads the fragment, removes it from the address bar and history, and sends the token with
-  `PUT /api/import/trello/connection`. Without an admin key the page asks for the person's own
-  key and token (the key goes in the same request). The server checks them with `members/me`
+  `<origin>/import/trello/connect?state=...`). The state is a single-use random value that
+  `POST /api/import/trello/connect-state` stores for the user for 10 minutes before the browser
+  leaves; without it anybody could send a victim to `/import/trello/connect#token=...` and
+  replace the victim's connection with their own account. Trello returns to that page with
+  `#token=...`; the page reads the fragment, removes it from the address bar and history, and
+  sends token and state with `PUT /api/import/trello/connection`, which consumes the state (400
+  when missing, expired, used or somebody else's). Without an admin key the page asks for the
+  person's own key and token (the key goes in the same request; this explicit paste needs no
+  state). The server checks them with `members/me`
   (400 if Trello refuses them, 502 if it cannot be reached). `GET /api/import/trello/account`
   tells the page the instance key, whether a connection exists, the Trello username and the
   expiry; `DELETE .../connection` disconnects. Trello is never called from the browser.

@@ -173,6 +173,8 @@ async function trelloAccountScreens(label, viewport) {
       mock.account = { api_key: "demokey", connected: true, trello_username: "erin", expires_at: new Date(Date.now() + 3600e3).toISOString() };
       return respond(mock.account);
     }
+    if (route === "POST /api/import/trello/connect-state") return respond({ state: "e2estate" });
+    if (request.url().startsWith("https://trello.com/")) return request.abort(); // no internet here; the address is checked below
     if (route === "GET /api/import/trello/boards") return respond(FAKE_TRELLO_BOARDS);
     if (route === "POST /api/import/trello/members") {
       return respond([
@@ -197,15 +199,17 @@ async function trelloAccountScreens(label, viewport) {
   await shotOf("06c-trello-connect-paste");
   mock.account = { api_key: "demokey", connected: false };
   await trelloPage.reload();
-  await trelloPage.waitForSelector(".trello-account a.button");
-  const authorizeUrl = await trelloPage.$eval(".trello-account a.button", (link) => link.href);
-  if (!authorizeUrl.startsWith("https://trello.com/1/authorize?") || !authorizeUrl.includes("expiration=1hour") || !authorizeUrl.includes("scope=read") || !authorizeUrl.includes("callback_method=fragment")) {
+  await trelloPage.waitForSelector(".trello-account button.primary");
+  await shotOf("06d-trello-connect-key");
+  const authorizeRequest = trelloPage.waitForRequest((request) => request.url().startsWith("https://trello.com/"), { timeout: 5000 });
+  await clickText(".trello-account button.primary", "Connect Trello account", trelloPage);
+  const authorizeUrl = (await authorizeRequest).url();
+  if (!authorizeUrl.startsWith("https://trello.com/1/authorize?") || !authorizeUrl.includes("expiration=1hour") || !authorizeUrl.includes("scope=read") || !authorizeUrl.includes("callback_method=fragment") || !authorizeUrl.includes("state%3De2estate")) {
     problems.push(`trello authorize url: ${authorizeUrl}`);
   }
-  await shotOf("06d-trello-connect-key");
 
   // Trello returns to the connect page with the token in the fragment; it must not stay in the address.
-  await trelloPage.goto(`${baseUrl}/import/trello/connect#token=secrettoken123`);
+  await trelloPage.goto(`${baseUrl}/import/trello/connect?state=e2estate#token=secrettoken123`);
   await trelloPage.waitForSelector(".trello-connection");
   if (trelloPage.url().includes("secrettoken123") || trelloPage.url().includes("#")) problems.push(`token left in the address: ${trelloPage.url()}`);
 

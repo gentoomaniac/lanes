@@ -91,6 +91,12 @@ export function TrelloAccountImport() {
       setPastedToken("");
     });
 
+  const startAuthorizing = (apiKey: string) =>
+    attempt(async () => {
+      const { state } = await api.post<{ state: string }>("/import/trello/connect-state");
+      window.location.assign(trelloAuthorizeUrl(apiKey, state));
+    });
+
   const disconnect = () =>
     attempt(async () => {
       await api.delete("/import/trello/connection");
@@ -136,6 +142,7 @@ export function TrelloAccountImport() {
           onKeyChange={setPastedKey}
           onTokenChange={setPastedToken}
           onSubmit={() => void connectWithPastedToken()}
+          onAuthorize={() => void startAuthorizing(account.api_key)}
         />
       )}
 
@@ -191,16 +198,17 @@ interface ConnectFormProps {
   onKeyChange: (value: string) => void;
   onTokenChange: (value: string) => void;
   onSubmit: () => void;
+  onAuthorize: () => void;
 }
 
-function ConnectForm({ apiKey, pastedKey, pastedToken, isBusy, onKeyChange, onTokenChange, onSubmit }: ConnectFormProps) {
+function ConnectForm({ apiKey, pastedKey, pastedToken, isBusy, onKeyChange, onTokenChange, onSubmit, onAuthorize }: ConnectFormProps) {
   if (apiKey) {
     return (
       <>
         <p>Log in to Trello and pick which of your boards to import. Lanes only gets read access, for one hour, and forgets the token when the import is over.</p>
-        <a className="button primary" href={trelloAuthorizeUrl(apiKey)}>
+        <button className="button primary" onClick={onAuthorize} disabled={isBusy}>
           Connect Trello account
-        </a>
+        </button>
       </>
     );
   }

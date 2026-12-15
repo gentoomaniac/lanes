@@ -17,7 +17,7 @@ func connectedFixture(t *testing.T) (*env, *fakeTrello, *client) {
 	fake := newFakeTrello(t)
 	e := newEnvWithConfig(t, fake.config())
 	ada := e.register("ada")
-	ada.expect(http.StatusOK, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken})
+	ada.connectTrello()
 	return e, fake, ada
 }
 
@@ -52,7 +52,7 @@ func TestTrelloBoardListingMarksImportedBoards(t *testing.T) {
 	}
 
 	bob := e.register("bob")
-	bob.expect(http.StatusOK, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken})
+	bob.connectTrello()
 	if bobsListing := bob.expectList(http.StatusOK, "GET", "/api/import/trello/boards", nil); bobsListing[0]["imported_board_id"] != nil {
 		t.Errorf("bob sees a board he is not a member of as imported: %v", bobsListing[0])
 	}

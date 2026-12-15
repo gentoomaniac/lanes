@@ -11,6 +11,14 @@ CREATE TABLE trello_connections (
     expires_at      timestamptz NOT NULL
 );
 
+-- The value that a browser carries through Trello's authorize page and back, so that a token in
+-- /import/trello/connect#token=... cannot be pushed onto somebody else's session. Single use.
+CREATE TABLE trello_connect_states (
+    user_id    uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    state      text NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+
 -- Which Trello object a Lanes object was imported from, written by every Trello import (file or
 -- account). It marks boards as imported already and lets a later sync update instead of
 -- duplicating. lanes_id is not a foreign key: it points into a table chosen by kind, and the
@@ -46,5 +54,6 @@ CREATE INDEX trello_imports_user_idx ON trello_imports (user_id, started_at DESC
 
 -- +goose Down
 DROP TABLE trello_imports;
+DROP TABLE trello_connect_states;
 DROP TABLE trello_objects;
 DROP TABLE trello_connections;

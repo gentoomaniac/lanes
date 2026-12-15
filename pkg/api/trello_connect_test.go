@@ -19,9 +19,9 @@ func TestConnectStoresTheTokenEncryptedAndNeverReturnsIt(t *testing.T) {
 		t.Fatalf("before connecting: %v", status)
 	}
 
-	ada.expect(http.StatusBadRequest, "PUT", "/api/import/trello/connection", obj{"token": "wrong-token"})
-	ada.expect(http.StatusBadRequest, "PUT", "/api/import/trello/connection", obj{"token": "bad token\r\nX: y"})
-	connected := ada.expect(http.StatusOK, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken})
+	ada.expect(http.StatusBadRequest, "PUT", "/api/import/trello/connection", obj{"token": "wrong-token", "state": ada.newTrelloState()})
+	ada.expect(http.StatusBadRequest, "PUT", "/api/import/trello/connection", obj{"token": "bad token\r\nX: y", "state": ada.newTrelloState()})
+	connected := ada.connectTrello()
 	if connected["connected"] != true || connected["trello_username"] != "trellouser" || connected["expires_at"] == nil {
 		t.Fatalf("connected: %v", connected)
 	}
@@ -55,7 +55,7 @@ func TestConnectionIsPrivateAndExpires(t *testing.T) {
 	fake := newFakeTrello(t)
 	e := newEnvWithConfig(t, fake.config())
 	ada, bob := e.register("ada"), e.register("bob")
-	ada.expect(http.StatusOK, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken})
+	ada.connectTrello()
 
 	if bob.expect(http.StatusOK, "GET", "/api/import/trello/account", nil)["connected"] != false {
 		t.Error("one user sees the connection of another")
@@ -67,6 +67,40 @@ func TestConnectionIsPrivateAndExpires(t *testing.T) {
 	}
 	if ada.expect(http.StatusOK, "GET", "/api/import/trello/account", nil)["connected"] != false {
 		t.Error("an expired connection counts as connected")
+	}
+}
+
+func TestConnectNeedsTheStateOfTheSameUserOnce(t *testing.T) {
+	fake := newFakeTrello(t)
+	e := newEnvWithConfig(t, fake.config())
+	ada, bob := e.register("ada"), e.register("bob")
+	connect := func(c *client, state string) int {
+		return c.do("PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken, "state": state}, nil)
+	}
+
+	if status := connect(ada, ""); status != http.StatusBadRequest {
+		t.Errorf("without a state: %d", status)
+	}
+	state := ada.newTrelloState()
+	if status := connect(bob, state); status != http.StatusBadRequest {
+		t.Errorf("the state of another user: %d", status)
+	}
+	if status := connect(ada, "made-up"); status != http.StatusBadRequest {
+		t.Errorf("a wrong state: %d", status)
+	}
+	if status := connect(ada, state); status != http.StatusOK {
+		t.Errorf("the right state: %d", status)
+	}
+	if status := connect(ada, state); status != http.StatusBadRequest {
+		t.Errorf("a state can be used once: %d", status)
+	}
+
+	state = ada.newTrelloState()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE trello_connect_states SET expires_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if status := connect(ada, state); status != http.StatusBadRequest {
+		t.Errorf("an expired state: %d", status)
 	}
 }
 
@@ -86,5 +120,6 @@ func TestConnectWithoutInstanceKeyNeedsOwnKey(t *testing.T) {
 
 func TestConnectReportsUnreachableTrello(t *testing.T) {
 	e := newEnvWithConfig(t, config.Config{TrelloAPIKey: fakeTrelloKey, TrelloBaseURL: "http://127.0.0.1:1"})
-	e.register("ada").expect(http.StatusBadGateway, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken})
+	ada := e.register("ada")
+	ada.expect(http.StatusBadGateway, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken, "state": ada.newTrelloState()})
 }
