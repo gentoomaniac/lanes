@@ -16,7 +16,7 @@ type worldBoardFixture struct {
 func newWorldBoardFixture(t *testing.T) worldBoardFixture {
 	e := newEnv(t)
 	f := worldBoardFixture{boardFixture: newBoardFixture(e), e: e}
-	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"visibility": "world"})
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, f.owner.makeWorld())
 	f.cardID = f.addCard(f.todo, "Visible")
 	f.attachmentID = id(f.owner.uploadOK("/api/cards/"+f.cardID+"/attachments", "a.png", pngBytes(t)))
 	f.instanceBoard = createBoard(f.owner, obj{"title": "Instance", "visibility": "instance"})

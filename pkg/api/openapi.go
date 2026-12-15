@@ -206,7 +206,7 @@ func componentName(t reflect.Type) string {
 // without a descriptor is left out; openapi_test.go makes that a failure.
 func buildOpenAPI(routes []route, docs map[string]operationDoc) ([]byte, error) {
 	b := &schemaBuilder{components: map[string]any{"Error": map[string]any{
-		"type": "object", "properties": map[string]any{"error": map[string]any{"type": "string"}},
+		"type": "object", "properties": map[string]any{"error": map[string]any{"type": "string"}, "code": map[string]any{"type": "string"}},
 		"required": []string{"error"},
 	}}}
 	paths := map[string]map[string]any{}

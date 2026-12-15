@@ -19,9 +19,10 @@ const email = `e2e-${unique}@example.com`;
 const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox"] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
+let isForbiddenExpected = false; // the wrong password of the visibility dialog
 page.on("console", (message) => {
   // The 401 of GET /api/me for logged-out visitors is expected.
-  if (message.type() === "error" && !message.text().includes("401")) problems.push(`console: ${message.text()}`);
+  if (message.type() === "error" && !message.text().includes("401") && !(isForbiddenExpected && message.text().includes("403"))) problems.push(`console: ${message.text()}`);
 });
 page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
 // The app has its own confirm dialogs; a native one means something still calls window.confirm.
@@ -1026,10 +1027,93 @@ try {
   }
   for (const tab of tabs) await tab.close();
 
+  step("visibility: every change asks, widening needs the title, going public the password too");
+  const visibilityNow = async () => (await api(`/boards/${boardId}`)).board.visibility;
+  const chooseInHeader = async (text) => {
+    await page.click('.board-header [title="Change visibility"]');
+    await clickText(".popover .menu-item", text);
+    await page.waitForSelector(".confirm-dialog");
+  };
+  const confirmButton = ".confirm-dialog .dialog-footer button:last-of-type";
+  const isConfirmDisabled = () => page.$eval(confirmButton, (button) => button.disabled);
+  const finishDialog = async (label) => {
+    await clickText(".confirm-dialog button", label);
+    await page.waitForSelector(".confirm-dialog", { hidden: true });
+    await sleep(300);
+  };
+
+  await chooseInHeader("Anyone with the link");
+  const worldWarning = await page.$eval(".confirm-dialog", (dialog) => dialog.textContent);
+  if (!worldWarning.includes("without logging in") || !worldWarning.includes("Sprint board")) problems.push(`visibility dialog text: ${worldWarning}`);
+  if (!(await isConfirmDisabled())) problems.push("visibility: the button is enabled before the title and password are given");
+  await page.type(".confirm-dialog input[aria-label='Board title']", "Sprint board");
+  if (!(await isConfirmDisabled())) problems.push("visibility: going public is possible without the password");
+  await page.type(".confirm-dialog input[type=password]", "correct horse battery");
+  if (await isConfirmDisabled()) problems.push("visibility: the button stays disabled with title and password");
+  await page.evaluate(() => document.querySelectorAll(".confirm-dialog input").forEach((input) => input.blur()));
+  await shot("05s-visibility-confirm-light");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await shot("08j-visibility-confirm-dark");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".confirm-dialog", { hidden: true });
+  await sleep(300);
+  if ((await visibilityNow()) !== "members") problems.push("visibility: cancelling the dialog still changed the board");
+
+  // Switching to a touch viewport reloads the page, so the phone shot opens the dialog again.
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector('.board-header [title="Change visibility"]');
+  await page.click('.chat-panel [aria-label="Close chat"]'); // it covers the page on phones
+  await chooseInHeader("Anyone with the link");
+  await shot("09c-visibility-confirm-phone");
+  await page.keyboard.press("Escape");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.waitForSelector('.board-header [title="Change visibility"]');
+
+  await chooseInHeader("Public: everybody with an account");
+  if (await page.$(".confirm-dialog input[type=password]")) problems.push("visibility: the instance dialog asks for a password");
+  await page.type(".confirm-dialog input", "Sprint board");
+  await finishDialog("Show to everyone on this instance");
+  if ((await visibilityNow()) !== "instance") problems.push("visibility: confirming with the title did not widen the board to the instance");
+
+  await chooseInHeader("Anyone with the link");
+  await page.type(".confirm-dialog input[aria-label='Board title']", "Sprint board");
+  await page.type(".confirm-dialog input[type=password]", "not my password");
+  isForbiddenExpected = true;
+  await page.click(confirmButton);
+  await page.waitForSelector(".confirm-dialog .form-error");
+  isForbiddenExpected = false;
+  if ((await visibilityNow()) !== "instance") problems.push("visibility: a wrong password changed the board");
+  await page.$eval(".confirm-dialog input[type=password]", (input) => input.select());
+  await page.type(".confirm-dialog input[type=password]", "correct horse battery");
+  await finishDialog("Make public");
+  if ((await visibilityNow()) !== "world") problems.push("visibility: title and password did not make the board public");
+
+  await chooseInHeader("People and teams");
+  if (await page.$(".confirm-dialog input")) problems.push("visibility: narrowing asks for typing");
+  if (!(await page.$eval(".confirm-dialog", (dialog) => dialog.textContent.includes("no longer see")))) problems.push("visibility: narrowing does not say who loses access");
+  await finishDialog("Limit to members");
+  if ((await visibilityNow()) !== "members") problems.push("visibility: confirming the narrowing did not change the board");
+
+  await openBoardMenu();
+  await page.waitForSelector(".settings-dialog");
+  await page.select(".settings-dialog select", "instance"); // the first select of the dialog is the visibility
+  await page.waitForSelector(".confirm-dialog");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".confirm-dialog", { hidden: true });
+  if ((await page.$eval(".settings-dialog select", (select) => select.value)) !== "members" || !(await page.$(".settings-dialog"))) {
+    problems.push("visibility: Escape on the dialog did not leave the settings select on the old value");
+  }
+  await page.select(".settings-dialog select", "world");
+  await page.waitForSelector(".confirm-dialog");
+  await page.type(".confirm-dialog input[aria-label='Board title']", "Sprint board");
+  await page.type(".confirm-dialog input[type=password]", "correct horse battery");
+  await finishDialog("Make public");
+  if ((await visibilityNow()) !== "world") problems.push("visibility: confirming from the settings did not make the board public");
+  await page.keyboard.press("Escape");
+
   step("world board while logged out");
-  await page.click('.board-header [title="Change visibility"]');
-  await clickText(".popover .menu-item", "Anyone with the link");
-  await sleep(500);
+  await sleep(300);
   const anonymous = await browser.createBrowserContext();
   const anonymousPage = await anonymous.newPage();
   await anonymousPage.setViewport({ width: 1280, height: 800 });
@@ -1346,6 +1430,66 @@ try {
   await trelloAccountScreens("light", { width: 1280, height: 1500 });
   await page.goto(`${baseUrl}/b/${boardId}`);
   await page.waitForSelector(".card-front");
+
+  step("API tokens: a session that did not confirm its password is asked for it");
+  const freshContext = await browser.createBrowserContext();
+  const freshPage = await freshContext.newPage();
+  await freshPage.setViewport({ width: 1280, height: 800 });
+  await freshPage.goto(baseUrl);
+  await freshPage.evaluate(async (address) => {
+    await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "lanes" },
+      body: JSON.stringify({ email: address, password: "correct horse battery" }),
+    });
+  }, email);
+  await freshPage.goto(baseUrl);
+  await freshPage.waitForSelector(".topbar .avatar-button");
+  await freshPage.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Profile", freshPage);
+  await freshPage.waitForSelector("#api-tokens");
+  await freshPage.type('#api-tokens input[aria-label="Token name"]', "needs the password");
+  await freshPage.click("#api-tokens form .button");
+  await freshPage.waitForSelector(".confirm-dialog input[type=password]");
+  await freshPage.screenshot({ path: `${shotsDir}/06d-password-prompt-light.png` });
+  await freshPage.keyboard.press("Escape");
+  await freshPage.waitForSelector(".confirm-dialog", { hidden: true });
+  if (!(await freshPage.$("#api-tokens"))) problems.push("password prompt: Escape also closed the profile dialog under it");
+  await freshPage.click("#api-tokens form .button");
+  await freshPage.waitForSelector(".confirm-dialog input[type=password]");
+  await freshPage.type(".confirm-dialog input[type=password]", "correct horse battery");
+  await clickText(".confirm-dialog button", "Confirm", freshPage);
+  await freshPage.waitForSelector('#api-tokens input[aria-label="New API token"]');
+  await clickText("#api-tokens .member-row button", "Revoke", freshPage);
+  await clickText(".confirm-dialog button", "Revoke token", freshPage);
+  await freshPage.waitForSelector("#api-tokens .member-row", { hidden: true });
+  await freshContext.close();
+
+  step("server settings: saving the SMTP host asks for the password");
+  const adminContext = await browser.createBrowserContext();
+  const adminPage = await adminContext.newPage();
+  await adminPage.setViewport({ width: 1280, height: 800 });
+  await adminPage.goto(baseUrl);
+  await adminPage.evaluate(async (address) => {
+    await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "lanes" },
+      body: JSON.stringify({ email: address, password: "correct horse battery" }),
+    });
+  }, email);
+  await adminPage.goto(`${baseUrl}/admin`);
+  await adminPage.waitForSelector(".admin-tabs");
+  await clickText(".admin-tabs button", "Email", adminPage);
+  await adminPage.waitForSelector('input[placeholder="smtp.example.com"]');
+  await adminPage.type('input[placeholder="smtp.example.com"]', "smtp.example.com");
+  await clickText("form .button.primary", "Save", adminPage);
+  await adminPage.waitForSelector(".confirm-dialog input[type=password]");
+  await adminPage.type(".confirm-dialog input[type=password]", "correct horse battery");
+  await clickText(".confirm-dialog button", "Confirm", adminPage);
+  await adminPage.waitForSelector(".confirm-dialog", { hidden: true });
+  await sleep(500);
+  if ((await api("/admin/settings")).smtp_host !== "smtp.example.com") problems.push("admin: the SMTP host was not saved after the password prompt");
+  await adminContext.close();
 
   step("API tokens: create in the profile, use with fetch, revoke, 401");
   const openProfile = async () => {

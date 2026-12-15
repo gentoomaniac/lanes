@@ -15,6 +15,7 @@ var operationDocs = map[string]operationDoc{
 	"POST /api/auth/reset":       {ID: "resetPassword", Desc: "Set a new password with the token from a reset mail; ends all sessions and API tokens of the user.", Body: resetPasswordRequest{}, Required: []string{"token", "password"}},
 	"GET /api/me":                {ID: "getMe", Desc: "Get the user the credentials belong to. Use to check that a token works."},
 	"PATCH /api/me":              {ID: "updateMe", Desc: "Change the name, theme or avatar colour, or the password (needs current_password). Not available with an API token.", Body: patchMeRequest{}, Response: user{}},
+	"POST /api/me/sudo":          {ID: "confirmPassword", Desc: "Confirm the password to open a 10 minute window in which the session may do sensitive things (publish a board, create API tokens, transfer a board, make a team admin); those fail with 403 and code password_required before. 429 after 10 attempts per hour. Not available with an API token.", Body: sudoRequest{}, Required: []string{"password"}, Response: sudoResponse{}},
 	"GET /api/users":             {ID: "searchUsers", Desc: "Find active users by part of their name or email, for example to add them to a card, board or team.", Query: []queryParam{{"q", "string", "Text to look for in name or email."}}, Response: []user{}},
 	"PUT /api/me/avatar":         {ID: "setAvatar", Desc: "Set the user's avatar from a PNG, JPEG, GIF or still WebP picture (multipart/form-data, part \"file\"; at most 5 MB and 4096 x 4096 pixels). It is cropped to a square and scaled to 256 x 256.", Upload: true, Response: user{}},
 	"DELETE /api/me/avatar":      {ID: "removeAvatar", Desc: "Remove the user's avatar; the initials show again.", Response: user{}},
@@ -28,7 +29,7 @@ var operationDocs = map[string]operationDoc{
 
 	// API tokens
 	"GET /api/me/tokens":         {ID: "listApiTokens", Desc: "List the user's active API tokens (never the secrets). Not available with an API token.", Response: []apiToken{}},
-	"POST /api/me/tokens":        {ID: "createApiToken", Desc: "Create an API token; the secret is in this response only. At most 50 active tokens (409). Not available with an API token.", Body: createAPITokenRequest{}, Required: []string{"name"}, Response: createdAPIToken{}, Status: http.StatusCreated},
+	"POST /api/me/tokens":        {ID: "createApiToken", Desc: "Create an API token; the secret is in this response only. At most 50 active tokens (409). Needs a confirmed password (403 password_required, see confirmPassword). Not available with an API token.", Body: createAPITokenRequest{}, Required: []string{"name"}, Response: createdAPIToken{}, Status: http.StatusCreated},
 	"DELETE /api/me/tokens/{id}": {ID: "revokeApiToken", Desc: "Revoke an API token at once. Not available with an API token."},
 
 	// Teams
@@ -37,8 +38,8 @@ var operationDocs = map[string]operationDoc{
 	"GET /api/teams/{id}":                     {ID: "getTeam", Desc: "Get a team with its members.", Response: team{}},
 	"PATCH /api/teams/{id}":                   {ID: "updateTeam", Desc: "Rename a team or change its description.", Body: patchTeamRequest{}, Response: team{}},
 	"DELETE /api/teams/{id}":                  {ID: "deleteTeam", Desc: "Delete a team."},
-	"POST /api/teams/{id}/members":            {ID: "addTeamMember", Desc: "Add a user to a team by user_id or email, with a role.", Body: memberRequest{}, Required: []string{"role"}, Response: teamMember{}, Status: http.StatusCreated},
-	"PATCH /api/teams/{id}/members/{userId}":  {ID: "updateTeamMember", Desc: "Change the role of a team member.", Body: patchTeamMemberRequest{}, Required: []string{"role"}, Response: teamMember{}},
+	"POST /api/teams/{id}/members":            {ID: "addTeamMember", Desc: "Add a user to a team by user_id or email, with a role. From a login session granting admin or owner needs a confirmed password (403 password_required, see confirmPassword).", Body: memberRequest{}, Required: []string{"role"}, Response: teamMember{}, Status: http.StatusCreated},
+	"PATCH /api/teams/{id}/members/{userId}":  {ID: "updateTeamMember", Desc: "Change the role of a team member. From a login session granting admin or owner needs a confirmed password (403 password_required, see confirmPassword).", Body: patchTeamMemberRequest{}, Required: []string{"role"}, Response: teamMember{}},
 	"DELETE /api/teams/{id}/members/{userId}": {ID: "removeTeamMember", Desc: "Remove a member from a team, or leave it yourself."},
 
 	// Invites
@@ -52,7 +53,7 @@ var operationDocs = map[string]operationDoc{
 	"POST /api/boards":                         {ID: "createBoard", Desc: "Create a board owned by the caller or by a team the caller is in (owner_team_id); visibility defaults to members.", Body: createBoardRequest{}, Required: []string{"title"}, Response: board{}, Status: http.StatusCreated},
 	"GET /api/boards/archived":                 {ID: "listArchivedBoards", Desc: "List the user's closed boards, for restoring or deleting them.", Response: []archivedBoard{}},
 	"GET /api/boards/{id}":                     {ID: "getBoard", Desc: "Get a whole board in one call: lists, open cards (summaries), labels, people, teams and the caller's role. Use to see what is on a board; open a card for its details.", Response: boardView{}},
-	"PATCH /api/boards/{id}":                   {ID: "updateBoard", Desc: "Rename a board, change its background, show or hide its archive lane, or archive and restore it (editors); changing the visibility is for the owner only.", Body: patchBoardRequest{}, Response: board{}},
+	"PATCH /api/boards/{id}":                   {ID: "updateBoard", Desc: "Rename a board, change its background, show or hide its archive lane, or archive and restore it (editors); changing the visibility is for the owner only, and making the board public (world) needs a confirmed password from a login session (403 password_required, see confirmPassword); API tokens are exempt.", Body: patchBoardRequest{}, Response: board{}},
 	"DELETE /api/boards/{id}":                  {ID: "deleteBoard", Desc: "Delete a board for good with everything on it (owner only). Archive it with updateBoard instead when unsure."},
 	"GET /api/boards/{id}/archived":            {ID: "getArchivedContent", Desc: "List the archived lists and cards of a board (cards newest archived first, including those of archived lists), or with kind one page of that kind. Restore with updateCard or updateList, delete for good with deleteCard or deleteList.", Query: []queryParam{{"kind", "string", "cards or lists: one page of that kind; without it everything is returned and the other parameters are ignored."}, {"q", "string", "Only titles that contain this text (case-insensitive)."}, {"limit", "integer", "Page size, 50 by default, at most 200."}, {"before", "string", "The next value of the previous page."}}, Response: archivedPage{}},
 	"PUT /api/boards/{id}/star":                {ID: "starBoard", Desc: "Star a board for the user (members only)."},
@@ -63,7 +64,7 @@ var operationDocs = map[string]operationDoc{
 	"POST /api/boards/{id}/teams":              {ID: "addBoardTeam", Desc: "Add a team the caller is in as a member of a board, so all its people get the role editor or viewer.", Body: memberTeamRequest{}, Required: []string{"team_id", "role"}, Response: boardTeam{}, Status: http.StatusCreated},
 	"PATCH /api/boards/{id}/teams/{teamId}":    {ID: "updateBoardTeam", Desc: "Change the role of a member team.", Body: patchBoardTeamRequest{}, Required: []string{"role"}, Response: boardTeam{}},
 	"DELETE /api/boards/{id}/teams/{teamId}":   {ID: "removeBoardTeam", Desc: "Remove a member team from a board; its people lose access unless they have it another way."},
-	"POST /api/boards/{id}/transfer":           {ID: "transferBoard", Desc: "Hand a board to another person (user_id or email) or to a team the caller is in (team_id). Owner only; the caller stays an editor.", Body: transferBoardRequest{}, Response: board{}},
+	"POST /api/boards/{id}/transfer":           {ID: "transferBoard", Desc: "Hand a board to another person (user_id or email) or to a team the caller is in (team_id). Owner only; the caller stays an editor. From a login session it needs a confirmed password (403 password_required, see confirmPassword).", Body: transferBoardRequest{}, Response: board{}},
 	"POST /api/boards/{id}/background-image":   {ID: "uploadBoardBackground", Desc: "Upload an image into the photo library of the board's owner and make it the board's background. At most 50 photos per owner.", Upload: true, Response: board{}, Status: http.StatusCreated},
 	"GET /api/boards/{id}/background-photos":   {ID: "listBoardBackgroundPhotos", Desc: "List the photo library of the board's owner, newest first (editors of the board). Choose one with updateBoard and the background image:<id>.", Response: []backgroundPhoto{}},
 	"GET /api/background-photos/{id}":          {ID: "downloadBackgroundPhoto", Desc: "Download a background photo: readers of a board that uses it, editors of boards of the same owner and the library's managers.", RawContentType: "application/octet-stream"},

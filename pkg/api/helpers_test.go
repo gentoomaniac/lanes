@@ -28,6 +28,7 @@ type env struct {
 	pool *pgxpool.Pool
 	// filesDir is where the server stores attachments.
 	filesDir string
+	accounts int
 }
 
 func newEnv(t *testing.T) *env {
@@ -64,6 +65,8 @@ type client struct {
 	url  string
 	http *http.Client
 	id   string
+	// password is the one register gave the account.
+	password string
 	// clientID is sent as X-Client-Id when set, like a browser tab does.
 	clientID string
 	// forwardedFor is sent as X-Forwarded-For when set, like a reverse proxy does.
@@ -85,7 +88,32 @@ func (e *env) register(name string) *client {
 	user := c.expect(http.StatusCreated, "POST", "/api/auth/register",
 		obj{"email": name + "@example.com", "name": name, "password": "password-" + name})
 	c.id = user["id"].(string)
+	c.password = "password-" + name
+	c.expect(http.StatusOK, "POST", "/api/me/sudo", obj{"password": c.password})
 	return c
+}
+
+// nextAccount numbers the accounts a test makes up, so that their names do not clash.
+func (e *env) nextAccount() int {
+	e.accounts++
+	return e.accounts
+}
+
+// login is a new browser that logs in as "<name>@example.com": its session is not in sudo mode.
+func (e *env) login(name string) *client {
+	e.t.Helper()
+	c := e.newClient()
+	c.password = "password-" + name
+	c.expect(http.StatusOK, "POST", "/api/auth/login", obj{"email": name + "@example.com", "password": c.password})
+	return c
+}
+
+// endSudo lets the sudo windows of all sessions run out.
+func (e *env) endSudo() {
+	e.t.Helper()
+	if _, err := e.pool.Exec(e.t.Context(), `UPDATE sessions SET sudo_until = now() - interval '1 second'`); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // do sends the request with the CSRF header and decodes the JSON response (if any) into out.
@@ -160,3 +188,8 @@ func (c *client) expectStatus(status int, method, path string, body any) {
 func id(o obj) string { return o["id"].(string) }
 
 func path(format string, args ...any) string { return fmt.Sprintf(format, args...) }
+
+// makeWorld is the body that makes a board public; registered clients are in sudo mode.
+func (c *client) makeWorld() obj {
+	return obj{"visibility": "world"}
+}

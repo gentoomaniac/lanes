@@ -130,6 +130,11 @@ type mailPatch struct {
 	PublicURL   *string `json:"public_url"`
 }
 
+// isChanging tells whether the patch touches any mail setting.
+func (p mailPatch) isChanging() bool {
+	return p.Host != nil || p.Port != nil || p.Username != nil || p.Password != nil || p.FromAddress != nil || p.FromName != nil || p.TLS != nil || p.PublicURL != nil
+}
+
 // validate checks the fields and normalizes them in place (trimmed, no trailing slash).
 func (p *mailPatch) validate() error {
 	for _, text := range []*string{p.Host, p.Username, p.FromAddress, p.FromName, p.PublicURL} {

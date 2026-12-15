@@ -183,7 +183,7 @@ func TestAttachmentPermissions(t *testing.T) {
 
 func TestPublicBoardAttachmentsAreReadableLoggedOut(t *testing.T) {
 	f := newAttachmentFixture(t)
-	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"visibility": "world"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, f.owner.makeWorld())
 	uploaded := f.owner.uploadOK("/api/cards/"+f.cardID+"/attachments", "a.png", pngBytes(t))
 
 	visitor := f.e.newClient()

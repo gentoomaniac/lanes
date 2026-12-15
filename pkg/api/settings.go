@@ -161,6 +161,13 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
+		// Mail settings and the public URL decide where reset mails go, the registration mode who
+		// may join: a stolen admin cookie must not change them without the password.
+		if body.RegistrationMode != nil || body.mailPatch.isChanging() {
+			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+		}
 		if body.RegistrationMode != nil {
 			if err := setSetting(r.Context(), tx, settingRegistrationMode, *body.RegistrationMode, me.ID); err != nil {
 				return err

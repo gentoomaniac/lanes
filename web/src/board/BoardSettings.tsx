@@ -4,6 +4,7 @@ import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { BackgroundPicker } from "../components/BackgroundPicker";
 import { useConfirm } from "../components/Confirm";
+import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { UserSearch } from "../components/UserSearch";
@@ -32,6 +33,8 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
   const { user } = useSession();
   const attempt = useAttempt();
   const confirm = useConfirm();
+  // The visibility waiting for the owner's confirmation; the select keeps showing the current one meanwhile.
+  const [pendingVisibility, setPendingVisibility] = useState<Visibility | null>(null);
   const navigate = useNavigate();
   const boardId = view.board.id;
   const [myTeams, setMyTeams] = useState<Team[]>([]);
@@ -79,11 +82,11 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
       setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
     });
 
-  const changeVisibility = (visibility: Visibility) =>
-    attempt(async () => {
-      const updated = await api.patch<Board>(`/boards/${boardId}`, { visibility });
-      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
-    });
+  const changeVisibility = async (visibility: Visibility) => {
+    const updated = await api.patch<Board>(`/boards/${boardId}`, { visibility });
+    setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+    setPendingVisibility(null);
+  };
 
   const changeRole = (userId: string, role: string) =>
     attempt(async () => {
@@ -214,7 +217,7 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
               value={view.board.visibility}
               disabled={!isOwner}
               aria-describedby={isOwner ? undefined : "owner-only-note"}
-              onChange={(e) => void changeVisibility(e.target.value as Visibility)}
+              onChange={(e) => setPendingVisibility(e.target.value as Visibility)}
             >
               {VISIBILITIES.map((option) => (
                 <option key={option} value={option}>
@@ -232,6 +235,9 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
             <p id="owner-only-note" className="hint">
               {OWNER_ONLY_NOTE}
             </p>
+          )}
+          {pendingVisibility && (
+            <ConfirmVisibilityDialog board={view.board} next={pendingVisibility} onConfirm={() => changeVisibility(pendingVisibility)} onCancel={() => setPendingVisibility(null)} />
           )}
           {isTransferOpen && (
             <TransferBoardDialog boardId={boardId} boardTitle={view.board.title} onClose={() => setIsTransferOpen(false)} onTransferred={() => void reload()} />

@@ -95,14 +95,14 @@ func (s *Server) requireInviteManager(ctx context.Context, me *user, teamID *str
 	}
 }
 
-// requireActiveAdminIfUsingAdminRights repeats the instance admin check inside the write's
-// transaction when requireInviteManager let the caller in as an instance admin (anyone may
-// manage invites of their own team as team admin, which is not rechecked).
-func requireActiveAdminIfUsingAdminRights(r *http.Request, tx pgx.Tx, me *user, teamID *string) error {
+// requireInviteManagerTx repeats the check of requireInviteManager inside the write's
+// transaction: the instance admin rights, or the role of team admin under the team lock.
+func requireInviteManagerTx(r *http.Request, tx pgx.Tx, me *user, teamID *string) error {
 	if teamID == nil || me.IsAdmin {
 		return requireActiveAdminTx(r, tx, me)
 	}
-	return nil
+	_, err := lockTeamAsRole(r.Context(), tx, me, *teamID, teamRoleAdmin)
+	return err
 }
 
 type createInviteRequest struct {
@@ -161,7 +161,7 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) 
 	}
 	var id string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminIfUsingAdminRights(r, tx, me, body.TeamID); err != nil {
+		if err := requireInviteManagerTx(r, tx, me, body.TeamID); err != nil {
 			return err
 		}
 		return tx.QueryRow(r.Context(),
@@ -288,7 +288,7 @@ func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminIfUsingAdminRights(r, tx, me, teamID); err != nil {
+		if err := requireInviteManagerTx(r, tx, me, teamID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(r.Context(), `UPDATE invites SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1`, id)
@@ -334,12 +334,28 @@ func claimInvite(ctx context.Context, tx pgx.Tx, mode, token string) (teamID *st
 	case token == "":
 		return nil, nil
 	}
+	// Lock order is team, then invite, like revoking an invite (the membership row written
+	// after this needs the team too). The invite is read first only to find its team and checked
+	// again by the update below, under the locks.
+	errInvalid := newError(http.StatusForbidden, "this invite link is invalid, expired or used up")
+	err = tx.QueryRow(ctx, `SELECT team_id FROM invites WHERE token_hash = $1`, hashToken(token)).Scan(&teamID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	if teamID != nil {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, *teamID); err != nil {
+			return nil, err
+		}
+	}
 	err = tx.QueryRow(ctx,
 		`UPDATE invites SET uses = uses + 1
 		 WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses
 		 RETURNING team_id`, hashToken(token)).Scan(&teamID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, newError(http.StatusForbidden, "this invite link is invalid, expired or used up")
+		return nil, errInvalid
 	}
 	return teamID, err
 }

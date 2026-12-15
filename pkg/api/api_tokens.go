@@ -147,7 +147,7 @@ func (s *Server) admitToken(w http.ResponseWriter, r *http.Request, tokenID stri
 func isSessionOnly(pattern string) bool {
 	_, path, _ := strings.Cut(pattern, " ")
 	switch pattern {
-	case "PATCH /api/me", "POST /api/auth/logout":
+	case "PATCH /api/me", "POST /api/me/sudo", "POST /api/auth/logout":
 		return true
 	}
 	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, adminPrefix)
@@ -226,6 +226,9 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user
 		}
 		if mustChangePassword {
 			return newError(http.StatusForbidden, errPasswordChangeRequired)
+		}
+		if err := requireSudoTx(r, tx, me); err != nil {
+			return err
 		}
 		var active int
 		err = tx.QueryRow(r.Context(),

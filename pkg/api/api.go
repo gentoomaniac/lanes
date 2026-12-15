@@ -58,6 +58,8 @@ type Server struct {
 	tokenLimit *rateLimiter
 	// resetByUser and resetByIP cap the "forgot password" requests, see password_reset.go.
 	resetByUser, resetByIP, resetAttemptsByIP *rateLimiter
+	// passwordChecks caps, per account, the requests that verify the current password, see takePasswordCheck.
+	passwordChecks *rateLimiter
 	// anonymousReadsByIP caps what logged-out visitors read of world boards, see routePublicRead.
 	anonymousReadsByIP *rateLimiter
 	// resetSlots holds a token while a password reset hashes its new password.
@@ -90,6 +92,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		tokenLimit:         newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:        newRateLimiter(resetMailsPerUserPerHour, rateWindow),
 		resetByIP:          newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
+		passwordChecks:     newRateLimiter(passwordChecksPerUserPerHour, rateWindow),
 		resetAttemptsByIP:  newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
 		anonymousReadsByIP: newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
 		resetSlots:         make(chan struct{}, maxConcurrentResets),
@@ -121,6 +124,7 @@ func (s *Server) registerRoutes() {
 	s.handle("GET /api/openapi.json", true, s.serveOpenAPI)
 	s.registerAuthRoutes()
 	s.registerAPITokenRoutes()
+	s.registerSudoRoutes()
 	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
 	s.registerAdminUserRoutes()
@@ -284,6 +288,8 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request, _ *user) error {
 type apiError struct {
 	status  int
 	message string
+	// code is a stable name for errors a client acts on, empty for the others.
+	code string
 }
 
 func (e *apiError) Error() string { return e.message }
@@ -320,7 +326,11 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		log.Error().Err(err).Str("method", r.Method).Str("path", r.URL.Path).Msg("request failed")
 		apiErr = newError(http.StatusInternalServerError, "internal error")
 	}
-	writeJSON(w, apiErr.status, map[string]string{"error": apiErr.message})
+	body := map[string]string{"error": apiErr.message}
+	if apiErr.code != "" {
+		body["code"] = apiErr.code
+	}
+	writeJSON(w, apiErr.status, body)
 }
 
 // isBusyCode is true for Postgres errors that a retry usually cures: a deadlock Postgres broke up

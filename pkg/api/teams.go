@@ -81,6 +81,18 @@ func requireTeamRoleIn(ctx context.Context, q rowQuerier, me *user, teamID, minR
 	return role, nil
 }
 
+// lockTeamAsRole locks the team row and then checks the actor's current role in it, inside the
+// write's transaction: the check made before the body was read may be outdated, because the
+// actor may have been demoted or removed while the request waited. It is the last step of the
+// lock order users, teams, boards; the team's changes take turns on the lock.
+func lockTeamAsRole(ctx context.Context, tx pgx.Tx, me *user, teamID, minRole string) (string, error) {
+	var lockedID string
+	if err := tx.QueryRow(ctx, `SELECT id FROM teams WHERE id = $1 FOR UPDATE`, teamID).Scan(&lockedID); err != nil {
+		return "", err
+	}
+	return requireTeamRoleIn(ctx, tx, me, teamID, minRole)
+}
+
 func (s *Server) listTeams(w http.ResponseWriter, r *http.Request, me *user) error {
 	teams, err := s.listTeamsOf(r.Context(), me)
 	if err != nil {
@@ -196,10 +208,6 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	role, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleAdmin)
-	if err != nil {
-		return err
-	}
 	var body patchTeamRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -207,9 +215,17 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 	if body.Name != nil && strings.TrimSpace(*body.Name) == "" {
 		return badRequest("name must not be empty")
 	}
-	_, err = s.db.Exec(r.Context(),
-		`UPDATE teams SET name = coalesce($2, name), description = coalesce($3, description) WHERE id = $1`,
-		teamID, body.Name, body.Description)
+	var role string
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		var err error
+		if role, err = lockTeamAsRole(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(),
+			`UPDATE teams SET name = coalesce($2, name), description = coalesce($3, description) WHERE id = $1`,
+			teamID, body.Name, body.Description)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -245,7 +261,7 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		// its boards, owned and shared (in id order, like everything that locks several boards),
 		// so that no upload lands after the keys are collected and no change of a member team
 		// waits for a lock the deletion takes in the opposite order.
-		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM teams WHERE id = $1 FOR UPDATE`, teamID); err != nil {
+		if _, err := lockTeamAsRole(r.Context(), tx, me, teamID, teamRoleOwner); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards b WHERE `+boardsOfTeamSQL+` ORDER BY b.id FOR UPDATE`, teamID); err != nil {
@@ -299,8 +315,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	actorRole, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleAdmin)
-	if err != nil {
+	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleAdmin); err != nil {
 		return err
 	}
 	var body memberRequest
@@ -310,14 +325,24 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 	if teamRank(body.Role) == 0 {
 		return badRequest("role must be owner, admin or member")
 	}
-	if body.Role == teamRoleOwner && actorRole != teamRoleOwner {
-		return errForbidden
-	}
 	userID, err := s.resolveUser(r.Context(), body)
 	if err != nil {
 		return err
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	var actorRole string
+	err = s.inTxLockingUsers(r.Context(), []string{me.ID, userID}, func(tx pgx.Tx) error {
+		if body.Role != teamRoleMember {
+			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+		}
+		var err error
+		if actorRole, err = lockTeamAsRole(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
+			return err
+		}
+		if body.Role == teamRoleOwner && actorRole != teamRoleOwner {
+			return errForbidden
+		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`,
 			teamID, userID, body.Role); err != nil {
 			return err
@@ -357,7 +382,13 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 	}
 
 	var actorRole string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTxLockingUsers(r.Context(), []string{me.ID, targetID}, func(tx pgx.Tx) error {
+		// Admin and owner rights are handed out only with a recently confirmed password.
+		if body.Role != teamRoleMember {
+			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+		}
 		var targetRole string
 		actorRole, targetRole, err = lockTeamRoles(r.Context(), tx, teamID, me.ID, targetID)
 		if err != nil {

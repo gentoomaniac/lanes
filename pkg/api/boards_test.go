@@ -70,7 +70,7 @@ func TestTeamMembersEditTheirTeamsBoardAndTeamAdminsOwnIt(t *testing.T) {
 		t.Fatalf("team admin's role: %v", got)
 	}
 	bob.expect(http.StatusForbidden, "PATCH", "/api/boards/"+boardID, obj{"visibility": "world"})
-	cy.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"visibility": "world"})
+	cy.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, cy.makeWorld())
 	bob.expect(http.StatusForbidden, "DELETE", "/api/boards/"+boardID, nil)
 	cy.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID, nil)
 }

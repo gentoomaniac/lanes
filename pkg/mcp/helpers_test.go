@@ -60,6 +60,7 @@ func (s *stack) register(name string) *person {
 	p := &person{browser: &http.Client{Jar: jar}, stack: s}
 	user := p.session("POST", "/api/auth/register", obj{"email": name + "@example.com", "name": name, "password": "password-" + name})
 	p.id = user["id"].(string)
+	p.session("POST", "/api/me/sudo", obj{"password": "password-" + name}) // minting a token needs it
 	p.token = p.session("POST", "/api/me/tokens", obj{"name": "mcp", "expires_in_days": nil})["token"].(string)
 	return p
 }

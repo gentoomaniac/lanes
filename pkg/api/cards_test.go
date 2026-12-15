@@ -289,7 +289,7 @@ func TestCardEndpointsRejectForeignAndForbiddenRequests(t *testing.T) {
 func TestEmailsAreHiddenFromLoggedOutViewers(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
-	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"visibility": "world"})
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, f.owner.makeWorld())
 	card := f.addCard(f.todo, "public card")
 	f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+f.owner.id, nil)
 

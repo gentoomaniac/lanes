@@ -6,6 +6,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The server's stable name of the error, e.g. "password_required". */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -23,8 +25,40 @@ export function setUnauthorizedHandler(handler: () => void) {
   onUnauthorized = handler;
 }
 
+let askForPassword: (() => Promise<void>) | null = null;
+
+/** The password dialog registers here: it resolves once the password was confirmed, rejects when cancelled. */
+export function setPasswordPrompt(prompt: (() => Promise<void>) | null) {
+  askForPassword = prompt;
+}
+
+/**
+ * Sensitive actions answer 403 password_required until the password was confirmed recently
+ * (see "Confirming the password" in docs/design.md). That is handled here for every request:
+ * ask once, then retry.
+ */
 async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
-  const response = await fetch("/api" + path, {
+  try {
+    return await send<T>(method, path, body);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "password_required" || !askForPassword) throw error;
+    await askForPassword().catch(() => {
+      throw error;
+    });
+    return send<T>(method, path, body);
+  }
+}
+
+/**
+ * A 401 may be a request that left with the old cookie while another tab confirmed the password
+ * and the server replaced the session secret. The browser's cookie jar already holds the new one,
+ * so the login is only treated as gone when one fresh GET /api/me with it gets a 401 too (never
+ * more than one, so this cannot loop).
+ */
+const fetchMe = () => fetch("/api/me", { headers: { "X-Requested-With": "lanes", "X-Client-Id": clientId } });
+
+async function send<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  let response = await fetch("/api" + path, {
     method,
     headers: {
       "X-Requested-With": "lanes",
@@ -34,10 +68,15 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
     },
     body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
   });
-  if (response.status === 401) onUnauthorized();
+  if (response.status === 401) {
+    const fresh = await fetchMe();
+    if (fresh.status === 401) onUnauthorized();
+    // Only a read of /me can take the current answer; a write that got 401 did not happen.
+    else if (method === "GET" && path === "/me") response = fresh;
+  }
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
-    throw new ApiError(response.status, problem?.error ?? response.statusText);
+    throw new ApiError(response.status, problem?.error ?? response.statusText, problem?.code);
   }
   if (response.status === 204) return undefined as T;
   return response.json();
@@ -53,7 +92,7 @@ function upload<T>(path: string, file: File, onProgress: (fraction: number) => v
     request.upload.onprogress = (event) => event.lengthComputable && onProgress(event.loaded / event.total);
     request.onerror = () => reject(new ApiError(0, "The upload failed. Check the connection."));
     request.onload = () => {
-      if (request.status === 401) onUnauthorized();
+      if (request.status === 401) void fetchMe().then((fresh) => fresh.status === 401 && onUnauthorized());
       if (request.status < 200 || request.status >= 300) {
         // nginx answers an oversized body with an HTML page, so the error may not be JSON.
         let message = request.status === 413 ? "The file is too large." : request.statusText;

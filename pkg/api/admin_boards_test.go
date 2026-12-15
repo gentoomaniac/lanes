@@ -302,7 +302,7 @@ func TestEveryAccessGrantingChangeIsRecorded(t *testing.T) {
 	if kinds := f.adminActivityKinds(); len(kinds) != 0 {
 		t.Errorf("archiving records %v, want nothing", kinds)
 	}
-	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"visibility": "world"})
+	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, f.ada.makeWorld())
 	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_team_id": team})
 	// Transferring the board to oneself is joining it: it gives the admin access, however the id is spelled.
 	f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_user_id": strings.ToUpper(f.ada.id)})

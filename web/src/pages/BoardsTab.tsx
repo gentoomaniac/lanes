@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api, errorMessage } from "../api";
+import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { Popover } from "../components/Popover";
 import { UserSearch } from "../components/UserSearch";
 import { VISIBILITIES, VISIBILITY_NAMES } from "../components/visibility";
-import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User } from "../types";
+import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User, Visibility } from "../types";
 import { UserFilter } from "./UserFilter";
 
 const FILTER_DEBOUNCE_MS = 250;
 const PERSONAL = "personal";
 
 /** What the admin is doing to a board in a dialog; the other row actions need no dialog. */
-type DialogKind = "join" | "delete" | "transferToTeam" | "transferToUser";
+type DialogKind = "join" | "delete" | "transferToTeam" | "transferToUser" | "visibility";
 interface OpenDialog {
   kind: DialogKind;
   board: AdminBoard;
+  /** The visibility to confirm, for the "visibility" dialog. */
+  visibility?: Visibility;
 }
 
 /** All boards of the server, metadata only. Reading one needs "Join as editor", which is recorded. */
@@ -163,7 +166,7 @@ export function BoardsTab() {
               <td data-label="Cards">{board.card_count}</td>
               <td data-label="Last activity">{new Date(board.last_activity).toLocaleDateString()}</td>
               <td className="board-actions-cell">
-                <BoardMenu board={board} change={(body) => change(board, body).catch((e) => setError(errorMessage(e)))} openDialog={(kind) => setDialog({ kind, board })} />
+                <BoardMenu board={board} change={(body) => change(board, body).catch((e) => setError(errorMessage(e)))} openDialog={(kind, visibility) => setDialog({ kind, board, visibility })} />
               </td>
             </tr>
           ))}
@@ -197,6 +200,17 @@ export function BoardsTab() {
           }}
         />
       )}
+      {dialog?.kind === "visibility" && dialog.visibility && (
+        <ConfirmVisibilityDialog
+          board={dialog.board}
+          next={dialog.visibility}
+          onCancel={() => setDialog(null)}
+          onConfirm={async () => {
+            await change(dialog.board, { visibility: dialog.visibility });
+            setDialog(null);
+          }}
+        />
+      )}
       {dialog?.kind === "transferToTeam" && <TransferToTeam board={dialog.board} teams={teams} change={change} onClose={() => setDialog(null)} />}
       {dialog?.kind === "transferToUser" && <TransferToUser board={dialog.board} change={change} onClose={() => setDialog(null)} />}
     </section>
@@ -206,7 +220,7 @@ export function BoardsTab() {
 interface BoardMenuProps {
   board: AdminBoard;
   change: (body: object) => Promise<void>;
-  openDialog: (kind: DialogKind) => void;
+  openDialog: (kind: DialogKind, visibility?: Visibility) => void;
 }
 
 function BoardMenu({ board, change, openDialog }: BoardMenuProps) {
@@ -232,7 +246,7 @@ function BoardMenu({ board, change, openDialog }: BoardMenuProps) {
               {board.archived ? "Restore" : "Archive"}
             </button>
             {VISIBILITIES.filter((visibility) => visibility !== board.visibility).map((visibility) => (
-              <button key={visibility} className="menu-item" onClick={run(() => void change({ visibility }))}>
+              <button key={visibility} className="menu-item" onClick={run(() => openDialog("visibility", visibility))}>
                 Make visible to: {VISIBILITY_NAMES[visibility].toLowerCase()}
               </button>
             ))}

@@ -50,7 +50,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 ```
 users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avatar_updated_at NULL,
       theme, is_admin, created_at, must_change_password, deactivated, last_login_at)
-sessions(token_hash pk, user_id, created_at, expires_at)
+sessions(token_hash pk, user_id, created_at, expires_at, sudo_until NULL)
 api_tokens(id, user_id, name, token_hash unique, prefix, created_at, expires_at NULL, last_used_at NULL,
            revoked_at NULL)
 teams(id, name, description, created_at)
@@ -128,7 +128,7 @@ editor, which is recorded in the board's activity.
 
 ## API
 
-JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutations by a browser session need the
+JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` with a fitting status (`code` only where a client acts on it). Mutations by a browser session need the
 `X-Requested-With: lanes` header; requests with an API token (below) do not. Timestamps are RFC 3339.
 
 | Method & path | Body / notes |
@@ -137,6 +137,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
 | `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, avatar_color, password?, current_password?}` |
+| `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?}` (the secret is in this one response only) / revoke |
 | `PUT /api/me/avatar` / `DELETE /api/me/avatar` | upload (multipart `file`) or remove my avatar → user; see "Avatars" |
 | `GET /api/users/{id}/avatar?v=` | the avatar PNG; 404 without one |
@@ -149,7 +150,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members` |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
-| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility}` and delete (owner only) |
+| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
@@ -193,7 +194,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
 | `GET /api/admin/boards?q=&owner_team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
 | `GET /api/admin/teams` | instance admins only: `[{id, name}]` of all teams, for the boards panel |
-| `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` / delete / join as editor |
+| `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` (`visibility: world` and a transfer need the password confirmed, see "Confirming the password"; 403 `password_required`) / delete / join as editor |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled}` for the login and register pages |
 | `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
 | `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
@@ -520,6 +521,61 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   Non-members of an `instance` or `world` board read only (cards, comments, attachments); they
   cannot watch it, chat in it or see member e-mail addresses. Search gets the option "include
   public boards" (instance and world boards the user is not a member of).
+- **Changing the visibility asks first** (user, 2026-12-15: "changing visibility should always
+  need confirmation, making it public maybe even the password"). The shared
+  `ConfirmVisibilityDialog` opens for every change, from the board header, the board settings
+  and the admin boards panel. Narrowing says who loses access and takes one click. Widening to
+  `instance` needs the board's title typed, GitHub style. Making it `world` needs the title and
+  the password. The title is a UI guard against mis-clicks, not an access rule; the password
+  is the sudo mode below, enforced by the server. Creating a board (the choice is made before
+  anything exists), the Trello import, the API with a token and MCP are not asked.
+- **Confirming the password (sudo mode)** (Sol review, 2026-12-15: a stolen session could
+  publish through a minted API token). A login session confirms its password with
+  `POST /api/me/sudo {password}`, which sets `sessions.sudo_until` to now + 10 minutes. These
+  actions need that window from a cookie session and otherwise fail with 403 and code
+  `password_required`: `visibility: world` (board and admin `PATCH`), `POST /api/me/tokens`,
+  a board ownership transfer (owner and admin), granting the team role admin or owner (add or
+  change a member), and the instance admin actions a stolen admin cookie could abuse: granting
+  or revoking instance admin, setting another user's password and reactivating a user
+  (`PATCH /api/admin/users/{id}`), and changing the registration mode or any mail setting
+  (`smtp_*`, `public_url`) in `PATCH /api/admin/settings`; other settings are not asked.
+  - The check runs inside the write transaction, after the share lock on the acting user (lock
+    order users, teams, boards; the team grants lock actor and target together in id order
+    first, like every transaction with two users), so a password reset or deactivation racing a
+    queued request makes it fail; the session must still be live.
+  - Opening the window verifies the password and updates the session in one transaction under a
+    share lock on the user row (the password change takes the row `FOR UPDATE`), so a password
+    change cannot slip in between and leave a window the old password opened.
+  - **The session secret is replaced when the window opens**: a stolen older copy of the cookie
+    does not inherit the window. The session row stays (it is the logical session); the old
+    secret hash moves to `prev_secret_hash` with `prev_valid_until` = now + 60 s. During that
+    grace the old secret authenticates the same session for plain requests, so tabs and requests
+    already on their way do not log out, but it never counts as sudo mode and cannot open it or
+    rotate again. Logging out with either secret deletes the whole session. Rotation first takes
+    `FOR UPDATE` on the session row, so a logout racing it either comes first (the rotation
+    finds nothing and sets no cookie) or waits and deletes the session through the previous
+    secret: a delayed response never leaves a valid privileged cookie behind a logout. The
+    response sets the new cookie; other tabs share the cookie jar and use it with their next
+    request. Open event streams end at their next ping after the grace (the ping re-checks the
+    cookie they were opened with) and the browser reconnects them with the new cookie. As a
+    last guard, `api.ts` does not treat a 401 as a logout before `GET /api/me` with the current
+    cookie also answers 401.
+  - API tokens are exempt from the window (the token is the credential), but cannot enter it or
+    mint tokens, so a token cannot be used to get around it. The window ends when the password
+    changes and with the session on logout.
+  - Every check of the current password (`PATCH /api/me`, `/api/me/sudo`) counts against one
+    limit of 10 per account and hour (429; an empty password is a 400 that does not count);
+    login keeps its own handling.
+  - The web app handles `password_required` once, in `api.ts`: a "Confirm your password" dialog
+    calls `/api/me/sudo` and retries the request (Escape cancels only that dialog). The
+    make-public dialog has its own password field and calls `/api/me/sudo` first.
+- **Team changes recheck the actor under the team lock.** The role a team request was let in
+  with may be outdated when its body arrives or its transaction gets the lock: the actor may
+  have been demoted or removed meanwhile. Every team mutation (rename, delete, add a member,
+  change a role, remove a member, and creating or revoking a team's invites) locks the team
+  row `FOR UPDATE` inside its transaction and then checks the actor's current role
+  (`lockTeamAsRole`, or `lockTeamRoles` for the member changes), after the user locks and before
+  the boards: the lock order stays users, teams, boards.
 - **Board settings for everyone** (user, 2026-12-15: "board settings should allow visibility;
   members can see owner only options but not change them"): the board settings panel shows
   visibility, owner, transfer and delete to every member (activity visibility comes with the
@@ -666,7 +722,7 @@ contract. Plan, in three steps:
      mail) also revokes all the user's tokens, so reactivation does not bring old tokens back.
      A password change by the user does not touch tokens (they are revoked one by one).
    - **Not available with a token** (403): `/api/me/tokens*` (a stolen token must not mint
-     more), `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
+     more, and a session mints only in sudo mode), `POST /api/me/sudo`, `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
      under `/api/admin/` (decision: admins' tokens may not use admin routes; use a session).
      Everything else works with the token's user rights, including `GET /api/me/events`; revoking
      a token sends `token.revoked` on `user_events`, which ends the streams opened with it (each

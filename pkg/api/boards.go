@@ -445,6 +445,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 	}
+	isPublishing := body.Visibility != nil && *body.Visibility == visibilityWorld
 	// A photo background must be one of the photos of the board's owner, which is checked under the lock.
 	var photoID string
 	background := body.Background // a photo's is rewritten under the lock
@@ -455,6 +456,11 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 	}
 
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if isPublishing {
+			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+		}
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}

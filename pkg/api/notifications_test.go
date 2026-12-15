@@ -127,7 +127,7 @@ func TestWatchNeedsRealMembership(t *testing.T) {
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "open to all")
-	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"visibility": "world"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, f.owner.makeWorld())
 	viewer, stranger, observer := e.register("viewer"), e.newClient(), e.register("observer")
 	f.addBoardMember(observer, "viewer")
 

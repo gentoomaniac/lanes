@@ -199,6 +199,15 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		if !slices.Contains(activeAdmins, me.ID) || !hasLiveSession {
 			return errForbidden
 		}
+		// A stolen admin cookie must not be able to make another admin, set a password or bring an
+		// account back; those need a recently confirmed password.
+		isGrantingAdmin := body.IsAdmin != nil && *body.IsAdmin != wasAdmin
+		isReactivating := wasDeactivated && body.Deactivated != nil && !*body.Deactivated
+		if isGrantingAdmin || isReactivating || newHash != nil {
+			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+		}
 		isAdmin, isDeactivated := wasAdmin, wasDeactivated
 		if body.IsAdmin != nil {
 			isAdmin = *body.IsAdmin

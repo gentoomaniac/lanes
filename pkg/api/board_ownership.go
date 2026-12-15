@@ -74,6 +74,9 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 		if err := lockTransferUsers(r.Context(), tx, me.ID, lockedFor, target); err != nil {
 			return err
 		}
+		if err := requireSudoTx(r, tx, me); err != nil {
+			return err
+		}
 		if err := lockTransferTeams(r.Context(), tx, lockedFor, target); err != nil {
 			return err
 		}

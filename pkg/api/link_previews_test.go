@@ -180,7 +180,7 @@ func TestLinkPreviewImagesFollowCardAccess(t *testing.T) {
 	}
 
 	// The content is public: logged-out visitors of a world board get previews and pictures too.
-	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"visibility": "world"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, f.owner.makeWorld())
 	anonymous := f.e.newClient()
 	if resp, _ := anonymous.fetch(imagePath(cardID, address, "image")); resp.StatusCode != http.StatusOK {
 		t.Errorf("logged out, world board: %d", resp.StatusCode)

@@ -205,7 +205,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *user) error {
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		if _, err := s.db.Exec(r.Context(), `DELETE FROM sessions WHERE token_hash = $1`, hashToken(cookie.Value)); err != nil {
+		if _, err := s.db.Exec(r.Context(), `DELETE FROM sessions WHERE `+secretMatches("$1"), hashToken(cookie.Value)); err != nil {
 			return err
 		}
 	}
@@ -247,6 +247,9 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		if err := checkPassword(*body.Password); err != nil {
 			return err
 		}
+		if err := s.takePasswordCheck(me.ID); err != nil {
+			return err
+		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(*body.Password), bcrypt.DefaultCost)
 		if err != nil {
 			return err
@@ -280,8 +283,12 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`,
-			me.ID, hashToken(cookie.Value))
+		if _, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1 AND NOT `+secretMatches("$2"),
+			me.ID, hashToken(cookie.Value)); err != nil {
+			return err
+		}
+		// The password just changed, so the window of the old one ends.
+		_, err = tx.Exec(r.Context(), `UPDATE sessions SET sudo_until = NULL WHERE `+secretMatches("$1"), hashToken(cookie.Value))
 		return err
 	})
 	if err != nil {
@@ -316,6 +323,20 @@ func (s *Server) checkPasswordChange(r *http.Request, tx pgx.Tx, userID, current
 	}
 	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(newPassword)) == nil {
 		return badRequest("the new password must differ from the current one")
+	}
+	return nil
+}
+
+// passwordChecksPerUserPerHour caps, per account, the requests that verify the current password
+// (the password change, sudo mode), so that a stolen session cannot guess it.
+const passwordChecksPerUserPerHour = 10
+
+var errTooManyPasswordChecks = newError(http.StatusTooManyRequests, "too many password attempts, try again later")
+
+// takePasswordCheck counts one verification of the current password against the account's limit.
+func (s *Server) takePasswordCheck(userID string) error {
+	if !s.passwordChecks.allow(userID, 1) {
+		return errTooManyPasswordChecks
 	}
 	return nil
 }
@@ -355,12 +376,23 @@ func (s *Server) sessionUser(r *http.Request) (*user, error) {
 	}
 	u, err := scanUser(s.db.QueryRow(r.Context(),
 		`SELECT `+userColumns+` FROM users
-		 WHERE NOT deactivated AND id = (SELECT user_id FROM sessions WHERE token_hash = $1 AND expires_at > now())`,
+		 WHERE NOT deactivated AND id = (SELECT user_id FROM sessions WHERE `+secretMatches("$1")+` AND expires_at > now())`,
 		hashToken(cookie.Value)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	return u, err
+}
+
+// sessionGrace is how long the previous secret of a session still works after sudo mode
+// replaced it, for requests that were already on their way (see enterSudo).
+const sessionGrace = time.Minute
+
+// secretMatches is the SQL condition that the secret hash in the placeholder belongs to the
+// session: its current secret, or the previous one within the grace.
+func secretMatches(placeholder string) string {
+	// coalesce: a session without a previous secret must not make NOT secretMatches NULL.
+	return "(token_hash = " + placeholder + " OR coalesce(prev_secret_hash = " + placeholder + " AND prev_valid_until > now(), false))"
 }
 
 // hasSession tells whether the request's session cookie is a live session of the user.
@@ -371,7 +403,7 @@ func hasSession(r *http.Request, q rowQuerier, userID string) (bool, error) {
 	}
 	var found bool
 	err = q.QueryRow(r.Context(),
-		`SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1 AND user_id = $2 AND expires_at > now())`,
+		`SELECT EXISTS (SELECT 1 FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now())`,
 		hashToken(cookie.Value), userID).Scan(&found)
 	return found, err
 }

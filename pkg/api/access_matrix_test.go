@@ -188,6 +188,10 @@ func TestAccessMatrix(t *testing.T) {
 				if a.body != nil {
 					body = a.body(f, b)
 				}
+				// Publishing asks a session for its password, like the UI does.
+				if fields, ok := body.(obj); ok && fields["visibility"] == "world" {
+					fields["current_password"] = c.password
+				}
 				want := wantStatus(a, level, isAnonymous)
 				if got := c.do(a.method, a.path(f, b), body, nil); got != want {
 					t.Errorf("%s, %s %s (%s): %s: status %d, want %d", b.kind, b.visibility, relation, levelNames[level], a.name, got, want)

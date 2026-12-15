@@ -1,10 +1,12 @@
+import { useState } from "react";
 import { api, errorMessage } from "../api";
+import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
 import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
 import { Popover } from "../components/Popover";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_ICONS, VISIBILITY_LABELS, VISIBILITY_NAMES } from "../components/visibility";
 import { useSession } from "../session";
-import type { Board } from "../types";
+import type { Board, Visibility } from "../types";
 import { useBoard } from "./BoardContext";
 import { setWatching } from "./watching";
 import { BoardFilter } from "./BoardFilter";
@@ -16,7 +18,10 @@ export function BoardHeader() {
   const { user } = useSession();
   const { board } = view;
 
-  const patchBoard = async (patch: Partial<Pick<Board, "title" | "visibility">>) => {
+  // The visibility waiting for the owner's confirmation.
+  const [pendingVisibility, setPendingVisibility] = useState<Visibility | null>(null);
+
+  const patchBoard = async (patch: Partial<Pick<Board, "title">>) => {
     try {
       const updated = await api.patch<Board>(`/boards/${board.id}`, patch);
       setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
@@ -93,7 +98,7 @@ export function BoardHeader() {
                   className="menu-item"
                   onClick={() => {
                     close();
-                    void patchBoard({ visibility: option });
+                    if (option !== board.visibility) setPendingVisibility(option);
                   }}
                 >
                   <Icon name={VISIBILITY_ICONS[option]} /> {VISIBILITY_LABELS[option]}
@@ -112,6 +117,18 @@ export function BoardHeader() {
         <button className="board-button icon" aria-label="Board menu" title="Board menu" onClick={() => setSettings({})}>
           <Icon name="more" size={16} />
         </button>
+      )}
+      {pendingVisibility && (
+        <ConfirmVisibilityDialog
+          board={board}
+          next={pendingVisibility}
+          onCancel={() => setPendingVisibility(null)}
+          onConfirm={async () => {
+            const updated = await api.patch<Board>(`/boards/${board.id}`, { visibility: pendingVisibility });
+            setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+            setPendingVisibility(null);
+          }}
+        />
       )}
       {settings && <BoardSettings section={settings.section} onClose={() => setSettings(null)} />}
     </header>

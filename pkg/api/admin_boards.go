@@ -350,6 +350,12 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
+		// Publishing a board and handing it to somebody else need a recently confirmed password.
+		if target != nil || (body.Visibility != nil && *body.Visibility == visibilityWorld) {
+			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+		}
 		if target != nil {
 			if err := lockTransferTeams(r.Context(), tx, lockedFor, *target); err != nil {
 				return err
