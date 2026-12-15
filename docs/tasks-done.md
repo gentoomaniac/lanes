@@ -140,3 +140,11 @@
    switch), keeps the last state of boards and cards for reading offline with an "Offline" pill
    and edits turned off; cleared on logout (also offline), 401, user change, revocation or after
    30 days.
+35. **Branding and branded mails** (2026-12-15, the user's request). Lanes' own identity: a
+   slate-violet primary on cool grays (the user picked the grayer variant), self-hosted Inter, a
+   refined mark and new art, auth pages with a lane motif, Trello-like defaults replaced, and
+   HTML mails with a plain-text twin (`make mail-preview`).
+36. **Colour themes** (2026-12-15, the user's request: "a Slack style theming engine"). Seven
+   presets (Lanes, Violet, Olleet, Ocean, Forest, Ember, High contrast), custom themes with a
+   contrast guard that refuses unreadable ones, sharing by theme string or preview link, stored
+   per user, and an instance default for admins.
