@@ -17,6 +17,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/db"
 	"github.com/gentoomaniac/lanes/pkg/logging"
+	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 	"github.com/gentoomaniac/lanes/pkg/mcp"
 	"github.com/gentoomaniac/lanes/pkg/storage"
 )
@@ -42,6 +43,11 @@ var args struct {
 		Token string `help:"API token (lanes_...), created in the profile dialog." env:"LANES_TOKEN" required:""`
 	} `cmd:"" name:"mcp" help:"Run an MCP server on stdin and stdout that works with a Lanes instance through its API."`
 
+	MailPreview struct {
+		Dir string `help:"Folder to write the mails to." required:""`
+		URL string `help:"Instance address shown in the mails; the logo is loaded from it." default:"https://lanes.example.com"`
+	} `cmd:"" name:"mail-preview" help:"Write every email with sample data as HTML and text files, to look at a layout change."`
+
 	Version cli.VersionFlag `short:"V" help:"Display version."`
 }
 
@@ -61,6 +67,10 @@ func main() {
 	if ctx.Command() == "mcp" {
 		// Needs no database: it is a client of the API.
 		ctx.FatalIfErrorf(mcp.RunStdio(runCtx, args.MCP.URL, args.MCP.Token))
+		return
+	}
+	if ctx.Command() == "mail-preview" {
+		ctx.FatalIfErrorf(templates.WritePreviews(args.MailPreview.Dir, templates.Site{URL: args.MailPreview.URL}))
 		return
 	}
 	if args.DatabaseURL == "" {

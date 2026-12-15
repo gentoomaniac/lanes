@@ -1,0 +1,64 @@
+package templates
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/gentoomaniac/lanes/pkg/mail"
+)
+
+// The mails the server sends. Each returns a message without the recipient; the caller sets To.
+// The voice is the app's (docs/brand.md): short, plain, friendly, no exclamation marks.
+
+// message renders content into a ready message.
+func message(site Site, subject string, content Content) (mail.Message, error) {
+	htmlBody, textBody, err := render(site, content)
+	if err != nil {
+		return mail.Message{}, err
+	}
+	return mail.Message{Subject: subject, Text: textBody, HTML: htmlBody}, nil
+}
+
+// PasswordReset mails the link that sets a new password.
+func PasswordReset(site Site, name, link string) (mail.Message, error) {
+	return message(site, "Reset your Lanes password", Content{
+		Preheader: "Choose a new password within one hour.",
+		Heading:   "Reset your password",
+		Intro: []string{
+			"Hello " + name + ",",
+			"Someone asked to reset the password of your Lanes account. Use this button within one hour to choose a new one.",
+		},
+		Button: &Button{Label: "Choose a new password", URL: link},
+		Outro:  []string{"If this was not you, ignore this mail. Your password stays as it is."},
+		Reason: "You got this mail because a password reset was requested for your account.",
+	})
+}
+
+// Invite mails an invite link. teamName is empty for an invite to the instance itself.
+func Invite(site Site, inviterName, teamName, link string, expiresAt time.Time) (mail.Message, error) {
+	where := "Lanes"
+	if teamName != "" {
+		where = "the team " + teamName + " on Lanes"
+	}
+	return message(site, inviterName+" invited you to Lanes", Content{
+		Preheader: inviterName + " invited you to join " + where + ".",
+		Heading:   "You are invited",
+		Intro: []string{
+			inviterName + " invited you to join " + where + ".",
+			"Create your account to get started.",
+		},
+		Button: &Button{Label: "Create your account", URL: link},
+		Outro:  []string{fmt.Sprintf("The link works until %s.", expiresAt.UTC().Format("2006-01-02 15:04 MST"))},
+		Reason: "You got this mail because " + inviterName + " entered your address on Lanes. If you do not know them, ignore it.",
+	})
+}
+
+// Test is the mail an admin sends to check the SMTP settings.
+func Test(site Site) (mail.Message, error) {
+	return message(site, "Lanes test mail", Content{
+		Preheader: "Email is set up correctly.",
+		Heading:   "Email works",
+		Intro:     []string{"This is a test mail from your Lanes server. Email is set up correctly."},
+		Reason:    "You got this mail because an admin asked Lanes to send a test mail to their own address.",
+	})
+}

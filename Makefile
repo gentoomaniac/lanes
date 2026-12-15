@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test test-ci web-check icons e2e readme-shots fmt fmt-check check images up down logs
+.PHONY: build test test-ci web-check icons e2e readme-shots mail-preview fmt fmt-check check images up down logs
 
 build:
 	mkdir -p bin
@@ -52,6 +52,11 @@ e2e: web-check
 # Retakes the README screenshots in docs/assets/screenshots from a seeded demo on the e2e stack.
 readme-shots: web-check
 	E2E_SCRIPT=readme-shots.mjs web/e2e/run.sh
+
+# Writes every email with sample data (HTML and text) to MAIL_PREVIEW_DIR for a look in the browser.
+MAIL_PREVIEW_DIR ?= $(HOME)/.cache/trello-work/mails
+mail-preview:
+	go run ./cmd/lanes mail-preview --dir "$(MAIL_PREVIEW_DIR)"
 
 # Same gofumpt version as CI (.github/workflows/tests.yaml).
 GOFUMPT_VERSION := v0.12.0

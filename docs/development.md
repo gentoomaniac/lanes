@@ -5,6 +5,7 @@ make check   # gofumpt, go vet, tests against a throwaway Postgres, frontend typ
 make fmt     # format the Go code with gofumpt (the version CI uses)
 make e2e     # browser smoke test with screenshots (needs Chrome)
 make readme-shots  # retake the README screenshots in docs/assets/screenshots from a seeded demo (needs Chrome)
+make mail-preview  # write every email with sample data (HTML and text) to ~/.cache/trello-work/mails
 make build   # bin/lanes
 ```
 
@@ -19,6 +20,10 @@ server), and a normal build has no such switch.
 script seeds a demo team, board and cards through the API, generates every picture on a canvas
 (no network) and overwrites the ten PNGs in `docs/assets/screenshots/`; retake them when the
 board or card UI changes.
+`make mail-preview` (`lanes mail-preview --dir DIR --url URL`) needs no database. To see the logo in
+the HTML mails, serve `web/public` on a local port (`python3 -m http.server --directory web/public`)
+and pass that address as `--url`: the mail layout loads `<url>/mail-logo.png`, and a `file:` URL
+would be dropped from the links by `html/template`.
 To run the server by hand:
 
 ```
