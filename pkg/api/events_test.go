@@ -71,10 +71,13 @@ func (c *client) openStream(boardID string) (*eventStream, int) {
 				c.t.Errorf("bad event %q: %v", data, err)
 				return
 			}
-			// Every board event names its board, no chat event does.
+			// Every board event names its board, every notification frame carries the entry.
 			wantName := "chat"
-			if e["board_id"] != nil {
+			switch {
+			case e["board_id"] != nil:
 				wantName = "board"
+			case e["notification"] != nil:
+				wantName = "notification"
 			}
 			if name != wantName {
 				c.t.Errorf("event %v sent as %q, want %q", e, name, wantName)

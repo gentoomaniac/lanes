@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -95,6 +96,46 @@ func scanNotification(row pgx.CollectableRow) (notification, error) {
 	return n, nil
 }
 
+// notificationEvent is the payload on notificationChannel: the user to tell and the new
+// notification, by id; the stream loads it for its user.
+type notificationEvent struct {
+	UserID         string `json:"user_id"`
+	NotificationID int64  `json:"notification_id"`
+}
+
+// publishNotification never blocks, like publish: it goes to the streams of the recipient.
+func (h *hub) publishNotification(e notificationEvent) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.byOwner[e.UserID] {
+		h.send(sub, e)
+	}
+}
+
+// notificationFrame is the data of an `event: notification` frame: the new entry and the
+// number of unread ones, so that the bell needs no request.
+type notificationFrame struct {
+	Unread       int          `json:"unread"`
+	Notification notification `json:"notification"`
+}
+
+// newNotificationFrame loads the notification for its recipient, or returns nil if they cannot
+// read it (any more).
+func (s *Server) newNotificationFrame(ctx context.Context, userID string, notificationID int64) (*notificationFrame, error) {
+	rows, err := s.db.Query(ctx,
+		notificationQuery+canReadSQL("n.user_id")+` AND n.id = $2`, userID, notificationID)
+	if err != nil {
+		return nil, err
+	}
+	found, err := pgx.CollectRows(rows, scanNotification)
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	frame := notificationFrame{Notification: found[0]}
+	frame.Unread, err = s.unreadCount(ctx, userID)
+	return &frame, err
+}
+
 func (s *Server) registerNotificationRoutes() {
 	s.routeAuthed("GET /api/notifications", s.listNotifications)
 	s.routeAuthed("GET /api/notifications/unread-count", s.getUnreadCount)
@@ -146,16 +187,16 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *u
 }
 
 // unreadCount counts what the badge shows: unread notifications the user can still read.
-func (s *Server) unreadCount(r *http.Request, userID string) (int, error) {
+func (s *Server) unreadCount(ctx context.Context, userID string) (int, error) {
 	var count int
-	err := s.db.QueryRow(r.Context(),
+	err := s.db.QueryRow(ctx,
 		`SELECT count(*) FROM notifications n JOIN activity a ON a.id = n.activity_id
 		 WHERE n.user_id = $1 AND n.read_at IS NULL AND `+canReadSQL("n.user_id"), userID).Scan(&count)
 	return count, err
 }
 
 func (s *Server) getUnreadCount(w http.ResponseWriter, r *http.Request, me *user) error {
-	count, err := s.unreadCount(r, me.ID)
+	count, err := s.unreadCount(r.Context(), me.ID)
 	if err != nil {
 		return err
 	}

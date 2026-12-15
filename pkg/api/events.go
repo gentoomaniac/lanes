@@ -98,7 +98,7 @@ type subscriber struct {
 	owner string
 	// boardID is the one board whose events the stream carries, empty for none.
 	boardID string
-	// events carries event and chatEvent values.
+	// events carries event, chatEvent and notificationEvent values.
 	events chan any
 	// done is closed when the hub drops the stream: it fell behind, its user was revoked or the
 	// connection to Postgres was lost. Events still queued must not be sent after that.
@@ -283,7 +283,7 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 		defer cancel()
 		conn.Close(closeCtx) //nolint:errcheck // the connection is gone either way
 	}()
-	for _, channel := range []string{notifyChannel, chatNotifyChannel, userNotifyChannel} {
+	for _, channel := range []string{notifyChannel, chatNotifyChannel, userNotifyChannel, notificationChannel} {
 		if _, err := conn.Exec(ctx, "LISTEN "+channel); err != nil {
 			return false, err
 		}
@@ -304,6 +304,15 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 				continue
 			}
 			h.revokeUser(e.UserID)
+			continue
+		}
+		if n.Channel == notificationChannel {
+			var e notificationEvent
+			if err := json.Unmarshal([]byte(n.Payload), &e); err != nil {
+				log.Error().Err(err).Msg("decode notification event")
+				continue
+			}
+			h.publishNotification(e)
 			continue
 		}
 		if n.Channel == chatNotifyChannel {
@@ -373,8 +382,8 @@ func (s *Server) registerEventRoutes() {
 	s.routeOpen("GET /api/me/events", s.streamEvents)
 }
 
-// streamEvents is the one Server-Sent Events stream of a browser tab: the chat events of a
-// logged-in user and, with ?board=<id>, the events of that board. Logged-out visitors need a
+// streamEvents is the one Server-Sent Events stream of a browser tab: the chat events and the
+// new notifications of a logged-in user and, with ?board=<id>, the events of that board. Logged-out visitors need a
 // board, a public one. Access is checked again before each event, so that someone who loses
 // access stops receiving at once.
 func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -448,6 +457,19 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 					return nil
 				}
 				if !writeEvent("board", e) || e.Type == "board.deleted" {
+					return nil
+				}
+			case notificationEvent:
+				if me == nil {
+					continue
+				}
+				frame, err := s.newNotificationFrame(r.Context(), me.ID, e.NotificationID)
+				if err != nil {
+					log.Error().Err(err).Msg("load new notification")
+					continue
+				}
+				// Nil when the user cannot read what it is about any more.
+				if frame != nil && !writeEvent("notification", frame) {
 					return nil
 				}
 			case chatEvent:

@@ -66,8 +66,11 @@ func TestChatStreamFollowsMembershipChanges(t *testing.T) {
 	bystander := f.outsider.mustOpenStream("")
 
 	f.ada.expect(http.StatusCreated, "POST", "/api/teams/"+f.teamID+"/members", obj{"user_id": f.cy.id, "role": "member"})
-	if got := stream.next(); got["type"] != "channels.changed" {
-		t.Fatalf("got %v", got)
+	// The new member is told twice: their channels changed, and they were added to the team.
+	first, second := stream.next(), stream.next()
+	if !(first["type"] == "channels.changed" && second["notification"] != nil) &&
+		!(second["type"] == "channels.changed" && first["notification"] != nil) {
+		t.Fatalf("got %v and %v", first, second)
 	}
 	bystander.expectNoEvent()
 

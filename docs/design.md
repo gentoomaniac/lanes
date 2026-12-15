@@ -288,7 +288,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   clients treat that as "any card".
   Stars and team renames are not events: nobody else's view shows them.
 - **Receiving.** Each server process keeps one dedicated connection that `LISTEN`s on
-  `board_events`, `chat_events` and `user_events`, and fans events out in process to the open
+  `board_events`, `chat_events`, `user_events` and `notification_events`, and fans events out in process to the open
   streams they are for (`hub`, which indexes them by board and by user, so an event touches only
   its streams). A stream that falls 32 events behind is dropped, so a slow client cannot block
   the others; a dropped stream sends nothing more, not even what was queued for it. Every frame
@@ -306,9 +306,9 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   without a board they get `401`. The board needs the `observer` role (`401`/`404` as for the
   board itself, a malformed id is a `404`), checked before the stream starts. The old
   `GET /api/boards/{id}/events` and `GET /api/chat/events` are gone (there were no other clients).
-  Notifications will go through this stream too.
+  Notifications go through this stream too (frames named `notification`).
 - **Wire format.** `text/event-stream`; the first line `: connected` is sent once LISTEN is active,
-  then one frame per event, named after its kind: `event: board` or `event: chat`, then
+  then one frame per event, named after its kind: `event: board`, `event: chat` or `event: notification`, then
   `data: <payload>`. A `: ping` comment follows every 25s. Before each board event the server
   checks the subscriber's access to the board again; if it is gone the stream ends without
   sending it. That holds for `board.deleted` too: it is sent after the delete, so it ends the
@@ -1073,6 +1073,12 @@ cards you create. Planned, as part of the activity log task. Defaults taken:
   a new one is. Cards that are already overdue are not reminded. Cleanup: notifications older
   than 90 days and reminders of due dates more than a day past are deleted (the activity rows
   stay).
+- **Live.** Each new notification runs `pg_notify('notification_events', {user_id,
+  notification_id})` in the transaction that created it, so it is delivered on commit (nothing
+  is sent for a change that rolls back). The hub's owner index finds the recipient's streams;
+  each stream loads the entry for its user (skipped if they cannot read it) and writes
+  `event: notification` with `{unread, notification}`, `notification` shaped like a list entry.
+  Marking entries read sends no frame; other tabs catch up when they resync.
 - **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
   tokens; the comment composer has no picker for them yet.
 
