@@ -9,8 +9,9 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    message; no account enumeration through the responses.
 2. **Installable app (PWA)** (user, 2026-12-15: "Make this app being installable on android").
    Web app manifest (standalone, brand colours), icons from the logo (192/512, maskable, Apple
-   touch icon), a small service worker that caches only the app shell and shows an offline page
-   (API and event streams always network), nginx serves it uncached, theme colour per light/dark,
+   touch icon), a service worker that caches the app shell and the last-known state of boards
+   and cards (read-only offline mode with a clear offline banner and edits turned off; user,
+   2026-12-15), cleared on logout or user change, nginx serves it uncached, theme colour per light/dark,
    safe-area padding, e2e check. Needs HTTPS to install. Later on top: push notifications (with
    "Browser notifications"), icon shortcuts, a share target.
 3. **Bot accounts** (user, 2026-12-15: "a separate user type"). Token-only users owned by a
