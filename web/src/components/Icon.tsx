@@ -16,6 +16,7 @@ const PATHS = {
   image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4",
   move: "M4 12h16M15 7l5 5-5 5",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5",
+  attachment: "M21 12.5l-8.5 8.5a5 5 0 0 1-7-7L14 5.5a3.5 3.5 0 0 1 5 5L10.5 19a2 2 0 0 1-3-3L15 8.5",
   filter: "M3 5h18l-7 8v6l-4-2v-4z",
   close: "M6 6l12 12M18 6L6 18",
   back: "M15 5l-7 7 7 7",

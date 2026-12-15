@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-// A board background is stored as "color:<css colour>" or "gradient:<preset name>".
+// A board background is stored as "color:<css colour>", "gradient:<preset name>" or "image:<attachment id>".
 
 export const COLOR_BACKGROUNDS = ["#0079bf", "#d29034", "#519839", "#b04632", "#89609e", "#cd5a91", "#4bbf6b", "#00aecc", "#838c91"];
 
@@ -20,6 +20,7 @@ export function backgroundStyle(background: string): CSSProperties {
   const kind = background.slice(0, separator);
   const value = background.slice(separator + 1);
   if (kind === "gradient" && GRADIENT_BACKGROUNDS[value]) return { background: GRADIENT_BACKGROUNDS[value] };
+  if (kind === "image") return { background: `center / cover url(/api/attachments/${value}) ${COLOR_BACKGROUNDS[0]}` };
   if (kind === "color") return { background: value };
   return { background: COLOR_BACKGROUNDS[0] };
 }

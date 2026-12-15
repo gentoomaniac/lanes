@@ -12,6 +12,7 @@ import { dueState, formatDateTime, fromInputValue, toInputValue } from "../dates
 import { LabelList } from "../LabelList";
 import { cardsOfList, sortedLists, toSummary, upsertCard } from "../model";
 import type { CardDetail, Label, MoveResult } from "../../types";
+import { CardAttachments, useAttachmentUploads } from "./CardAttachments";
 import { CardChecklists } from "./CardChecklists";
 import { CardComments } from "./CardComments";
 import { CardDescription } from "./CardDescription";
@@ -50,6 +51,8 @@ export function CardModal() {
   const attempt = useAttempt();
   const [card, setCard] = useState<CardDetail | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const { uploads, uploadFiles } = useAttachmentUploads(card, (update) => setCard((current) => current && update(current)));
 
   const { search } = useLocation();
   // Keeps the filter in the URL query when the dialog closes.
@@ -139,11 +142,29 @@ export function CardModal() {
 
   return (
     <Dialog title={card.title} onClose={close} className="card-dialog">
-      {card.cover_color && <div className="card-dialog-cover" style={{ background: colorValue(card.cover_color) }} />}
+      {card.cover_attachment_id ? (
+        <img className="card-dialog-cover-image" src={`/api/attachments/${card.cover_attachment_id}`} alt="" />
+      ) : (
+        card.cover_color && <div className="card-dialog-cover" style={{ background: colorValue(card.cover_color) }} />
+      )}
       <button className="icon-button card-dialog-close" onClick={close} aria-label="Close">
         ✕
       </button>
-      <div className="card-dialog-body">
+      <div
+        className={`card-dialog-body ${isDraggingFiles ? "dragging-files" : ""}`}
+        onDragOver={(event) => {
+          if (!canEdit || !event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          setIsDraggingFiles(true);
+        }}
+        onDragLeave={(event) => event.currentTarget.contains(event.relatedTarget as Node | null) || setIsDraggingFiles(false)}
+        onDrop={(event) => {
+          if (!canEdit) return;
+          event.preventDefault();
+          setIsDraggingFiles(false);
+          uploadFiles(Array.from(event.dataTransfer.files));
+        }}
+      >
         <div className="card-dialog-title">
           <h2>
             <InlineEdit label="card title" isMultiline value={card.title} isReadOnly={!canEdit} onSave={(title) => void patchCard({ title })} />
@@ -198,6 +219,18 @@ export function CardModal() {
             <Section icon="description" title="Description">
               <CardDescription description={card.description} canEdit={canEdit} onSave={(description) => patchCard({ description })} />
             </Section>
+
+            {(canEdit || card.attachments.length > 0) && (
+              <Section icon="attachment" title="Attachments">
+                <CardAttachments
+                  card={card}
+                  setCard={setLoadedCard}
+                  uploads={uploads}
+                  onUpload={uploadFiles}
+                  onSetCover={(attachmentId) => void patchCard({ cover_attachment_id: attachmentId })}
+                />
+              </Section>
+            )}
 
             <CardChecklists card={card} setCard={setLoadedCard} />
 

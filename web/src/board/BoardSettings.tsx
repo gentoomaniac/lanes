@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
@@ -33,6 +33,13 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
   const changeBackground = (background: string) =>
     attempt(async () => {
       const updated = await api.patch<Board>(`/boards/${boardId}`, { background });
+      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+    });
+
+  const photoInput = useRef<HTMLInputElement>(null);
+  const uploadPhoto = (file: File) =>
+    attempt(async () => {
+      const updated = await api.upload<Board>(`/boards/${boardId}/background-image`, file, () => {});
       setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
     });
 
@@ -78,6 +85,23 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
         {isAdmin && (
           <Section title="Background">
             <BackgroundPicker value={view.board.background} onChange={(background) => void changeBackground(background)} />
+            <div className="row photo-upload">
+              <button className="button" onClick={() => photoInput.current?.click()}>
+                Upload photo
+              </button>
+              <input
+                ref={photoInput}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                hidden
+                aria-label="Upload background photo"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void uploadPhoto(file);
+                }}
+              />
+            </div>
           </Section>
         )}
 

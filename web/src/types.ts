@@ -98,6 +98,8 @@ export interface CardSummary {
   checklist_total: number;
   checklist_done: number;
   comment_count: number;
+  attachment_count: number;
+  cover_attachment_id: string | null;
 }
 
 export interface BoardView {
@@ -133,6 +135,16 @@ export interface Comment {
   edited_at: string | null;
 }
 
+export interface Attachment {
+  id: string;
+  card_id: string | null;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  uploaded_by: string | null;
+  created_at: string;
+}
+
 export interface CardDetail extends CardSummary {
   board_id: string;
   description: string;
@@ -143,6 +155,7 @@ export interface CardDetail extends CardSummary {
   members: Person[];
   checklists: Checklist[];
   comments: Comment[];
+  attachments: Attachment[];
 }
 
 export interface MoveResult {

@@ -253,6 +253,13 @@
   height: 32px;
 }
 
+.card-cover-image {
+  display: block;
+  width: 100%;
+  max-height: 160px;
+  object-fit: cover;
+}
+
 .card-front-body {
   padding: 8px 10px 6px;
 }

@@ -30,7 +30,11 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
           onClick={openCard}
           onKeyDown={(event) => event.key === "Enter" && openCard()}
         >
-          {card.cover_color && <div className="card-cover" style={{ background: colorValue(card.cover_color) }} />}
+          {card.cover_attachment_id ? (
+            <img className="card-cover-image" src={`/api/attachments/${card.cover_attachment_id}`} alt="" loading="lazy" draggable={false} />
+          ) : (
+            card.cover_color && <div className="card-cover" style={{ background: colorValue(card.cover_color) }} />
+          )}
           <div className="card-front-body">
             {labels.length > 0 && (
               <div className="label-chips">
@@ -61,6 +65,11 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
               {card.comment_count > 0 && (
                 <span className="badge" title="Comments">
                   <Icon name="comment" /> {card.comment_count}
+                </span>
+              )}
+              {card.attachment_count > 0 && (
+                <span className="badge" title="Attachments">
+                  <Icon name="attachment" /> {card.attachment_count}
                 </span>
               )}
               {members.length > 0 && (
