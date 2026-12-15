@@ -205,7 +205,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   `: connected` is sent once LISTEN is active, then one `data: <payload>` frame per event and a
   `: ping` comment every 25s. Before each event the server checks the subscriber's access again;
   if it is gone the stream ends without sending it. `board.deleted` is sent and ends the stream.
-- **`client_id`.** The frontend sends a random per-tab id as `X-Client-Id` on its requests; it is
+- **`client_id`.** The frontend sends a random per-tab id as `X-Client-Id` on its requests (at most 64 characters, longer ones are ignored); it is
   copied into the events that request causes, so the tab can skip its own events (its optimistic
   updates are already applied). Streams do not need the header.
 - **Frontend.** The board page opens an `EventSource`; on events from other tabs it refetches the

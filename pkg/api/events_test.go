@@ -230,3 +230,21 @@ func TestRemovingATeamMemberEndsTheirStreamOnTeamBoards(t *testing.T) {
 
 	stream.expectClosed()
 }
+
+func TestStreamsOpenedWhileListenIsDownEndWhenItIsBack(t *testing.T) {
+	e := newEnv(t)
+	ada := e.register("ada")
+	boardID := createBoard(ada, obj{"title": "Flaky"})
+	before := ada.mustOpenStream(boardID)
+
+	_, err := e.pool.Exec(t.Context(),
+		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+		 WHERE datname = current_database() AND query = 'LISTEN board_events'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before.expectClosed()
+
+	during := ada.mustOpenStream(boardID) // LISTEN is still down: the listener backs off first
+	during.expectClosed()
+}

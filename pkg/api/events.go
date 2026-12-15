@@ -43,7 +43,7 @@ type event struct {
 // Call it after the change is committed. A failure is only logged: the change is done and
 // clients catch up when they reconnect.
 func (s *Server) notify(r *http.Request, e event) {
-	e.ClientID = r.Header.Get(clientIDHeader)
+	e.ClientID = clientID(r)
 	payload, err := json.Marshal(e)
 	if err == nil {
 		_, err = s.db.Exec(r.Context(), `SELECT pg_notify($1, $2)`, notifyChannel, string(payload))
@@ -53,12 +53,22 @@ func (s *Server) notify(r *http.Request, e event) {
 	}
 }
 
+// clientID is the tab id the frontend sends so that it can skip its own events. Longer values
+// are dropped: they are not ours, and they could push the payload over the NOTIFY size limit.
+func clientID(r *http.Request) string {
+	id := r.Header.Get(clientIDHeader)
+	if len(id) > 64 {
+		return ""
+	}
+	return id
+}
+
 // notifyTeamBoards sends an event of the given type for every board of the team.
 func (s *Server) notifyTeamBoards(r *http.Request, teamID, eventType string) {
 	_, err := s.db.Exec(r.Context(),
 		`SELECT pg_notify($1, json_build_object('board_id', id, 'type', $3::text, 'client_id', $4::text)::text)
 		 FROM boards WHERE team_id = $2`,
-		notifyChannel, teamID, eventType, r.Header.Get(clientIDHeader))
+		notifyChannel, teamID, eventType, clientID(r))
 	if err != nil {
 		log.Error().Err(err).Str("type", eventType).Str("team", teamID).Msg("send team board events")
 	}
@@ -170,10 +180,17 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 	}
 	// The connection stays in LISTEN mode, so it must not go back into the pool.
 	conn := poolConn.Hijack()
-	defer conn.Close(context.WithoutCancel(ctx)) //nolint:errcheck // nothing to do about it
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		conn.Close(closeCtx) //nolint:errcheck // the connection is gone either way
+	}()
 	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
 		return false, err
 	}
+	// Streams opened while LISTEN was down were told they are connected but got nothing;
+	// end them so their clients reconnect and refetch.
+	h.dropAll()
 	h.listeningOnce.Do(func() { close(h.listening) })
 	for {
 		n, err := conn.WaitForNotification(ctx)
