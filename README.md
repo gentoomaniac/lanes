@@ -47,7 +47,7 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Attachments (files, image previews, covers, board background photos) | Done |
 | New card view (quick actions, activity, phone layout) | Planned |
 | Registration modes (open, invite-only, admin-created) and server settings | Done |
-| External boards (the current "public" visibility, renamed) | Planned |
+| Board owners (account or team), editors and viewers, member teams, public and world-readable boards | Done |
 | Login via OIDC / SSO | Planned |
 | SMTP email (invites, password reset; notification mails planned) | Done |
 | Reverse proxy and TLS settings | Planned |

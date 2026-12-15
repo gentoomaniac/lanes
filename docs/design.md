@@ -134,7 +134,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
 | `PATCH/DELETE /api/boards/{id}` | `{title, background, archived}` (editor), `{visibility}` and delete (owner only) |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
-| `PUT/DELETE /api/boards/{id}/star` | star / unstar |
+| `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
 | `POST /api/boards/{id}/teams`, `PATCH/DELETE .../teams/{teamId}` | member teams, `{team_id, role: editor\|viewer}` (editor, who must be in that team); the people of the team get the role; removing the team drops their access, watches and streams |
 | `POST /api/boards/{id}/labels`, `PATCH/DELETE /api/labels/{id}` | labels |
@@ -267,10 +267,10 @@ board view (cards: archived ones, including those in archived lists).
 title or description contains `q` (case-insensitive substring; `%` and `_` are literal; a blank
 `q` gives `[]`). The optional `board_id` limits the search to that board (applied before the 50-card cap). Title matches come first, then the most recently updated. Only non-archived
 cards in non-archived lists on non-archived boards are searched, and only on boards the user
-*belongs to*: an explicit board member, or a team member of a team-visible board (the same
-rule as the home listing). Public boards of others are readable by link but not searched,
-so that search does not turn them into a browsable index. Planned (user, 2026-12-15): a search
-option "include external boards" (off by default) that adds them. Migration 2 adds
+*are a member of* (owner, editor or viewer, also through teams; the same rule as the home
+listing). Instance and world boards the user only reads are not searched, so that search does not
+turn them into a browsable index, unless the request has `include_public=true` (the "Include
+public boards" checkbox of the top bar search, off by default). Migration 2 adds
 `pg_trgm` GIN indexes on `cards.title` and `cards.description`, which ILIKE uses for 3+
 characters. The top bar search box (`/` focuses it, arrows and Enter pick, Esc closes) opens a
 result at `/b/{board}/c/{card}`.
@@ -432,20 +432,21 @@ Answers from the user (2026-12-15, second question form):
 
 Later on 2026-12-15:
 
-- **Team boards:** being in a team lets a member create the team's boards as private, team or
-  public (built: the create dialog offers all three when a team is chosen; with external boards
-  "public" becomes the separate external setting).
-- **Team admins** (team owners and admins) see and manage all of the team's boards, private ones
-  included (planned, now part of "Board ownership and access").
+- **Team boards:** being in a team lets a member create the team's boards. Superseded by "Board
+  ownership and access": the team owns them, its members edit.
+- **Team admins** (team owners and admins) see and manage all of the team's boards (built as
+  part of "Board ownership and access": they are the owner of those boards).
 - **Archive** (2026-12-15): archived cards and lists leave the board settings. They live in an
   "Archive" lane at the end of the board, hidden by default and switched on for the whole board
   in board settings (a board setting, not a personal one), and in a searchable "Archive" side
   panel any member can open from the board menu, like Trello's activity panel.
 
-## Board ownership and access (planned)
+## Board ownership and access
 
 Decided by the user on 2026-12-15; replaces the visibility private|team|public and the board
-roles admin|member|observer. There is no real data yet, so the migration may be simple.
+roles admin|member|observer. Built (migration 12, `pkg/api/permissions.go`, `board_ownership.go`,
+`board_members.go`). There was no real data, so the migration is simple. The decisions below
+stay as the user gave them; "How it is built" lists the choices where they left room.
 
 - **Owner and creator.** Every board has an owner and a creator. The owner is either an account
   or a team; the creator is the account that made it. On a personal board both are the same
@@ -472,8 +473,9 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   public boards" (instance and world boards the user is not a member of).
 - **Board settings for everyone** (user, 2026-12-15: "board settings should allow visibility;
   members can see owner only options but not change them"): the board settings panel shows
-  visibility, owner, activity visibility, transfer and delete to every member; for anyone but
-  the owner these are shown read-only (disabled, with "Only the board owner can change this").
+  visibility, owner, transfer and delete to every member (activity visibility comes with the
+  activity view); for anyone but the owner these are shown read-only (disabled, with "Only the
+  board owner can change this").
 - **Defaults taken:** new boards are `members`; creating a team board needs team membership;
   a team member may add other people (guests) to a team board; instance admins still join a
   board explicitly (recorded) to read members-only content.
@@ -483,8 +485,73 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   `created_by`; roles `admin` and `member` become `editor`, `observer` becomes `viewer`.
   Everything built on board roles follows: permissions, chat channel access,
   watching, card links (hidden cards), attachments, search, SSE rechecks, Trello import
-  ("mark as world"), the admin boards panel, the UI (member list with editor / viewer, board settings
-  with owner, visibility and transfer).
+  (a visibility choice instead of "mark as external"), the admin boards panel, the UI (member
+  list with editor / viewer, board settings with owner, visibility and transfer).
+
+### How it is built
+
+- **One access function.** `board_access_level(board, user)` (SQL, migration 12) returns 0 none,
+  1 reader, 2 viewer, 3 editor, 4 owner, the strongest of: the owning account (4), the owners and
+  admins of the owning team (4), the other members of the owning team (3), an explicit
+  `board_members` row, a member team (`board_member_teams`, through `team_members`), and, for
+  readers, the visibility (`world` for everybody, `instance` for any logged-in user; `user` is
+  `NULL` for a visitor). `boardRoleOf` (Go) and the SQL helpers `isMemberOfBoard` and
+  `boardRoleAtLeastSQL` all call it, so lists, search, chat, notifications and watches cannot
+  disagree with the permission checks. Matrix tests (`access_matrix_test.go`) run owner kind x
+  visibility x relation x endpoint group.
+- **Tables.** `boards.owner_user_id` xor `boards.owner_team_id` (a check constraint), `created_by`,
+  `visibility`. The owner has no `board_members` row (a transfer deletes the new owner's row and
+  adds the previous owner as an editor). Team owners get no row either: they are on the board
+  through `team_members`. The migration deletes the rows of personal boards' owners.
+- **Members API.** The board view lists `members` (people with their effective role and where it
+  comes from: `owner`, `board`, `team`) and `teams`. People are added by id or e-mail, teams by id
+  with the actor being in that team. The owning account cannot be added, changed or removed
+  (`409`). Everybody on a board can leave it if they have an explicit row.
+- **Owner-only** checks answer `403 "Only the board owner can change this"` and are repeated
+  under the board lock (`recheckBoardRole`) for the owner-only and member changes, so a demoted
+  editor cannot finish a change they started as an editor. Deleting a board, changing its
+  visibility and transferring it are the owner's; renaming, background, archive and restore,
+  members and teams are every editor's. Attachments can be deleted by any editor (all editors are
+  equal), where the old rule was uploader or board admin.
+- **Transfer.** `POST /api/boards/{id}/transfer` (owner) and the admin panel's `PATCH` use one
+  function, `transferBoardOwnership`. The previous owner (account or team) stays on the board as
+  an editor, so a transfer never locks out the person who made the board. A transfer to a team
+  needs the actor in that team; the admin panel is not bound by that. A new account owner must be
+  active. Lock order: user, team, board.
+- **Chat.** Board channels: owner, editors and viewers read, only owner and editors write (the
+  chat section's rule that viewers read only stands). Readers have no channel.
+- **Watching and notifications.** Watching needs membership (`403` for readers). The watches of
+  people who stop being members are dropped on every path that can remove access: removing a
+  member, a member team, a person from a team, deleting a team (`dropWatchesWithoutMembership`
+  now asks the access function, including boards where the team is only a member).
+  `canReadSQL` uses the same function, so a notification vanishes with the access.
+- **Starring** needs membership: the home page lists member boards only.
+- **Search.** `include_public=true` adds the instance and world boards the user only reads.
+- **Logged-out visitors.** See "API details". The read-only board is the normal `/b/:id` route:
+  without a login the top bar offers "Log in", chat and notifications are absent, and a notice
+  says the board is read-only.
+- **Admin panel.** The list shows `owner_user` or `owner_team` and `created_by`; filters
+  `owner_team_id` (a team, or `personal`) and `owner_user_id`; `PATCH` takes `visibility`,
+  `owner_user_id` or `owner_team_id`; joining makes the admin an editor.
+- **Not built.** "Activity visibility" (owner-only) does not exist yet, because the activity view
+  is not built; the settings panel shows owner, visibility, transfer and delete.
+- **Migration numbering.** The migration is `00012`; `00011` is left free for the Trello account
+  import. goose applies a missing lower version on a fresh database in order; a database that
+  has 12 applied before 11 arrives needs `goose` out-of-order mode (not enabled).
+
+### Frontend
+
+- `components/visibility.ts` holds the labels (members: "People and teams", instance: "Public",
+  world: "Anyone with the link") and the owner-only note. The create dialog and the Trello import
+  choose the owner (me or a team) and the visibility; the header badge of the board opens the
+  visibility menu for the owner and is static for others.
+- Board settings (`board/BoardSettings.tsx`) show to every member: owner (team or person),
+  visibility, transfer, people (role select and remove for editors, "Leave" for oneself), teams
+  (add one of my teams with a role) and, for editors, the danger zone with delete disabled for
+  non-owners. Disabled owner-only controls carry "Only the board owner can change this".
+  `TransferBoardDialog` hands the board to a person or one of my teams.
+- Readers (a logged-in non-member or a visitor) see a notice, no board menu, star or watch.
+  The top bar search has "Include public boards".
 
 ## API tokens, bot accounts and MCP (steps 1 and 3 built)
 
