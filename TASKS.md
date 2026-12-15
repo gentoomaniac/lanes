@@ -3,26 +3,30 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-1. **Bot accounts** (user, 2026-12-15: "a separate user type"). Token-only users owned by a
+1. **Login throttling** (2026-12-15, found in the visibility review; default taken: top of the
+   queue). Login has no limit on wrong passwords. Limit failed logins per account and per client
+   address (`clientIP`, so it works behind trusted proxies), with a short lockout and a clear
+   message; no account enumeration through the responses.
+2. **Bot accounts** (user, 2026-12-15: "a separate user type"). Token-only users owned by a
    person or a team (team bots managed by team admins), with scoped tokens and board/team
    membership; admins and owners can disable them. After API tokens.
-2. **Per-user storage quota** (user, 2026-12-15). Server setting: attachment storage per user in
+3. **Per-user storage quota** (user, 2026-12-15). Server setting: attachment storage per user in
    MiB (default unlimited), with per-user overrides in the admin Users tab. Storage counts the
    attachment and photo bytes a user uploaded. Over the limit, uploading gets a clear 403 naming
    the limit; existing data stays. The usage shows in the user's settings and the admin Users
    tab. No limit on boards per user (user: "skip the limited boards, there is likely no real use
    case for it").
-3. **New card view** (asked by the user 2026-12-15, after a screenshot of the Trello Android
+4. **New card view** (asked by the user 2026-12-15, after a screenshot of the Trello Android
    card view; attachments are done). Card activity section, quick actions row, compact header
    with board/list and Move, phone layout with full-width rows. See "Card view" in
    docs/design.md.
-4. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server
+5. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server
    settings; local accounts as fallback; link accounts by email. Then Google, then GitHub
    (OAuth2 adapter), in that order (user, 2026-12-15).
-5. **Reverse proxy / TLS** (user, 2026-12-15). Public URL setting, secure cookies, trusted proxy
-   headers. With a command-line flag Lanes serves TLS itself with a self-signed certificate
+6. **Reverse proxy / TLS** (user, 2026-12-15). Public URL setting and secure cookies (trusted
+   proxy headers are done). With a command-line flag Lanes serves TLS itself with a self-signed certificate
    (user, 2026-12-15), which also brings HTTP/2.
-6. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
+7. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
    updates etc.; which notifications to send can be set in the user settings"). Desktop/system
    notifications through the browser's Notification API while Lanes is open in any tab, fed by
    the `notification` and `chat` frames of `GET /api/me/events`; one tab shows them (no
@@ -33,18 +37,18 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    (reverse proxy or the self-signed flag); the settings page says so when unavailable. Web Push
    (notifications with no tab open, service worker + VAPID keys) is a later step. After
    notifications merges.
-7. **User activity for admins** (user, 2026-12-15). "Last active" next to last login in the
+8. **User activity for admins** (user, 2026-12-15). "Last active" next to last login in the
    Users tab, sorting, "inactive for more than N days" filter. Small; any time.
-8. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
+9. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
    activity"). Security and admin events plus every setting change (server, board,
    team, account; old and new value), admin tab, retention setting. After the admin boards
    panel (its admin_* activity rows move here).
-9. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
+10. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
    whom"). Activity panel per board and card, visibility per editors / viewers / world set by
    the owner. After notifications and board ownership and access.
-10. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
+11. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
    Overview tab with a few numbers.
-11. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+12. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
    "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
    Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and

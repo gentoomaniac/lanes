@@ -124,3 +124,7 @@
    setting (off by default) shows a read-only "Archive" lane at the end of the board, and a
    searchable Archive side panel (Cards and Lists tabs, paged) opens from the lane or settings.
    Restore falls back to the first open list when the card's list is archived.
+32. **Client address behind reverse proxies** (2026-12-15, the user's Traefik report).
+   `TRUSTED_PROXIES` lists the proxies whose X-Forwarded-For entries count; nothing is trusted by
+   default, the pod trusts its loopback nginx and compose its pinned nginx address. Rate limits
+   now see each user's address behind Traefik.
