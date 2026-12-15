@@ -55,3 +55,7 @@
 14. **Hidden blockers show Blocked** (2026-12-15, user decision). A card blocked by (or
     blocking) a card the viewer cannot read shows Blocked (or blocking); the placeholder still
     hides everything else.
+15. **SMTP email and upload limit** (2026-12-15). SMTP settings in the admin panel (host, port,
+   TLS mode, sender, test mail), invite links by mail, forgot password and admin reset links
+   (hashed single-use tokens, per-IP and per-account limits); the upload limit (default 25 MB)
+   is a server setting. Reviewed by Sonnet and three GPT 6.1 Sol rounds.
