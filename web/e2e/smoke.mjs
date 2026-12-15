@@ -59,6 +59,22 @@ async function api(path) {
   return page.evaluate(async (path) => (await fetch(`/api${path}`)).json(), path);
 }
 
+async function apiSend(method, path, body) {
+  return page.evaluate(
+    async (method, path, body) => {
+      const response = await fetch(`/api${path}`, {
+        method,
+        headers: { "X-Requested-With": "lanes", "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return response.json();
+    },
+    method,
+    path,
+    body,
+  );
+}
+
 try {
   step("register");
   await page.goto(`${baseUrl}/register`);
@@ -213,6 +229,19 @@ try {
   await sleep(400);
   if ((await otherPage.$$(".composer-open")).length) problems.push("observer sees composers");
   await otherPage.screenshot({ path: `${shotsDir}/05d-observer.png` });
+
+  step("live updates: changes of the first user reach the second without a reload");
+  const lists = (await api(`/boards/${boardId}`)).lists;
+  const createdCard = await apiSend("POST", `/lists/${lists[0].id}/cards`, { title: "Live card" });
+  const cardInList = (listIndex, title) =>
+    [...document.querySelectorAll(".list-cards")[listIndex]?.querySelectorAll(".card-front") ?? []].some((card) => card.textContent.includes(title));
+  try {
+    await otherPage.waitForFunction(cardInList, { timeout: 5000 }, 0, "Live card");
+    await apiSend("POST", `/cards/${createdCard.id}/move`, { list_id: lists[1].id, index: 0 });
+    await otherPage.waitForFunction(cardInList, { timeout: 5000 }, 1, "Live card");
+  } catch (error) {
+    problems.push(`live updates: the second user did not see the change (${error.message})`);
+  }
   await other.close();
 
   step("public board while logged out");
