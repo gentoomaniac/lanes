@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	notifyChannel  = "board_events"
-	clientIDHeader = "X-Client-Id"
+	notifyChannel     = "board_events"
+	chatNotifyChannel = "chat_events"
+	clientIDHeader    = "X-Client-Id"
 
 	// subscriberBuffer is how many events a stream may lag behind before it is dropped; the
 	// browser then reconnects and refetches the board.
@@ -74,7 +75,7 @@ func (s *Server) notifyTeamBoards(r *http.Request, teamID, eventType string) {
 	}
 }
 
-// subscriber is one open event stream. Its channel is closed when it falls behind or the
+// subscriber is one open board event stream. Its channel is closed when it falls behind or the
 // connection to Postgres is lost.
 type subscriber struct {
 	events chan event
@@ -82,8 +83,9 @@ type subscriber struct {
 
 // hub fans the events that arrive from Postgres out to the streams of the boards they are for.
 type hub struct {
-	mu   sync.Mutex
-	subs map[string]map[*subscriber]struct{} // by board id
+	mu       sync.Mutex
+	subs     map[string]map[*subscriber]struct{} // by board id
+	chatSubs map[*chatSubscriber]struct{}
 
 	// listening is closed once LISTEN is active for the first time, so that a stream is only
 	// reported as open when it can receive events.
@@ -92,7 +94,8 @@ type hub struct {
 }
 
 func newHub() *hub {
-	return &hub{subs: make(map[string]map[*subscriber]struct{}), listening: make(chan struct{})}
+	return &hub{subs: make(map[string]map[*subscriber]struct{}),
+		chatSubs: make(map[*chatSubscriber]struct{}), listening: make(chan struct{})}
 }
 
 func (h *hub) subscribe(boardID string) *subscriber {
@@ -142,6 +145,9 @@ func (h *hub) publish(e event) {
 func (h *hub) dropAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for sub := range h.chatSubs {
+		h.removeChat(sub)
+	}
 	for boardID, subs := range h.subs {
 		for sub := range subs {
 			h.remove(boardID, sub)
@@ -185,8 +191,10 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 		defer cancel()
 		conn.Close(closeCtx) //nolint:errcheck // the connection is gone either way
 	}()
-	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
-		return false, err
+	for _, channel := range []string{notifyChannel, chatNotifyChannel} {
+		if _, err := conn.Exec(ctx, "LISTEN "+channel); err != nil {
+			return false, err
+		}
 	}
 	// Streams opened while LISTEN was down were told they are connected but got nothing;
 	// end them so their clients reconnect and refetch.
@@ -197,6 +205,15 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 		if err != nil {
 			return true, err
 		}
+		if n.Channel == chatNotifyChannel {
+			var e chatEvent
+			if err := json.Unmarshal([]byte(n.Payload), &e); err != nil {
+				log.Error().Err(err).Msg("decode chat event")
+				continue
+			}
+			h.publishChat(e)
+			continue
+		}
 		var e event
 		if err := json.Unmarshal([]byte(n.Payload), &e); err != nil {
 			log.Error().Err(err).Msg("decode board event")
@@ -204,6 +221,34 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 		}
 		h.publish(e)
 	}
+}
+
+// startStream sends the headers of an event stream and waits until LISTEN is active, so that
+// no event can be missed once the client sees the stream as open. It returns nil when the
+// client or the server went away meanwhile; write sends one frame and reports whether the
+// client is still there.
+func (s *Server) startStream(w http.ResponseWriter, r *http.Request) (write func(frame string) bool) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	out := http.NewResponseController(w)
+	write = func(frame string) bool {
+		if _, err := w.Write([]byte(frame)); err != nil {
+			return false
+		}
+		return out.Flush() == nil
+	}
+	select {
+	case <-s.hub.listening:
+	case <-r.Context().Done():
+		return nil
+	case <-s.ctx.Done():
+		return nil
+	}
+	if !write(": connected\n\n") {
+		return nil
+	}
+	return write
 }
 
 func (s *Server) registerEventRoutes() {
@@ -228,24 +273,8 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 	sub := s.hub.subscribe(boardID)
 	defer s.hub.unsubscribe(boardID, sub)
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	out := http.NewResponseController(w)
-	write := func(frame string) bool {
-		if _, err := w.Write([]byte(frame)); err != nil {
-			return false
-		}
-		return out.Flush() == nil
-	}
-	select {
-	case <-s.hub.listening:
-	case <-r.Context().Done():
-		return nil
-	case <-s.ctx.Done():
-		return nil
-	}
-	if !write(": connected\n\n") {
+	write := s.startStream(w, r)
+	if write == nil {
 		return nil
 	}
 

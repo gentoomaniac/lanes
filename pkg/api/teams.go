@@ -131,6 +131,7 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	created.MyRole = teamRoleOwner
+	s.notifyChannelsChanged(r, me.ID)
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -201,6 +202,7 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
+	s.notifyChannelsChanged(r, "") // channel names follow the team name
 	return s.writeTeam(w, r, http.StatusOK, teamID, role)
 }
 
@@ -232,6 +234,7 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	for _, boardID := range boardIDs {
 		s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
 	}
+	s.notifyChannelsChanged(r, "")
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -265,6 +268,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	s.notifyTeamBoards(r, teamID, "members.changed")
+	s.notifyChannelsChanged(r, userID)
 	return s.writeTeam(w, r, http.StatusCreated, teamID, actorRole)
 }
 
@@ -314,6 +318,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 		return err
 	}
 	s.notifyTeamBoards(r, teamID, "members.changed")
+	s.notifyChannelsChanged(r, targetID)
 	return s.writeTeam(w, r, http.StatusOK, teamID, actorRole)
 }
 
@@ -350,6 +355,7 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 		return err
 	}
 	s.notifyTeamBoards(r, teamID, "members.changed")
+	s.notifyChannelsChanged(r, targetID)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

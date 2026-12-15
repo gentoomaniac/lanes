@@ -49,6 +49,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) http.Handle
 	s.registerCommentRoutes()
 	s.registerSearchRoutes()
 	s.registerEventRoutes()
+	s.registerChatRoutes()
 	return s.mux
 }
 

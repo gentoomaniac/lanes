@@ -23,13 +23,19 @@ type eventStream struct {
 	closed chan struct{} // closed when the server ends the stream
 }
 
-// openStream subscribes and returns once the server reports the stream as open. It returns the
-// response status instead when the server refuses the subscription.
+// openStream subscribes to the events of a board and returns once the server reports the
+// stream as open. It returns the response status instead when the server refuses the
+// subscription.
 func (c *client) openStream(boardID string) (*eventStream, int) {
+	c.t.Helper()
+	return c.openStreamAt("/api/boards/" + boardID + "/events")
+}
+
+func (c *client) openStreamAt(path string) (*eventStream, int) {
 	c.t.Helper()
 	ctx, cancel := context.WithCancel(c.t.Context())
 	c.t.Cleanup(cancel)
-	req, err := http.NewRequestWithContext(ctx, "GET", c.url+"/api/boards/"+boardID+"/events", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.url+path, nil)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -239,7 +245,7 @@ func TestStreamsOpenedWhileListenIsDownEndWhenItIsBack(t *testing.T) {
 
 	_, err := e.pool.Exec(t.Context(),
 		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-		 WHERE datname = current_database() AND query = 'LISTEN board_events'`)
+		 WHERE datname = current_database() AND query LIKE 'LISTEN %'`)
 	if err != nil {
 		t.Fatal(err)
 	}

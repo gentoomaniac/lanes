@@ -312,17 +312,17 @@ Instance admins can also reset a user's password and deactivate users.
 
 Asked for by the user on 2026-12-15: a chat with history and threads in a side panel that is
 collapsed by default, where `#` links cards and `@` mentions people. Defaults taken (see
-"User decisions"). Planned, not built yet. Reactions, attachments and typing
-indicators come in a later round.
+"User decisions"). The backend is built (see "what was built" below); reactions, attachments
+and typing indicators come in a later round.
 
 - **Panel.** A narrow rail on the right edge of every logged-in page with a chat icon and an
   unread badge. Clicking it opens a ~360 px side panel that pushes the page content aside (the
   board stays usable); on phones it covers the screen. Open/closed and the last channel are
   remembered per browser (localStorage).
-- **Channels.** Every team has a channel (team members) and every board has one (everyone with
-  access to the board). No direct messages (user, 2026-12-15). Reading follows
-  read access to the team or board; writing needs board member (observers and external visitors
-  read only, as in Permissions) or team membership. The panel lists the channels with unread
+- **Channels.** Every team has a channel (team members) and every board has one (its real
+  members, not people who merely view an external board). No direct messages (user,
+  2026-12-15). Reading needs membership; writing needs team membership or board role member
+  (observers read only, as in Permissions). The panel lists the channels with unread
   counts; on a board page the board's channel is preselected.
 - **Messages and history.** Stored in Postgres, loaded newest first in pages of 50 with
   infinite scroll back. Markdown like card comments (sanitized). Own messages can be edited and
@@ -347,15 +347,73 @@ indicators come in a later round.
 
 Data model:
 ```
-chat_channels(id, kind: team|board, team_id NULL, board_id NULL, created_at)
+chat_channels(id, kind: team|board, team_id NULL, board_id NULL, created_at)   -- unique per team / board
 chat_messages(id, channel_id, parent_id NULL, user_id, body, created_at, edited_at, deleted_at)
 chat_reads(channel_id, user_id, last_read_at)
 ```
 
-Planned API: `GET /api/chat/channels` (with unread counts), `GET /api/chat/channels/{id}/messages?before=&limit=`,
-`GET /api/chat/messages/{id}/replies`, `POST /api/chat/channels/{id}/messages {body,
-parent_id?}`, `PATCH/DELETE /api/chat/messages/{id}` (own only), `PUT
-/api/chat/channels/{id}/read`, `GET /api/chat/events` (SSE, per user).
+### Chat: what was built (backend)
+
+Decisions taken while building:
+
+- **Channels are created by database triggers** on insert into `teams` / `boards` (and by the
+  migration for existing rows), so no handler has to remember it. Deleting the team or board
+  deletes its channel and messages (`ON DELETE CASCADE`).
+- **Who may do what.** Chat needs a login; logged-out visitors get `401` everywhere. Only real
+  members have access (user, 2026-12-15): a team channel needs team membership; a board channel
+  needs an explicit `board_members` row or, on a team-visible board, team membership (the
+  `memberOfBoardJoin` / `isMemberOfBoard` predicate). Seeing a public/external board gives no
+  access to its channel (`404` on every endpoint, no events). Write needs, on top of that,
+  the effective role member (observers read only) and an open board; members keep reading the
+  history of an archived board but cannot write there (`403`). A channel the user cannot read
+  is a `404`. One query (`channelsOf`) decides all of this for the channel list, the REST
+  handlers and the event stream, so they cannot drift apart. The list leaves out archived boards.
+- **Messages.** Body is Markdown, at most 4000 characters, stored trimmed and as sent. Only
+  the author can edit or delete, and only while they can still write in the channel. Delete is
+  soft: the row stays (so a deleted parent keeps its thread), `body` is emptied, and the API
+  returns `deleted: true`. Replies are one level deep and must belong to a top-level message of
+  the same channel.
+- **References are resolved per reader.** Every returned message has
+  `refs: {cards: {<id>: {title, board_id} | null}, users: {<id>: {name, avatar_color}}}`
+  for the `#card:<id>` / `@user:<id>` found in its body. A card the reader cannot read
+  (or that does not exist) is present with `null`, so the title never leaves the server. Users
+  are resolved by id for everyone (names are searchable by every logged-in user anyway);
+  unknown ids are left out. Mentions of people who are not in the channel are stored and
+  rendered like any other; they simply cannot read the message.
+- **Mentions are computed, not stored**: the unread query looks for `@user:<me>` in the body
+  of unread messages, so there is no `chat_mentions` table. The channel list reports
+  `unread_mentions` next to `unread`.
+- **Unread** counts messages and replies of other people, not deleted, newer than the user's
+  `last_read_at`. Listing the channels starts the marker at "now" for channels the user has not
+  seen before, so a new team member does not get the whole history as unread.
+
+API (all under `/api/chat`, all need a login):
+
+| Method & path | Notes |
+|---------------|-------|
+| `GET /channels` | `[{id, kind, team_id, board_id, name, team_name, can_write, unread, unread_mentions}]`, teams first, then boards by name |
+| `GET /channels/{id}/messages?before=&limit=` | top-level messages, `{messages (oldest first), has_more}`; the newest page by default, `before` is the id of the oldest message already loaded; `limit` 1 to 50 (default 50) |
+| `POST /channels/{id}/messages` | `{body, parent_id?}` creates a message or a reply; `201` with the message |
+| `GET /channels/{id}/members` | `[{id, name, avatar_color}]`, the people the `@` picker offers (team members, or board members plus the team's members on team-visible boards) |
+| `PUT /channels/{id}/read` | marks everything as read; `204` |
+| `GET /messages/{id}` | one message (the client fetches it when an event arrives, so that refs are resolved for it) |
+| `GET /messages/{id}/replies` | all replies of a message, oldest first (threads are not paged) |
+| `PATCH /messages/{id}` / `DELETE /messages/{id}` | `{body}` / soft delete, own messages only |
+| `GET /events` | SSE stream, see below |
+
+A message is `{id, channel_id, parent_id, user_id, user_name, avatar_color, body, created_at,
+edited_at, deleted, reply_count, last_reply_at, refs}`; `reply_count` and `last_reply_at`
+ignore deleted replies.
+
+Live: the second NOTIFY channel is `chat_events` with `{type, channel_id, message_id,
+parent_id?, user_id?, client_id?}`; the one listener connection `LISTEN`s on both and the hub
+keeps chat streams next to the board streams. `GET /api/chat/events` loads the ids of the
+channels the user can read when it opens, forwards `message.created|updated|deleted` for those
+only and checks access again before every event (a user who lost access stops getting events at
+once, even if no `channels.changed` reached the stream). `channels.changed` reloads that set and
+is forwarded so the client reloads its channel list; it is sent when team or board members
+change (only to that user, `user_id`), when a team or board is created, renamed, changed or
+deleted (to everyone). `client_id` works like for boards.
 
 ## Card links
 

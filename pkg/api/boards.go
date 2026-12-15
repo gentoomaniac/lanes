@@ -258,6 +258,11 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
+	if body.Visibility == "team" {
+		s.notifyChannelsChanged(r, "")
+	} else {
+		s.notifyChannelsChanged(r, me.ID)
+	}
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -448,6 +453,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
+	s.notifyChannelsChanged(r, "")
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -464,6 +470,7 @@ func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) e
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
+	s.notifyChannelsChanged(r, "")
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

@@ -1,0 +1,589 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+const (
+	maxChatBodyRunes = 4000
+	defaultChatPage  = 50
+	maxChatPage      = 50
+	uuidPattern      = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
+)
+
+// Message bodies hold references as #card:<id> and @user:<id>; ids are lowercase like the
+// ones the database returns.
+var (
+	cardRefPattern = regexp.MustCompile(`#card:(` + uuidPattern + `)`)
+	userRefPattern = regexp.MustCompile(`@user:(` + uuidPattern + `)`)
+)
+
+// chatChannel is a channel in the user's channel list. Name is the team's name or the board's
+// title; TeamName is the team of a board channel.
+type chatChannel struct {
+	ID       string  `json:"id"`
+	Kind     string  `json:"kind"`
+	TeamID   *string `json:"team_id"`
+	BoardID  *string `json:"board_id"`
+	Name     string  `json:"name"`
+	TeamName *string `json:"team_name"`
+	CanWrite bool    `json:"can_write"`
+	// Unread counts messages and replies of others since the user last marked the channel as
+	// read; UnreadMentions is the part of them that mentions the user.
+	Unread         int `json:"unread"`
+	UnreadMentions int `json:"unread_mentions"`
+}
+
+// chatMessage is a message or a reply. The body of a deleted message is empty.
+type chatMessage struct {
+	ID          string     `json:"id"`
+	ChannelID   string     `json:"channel_id"`
+	ParentID    *string    `json:"parent_id"`
+	UserID      string     `json:"user_id"`
+	UserName    string     `json:"user_name"`
+	AvatarColor string     `json:"avatar_color"`
+	Body        string     `json:"body"`
+	CreatedAt   time.Time  `json:"created_at"`
+	EditedAt    *time.Time `json:"edited_at"`
+	Deleted     bool       `json:"deleted"`
+	ReplyCount  int        `json:"reply_count"`
+	LastReplyAt *time.Time `json:"last_reply_at"`
+	// Refs resolves the ids in Body for the reader who asked.
+	Refs chatRefs `json:"refs" db:"-"`
+}
+
+// chatRefs holds what the reader may know about the cards and users a message mentions.
+// A card the reader cannot read is present with a null value, so that its title never leaves
+// the server; users that do not exist are left out.
+type chatRefs struct {
+	Cards map[string]*chatCardRef `json:"cards"`
+	Users map[string]chatUserRef  `json:"users"`
+}
+
+type chatCardRef struct {
+	Title   string `json:"title"`
+	BoardID string `json:"board_id"`
+}
+
+type chatUserRef struct {
+	Name        string `json:"name"`
+	AvatarColor string `json:"avatar_color"`
+}
+
+type chatMember struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	AvatarColor string `json:"avatar_color"`
+}
+
+type channelAccess struct{ read, write bool }
+
+func (s *Server) registerChatRoutes() {
+	s.routeAuthed("GET /api/chat/channels", s.listChatChannels)
+	s.routeAuthed("GET /api/chat/channels/{id}/messages", s.listChatMessages)
+	s.routeAuthed("GET /api/chat/channels/{id}/members", s.listChatMembers)
+	s.routeAuthed("POST /api/chat/channels/{id}/messages", s.createChatMessage)
+	s.routeAuthed("PUT /api/chat/channels/{id}/read", s.markChatRead)
+	s.routeAuthed("GET /api/chat/messages/{id}", s.getChatMessage)
+	s.routeAuthed("GET /api/chat/messages/{id}/replies", s.listChatReplies)
+	s.routeAuthed("PATCH /api/chat/messages/{id}", s.patchChatMessage)
+	s.routeAuthed("DELETE /api/chat/messages/{id}", s.deleteChatMessage)
+	s.routeAuthed("GET /api/chat/events", s.streamChatEvents)
+}
+
+// channelAccessOf says whether the user may read and write the channel. It asks the same
+// query as the channel list, so that list, REST and event stream cannot disagree.
+func (s *Server) channelAccessOf(ctx context.Context, userID, channelID string) (channelAccess, error) {
+	channels, err := s.channelsOf(ctx, userID, channelID)
+	if err != nil || len(channels) == 0 {
+		return channelAccess{}, err
+	}
+	return channelAccess{read: true, write: channels[0].CanWrite}, nil
+}
+
+// requireChannel fails with 404 unless the user can read the channel, and with 403 if write
+// is needed and they cannot.
+func (s *Server) requireChannel(ctx context.Context, me *user, channelID string, needWrite bool) error {
+	access, err := s.channelAccessOf(ctx, me.ID, channelID)
+	switch {
+	case err != nil:
+		return err
+	case !access.read:
+		return errNotFound
+	case needWrite && !access.write:
+		return errForbidden
+	}
+	return nil
+}
+
+// channelsOf lists the channels of the teams the user is in and of the boards they really
+// belong to (see memberOfBoardJoin: a board_members row, or team membership on a team-visible
+// board). Seeing a public board does not give access to its channel. This is the one place that
+// decides who may read or write a channel. The list leaves out archived boards; with onlyID
+// the result is that channel alone, archived or not: members keep reading the history of an
+// archived board but cannot write there.
+func (s *Server) channelsOf(ctx context.Context, userID, onlyID string) ([]chatChannel, error) {
+	var only *string
+	if onlyID != "" {
+		only = &onlyID
+	}
+	rows, err := s.db.Query(ctx,
+		`SELECT c.*, u.unread, u.mentions
+		 FROM (
+		   SELECT ch.id, ch.kind, ch.team_id, ch.board_id, t.name AS name, NULL::text AS team_name, true AS can_write
+		   FROM chat_channels ch
+		   JOIN teams t ON t.id = ch.team_id
+		   JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = $1::uuid
+		   WHERE ($2::uuid IS NULL OR ch.id = $2)
+		   UNION ALL
+		   SELECT ch.id, ch.kind, ch.team_id, ch.board_id, b.title, t.name,
+		          (NOT b.archived AND (coalesce(bm.role, '') <> 'observer' OR (tm.user_id IS NOT NULL AND b.visibility = 'team')))
+		   FROM chat_channels ch
+		   JOIN boards b ON b.id = ch.board_id `+memberOfBoardJoin+`
+		   LEFT JOIN teams t ON t.id = b.team_id
+		   WHERE ($2::uuid IS NULL OR ch.id = $2) AND (NOT b.archived OR $2::uuid IS NOT NULL) AND `+isMemberOfBoard+`
+		 ) c
+		 CROSS JOIN LATERAL (
+		   SELECT count(*) AS unread,
+		          count(*) FILTER (WHERE position('@user:' || $1::text IN m.body) > 0) AS mentions
+		   FROM chat_reads cr
+		   JOIN chat_messages m ON m.channel_id = c.id AND m.created_at > cr.last_read_at
+		   WHERE cr.channel_id = c.id AND cr.user_id = $1::uuid AND m.user_id <> $1::uuid AND m.deleted_at IS NULL
+		 ) u
+		 ORDER BY c.kind DESC, lower(c.name), c.id`, userID, only)
+	if err != nil {
+		return nil, err
+	}
+	channels, err := pgx.CollectRows(rows, pgx.RowToStructByPos[chatChannel])
+	if channels == nil {
+		channels = []chatChannel{}
+	}
+	return channels, err
+}
+
+// listChatChannels also starts the read marker of channels the user has not seen before at
+// "now": a new team member is not greeted by the whole history as unread.
+func (s *Server) listChatChannels(w http.ResponseWriter, r *http.Request, me *user) error {
+	channels, err := s.channelsOf(r.Context(), me.ID, "")
+	if err != nil {
+		return err
+	}
+	ids := make([]string, len(channels))
+	for i, c := range channels {
+		ids[i] = c.ID
+	}
+	_, err = s.db.Exec(r.Context(),
+		`INSERT INTO chat_reads (channel_id, user_id, last_read_at)
+		 SELECT unnest($2::uuid[]), $1, now() ON CONFLICT DO NOTHING`, me.ID, ids)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, channels)
+	return nil
+}
+
+const chatMessageQuery = `SELECT m.id, m.channel_id, m.parent_id, m.user_id, u.name, u.avatar_color,
+	       CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END, m.created_at, m.edited_at,
+	       m.deleted_at IS NOT NULL,
+	       (SELECT count(*) FROM chat_messages r WHERE r.parent_id = m.id AND r.deleted_at IS NULL),
+	       (SELECT max(r.created_at) FROM chat_messages r WHERE r.parent_id = m.id AND r.deleted_at IS NULL)
+	FROM chat_messages m JOIN users u ON u.id = m.user_id `
+
+// queryChatMessages runs a chatMessageQuery with the given WHERE/ORDER clause and resolves the
+// references in the bodies for the reader.
+func (s *Server) queryChatMessages(ctx context.Context, readerID, clauses string, args ...any) ([]chatMessage, error) {
+	rows, err := s.db.Query(ctx, chatMessageQuery+clauses, args...)
+	if err != nil {
+		return nil, err
+	}
+	messages, err := pgx.CollectRows(rows, pgx.RowToStructByPos[chatMessage])
+	if err != nil {
+		return nil, err
+	}
+	return messages, s.resolveChatRefs(ctx, readerID, messages)
+}
+
+// resolveChatRefs fills Refs of each message with what the reader may know about the ids in
+// its body.
+func (s *Server) resolveChatRefs(ctx context.Context, readerID string, messages []chatMessage) error {
+	var cardIDs, userIDs []string
+	for _, m := range messages {
+		cardIDs = append(cardIDs, refIDs(cardRefPattern, m.Body)...)
+		userIDs = append(userIDs, refIDs(userRefPattern, m.Body)...)
+	}
+	visibleCards := map[string]chatCardRef{}
+	knownUsers := map[string]chatUserRef{}
+	if len(cardIDs) > 0 {
+		rows, err := s.db.Query(ctx,
+			`SELECT c.id, c.title, c.board_id
+			 FROM cards c JOIN boards b ON b.id = c.board_id `+memberOfBoardJoin+`
+			 WHERE c.id = ANY($2::uuid[]) AND (`+isMemberOfBoard+` OR b.visibility = 'public')`, readerID, cardIDs)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			var ref chatCardRef
+			if err := rows.Scan(&id, &ref.Title, &ref.BoardID); err != nil {
+				return err
+			}
+			visibleCards[id] = ref
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	if len(userIDs) > 0 {
+		rows, err := s.db.Query(ctx, `SELECT id, name, avatar_color FROM users WHERE id = ANY($1::uuid[])`, userIDs)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			var ref chatUserRef
+			if err := rows.Scan(&id, &ref.Name, &ref.AvatarColor); err != nil {
+				return err
+			}
+			knownUsers[id] = ref
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	for i := range messages {
+		refs := chatRefs{Cards: map[string]*chatCardRef{}, Users: map[string]chatUserRef{}}
+		for _, id := range refIDs(cardRefPattern, messages[i].Body) {
+			if card, ok := visibleCards[id]; ok {
+				refs.Cards[id] = &card
+			} else {
+				refs.Cards[id] = nil
+			}
+		}
+		for _, id := range refIDs(userRefPattern, messages[i].Body) {
+			if user, ok := knownUsers[id]; ok {
+				refs.Users[id] = user
+			}
+		}
+		messages[i].Refs = refs
+	}
+	return nil
+}
+
+func refIDs(pattern *regexp.Regexp, body string) []string {
+	var ids []string
+	for _, match := range pattern.FindAllStringSubmatch(body, -1) {
+		ids = append(ids, match[1])
+	}
+	return ids
+}
+
+// messagePage is a page of messages in reading order (oldest first). HasMore tells whether
+// there are older ones to load.
+type messagePage struct {
+	Messages []chatMessage `json:"messages"`
+	HasMore  bool          `json:"has_more"`
+}
+
+// listChatMessages returns the newest top-level messages, or the ones before the message with
+// id `before`.
+func (s *Server) listChatMessages(w http.ResponseWriter, r *http.Request, me *user) error {
+	channelID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := s.requireChannel(r.Context(), me, channelID, false); err != nil {
+		return err
+	}
+	limit := defaultChatPage
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if limit, err = strconv.Atoi(raw); err != nil || limit < 1 || limit > maxChatPage {
+			return badRequest("limit must be between 1 and " + strconv.Itoa(maxChatPage))
+		}
+	}
+	var before *string
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		var parsed pgtype.UUID
+		if err := parsed.Scan(raw); err != nil {
+			return badRequest("before must be a message id")
+		}
+		before = &raw
+	}
+	messages, err := s.queryChatMessages(r.Context(), me.ID,
+		`WHERE m.channel_id = $1 AND m.parent_id IS NULL
+		   AND ($2::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM chat_messages b
+		                                         WHERE b.id = $2 AND b.channel_id = $1 AND b.parent_id IS NULL))
+		 ORDER BY m.created_at DESC, m.id DESC LIMIT $3`, channelID, before, limit+1)
+	if err != nil {
+		return err
+	}
+	page := messagePage{HasMore: len(messages) > limit}
+	if page.HasMore {
+		messages = messages[:limit]
+	}
+	slices.Reverse(messages)
+	page.Messages = messages
+	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+// listChatMembers returns the people who can be mentioned in the channel.
+func (s *Server) listChatMembers(w http.ResponseWriter, r *http.Request, me *user) error {
+	channelID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := s.requireChannel(r.Context(), me, channelID, false); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(),
+		`SELECT u.id, u.name, u.avatar_color
+		 FROM chat_channels ch
+		 LEFT JOIN boards b ON b.id = ch.board_id
+		 JOIN users u ON u.id IN (
+		   SELECT user_id FROM team_members WHERE team_id = coalesce(ch.team_id, CASE WHEN b.visibility = 'team' THEN b.team_id END)
+		   UNION SELECT user_id FROM board_members WHERE board_id = ch.board_id)
+		 WHERE ch.id = $1
+		 ORDER BY lower(u.name), u.id`, channelID)
+	if err != nil {
+		return err
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowToStructByPos[chatMember])
+	if members == nil {
+		members = []chatMember{}
+	}
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, members)
+	return nil
+}
+
+type chatMessageRequest struct {
+	Body     string  `json:"body"`
+	ParentID *string `json:"parent_id"`
+}
+
+// readChatBody decodes the request and checks the body; the body is stored as sent (Markdown
+// with #card:<id> and @user:<id>), only surrounding whitespace is trimmed.
+func readChatBody(r *http.Request) (chatMessageRequest, error) {
+	var req chatMessageRequest
+	if err := readJSON(r, &req); err != nil {
+		return req, err
+	}
+	req.Body = strings.TrimSpace(req.Body)
+	if req.Body == "" {
+		return req, badRequest("body is required")
+	}
+	if utf8.RuneCountInString(req.Body) > maxChatBodyRunes {
+		return req, badRequest("body is longer than " + strconv.Itoa(maxChatBodyRunes) + " characters")
+	}
+	return req, nil
+}
+
+func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *user) error {
+	channelID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := s.requireChannel(r.Context(), me, channelID, true); err != nil {
+		return err
+	}
+	req, err := readChatBody(r)
+	if err != nil {
+		return err
+	}
+	if req.ParentID != nil {
+		// Replies are one level deep: the parent must be a top-level message of this channel.
+		var parent pgtype.UUID
+		if err := parent.Scan(*req.ParentID); err != nil {
+			return badRequest("parent_id must be a message id")
+		}
+		var parentOK bool
+		err := s.db.QueryRow(r.Context(),
+			`SELECT EXISTS (SELECT 1 FROM chat_messages WHERE id = $1 AND channel_id = $2 AND parent_id IS NULL)`,
+			*req.ParentID, channelID).Scan(&parentOK)
+		if err != nil {
+			return err
+		}
+		if !parentOK {
+			return badRequest("parent_id is not a message of this channel")
+		}
+	}
+	var messageID string
+	err = s.db.QueryRow(r.Context(),
+		`INSERT INTO chat_messages (channel_id, parent_id, user_id, body) VALUES ($1, $2, $3, $4) RETURNING id`,
+		channelID, req.ParentID, me.ID, req.Body).Scan(&messageID)
+	if err != nil {
+		return err
+	}
+	parentID := ""
+	if req.ParentID != nil {
+		parentID = *req.ParentID
+	}
+	s.notifyChat(r, chatEvent{Type: "message.created", ChannelID: channelID, MessageID: messageID, ParentID: parentID})
+	return s.writeChatMessage(w, r, http.StatusCreated, me, messageID)
+}
+
+func (s *Server) writeChatMessage(w http.ResponseWriter, r *http.Request, status int, me *user, messageID string) error {
+	messages, err := s.queryChatMessages(r.Context(), me.ID, `WHERE m.id = $1`, messageID)
+	if err != nil {
+		return err
+	}
+	if len(messages) == 0 {
+		return errNotFound
+	}
+	writeJSON(w, status, messages[0])
+	return nil
+}
+
+// markChatRead marks everything in the channel as read.
+func (s *Server) markChatRead(w http.ResponseWriter, r *http.Request, me *user) error {
+	channelID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := s.requireChannel(r.Context(), me, channelID, false); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(r.Context(),
+		`INSERT INTO chat_reads (channel_id, user_id, last_read_at) VALUES ($1, $2, now())
+		 ON CONFLICT (channel_id, user_id) DO UPDATE SET last_read_at = excluded.last_read_at`, channelID, me.ID)
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// chatMessageRow is what the message handlers need to decide whether a request is allowed.
+type chatMessageRow struct {
+	channelID string
+	parentID  *string
+	authorID  string
+	deleted   bool
+}
+
+func (s *Server) loadChatMessageRow(ctx context.Context, messageID string) (chatMessageRow, error) {
+	var row chatMessageRow
+	err := s.db.QueryRow(ctx, `SELECT channel_id, parent_id, user_id, deleted_at IS NOT NULL FROM chat_messages WHERE id = $1`,
+		messageID).Scan(&row.channelID, &row.parentID, &row.authorID, &row.deleted)
+	return row, err
+}
+
+func (s *Server) getChatMessage(w http.ResponseWriter, r *http.Request, me *user) error {
+	messageID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	row, err := s.loadChatMessageRow(r.Context(), messageID)
+	if err != nil {
+		return err
+	}
+	if err := s.requireChannel(r.Context(), me, row.channelID, false); err != nil {
+		return err
+	}
+	return s.writeChatMessage(w, r, http.StatusOK, me, messageID)
+}
+
+// listChatReplies returns all replies of a message, oldest first; threads are short enough
+// not to be paged.
+func (s *Server) listChatReplies(w http.ResponseWriter, r *http.Request, me *user) error {
+	messageID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	row, err := s.loadChatMessageRow(r.Context(), messageID)
+	if err != nil {
+		return err
+	}
+	if err := s.requireChannel(r.Context(), me, row.channelID, false); err != nil {
+		return err
+	}
+	replies, err := s.queryChatMessages(r.Context(), me.ID,
+		`WHERE m.parent_id = $1 ORDER BY m.created_at, m.id`, messageID)
+	if err != nil {
+		return err
+	}
+	if replies == nil {
+		replies = []chatMessage{}
+	}
+	writeJSON(w, http.StatusOK, replies)
+	return nil
+}
+
+// requireOwnChatMessage allows only the author, and only while they can still write in the
+// channel. A deleted message is gone for everybody.
+func (s *Server) requireOwnChatMessage(r *http.Request, me *user, messageID string) (chatMessageRow, error) {
+	row, err := s.loadChatMessageRow(r.Context(), messageID)
+	if err != nil {
+		return row, err
+	}
+	if err := s.requireChannel(r.Context(), me, row.channelID, true); err != nil {
+		return row, err
+	}
+	if row.authorID != me.ID {
+		return row, newError(http.StatusForbidden, "only the author can change a message")
+	}
+	if row.deleted {
+		return row, errNotFound
+	}
+	return row, nil
+}
+
+func (s *Server) patchChatMessage(w http.ResponseWriter, r *http.Request, me *user) error {
+	messageID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	row, err := s.requireOwnChatMessage(r, me, messageID)
+	if err != nil {
+		return err
+	}
+	req, err := readChatBody(r)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(r.Context(), `UPDATE chat_messages SET body = $2, edited_at = now() WHERE id = $1`,
+		messageID, req.Body); err != nil {
+		return err
+	}
+	s.notifyChat(r, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
+	return s.writeChatMessage(w, r, http.StatusOK, me, messageID)
+}
+
+// deleteChatMessage keeps the row, so that the thread of a deleted message stays readable,
+// but drops the body.
+func (s *Server) deleteChatMessage(w http.ResponseWriter, r *http.Request, me *user) error {
+	messageID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	row, err := s.requireOwnChatMessage(r, me, messageID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(r.Context(), `UPDATE chat_messages SET body = '', deleted_at = now() WHERE id = $1`,
+		messageID); err != nil {
+		return err
+	}
+	s.notifyChat(r, chatEvent{Type: "message.deleted", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
