@@ -57,6 +57,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.registerSearchRoutes()
 	s.registerEventRoutes()
 	s.registerChatRoutes()
+	s.registerTrelloImportRoutes()
 	return s.mux
 }
 
@@ -76,7 +77,13 @@ func (s *Server) routeAuthed(pattern string, h handler) {
 // routeUpload registers a logged-in endpoint that takes a file upload, so its body may be as
 // large as the upload limit allows.
 func (s *Server) routeUpload(pattern string, h handler) {
-	s.mux.HandleFunc(pattern, s.wrap(h, true, s.maxUploadBytes()+maxBodyBytes))
+	s.routeUploadUpTo(pattern, h, s.maxUploadBytes())
+}
+
+// routeUploadUpTo is routeUpload for a file with its own size limit; the body may exceed it by
+// maxBodyBytes for the rest of the form.
+func (s *Server) routeUploadUpTo(pattern string, h handler, maxFileBytes int64) {
+	s.mux.HandleFunc(pattern, s.wrap(h, true, maxFileBytes+maxBodyBytes))
 }
 
 func (s *Server) wrap(h handler, loginRequired bool, maxBody int64) http.HandlerFunc {

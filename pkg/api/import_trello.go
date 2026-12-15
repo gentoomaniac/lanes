@@ -1,0 +1,329 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gentoomaniac/trello/pkg/trelloimport"
+)
+
+const (
+	// maxSuggestionsPerMember bounds the Lanes users offered for one Trello member.
+	maxSuggestionsPerMember = 3
+	// maxSuggestionCandidates bounds the users the suggestion query returns for all members.
+	maxSuggestionCandidates = 5000
+	// maxMatchNameRunes cuts the names of the export used to look up users.
+	maxMatchNameRunes = 128
+)
+
+func (s *Server) registerTrelloImportRoutes() {
+	s.routeUploadUpTo("POST /api/import/trello/preview", s.previewTrelloImport, trelloimport.MaxExportBytes)
+	s.routeUploadUpTo("POST /api/import/trello", s.importTrello, trelloimport.MaxExportBytes)
+}
+
+type trelloMemberPreview struct {
+	ID          string          `json:"id"`
+	FullName    string          `json:"full_name"`
+	Username    string          `json:"username"`
+	Suggestions []suggestedUser `json:"suggestions"`
+}
+
+type trelloPreview struct {
+	BoardName string                `json:"board_name"`
+	IsPublic  bool                  `json:"is_public"`
+	Summary   trelloimport.Summary  `json:"summary"`
+	Members   []trelloMemberPreview `json:"members"`
+	Warnings  []string              `json:"warnings"`
+}
+
+// trelloImportOptions is the "options" field of the import request. A Trello member mapped to
+// null (or left out) is not imported as a person.
+type trelloImportOptions struct {
+	// TeamID is the team to create the board in; null creates a personal board.
+	TeamID *string `json:"team_id"`
+	// Mapping maps Trello member ids to Lanes user ids.
+	Mapping map[string]*string `json:"mapping"`
+	// External makes the board visible to everybody with the link; Trello's own visibility is
+	// not carried over.
+	External bool `json:"external"`
+}
+
+// previewTrelloImport parses the uploaded export and reports what an import would create,
+// with Lanes users that might be the Trello members.
+func (s *Server) previewTrelloImport(w http.ResponseWriter, r *http.Request, me *user) error {
+	export, _, err := readTrelloUpload(r)
+	if err != nil {
+		return err
+	}
+	plan := trelloimport.BuildPlan(export, nil, me.ID)
+	preview := trelloPreview{
+		BoardName: plan.Title,
+		IsPublic:  export.Prefs.PermissionLevel == "public",
+		Summary:   plan.Summary(),
+		Members:   []trelloMemberPreview{},
+		Warnings:  append([]string{}, plan.Warnings...),
+	}
+	suggestions, err := s.suggestUsers(r, export.Members)
+	if err != nil {
+		return err
+	}
+	for _, member := range export.Members {
+		preview.Members = append(preview.Members, trelloMemberPreview{
+			ID: member.ID, FullName: member.FullName, Username: member.Username,
+			Suggestions: append([]suggestedUser{}, suggestions[member.ID]...),
+		})
+	}
+	writeJSON(w, http.StatusOK, preview)
+	return nil
+}
+
+// suggestedUser is what the preview shows of a possible match: no email, no admin flag.
+type suggestedUser struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	AvatarColor string `json:"avatar_color"`
+}
+
+// suggestUsers finds, in one query for all members, users whose name is the Trello full name
+// or username, or whose email starts with the username. Trello exports carry no email addresses.
+// Members are indexed by their normalised names, so a candidate costs one lookup, and the
+// loop ends as soon as every member has maxSuggestionsPerMember suggestions.
+func (s *Server) suggestUsers(r *http.Request, members []trelloimport.Member) (map[string][]suggestedUser, error) {
+	membersByName := make(map[string][]int)     // lowercase full name or username -> member positions
+	membersByUsername := make(map[string][]int) // lowercase username -> member positions
+	for position, member := range members {
+		fullName, username := matchKey(member.FullName), matchKey(member.Username)
+		if fullName != "" {
+			membersByName[fullName] = append(membersByName[fullName], position)
+		}
+		if username != "" {
+			membersByName[username] = append(membersByName[username], position)
+			membersByUsername[username] = append(membersByUsername[username], position)
+		}
+	}
+	rows, err := s.db.Query(r.Context(),
+		`SELECT id, name, avatar_color, lower(name), lower(split_part(email, '@', 1)) FROM users
+		 WHERE lower(name) = ANY($1) OR lower(split_part(email, '@', 1)) = ANY($2)
+		 ORDER BY lower(name), id LIMIT $3`,
+		slices.Collect(maps.Keys(membersByName)), slices.Collect(maps.Keys(membersByUsername)), maxSuggestionCandidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	found := make([][]suggestedUser, len(members))
+	membersWithRoom := len(members)
+	suggest := func(position int, candidate suggestedUser) {
+		suggested := found[position]
+		isNew := len(suggested) == 0 || suggested[len(suggested)-1].ID != candidate.ID // matched by name and by email
+		if len(suggested) < maxSuggestionsPerMember && isNew {
+			found[position] = append(suggested, candidate)
+			if len(found[position]) == maxSuggestionsPerMember {
+				membersWithRoom--
+			}
+		}
+	}
+	for membersWithRoom > 0 && rows.Next() {
+		var candidate suggestedUser
+		var lowerName, emailName string
+		if err := rows.Scan(&candidate.ID, &candidate.Name, &candidate.AvatarColor, &lowerName, &emailName); err != nil {
+			return nil, err
+		}
+		for _, position := range membersByName[lowerName] {
+			suggest(position, candidate)
+		}
+		for _, position := range membersByUsername[emailName] {
+			suggest(position, candidate)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	suggestions := make(map[string][]suggestedUser, len(members))
+	for position, member := range members {
+		suggestions[member.ID] = found[position]
+	}
+	return suggestions, nil
+}
+
+// matchKey is a name as compared with the users' names: trimmed, lowercase and cut to
+// maxMatchNameRunes so that a huge name in an export costs nothing.
+func matchKey(name string) string {
+	runes := []rune(strings.TrimSpace(name[:min(len(name), 4*maxMatchNameRunes)])) // 4 bytes per rune at most
+	return strings.ToLower(string(runes[:min(len(runes), maxMatchNameRunes)]))
+}
+
+// importTrello creates a board from the uploaded export. For a team board the importer needs
+// the same role as for creating one (team member). Mapped users must exist; for a team board
+// they must also be team members, for a personal board anybody is fine: they become board
+// members, which is how a personal board is shared.
+func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) error {
+	export, rawOptions, err := readTrelloUpload(r)
+	if err != nil {
+		return err
+	}
+	var options trelloImportOptions
+	if rawOptions != nil {
+		if err := json.Unmarshal(rawOptions, &options); err != nil {
+			return badRequest("invalid options: " + err.Error())
+		}
+	}
+	if options.TeamID != nil && !isUUID(*options.TeamID) {
+		return errNotFound
+	}
+	mapping, mappedUserIDs, err := parseTrelloMapping(options)
+	if err != nil {
+		return err
+	}
+
+	visibility := "private"
+	switch {
+	case options.External:
+		visibility = "public"
+	case options.TeamID != nil:
+		visibility = "team"
+	}
+	plan := trelloimport.BuildPlan(export, mapping, me.ID)
+	target := trelloimport.Target{OwnerID: me.ID, TeamID: options.TeamID, Visibility: visibility}
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := checkImportAccess(r.Context(), tx, me.ID, options.TeamID, mappedUserIDs); err != nil {
+			return err
+		}
+		return trelloimport.Import(r.Context(), tx, plan, target)
+	})
+	if err != nil {
+		return err
+	}
+
+	if visibility == "team" || len(plan.BoardMemberIDs) > 0 {
+		s.notifyChannelsChanged(r, "")
+	} else {
+		s.notifyChannelsChanged(r, me.ID)
+	}
+	imported, err := s.loadBoard(r.Context(), me.ID, plan.BoardID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusCreated, imported)
+	return nil
+}
+
+func isUUID(value string) bool {
+	var parsed pgtype.UUID
+	return parsed.Scan(value) == nil
+}
+
+// parseTrelloMapping returns the Trello member id to Lanes user id mapping without the skipped
+// members, and the distinct mapped user ids.
+func parseTrelloMapping(options trelloImportOptions) (mapping map[string]string, userIDs []string, err error) {
+	mapping = make(map[string]string)
+	for trelloID, userID := range options.Mapping {
+		if userID == nil || *userID == "" {
+			continue
+		}
+		if !isUUID(*userID) {
+			return nil, nil, badRequest("mapped user id is not valid: " + *userID)
+		}
+		mapping[trelloID] = *userID
+		if !slices.Contains(userIDs, *userID) {
+			userIDs = append(userIDs, *userID)
+		}
+	}
+	return mapping, userIDs, nil
+}
+
+// checkImportAccess runs in the import transaction, so that the rights it checks still hold
+// when the board is written. For a team board it share-locks the team row (membership changes
+// take it exclusively) and then checks that the importer and every mapped user are members; for
+// a personal board it checks that the mapped users exist.
+func checkImportAccess(ctx context.Context, tx pgx.Tx, importerID string, teamID *string, mappedUserIDs []string) error {
+	if teamID == nil {
+		var existing int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE id = ANY($1::uuid[])`, mappedUserIDs).Scan(&existing)
+		if err != nil {
+			return err
+		}
+		if existing != len(mappedUserIDs) {
+			return badRequest("a mapped user does not exist")
+		}
+		return nil
+	}
+
+	var locked int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, *teamID).Scan(&locked); err != nil {
+		return err // pgx.ErrNoRows is a 404
+	}
+	var isMember bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)`,
+		*teamID, importerID).Scan(&isMember)
+	if err != nil {
+		return err
+	}
+	if !isMember {
+		return errNotFound
+	}
+	var inTeam int
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE team_id = $1 AND user_id = ANY($2::uuid[])`,
+		*teamID, mappedUserIDs).Scan(&inTeam)
+	if err != nil {
+		return err
+	}
+	if inTeam != len(mappedUserIDs) {
+		return badRequest("mapped users must be members of the team")
+	}
+	return nil
+}
+
+// readTrelloUpload reads the multipart form: the Trello export in the "file" part and, for the
+// import itself, the JSON "options" part (nil when absent). It streams the parts, so a large
+// export is never written to disk.
+func readTrelloUpload(r *http.Request) (*trelloimport.Export, []byte, error) {
+	form, err := r.MultipartReader()
+	if err != nil {
+		return nil, nil, badRequest("expected a multipart form with the export in the field \"file\"")
+	}
+	var export *trelloimport.Export
+	var options []byte
+	for {
+		part, err := form.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, nil, trelloUploadError(err)
+		}
+		switch part.FormName() {
+		case "file":
+			if export, err = trelloimport.Parse(part); err != nil {
+				return nil, nil, trelloUploadError(err)
+			}
+		case "options":
+			if options, err = io.ReadAll(io.LimitReader(part, maxBodyBytes)); err != nil {
+				return nil, nil, trelloUploadError(err)
+			}
+		}
+	}
+	if export == nil {
+		return nil, nil, badRequest("the export is missing: send it in the field \"file\"")
+	}
+	return export, options, nil
+}
+
+// trelloUploadError turns a failed read into a client error: the request body hit its limit, or
+// the export is not valid.
+func trelloUploadError(err error) error {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return newError(http.StatusRequestEntityTooLarge, "the upload is too large")
+	}
+	return badRequest(err.Error())
+}

@@ -673,11 +673,12 @@ cards you create. Planned, as part of the activity log task. Defaults taken:
 
 ## Trello import
 
-Asked for by the user on 2026-12-15: an importer to move data over from Trello. Planned.
+Asked for by the user on 2026-12-15: an importer to move data over from Trello. Built, except the two follow-ups named below.
 
 - **Source:** a Trello board JSON export (Board menu → Print, export and share → Export as
   JSON), uploaded on an "Import from Trello" page (from the Create menu). No Trello credentials
-  are needed for the board data. Max upload size as for attachments.
+  are needed for the board data. Max export size 25 MB: a constant (`trelloimport.MaxExportBytes`),
+  not the `MAX_UPLOAD_MB` setting of the attachments.
 - **Target:** a new board owned by the importing user, personal or in a team where the user can
   create boards; title, background colour (Trello `prefs.background` colour names mapped to the
   nearest preset, photos become a gradient) and visibility (private for personal boards, team for
@@ -693,16 +694,71 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   with their full name and username; each can be mapped to an existing Lanes user (suggested by
   name) or skipped. Mapped users become board members (role member) and card members.
 - **Attachments:** link attachments become links in a "Trello attachments" section appended
-  to the description. File attachments need authentication to download; the
-  page takes an optional Trello API key and token, used only for that import request and never
-  stored, to download the files into Lanes attachments (needs the attachment system).
+  to the description; file attachments are listed there too, with their Trello URL and the note
+  "file, needs a Trello login" (built). File attachments need authentication to download; the
+  page will take an optional Trello API key and token, used only for that import request and
+  never stored, to download the files into Lanes attachments. **Follow-up task** (the attachment
+  system, `pkg/storage`, is on main now).
 - **Card references:** Trello card URLs (matched by the card's `shortLink`) in descriptions and
-  link attachments that point to cards of the same export are rewritten to the imported cards;
-  once card links exist they become "relates to" links.
-- **How it runs:** a two-step API, `POST /api/import/trello/preview` (parse, validate, return
-  counts and members) and `POST /api/import/trello` (with the mapping), running in one
-  transaction; big boards are fine as a single request at LAN scale. Import errors name the
-  Trello object. An activity row of kind `board_imported` records the import.
+  link attachments that point to cards of the same export are rewritten to the imported cards
+  (built: a bare URL becomes a Markdown link titled with the card, a URL that already is a link
+  target is replaced by the card's path). **Follow-up, after card links merge:** turn them into
+  "relates to" links.
+- **How it runs:** a two-step API. Both endpoints are multipart forms with the export in the
+  field `file` and need a login; the body limit is 25 MB plus 1 MB.
+  - `POST /api/import/trello/preview` parses and validates the export and returns
+    `{board_name, is_public, summary: {lists, cards, archived_cards, labels, checklists,
+    checklist_items, comments}, members: [{id, full_name, username, suggestions: [{id, name, avatar_color}]}],
+    warnings}`. Suggestions are users whose name is the Trello full name or username, or whose
+    email starts with the username (at most 3, found with one query for all members; no email
+    or admin flag is returned). Nothing is stored.
+  - `POST /api/import/trello` takes the same `file` plus a JSON field `options`:
+    `{team_id: uuid|null, external: bool, mapping: {trello_member_id: user_id|null}}` and
+    answers 201 with the new board. Everything is written in one transaction
+    (`trelloimport.Import`); a failure leaves nothing behind. The board owner and admin is the
+    importer; mapped users become board members (role member) and card members. Chat channels
+    are notified after the commit. Errors on a card or list name it.
+  - **Permissions.** Logged in. A team target needs the same role as creating a board there
+    (team member; a non-member gets 404 like for board creation, not 403). The role and the
+    mapped users' team membership are checked inside the import transaction after a
+    `FOR SHARE` lock on the team row (membership changes lock it exclusively), so a removal
+    cannot slip in between check and write. Mapped users must exist; for a team board they must be members of the team (400 otherwise); for a personal
+    board anybody can be mapped, they become board members, which is how the board is shared.
+    (There is no deactivated-user flag yet; when it exists, mapping to such a user is refused.)
+  - **Visibility:** `team_id` set gives `team`, otherwise `private`; `external: true` gives
+    `public` (the external setting of the "External boards" task renames it later).
+  - **Limits** (an export is untrusted input). Upload 25 MB. Counted while decoding, 400 when
+    exceeded: labels 1,000, lists 1,000, members 1,000, cards 20,000, checklists 20,000,
+    actions 100,000 (nulls count). Everything nested in those items (attachments, check items,
+    id lists) is counted in a token pass before decoding, per array key and in total: check items
+    50,000, attachments 20,000, `idLabels` 100,000, `idMembers` 100,000, any other nested array
+    200,000. A single JSON string over 1 MiB is rejected there too. Trello member ids must be
+    24 hex characters.
+    Trailing data after the board and two items with the same id in one collection are
+    rejected. Texts are cut, not rejected: titles and names to 512 bytes, descriptions (with
+    the attachment list) and comments to 64 KiB, attachment addresses to 2,048 bytes, the card
+    title in a rewritten link to 100 bytes; rewriting stops growing at the cap. The importer
+    links attachment addresses it lists only if they are http(s). Imported descriptions and
+    comments are not rewritten otherwise: like all user text they are sanitised when rendered
+    (DOMPurify in the frontend Markdown component). User names for suggestions are cut to 128
+    characters and matched through an index; the match loop stops once every member has 3
+    suggestions.
+  - **Positions** are renumbered in `pos` order (1024 steps) per list, card and checklist, so
+    equal or missing `pos` values keep the export order. Cards in lists missing from the export
+    are skipped with a warning; so are comments of missing cards.
+  - **Labels:** the default labels are not created; the Trello labels are, including unnamed
+    ones. `_dark`/`_light` variants map to the base colour, `black`, no colour and unknown
+    colours become gray (unknown ones with a warning). Cover colours map the same way.
+  - **Background:** `prefs.backgroundColor` is mapped to the nearest colour preset (Trello's
+    named colours are exactly the presets); a photo becomes the gradient nearest to
+    `backgroundTopColor` (or ocean) with a warning.
+  - **Comments** without a mapped author are written by the importer as
+    `*Originally by <full name>*` followed by the text.
+  - **Frontend:** "Import from Trello" in the Create menu opens `/import/trello`: export
+    instructions, a drop zone, the preview with warnings, the member table (suggestion
+    preselected when there is exactly one, "Someone else…" searches users), owner and external
+    options and the Import button, which opens the new board.
+  - An activity row of kind `board_imported` records the import (`data` has the summary).
 - **Later:** importing a whole Trello workspace through the Trello API with key and token.
 
 ## Repository layout
