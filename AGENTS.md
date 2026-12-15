@@ -42,4 +42,5 @@ project specifics.
 - Local checks before a PR: `make check` and `make e2e` on the tip. The PR run covers the race
   tests (`go test -race`), so the local race run is only needed when the change is about
   concurrency.
-- Docs-only changes may go straight to `main` (the PR run skips them anyway).
+- `main` is protected (user, 2026-12-16): the checks `tests` and `web` must pass, so every
+  change, docs-only ones included, goes through a PR (docs-only PRs skip the tests in a minute).

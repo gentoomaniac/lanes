@@ -1,14 +1,10 @@
 name: Run Tests
 
 # Tests run on pull requests only: a change reaches main through a PR whose head passed, and
-# main is fast-forwarded to that head, so main itself is not tested again. Changes that touch
-# only docs skip the run. workflow_dispatch runs it by hand on any branch.
+# main is fast-forwarded to that head, so main itself is not tested again. workflow_dispatch
+# runs it by hand on any branch.
 on:
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
   workflow_dispatch:
 
 # A new push to the same PR cancels the run still going for the old head.
@@ -17,7 +13,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A PR that touches only docs skips tests and web. The workflow still runs, so the required
+  # checks of the branch protection report "skipped", which counts as passed, instead of
+  # waiting forever for a run that a paths filter never started.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ -z "$BASE" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          code=$(git diff --name-only "origin/$BASE...HEAD" | grep -vE '(\.md$|^docs/|^LICENSE$)' || true)
+          echo "code=$([ -n "$code" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -62,6 +81,8 @@ jobs:
         run: make test-ci
 
   web:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
