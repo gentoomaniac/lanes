@@ -6,6 +6,7 @@ import { useSession } from "../../session";
 import type { CardDetail, Comment } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
+import { useConfirm } from "../../components/Confirm";
 
 interface CardCommentsProps {
   card: CardDetail;
@@ -16,6 +17,7 @@ export function CardComments({ card, setCard }: CardCommentsProps) {
   const { user } = useSession();
   const { canEdit } = useBoard();
   const attempt = useAttempt();
+  const confirm = useConfirm();
   const [newBody, setNewBody] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
@@ -37,7 +39,13 @@ export function CardComments({ card, setCard }: CardCommentsProps) {
 
   const remove = (comment: Comment) =>
     attempt(async () => {
-      if (!window.confirm("Delete this comment?")) return;
+      const confirmed = await confirm({
+        title: "Delete comment?",
+        message: "This comment is deleted for good.",
+        confirmLabel: "Delete comment",
+        danger: true,
+      });
+      if (!confirmed) return;
       await api.delete(`/comments/${comment.id}`);
       setCard((current) => ({ ...current, comments: current.comments.filter((existing) => existing.id !== comment.id) }));
     });

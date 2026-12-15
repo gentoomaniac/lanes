@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import type { LinkType } from "../types";
 import { InlineEdit } from "./InlineEdit";
 import "./link-type-editor.css";
+import { useConfirm } from "./Confirm";
 
 interface LinkTypeEditorProps {
   /** The board whose own types are edited, or null for the global types (instance admins). */
@@ -55,6 +56,7 @@ type Change = (action: () => Promise<unknown>) => Promise<void>;
 function LinkTypeRow({ type, allTypes, change }: { type: LinkType; allTypes: LinkType[]; change: Change }) {
   const [isDeleting, setIsDeleting] = useState(false);
   const [moveTo, setMoveTo] = useState("");
+  const confirm = useConfirm();
   const patch = (fields: Partial<LinkType>) => change(() => api.patch(`/link-types/${type.id}`, fields));
   const isInUse = type.link_count > 0;
   // Links can only move to a type with the same flags that is valid for the same cards.
@@ -65,7 +67,9 @@ function LinkTypeRow({ type, allTypes, change }: { type: LinkType; allTypes: Lin
   const remove = () =>
     change(async () => {
       if (isInUse) await api.delete(`/link-types/${type.id}?move_to=${moveTo}`);
-      else if (window.confirm(`Delete the link type "${type.outward_name}"?`)) await api.delete(`/link-types/${type.id}`);
+      else if (await confirm({ title: "Delete link type?", message: `The link type "${type.outward_name}" is deleted.`, confirmLabel: "Delete link type", danger: true })) {
+        await api.delete(`/link-types/${type.id}`);
+      }
     });
 
   return (

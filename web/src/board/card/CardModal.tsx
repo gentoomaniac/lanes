@@ -19,6 +19,7 @@ import { CardComments } from "./CardComments";
 import { CardDescription } from "./CardDescription";
 import { CardLinks } from "./CardLinks";
 import "./card.css";
+import { useConfirm } from "../../components/Confirm";
 
 function Section({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
   return (
@@ -51,6 +52,7 @@ export function CardModal() {
   const navigate = useNavigate();
   const { view, canEdit, canWatch, setView, reload, showError, subscribe } = useBoard();
   const attempt = useAttempt();
+  const confirm = useConfirm();
   const [card, setCard] = useState<CardDetail | null>(null);
   const [loadError, setLoadError] = useState("");
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -148,7 +150,13 @@ export function CardModal() {
 
   const deleteCard = () =>
     attempt(async () => {
-      if (!window.confirm("Delete this card for good? This cannot be undone.")) return;
+      const confirmed = await confirm({
+        title: "Delete card?",
+        message: "This deletes the card for good. This cannot be undone.",
+        confirmLabel: "Delete card",
+        danger: true,
+      });
+      if (!confirmed) return;
       await api.delete(`/cards/${card.id}`);
       close();
     });

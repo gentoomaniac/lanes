@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { Avatar } from "../components/Avatar";
 import { BoardTiles } from "../components/BoardTiles";
+import { useConfirm } from "../components/Confirm";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
 import { InlineEdit } from "../components/InlineEdit";
 import { InviteLinks } from "../components/InviteLinks";
@@ -23,6 +24,7 @@ export function TeamPage() {
   const { teamId } = useParams();
   const navigate = useNavigate();
   const { user } = useSession();
+  const confirm = useConfirm();
   const [team, setTeam] = useState<Team | null>(null);
   const [boards, setBoards] = useState<Board[]>([]);
   const [error, setError] = useState("");
@@ -59,7 +61,13 @@ export function TeamPage() {
 
   const leaveOrRemove = async (member: TeamMember) => {
     const isSelf = member.user_id === user.id;
-    if (!window.confirm(isSelf ? `Leave ${team.name}?` : `Remove ${member.name} from ${team.name}?`)) return;
+    const confirmed = await confirm({
+      title: isSelf ? "Leave team?" : "Remove member?",
+      message: isSelf ? `You leave ${team.name}.` : `${member.name} is removed from ${team.name}.`,
+      confirmLabel: isSelf ? "Leave team" : "Remove member",
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       await api.delete(`/teams/${team.id}/members/${member.user_id}`);
       if (isSelf) navigate("/");
@@ -70,7 +78,13 @@ export function TeamPage() {
   };
 
   const deleteTeam = async () => {
-    if (!window.confirm(`Delete ${team.name} and all of its boards for good?`)) return;
+    const confirmed = await confirm({
+      title: "Delete team?",
+      message: `This deletes ${team.name} and all of its boards for good.`,
+      confirmLabel: "Delete team",
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       await api.delete(`/teams/${team.id}`);
       navigate("/");

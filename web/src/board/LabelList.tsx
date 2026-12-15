@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import type { Label } from "../types";
 import { useBoard } from "./BoardContext";
 import { colorValue, PALETTE } from "./colors";
+import { useConfirm } from "../components/Confirm";
 
 interface LabelListProps {
   /** With these two, every label gets a checkbox (the card's label picker). */
@@ -75,6 +76,7 @@ interface LabelFormProps {
 
 function LabelForm({ label, onDone, onDeleted }: LabelFormProps) {
   const { view, showError } = useBoard();
+  const confirm = useConfirm();
   const [name, setName] = useState(label?.name ?? "");
   const [color, setColor] = useState(label?.color ?? "green");
 
@@ -89,7 +91,9 @@ function LabelForm({ label, onDone, onDeleted }: LabelFormProps) {
   };
 
   const remove = async () => {
-    if (!label || !window.confirm("Delete this label from the board and all its cards?")) return;
+    if (!label) return;
+    const confirmed = await confirm({ title: "Delete label?", message: "The label is removed from the board and all its cards.", confirmLabel: "Delete label", danger: true });
+    if (!confirmed) return;
     try {
       await api.delete(`/labels/${label.id}`);
       onDeleted(label);

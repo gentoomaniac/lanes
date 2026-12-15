@@ -3,6 +3,7 @@ import { Composer } from "../../components/Composer";
 import { InlineEdit } from "../../components/InlineEdit";
 import type { CardDetail, Checklist, ChecklistItem } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
+import { useConfirm } from "../../components/Confirm";
 
 interface CardChecklistsProps {
   card: CardDetail;
@@ -12,6 +13,7 @@ interface CardChecklistsProps {
 export function CardChecklists({ card, setCard }: CardChecklistsProps) {
   const { canEdit } = useBoard();
   const attempt = useAttempt();
+  const confirm = useConfirm();
 
   const updateChecklist = (checklistId: string, update: (checklist: Checklist) => Checklist | null) =>
     setCard((current) => ({
@@ -46,7 +48,13 @@ export function CardChecklists({ card, setCard }: CardChecklistsProps) {
 
   const deleteChecklist = (checklist: Checklist) =>
     attempt(async () => {
-      if (!window.confirm(`Delete the checklist "${checklist.title}"?`)) return;
+      const confirmed = await confirm({
+        title: "Delete checklist?",
+        message: `The checklist "${checklist.title}" and its items are deleted.`,
+        confirmLabel: "Delete checklist",
+        danger: true,
+      });
+      if (!confirmed) return;
       await api.delete(`/checklists/${checklist.id}`);
       updateChecklist(checklist.id, () => null);
     });

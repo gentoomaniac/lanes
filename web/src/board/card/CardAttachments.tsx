@@ -4,6 +4,7 @@ import { useSession } from "../../session";
 import type { Attachment, CardDetail } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
+import { useConfirm } from "../../components/Confirm";
 
 type SetCard = (update: (card: CardDetail) => CardDetail) => void;
 
@@ -60,11 +61,18 @@ export function CardAttachments({ card, setCard, uploads, onUpload, onSetCover }
   const { user } = useSession();
   const { canEdit, isAdmin } = useBoard();
   const attempt = useAttempt();
+  const confirm = useConfirm();
   const fileInput = useRef<HTMLInputElement>(null);
 
   const remove = (attachment: Attachment) =>
     attempt(async () => {
-      if (!window.confirm(`Delete "${attachment.filename}"?`)) return;
+      const confirmed = await confirm({
+        title: "Delete attachment?",
+        message: `"${attachment.filename}" is deleted from the card.`,
+        confirmLabel: "Delete attachment",
+        danger: true,
+      });
+      if (!confirmed) return;
       await api.delete(`/attachments/${attachment.id}`);
       setCard((current) => ({
         ...current,

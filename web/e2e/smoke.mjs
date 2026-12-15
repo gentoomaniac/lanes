@@ -22,7 +22,11 @@ page.on("console", (message) => {
   if (message.type() === "error" && !message.text().includes("401")) problems.push(`console: ${message.text()}`);
 });
 page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
-page.on("dialog", (dialog) => void dialog.accept());
+// The app has its own confirm dialogs; a native one means something still calls window.confirm.
+page.on("dialog", (dialog) => {
+  problems.push(`native dialog: ${dialog.message()}`);
+  void dialog.dismiss();
+});
 
 const step = (name) => console.log(`- ${name}`);
 const shot = (name) => page.screenshot({ path: `${shotsDir}/${name}.png` });

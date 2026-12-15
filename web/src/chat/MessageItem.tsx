@@ -7,6 +7,7 @@ import { ChatComposer } from "./ChatComposer";
 import { MessageBody } from "./MessageBody";
 import { formatAgo, formatTime } from "./time";
 import type { ChatMember, ChatMessage } from "./types";
+import { useConfirm } from "../components/Confirm";
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -22,11 +23,13 @@ export function MessageItem({ message, members, canWrite, onOpenThread, onChange
   const { user } = useSession();
   const [isEditing, setIsEditing] = useState(false);
   const [error, setError] = useState("");
+  const confirm = useConfirm();
   const isOwn = message.user_id === user?.id;
   const canChange = isOwn && canWrite && !message.deleted;
 
   const remove = async () => {
-    if (!confirm("Delete this message?")) return;
+    const confirmed = await confirm({ title: "Delete message?", message: "This message is removed for everyone.", confirmLabel: "Delete message", danger: true });
+    if (!confirmed) return;
     try {
       await api.delete(`/chat/messages/${message.id}`);
       onChanged({ ...message, body: "", deleted: true });
