@@ -72,3 +72,5 @@
 19. **In-app dialogs** (2026-12-15). Every browser confirm replaced by a shared in-app dialog
    (`useConfirm`): specific titles and labels, red for destructive actions, type the title to
    delete a board, focus trap, Escape and Enter; e2e fails on any native dialog.
+20. **User filter in the admin Boards tab** (2026-12-15). Pick a user (combobox over all accounts)
+   and an owner/member relation; Team and Owner columns. Reviewed by Sonnet and GPT 6.1 Sol.
