@@ -293,6 +293,101 @@ try {
   } catch (error) {
     problems.push(`live updates: the second user did not see the change (${error.message})`);
   }
+
+  step("chat: two users talk in the board channel");
+  const members = (await api(`/boards/${boardId}`)).members;
+  const observer = members.find((member) => member.name === "Olive Observer");
+  await apiSend("PATCH", `/boards/${boardId}/members/${observer.user_id}`, { role: "member" });
+  const openChat = async (target) => {
+    if (!(await target.$(".chat-panel:not([hidden])"))) await target.click(".chat-rail-button");
+    await target.waitForSelector(".chat-panel:not([hidden]) .chat-editor");
+  };
+  const closeChat = async (target) => {
+    await target.click('.chat-panel [aria-label="Close chat"]');
+    await target.waitForSelector(".chat-panel", { hidden: true });
+  };
+  const send = async (target, typeSteps) => {
+    await target.click(".chat-editor");
+    for (const text of typeSteps) await target.keyboard.type(text);
+    await target.keyboard.press("Enter");
+  };
+  await otherPage.reload();
+  await otherPage.waitForSelector(".board-page");
+  await openChat(page);
+  const boardWidthWithChat = await page.$eval(".board-page", (el) => el.getBoundingClientRect().width);
+  if (boardWidthWithChat > 1280 - 360 - 44 + 1) problems.push(`chat: the panel does not push the board aside (${boardWidthWithChat}px wide)`);
+  const channelTitle = await page.$eval(".chat-header h2", (el) => el.textContent);
+  if (!channelTitle.includes("Sprint board")) problems.push(`chat: the board's channel is not preselected ("${channelTitle}")`);
+
+  await page.click(".chat-editor");
+  await page.keyboard.type("hey @Oli");
+  await page.waitForSelector(".chat-picker .member-picker-result");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("see #ship");
+  await page.waitForSelector(".chat-picker .card-picker-result");
+  await page.click(".chat-picker .card-picker-result");
+  await page.keyboard.type("please");
+  await shot("11-chat-composer");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".chat-message .chat-chip-card");
+  await sleep(300);
+
+  try {
+    await otherPage.waitForFunction(() => document.querySelector(".chat-rail .chat-badge.mention")?.textContent === "1", { timeout: 5000 });
+  } catch {
+    problems.push("chat: the second user got no unread badge for the mention");
+  }
+  await openChat(otherPage);
+  await otherPage.waitForSelector(".chat-message .chat-chip-card");
+  await sleep(500);
+  if (await otherPage.$(".chat-rail .chat-badge")) problems.push("chat: the badge stays after reading the channel");
+  const received = await otherPage.$eval(".chat-message", (el) => el.textContent);
+  if (!received.includes("@Olive Observer") || !received.includes("#Ship it")) problems.push(`chat: message text is wrong: "${received}"`);
+  await otherPage.screenshot({ path: `${shotsDir}/12-chat-other.png` });
+
+  await otherPage.click(".chat-chip-card");
+  await otherPage.waitForSelector(".card-dialog");
+  if (!(await otherPage.$eval(".card-dialog-title", (el) => el.textContent)).includes("Ship it")) problems.push("chat: the card chip opened the wrong card");
+  await otherPage.keyboard.press("Escape");
+  await otherPage.waitForSelector(".card-dialog", { hidden: true });
+
+  await otherPage.hover(".chat-message");
+  await otherPage.click('.chat-message [aria-label="Reply in thread"]');
+  await otherPage.waitForSelector(".chat-header h2 small");
+  await otherPage.waitForSelector(".chat-editor");
+  await send(otherPage, ["on it"]);
+  await otherPage.waitForSelector(".chat-message + .chat-message");
+  try {
+    await page.waitForFunction(() => document.querySelector(".chat-thread-link")?.textContent.includes("1 reply"), { timeout: 5000 });
+  } catch {
+    problems.push("chat: the first user did not see the thread reply live");
+  }
+  await page.click(".chat-thread-link");
+  await page.waitForSelector(".chat-message + .chat-message");
+  await shot("13-chat-thread");
+  await page.click('.chat-panel [aria-label="Back"]');
+  await page.waitForSelector(".chat-thread-link");
+
+  await page.hover(".chat-message");
+  await page.click('.chat-message [aria-label="Edit message"]');
+  await page.waitForSelector(".chat-message .chat-editor");
+  await page.keyboard.type(" edited");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".chat-message-edited"));
+
+  step("chat: a hidden card shows as a placeholder");
+  await otherPage.click('.chat-panel [aria-label="Back"]');
+  const secret = await apiSend("POST", "/boards", { title: "Private notes", visibility: "private" });
+  const secretLists = await apiSend("POST", `/boards/${secret.id}/lists`, { title: "Notes" });
+  const secretCard = await apiSend("POST", `/lists/${secretLists.id}/cards`, { title: "Salary talk" });
+  const channels = await api("/chat/channels");
+  const sprintChannel = channels.find((channel) => channel.name === "Sprint board");
+  await apiSend("POST", `/chat/channels/${sprintChannel.id}/messages`, { body: `secret: #card:${secretCard.id}` });
+  await otherPage.waitForFunction(() => document.body.textContent.includes("#hidden card"), { timeout: 5000 });
+  if ((await otherPage.content()).includes("Salary talk")) problems.push("chat: the title of a hidden card reached the second user");
+  await otherPage.screenshot({ path: `${shotsDir}/14-chat-hidden-card.png` });
+  await closeChat(otherPage);
+
   await other.close();
 
   step("public board while logged out");
@@ -321,6 +416,7 @@ try {
   await page.goto(`${baseUrl}/b/${boardId}`);
   await page.waitForSelector(".card-front");
   await shot("08z-board-phone-light");
+  if (await page.$(".chat-panel:not([hidden])")) await closeChat(page); // on phones it covers the board
   await page.click(".card-front");
   await page.waitForSelector(".card-dialog");
   await shot("08z2-card-phone-light");
@@ -342,6 +438,8 @@ try {
   await shot("07-card-dark");
   await page.keyboard.press("Escape");
   await shot("08-board-dark");
+  await openChat(page);
+  await shot("08a-chat-dark");
   await page.keyboard.press("f");
   await page.waitForSelector(".filter-panel");
   await sleep(200);
@@ -353,6 +451,8 @@ try {
 
   step("phone width");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await shot("09-chat-phone");
+  await closeChat(page);
   await shot("09-board-phone");
   await page.click(".card-front");
   await page.waitForSelector(".card-dialog");
