@@ -2,3 +2,5 @@ dist/
 /bin/
 /web/node_modules/
 /web/dist/
+# Agent worktrees and local Claude state
+/.claude/
