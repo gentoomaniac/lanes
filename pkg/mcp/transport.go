@@ -21,7 +21,13 @@ func NewHTTPHandler(api http.Handler) http.Handler {
 	server := NewServer(bearerClient(api))
 	// Stateless: no session to remember, so each request stands on its own token.
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+		&mcp.StreamableHTTPOptions{
+			Stateless: true, JSONResponse: true,
+			// Behind the reverse proxy a request comes from localhost with the public Host
+			// header, which the default DNS rebinding check refuses. It protects servers that
+			// trust the network; this one trusts only a bearer token.
+			DisableLocalhostProtection: true,
+		})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := bearerToken(r.Header)

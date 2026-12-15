@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/mcp"
 	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
@@ -75,6 +76,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.startTrelloImportWorkers(ctx)
 	go s.cleanUpTrello(ctx)
 	s.registerRoutes()
+	// Not a Server.handle route: it is no part of the JSON API (openapi.json) and does its own
+	// token check. The MCP tools call this very mux, so they pass the same auth and permissions.
+	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux))
 	return s.mux
 }
 
