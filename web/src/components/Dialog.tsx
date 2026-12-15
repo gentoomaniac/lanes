@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 interface DialogProps {
   title: string;
@@ -8,7 +9,11 @@ interface DialogProps {
   className?: string;
 }
 
-/** Modal with a backdrop; Esc and a click on the backdrop close it. */
+/**
+ * Modal with a backdrop; Esc and a click on the backdrop close it. Rendered into <body>,
+ * because an ancestor with backdrop-filter (the board header) would become the containing
+ * block of the fixed backdrop.
+ */
 export function Dialog({ title, onClose, children, className = "" }: DialogProps) {
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -18,7 +23,7 @@ export function Dialog({ title, onClose, children, className = "" }: DialogProps
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
       className="backdrop"
       onMouseDown={(event) => {
@@ -28,7 +33,8 @@ export function Dialog({ title, onClose, children, className = "" }: DialogProps
       <div className={`dialog ${className}`} role="dialog" aria-label={title}>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

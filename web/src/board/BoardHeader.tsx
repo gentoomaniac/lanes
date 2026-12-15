@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api, errorMessage } from "../api";
 import { AvatarStack } from "../components/Avatar";
 import { VISIBILITY_LABELS } from "../components/CreateBoardDialog";
@@ -7,6 +8,7 @@ import { Popover } from "../components/Popover";
 import { useSession } from "../session";
 import type { Board, Visibility } from "../types";
 import { useBoard } from "./BoardContext";
+import { BoardSettings } from "./BoardSettings";
 
 const VISIBILITY_ICONS: Record<Visibility, "lock" | "team" | "globe"> = { private: "lock", team: "team", public: "globe" };
 const VISIBILITY_NAMES: Record<Visibility, string> = { private: "Private", team: "Team", public: "Public" };
@@ -15,6 +17,7 @@ export function BoardHeader() {
   const { view, isAdmin, setView, showError } = useBoard();
   const { user } = useSession();
   const { board } = view;
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const patchBoard = async (patch: Partial<Pick<Board, "title" | "visibility">>) => {
     try {
@@ -78,6 +81,12 @@ export function BoardHeader() {
       )}
       <span className="spacer" />
       <AvatarStack people={view.members} max={5} />
+      {user && (
+        <button className="board-button icon" aria-label="Board menu" title="Board menu" onClick={() => setIsSettingsOpen(true)}>
+          <Icon name="more" size={16} />
+        </button>
+      )}
+      {isSettingsOpen && <BoardSettings onClose={() => setIsSettingsOpen(false)} />}
     </header>
   );
 }

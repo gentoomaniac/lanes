@@ -1,0 +1,211 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router";
+import { api } from "../api";
+import { Avatar } from "../components/Avatar";
+import { BackgroundPicker } from "../components/BackgroundPicker";
+import { Dialog, DialogHeader } from "../components/Dialog";
+import { UserSearch } from "../components/UserSearch";
+import { useSession } from "../session";
+import type { ArchivedItems, Board, BoardRole, CardDetail } from "../types";
+import { useAttempt, useBoard } from "./BoardContext";
+import { LabelList } from "./LabelList";
+import { toSummary, upsertCard } from "./model";
+import "./board-settings.css";
+
+const ROLES: BoardRole[] = ["admin", "member", "observer"];
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="settings-section">
+      <h3>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+export function BoardSettings({ onClose }: { onClose: () => void }) {
+  const { view, isAdmin, setView, reload } = useBoard();
+  const { user } = useSession();
+  const attempt = useAttempt();
+  const navigate = useNavigate();
+  const boardId = view.board.id;
+
+  const changeBackground = (background: string) =>
+    attempt(async () => {
+      const updated = await api.patch<Board>(`/boards/${boardId}`, { background });
+      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+    });
+
+  const changeRole = (userId: string, role: string) =>
+    attempt(async () => {
+      await api.patch(`/boards/${boardId}/members/${userId}`, { role });
+      await reload();
+    });
+
+  const addMember = (userId: string) =>
+    attempt(async () => {
+      await api.post(`/boards/${boardId}/members`, { user_id: userId, role: "member" });
+      await reload();
+    });
+
+  const removeMember = (userId: string) =>
+    attempt(async () => {
+      const isSelf = userId === user?.id;
+      if (!window.confirm(isSelf ? "Leave this board?" : "Remove this member from the board?")) return;
+      await api.delete(`/boards/${boardId}/members/${userId}`);
+      if (isSelf && view.board.visibility !== "public") navigate("/");
+      else await reload();
+    });
+
+  const archiveBoard = () =>
+    attempt(async () => {
+      if (!window.confirm("Archive this board? It disappears from your boards.")) return;
+      await api.patch(`/boards/${boardId}`, { archived: true });
+      navigate("/");
+    });
+
+  const deleteBoard = () =>
+    attempt(async () => {
+      if (!window.confirm(`Delete "${view.board.title}" with all its lists and cards for good?`)) return;
+      await api.delete(`/boards/${boardId}`);
+      navigate("/");
+    });
+
+  return (
+    <Dialog title="Board settings" onClose={onClose} className="settings-dialog">
+      <DialogHeader title="Board settings" onClose={onClose} />
+      <div className="dialog-body stack">
+        {isAdmin && (
+          <Section title="Background">
+            <BackgroundPicker value={view.board.background} onChange={(background) => void changeBackground(background)} />
+          </Section>
+        )}
+
+        <Section title={`Members (${view.members.length})`}>
+          <ul className="member-list">
+            {view.members.map((member) => (
+              <li key={member.user_id} className="member-row">
+                <Avatar name={member.name} color={member.avatar_color} size="sm" />
+                <span className="member-name">
+                  {member.name}
+                  {member.user_id === user?.id && " (you)"}
+                </span>
+                {isAdmin ? (
+                  <select aria-label={`Role of ${member.name}`} value={member.role} onChange={(e) => void changeRole(member.user_id, e.target.value)}>
+                    {ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {role}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="role-badge">{member.role}</span>
+                )}
+                {(isAdmin || member.user_id === user?.id) && (
+                  <button className="button" onClick={() => void removeMember(member.user_id)}>
+                    {member.user_id === user?.id ? "Leave" : "Remove"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {isAdmin && <UserSearch excludedUserIds={view.members.map((member) => member.user_id)} onPick={(picked) => void addMember(picked.id)} />}
+        </Section>
+
+        <Section title="Labels">
+          <LabelList />
+        </Section>
+
+        <ArchivedSection />
+
+        {isAdmin && (
+          <Section title="Danger zone">
+            <div className="row">
+              <button className="button" onClick={() => void archiveBoard()}>
+                Archive board
+              </button>
+              <button className="button danger" onClick={() => void deleteBoard()}>
+                Delete board
+              </button>
+            </div>
+          </Section>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function ArchivedSection() {
+  const { view, canEdit, setView } = useBoard();
+  const attempt = useAttempt();
+  const [archived, setArchived] = useState<ArchivedItems | null>(null);
+
+  useEffect(() => {
+    api.get<ArchivedItems>(`/boards/${view.board.id}/archived`).then(setArchived);
+  }, [view.board.id]);
+
+  const restoreList = (listId: string) =>
+    attempt(async () => {
+      const restored = await api.patch<ArchivedItems["lists"][number]>(`/lists/${listId}`, { archived: false });
+      setArchived((current) => current && { ...current, lists: current.lists.filter((list) => list.id !== listId) });
+      setView((current) => ({ ...current, lists: [...current.lists, restored] }));
+    });
+
+  const restoreCard = (cardId: string) =>
+    attempt(async () => {
+      const restored = await api.patch<CardDetail>(`/cards/${cardId}`, { archived: false });
+      setArchived((current) => current && { ...current, cards: current.cards.filter((card) => card.id !== cardId) });
+      setView((current) => ({ ...current, cards: upsertCard(current.cards, toSummary(restored)) }));
+    });
+
+  const deleteCard = (cardId: string) =>
+    attempt(async () => {
+      if (!window.confirm("Delete this card for good?")) return;
+      await api.delete(`/cards/${cardId}`);
+      setArchived((current) => current && { ...current, cards: current.cards.filter((card) => card.id !== cardId) });
+    });
+
+  return (
+    <Section title="Archived items">
+      {!archived ? (
+        <p className="hint">Loading…</p>
+      ) : archived.lists.length + archived.cards.length === 0 ? (
+        <p className="hint">Nothing is archived.</p>
+      ) : (
+        <ul className="archived-list">
+          {archived.lists.map((list) => (
+            <li key={list.id} className="archived-row">
+              <span className="archived-title">
+                <span className="role-badge">List</span> {list.title}
+              </span>
+              {canEdit && (
+                <button className="button" onClick={() => void restoreList(list.id)}>
+                  Restore
+                </button>
+              )}
+            </li>
+          ))}
+          {archived.cards.map((card) => (
+            <li key={card.id} className="archived-row">
+              <span className="archived-title">
+                <span className="role-badge">Card</span> {card.title}
+              </span>
+              {canEdit && (
+                <>
+                  <button className="button" onClick={() => void restoreCard(card.id)}>
+                    Restore
+                  </button>
+                  {card.archived && (
+                    <button className="button danger" onClick={() => void deleteCard(card.id)}>
+                      Delete
+                    </button>
+                  )}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
