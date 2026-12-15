@@ -1,6 +1,6 @@
 import { DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, Outlet, useLocation, useParams } from "react-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError, errorMessage } from "../api";
 import { backgroundStyle } from "../backgrounds";
 import { Composer } from "../components/Composer";
@@ -9,15 +9,19 @@ import type { BoardView, List, MoveResult } from "../types";
 import { BoardContext, type BoardContextValue } from "./BoardContext";
 import { BoardHeader } from "./BoardHeader";
 import { ListColumn } from "./ListColumn";
+import { useBoardEvents, type BoardEvent } from "./liveUpdates";
 import { moveCardLocally, moveListLocally, sortedLists } from "./model";
 import "./board.css";
 
 const ERROR_TOAST_MS = 6000;
+/** Several events often arrive together (a move sends one per request); one refetch covers them. */
+const REFETCH_DEBOUNCE_MS = 150;
 
 export function BoardPage() {
   const { boardId } = useParams();
   const { user } = useSession();
   const location = useLocation();
+  const navigate = useNavigate();
   const [view, setView] = useState<BoardView | null>(null);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [toast, setToast] = useState("");
@@ -35,6 +39,38 @@ export function BoardPage() {
     setView(null);
     void reload();
   }, [reload, user?.id]);
+
+  // Live updates: other tabs' changes are applied by refetching, but never in the middle of a
+  // drag, which would pull the cards from under the pointer.
+  const listeners = useRef(new Set<(event: BoardEvent) => void>());
+  const subscribe = useCallback((listener: (event: BoardEvent) => void) => {
+    listeners.current.add(listener);
+    return () => void listeners.current.delete(listener);
+  }, []);
+  const isDragging = useRef(false);
+  const isRefetchQueued = useRef(false);
+  const refetchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const refetchFromEvent = useCallback(async () => {
+    if (isDragging.current) {
+      isRefetchQueued.current = true;
+      return;
+    }
+    try {
+      setView(await api.get<BoardView>(`/boards/${boardId}`));
+    } catch (e) {
+      // The board is gone or no longer visible to this user. Other failures keep the current view.
+      if (e instanceof ApiError && e.status === 404) navigate("/", { state: { notice: "That board is no longer available to you." } });
+      if (e instanceof ApiError && e.status === 401) setLoadError(e);
+    }
+  }, [boardId, navigate]);
+
+  const isLive = useBoardEvents(boardId, (event) => {
+    listeners.current.forEach((listener) => listener(event));
+    clearTimeout(refetchTimer.current);
+    refetchTimer.current = setTimeout(() => void refetchFromEvent(), REFETCH_DEBOUNCE_MS);
+  });
+  useEffect(() => () => clearTimeout(refetchTimer.current), []);
 
   useEffect(() => {
     if (!toast) return;
@@ -59,8 +95,9 @@ export function BoardPage() {
       setView: setView as BoardContextValue["setView"],
       reload,
       showError: setToast,
+      subscribe,
     };
-  }, [view, reload]);
+  }, [view, reload, subscribe]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;
@@ -77,8 +114,8 @@ export function BoardPage() {
 
   /** Optimistic move: apply locally, tell the server, refetch if it renumbered or failed. */
   const handleDragEnd = async ({ type, draggableId, source, destination }: DropResult) => {
-    if (!destination || (destination.droppableId === source.droppableId && destination.index === source.index)) return;
     try {
+      if (!destination || (destination.droppableId === source.droppableId && destination.index === source.index)) return;
       if (type === "LIST") {
         setView((current) => current && moveListLocally(current, draggableId, destination.index));
         const result = await api.post<MoveResult>(`/lists/${draggableId}/move`, { index: destination.index });
@@ -91,6 +128,14 @@ export function BoardPage() {
     } catch (e) {
       setToast(errorMessage(e));
       await reload();
+    } finally {
+      // The drag counts as running until the server has the move, so a refetch queued meanwhile
+      // cannot overwrite the optimistic update with stale positions.
+      isDragging.current = false;
+      if (isRefetchQueued.current) {
+        isRefetchQueued.current = false;
+        void refetchFromEvent();
+      }
     }
   };
 
@@ -103,7 +148,7 @@ export function BoardPage() {
     <BoardContext.Provider value={context}>
       <div className="board-page" style={backgroundStyle(view.board.background)}>
         <BoardHeader />
-        <DragDropContext onDragEnd={(result) => void handleDragEnd(result)}>
+        <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
           <Droppable droppableId="board" type="LIST" direction="horizontal">
             {(provided) => (
               <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
@@ -122,6 +167,7 @@ export function BoardPage() {
             )}
           </Droppable>
         </DragDropContext>
+        {!isLive && <div className="live-status">Reconnecting…</div>}
         {toast && (
           <div className="toast" role="alert">
             {toast}

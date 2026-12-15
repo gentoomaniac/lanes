@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { api, errorMessage } from "../api";
 import { BoardTiles } from "../components/BoardTiles";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
@@ -16,6 +16,8 @@ function Section({ title, children }: { title: ReactNode; children: ReactNode })
 }
 
 export function HomePage() {
+  /** Why the user was sent here, e.g. the board they were on was deleted. */
+  const notice = (useLocation().state as { notice?: string } | null)?.notice;
   const [groups, setGroups] = useState<BoardGroups | null>(null);
   const [error, setError] = useState("");
   /** Set while the create dialog is open: the preselected team, null for personal. */
@@ -31,6 +33,7 @@ export function HomePage() {
 
   return (
     <main className="page">
+      {notice && <p className="home-notice">{notice}</p>}
       {groups.starred.length > 0 && (
         <Section title="★ Starred boards">
           <BoardTiles boards={groups.starred} onChanged={load} />

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useNavigate, useParams } from "react-router";
-import { api, errorMessage } from "../../api";
+import { api, ApiError, errorMessage } from "../../api";
 import { Avatar, AvatarStack } from "../../components/Avatar";
 import { Dialog } from "../../components/Dialog";
 import { Icon, type IconName } from "../../components/Icon";
@@ -46,7 +46,7 @@ function SidebarPopover({ icon, label, children }: { icon: IconName; label: stri
 export function CardModal() {
   const { boardId, cardId } = useParams();
   const navigate = useNavigate();
-  const { view, canEdit, setView, reload } = useBoard();
+  const { view, canEdit, setView, reload, showError, subscribe } = useBoard();
   const attempt = useAttempt();
   const [card, setCard] = useState<CardDetail | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -57,6 +57,27 @@ export function CardModal() {
     setCard(null);
     api.get<CardDetail>(`/cards/${cardId}`).then(setCard, (e) => setLoadError(errorMessage(e)));
   }, [cardId]);
+
+  // Live updates: refetch when another tab changed this card (or something whose card is
+  // unknown), and close the dialog when the card is gone or was archived meanwhile.
+  const isArchived = useRef(false);
+  isArchived.current = card?.archived ?? false;
+  useEffect(
+    () =>
+      subscribe((event) => {
+        if (event.card_id && event.card_id !== cardId) return;
+        const closeWithNotice = (notice: string) => {
+          showError(notice);
+          close();
+        };
+        if (event.type === "card.deleted") return closeWithNotice("This card was deleted.");
+        api.get<CardDetail>(`/cards/${cardId}`).then(
+          (fresh) => (fresh.archived && !isArchived.current ? closeWithNotice("This card was archived.") : setCard(fresh)),
+          (e) => e instanceof ApiError && e.status === 404 && closeWithNotice("This card is no longer available."),
+        );
+      }),
+    [subscribe, cardId, close, showError],
+  );
 
   // Keeps the card front on the board in step with every change made in the dialog.
   useEffect(() => {

@@ -1,5 +1,6 @@
 // A small typed fetch wrapper. Every request carries the CSRF header the server requires on
-// mutations; a 401 tells the session that the login is gone.
+// mutations; a 401 tells the session that the login is gone. Each tab also names itself, so that
+// the events its own changes cause can be told apart from other people's (see board/liveUpdates.ts).
 
 export class ApiError extends Error {
   constructor(
@@ -11,6 +12,9 @@ export class ApiError extends Error {
 }
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** Random per tab; not crypto.randomUUID, which browsers only offer on secure origins. */
+export const clientId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 let onUnauthorized: () => void = () => {};
 
@@ -24,6 +28,7 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
     method,
     headers: {
       "X-Requested-With": "lanes",
+      "X-Client-Id": clientId,
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
