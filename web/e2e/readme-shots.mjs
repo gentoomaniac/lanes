@@ -130,7 +130,10 @@ for (const person of people) {
   const initials = person.name.split(" ").map((part) => part[0]).join("");
   await client.request("POST", "/auth/register", { email: person.email, name: person.name, password });
   // The first account is the admin, who opens registration for the others.
-  if (person === people[0]) await client.request("PATCH", "/admin/settings", { registration_mode: "open" });
+  if (person === people[0]) {
+    await client.request("POST", "/me/sudo", { password }); // changing server settings needs the password again
+    await client.request("PATCH", "/admin/settings", { registration_mode: "open" });
+  }
   await client.upload("PUT", "/me/avatar", await paint("avatar", 256, 256, { initials, colour: person.colour }), "avatar.png", "image/png");
   client.id = (await client.request("GET", "/me")).id;
   clients[person.name.split(" ")[0]] = client;
