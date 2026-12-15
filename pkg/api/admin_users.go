@@ -113,7 +113,11 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, me *user) er
 // notifyUserRevoked tells every server process to end the user's open event streams. Inside the
 // transaction, NOTIFY is only sent once the sessions are really gone.
 func notifyUserRevoked(ctx context.Context, tx pgx.Tx, userID string) error {
-	payload, err := json.Marshal(userEvent{Type: "user.revoked", UserID: userID})
+	return notifyUser(ctx, tx, userEvent{Type: "user.revoked", UserID: userID})
+}
+
+func notifyUser(ctx context.Context, tx pgx.Tx, e userEvent) error {
+	payload, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
@@ -223,6 +227,9 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			return err
 		}
 		if _, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, targetID); err != nil {
+			return err
+		}
+		if err := revokeAPITokens(r.Context(), tx, targetID); err != nil {
 			return err
 		}
 		return notifyUserRevoked(r.Context(), tx, targetID)

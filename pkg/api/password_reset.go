@@ -234,6 +234,9 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 		if _, err := tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
+		if err := revokeAPITokens(r.Context(), tx, userID); err != nil {
+			return err
+		}
 		return notifyUserRevoked(r.Context(), tx, userID)
 	})
 	if err != nil {

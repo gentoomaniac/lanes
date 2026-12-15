@@ -38,6 +38,8 @@ type Server struct {
 	hub *hub
 	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
 	mailLimit *rateLimiter
+	// tokenLimit caps the requests of one API token, see api_tokens.go.
+	tokenLimit *rateLimiter
 	// resetByUser and resetByIP cap the "forgot password" requests, see password_reset.go.
 	resetByUser, resetByIP, resetAttemptsByIP *rateLimiter
 	// resetSlots holds a token while a password reset hashes its new password.
@@ -55,6 +57,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s := &Server{
 		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
 		mailLimit:         newRateLimiter(mailsPerUserPerHour, rateWindow),
+		tokenLimit:        newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:       newRateLimiter(resetMailsPerUserPerHour, rateWindow),
 		resetByIP:         newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
 		resetAttemptsByIP: newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
@@ -69,6 +72,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	go s.cleanUpTrello(ctx)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
+	s.registerAPITokenRoutes()
 	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
 	s.registerAdminUserRoutes()
@@ -145,14 +149,23 @@ func (s *Server) wrap(h handler, loginRequired bool, limit bodyLimit) http.Handl
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginRequired bool) error {
-	isMutation := r.Method != http.MethodGet && r.Method != http.MethodHead
-	if isMutation && r.Header.Get(csrfHeader) != csrfValue {
-		return newError(http.StatusForbidden, "missing "+csrfHeader+": "+csrfValue+" header")
-	}
-	me, err := s.currentUser(r)
+	auth, err := s.authenticate(r)
 	if err != nil {
 		return err
 	}
+	// Browsers attach cookies on their own, so a cookie session needs the CSRF header. A bearer
+	// token is sent on purpose by the caller and is not, hence no check for it.
+	isMutation := r.Method != http.MethodGet && r.Method != http.MethodHead
+	if isMutation && !auth.usesToken() && r.Header.Get(csrfHeader) != csrfValue {
+		return newError(http.StatusForbidden, "missing "+csrfHeader+": "+csrfValue+" header")
+	}
+	if auth.usesToken() {
+		if err := s.admitToken(w, r, auth.tokenID); err != nil {
+			return err
+		}
+	}
+	me := auth.user
+	r = withAuth(r, auth)
 	if loginRequired && me == nil {
 		return errUnauthorized
 	}

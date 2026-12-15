@@ -41,6 +41,8 @@ browser ──HTTP :8080──▶ nginx (web container)
 users(id, email unique, name, password_hash, avatar_color, theme, is_admin, created_at,
       must_change_password, deactivated, last_login_at)
 sessions(token_hash pk, user_id, created_at, expires_at)
+api_tokens(id, user_id, name, token_hash unique, prefix, created_at, expires_at NULL, last_used_at NULL,
+           revoked_at NULL)
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
 boards(id, title, team_id NULL, owner_id, visibility: private|team|public,
@@ -98,8 +100,8 @@ board admin, which is recorded in the board's activity.
 
 ## API
 
-JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutations need the
-`X-Requested-With: lanes` header. Timestamps are RFC 3339.
+JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutations by a browser session need the
+`X-Requested-With: lanes` header; requests with an API token (below) do not. Timestamps are RFC 3339.
 
 | Method & path | Body / notes |
 |---------------|--------------|
@@ -107,6 +109,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
 | `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, avatar_color, password?, current_password?}` |
+| `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?}` (the secret is in this one response only) / revoke |
 | `GET /api/users?q=` | search users by name/email (for invites) |
 | `GET /api/teams` / `POST /api/teams` | my teams / create `{name, description}` |
 | `GET/PATCH/DELETE /api/teams/{id}` | team with members |
@@ -148,7 +151,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, smtp_*, public_url, mail_enabled}`, see "Registration modes" and "Email" |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
-| `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions, like deactivating; the last active admin cannot be demoted or deactivated (409) |
+| `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
 | `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
@@ -318,7 +321,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
 - **Revoked users.** Deactivating a user or resetting their password deletes their sessions and, in
   the same transaction, sends `pg_notify('user_events', {type: "user.revoked", user_id})`; every
   server process then closes all streams of that user. Each ping also checks that the stream's
-  session still exists, as a backstop for a missed notification.
+  session (or API token) still exists, as a backstop for a missed notification.
 - **`client_id`.** The frontend sends a random per-tab id as `X-Client-Id` on its requests (at most 64 characters, longer ones are ignored); it is
   copied into the events that request causes, so the tab can skip its own events (its optimistic
   updates are already applied). Streams do not need the header.
@@ -451,17 +454,48 @@ roles admin|member|observer. There is no real data yet, so the migration may be 
   ("mark as world"), the admin boards panel, the UI (member list with editor / viewer, board settings
   with owner, visibility and transfer).
 
-## API tokens, bot accounts and MCP (planned)
+## API tokens, bot accounts and MCP (step 1 built)
 
 Asked by the user on 2026-12-15 ("an MCP connection to have agents use it and move cards; a
 separate user type for those"). Today the JSON API under `/api` is complete for the web app,
 but only usable with a browser session (cookie plus CSRF header) and not documented as a
 contract. Plan, in three steps:
 
-1. **API tokens and API docs.** Personal access tokens (`Authorization: Bearer lanes_...`,
-   stored hashed, named, optional expiry, last-used time, revocable in the profile) that act as
-   their user; no CSRF for token requests; per-token rate limit. An OpenAPI description of
-   `/api` served at `/api/openapi.json` and checked in tests against the registered routes.
+1. **API tokens and API docs.** Built (tokens; the OpenAPI description follows in its own
+   commit). Personal access tokens that act as their user:
+   - Format `lanes_<base64url of 32 random bytes>`, sent as `Authorization: Bearer lanes_...`.
+     Only the SHA-256 hash is stored (`api_tokens`), plus the first 10 characters as `prefix`
+     to tell tokens apart. The secret is in the creation response only. Name, optional expiry
+     (`expires_in_days`; the profile offers 30, 90, 365 or never), `last_used_at` (written at
+     most once a minute, by a conditional `UPDATE`) and `revoked_at`. At most 50 active
+     tokens per user (409), counted under a lock on the user row, where creation also checks
+     again that the session is live, the account active and no password change due (a request
+     that stalled during an admin's reset must not mint a token).
+   - If a request has an `Authorization` header, only a valid `Bearer lanes_...` token counts
+     and the cookie is ignored entirely: a bare `Bearer`, another scheme, two headers or an
+     unknown token is a 401, even on open routes, never a fall back to the session. There is
+     **no CSRF header** check for bearer requests (the caller sets the header on purpose; a
+     browser never adds it on its own). The request context keeps how it authenticated
+     (`authResult`, `tokenIDOf`).
+   - A token never has instance admin rights (`is_admin` is false for it), so server settings,
+     server-wide invites and global link types need a login session.
+   - Checked on every request: not revoked, not expired, and the user not deactivated. Revoking
+     is therefore immediate. Deactivating, reactivating or resetting the password (admin or by
+     mail) also revokes all the user's tokens, so reactivation does not bring old tokens back.
+     A password change by the user does not touch tokens (they are revoked one by one).
+   - **Not available with a token** (403): `/api/me/tokens*` (a stolen token must not mint
+     more), `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
+     under `/api/admin/` (decision: admins' tokens may not use admin routes; use a session).
+     Everything else works with the token's user rights, including `GET /api/me/events`; revoking
+     a token sends `token.revoked` on `user_events`, which ends the streams opened with it (each
+     ping re-checks the token as a backstop).
+   - Rate limit: 600 requests per minute per token, in memory like the other limiters; 429
+     with `Retry-After: 60`. Each token request is logged (info) with token id, method and path,
+     never the secret.
+   - Deviation from the plan: none yet. The settings page with a sidebar is still to come, so
+     the tokens are managed in the profile dialog.
+   An OpenAPI description of `/api` served at `/api/openapi.json` and checked in tests against
+   the registered routes is still to do.
 2. **Bot accounts** (the separate user type). Owned by a person or by a team, like boards
    (user: "or team, since service accounts for a team owned by a person are bad"). A team bot
    is managed by the team's owners and admins and survives people leaving; a personal bot is

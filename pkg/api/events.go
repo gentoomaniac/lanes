@@ -96,6 +96,8 @@ type subscriber struct {
 	// owner is the user id, or "ip:<address>" for logged-out viewers: whom the stream caps
 	// count against.
 	owner string
+	// tokenID is the API token the stream was opened with, empty for a session.
+	tokenID string
 	// boardID is the one board whose events the stream carries, empty for none.
 	boardID string
 	// events carries event, chatEvent and notificationEvent values.
@@ -116,9 +118,11 @@ func (sub *subscriber) isDropped() bool {
 
 // userEvent is the payload on userNotifyChannel.
 type userEvent struct {
-	// Type is user.revoked.
-	Type   string `json:"type"`
-	UserID string `json:"user_id"`
+	// Type is user.revoked (all streams of the user end) or token.revoked (the streams that were
+	// opened with TokenID end).
+	Type    string `json:"type"`
+	UserID  string `json:"user_id"`
+	TokenID string `json:"token_id,omitempty"`
 }
 
 // subscriberSets groups streams by a key, such as a board id.
@@ -164,9 +168,9 @@ func newHub() *hub {
 
 // subscribe registers a stream for the user (empty for logged-out viewers, who are counted by
 // their address) and the board (empty for none), unless that is over one of the caps.
-func (h *hub) subscribe(userID, address, boardID string) (*subscriber, error) {
+func (h *hub) subscribe(userID, tokenID, address, boardID string) (*subscriber, error) {
 	sub := &subscriber{
-		userID: userID, owner: userID, boardID: boardID,
+		userID: userID, owner: userID, tokenID: tokenID, boardID: boardID,
 		events: make(chan any, subscriberBuffer), done: make(chan struct{}),
 	}
 	ownerCap := maxStreamsPerUser
@@ -233,6 +237,17 @@ func (h *hub) revokeUser(userID string) {
 	defer h.mu.Unlock()
 	for sub := range h.byOwner[userID] {
 		h.remove(sub)
+	}
+}
+
+// revokeToken ends the streams of the user that were opened with the token.
+func (h *hub) revokeToken(userID, tokenID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.byOwner[userID] {
+		if sub.tokenID == tokenID {
+			h.remove(sub)
+		}
 	}
 }
 
@@ -303,7 +318,11 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 				log.Error().Err(err).Msg("decode user event")
 				continue
 			}
-			h.revokeUser(e.UserID)
+			if e.Type == "token.revoked" {
+				h.revokeToken(e.UserID, e.TokenID)
+			} else {
+				h.revokeUser(e.UserID)
+			}
 			continue
 		}
 		if n.Channel == notificationChannel {
@@ -404,7 +423,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 	}
 
 	// Subscribing first means a membership change during the load below is not missed.
-	sub, err := s.hub.subscribe(userID, clientAddress(r), boardID)
+	sub, err := s.hub.subscribe(userID, tokenIDOf(r), clientAddress(r), boardID)
 	if err != nil {
 		return err
 	}
@@ -439,7 +458,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		case <-s.ctx.Done():
 			return nil
 		case <-ping.C:
-			if me != nil && !s.hasValidSession(r) {
+			if me != nil && !s.stillAuthenticated(r) {
 				return nil
 			}
 			if !writeFrame(": ping\n\n") {

@@ -333,8 +333,8 @@ func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) er
 	return nil
 }
 
-// currentUser returns the user of the session cookie, or nil for a logged-out visitor.
-func (s *Server) currentUser(r *http.Request) (*user, error) {
+// sessionUser returns the user of the session cookie, or nil for a logged-out visitor.
+func (s *Server) sessionUser(r *http.Request) (*user, error) {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return nil, nil
@@ -362,11 +362,11 @@ func hasSession(r *http.Request, q rowQuerier, userID string) (bool, error) {
 	return found, err
 }
 
-// hasValidSession is the check open event streams repeat on every ping, in case a revocation
+// stillAuthenticated is the check open event streams repeat on every ping, in case a revocation
 // event was missed. A database error does not end the stream.
-func (s *Server) hasValidSession(r *http.Request) bool {
-	me, err := s.currentUser(r)
-	return err != nil || me != nil
+func (s *Server) stillAuthenticated(r *http.Request) bool {
+	auth, err := s.authenticate(r)
+	return !errors.Is(err, errUnauthorized) && (err != nil || auth.user != nil)
 }
 
 // execer is satisfied by both the pool and a transaction.
