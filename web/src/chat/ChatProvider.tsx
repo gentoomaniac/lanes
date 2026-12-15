@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useMatch } from "react-router";
 import { api, clientId } from "../api";
 import { followChat, RESYNC } from "../liveEvents";
+import { OPEN_CHAT_EVENT } from "../notifications/NotificationBell";
 import type { ChatChannel, ChatEvent } from "./types";
 
 const OPEN_KEY = "lanes.chat.open";
@@ -125,6 +126,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setActiveId(channelId);
     writeStored(CHANNEL_KEY, channelId);
   }, []);
+
+  // A chat mention in the notification panel opens its channel.
+  useEffect(() => {
+    const openChannel = (event: Event) => {
+      const channelId = (event as CustomEvent<string | null>).detail;
+      if (channelId) selectChannel(channelId);
+      setIsOpen(true);
+    };
+    window.addEventListener(OPEN_CHAT_EVENT, openChannel);
+    return () => window.removeEventListener(OPEN_CHAT_EVENT, openChannel);
+  }, [selectChannel, setIsOpen]);
 
   const chat = useMemo<Chat>(
     () => ({

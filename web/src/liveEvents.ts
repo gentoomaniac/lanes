@@ -1,5 +1,6 @@
 import type { BoardEvent } from "./board/liveUpdates";
 import type { ChatEvent } from "./chat/types";
+import type { NotificationFrame } from "./notifications/types";
 
 // The one event stream of this tab, GET /api/me/events (see "Live updates" in docs/design.md).
 // Browsers allow six HTTP/1.1 connections per origin, so a tab holds at most one stream, and
@@ -24,9 +25,10 @@ interface BoardFollower extends Follower<BoardEvent> {
   isRefused: boolean;
 }
 
-// A tab shows one board page and one chat at a time.
+// A tab shows one board page, one chat and one notification bell at a time.
 let board: BoardFollower | null = null;
 let chat: Follower<ChatEvent> | null = null;
+let notifications: Follower<NotificationFrame | typeof RESYNC> | null = null;
 let source: EventSource | null = null;
 let isSuspended = false;
 let isReopenQueued = false;
@@ -56,6 +58,18 @@ export function followChat(onEvent: (event: ChatEvent) => void): () => void {
   };
 }
 
+/** Like followBoard, for the new notifications of the logged-in user. */
+export function followNotifications(onEvent: (event: NotificationFrame | typeof RESYNC) => void): () => void {
+  const follower: Follower<NotificationFrame | typeof RESYNC> = { onEvent, hasOpened: false };
+  notifications = follower;
+  reopenSoon();
+  return () => {
+    if (notifications !== follower) return;
+    notifications = null;
+    reopenSoon();
+  };
+}
+
 // React runs the cleanup of one effect and the setup of the next back to back (a board
 // switch, a login); one reopen after both serves them.
 function reopenSoon() {
@@ -72,14 +86,14 @@ function reopen() {
   source = null;
   if (isSuspended) return;
   const followedBoard = board?.isRefused ? null : board;
-  if (!followedBoard && !chat) return;
+  if (!followedBoard && !chat && !notifications) return;
   const opened = new EventSource(followedBoard ? `/api/me/events?board=${encodeURIComponent(followedBoard.boardId)}` : "/api/me/events");
   source = opened;
 
   // A follower that was there before this stream may have missed events while it was closed,
   // also on a mere board switch, so it resyncs (the chat reloads its channels then).
   opened.onopen = () => {
-    for (const follower of [board, chat]) {
+    for (const follower of [board, chat, notifications]) {
       if (follower?.hasOpened) follower.onEvent(RESYNC);
       if (follower) follower.hasOpened = true;
     }
@@ -97,10 +111,12 @@ function reopen() {
       reopen();
     } else {
       chat?.onEvent(RESYNC);
+      notifications?.onEvent(RESYNC);
     }
   };
   opened.addEventListener("board", (message) => board?.onEvent(JSON.parse(message.data)));
   opened.addEventListener("chat", (message) => chat?.onEvent(JSON.parse(message.data)));
+  opened.addEventListener("notification", (message) => notifications?.onEvent(JSON.parse(message.data)));
 }
 
 function suspend() {

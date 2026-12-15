@@ -1,0 +1,60 @@
+import type { NotificationEntry } from "./types";
+
+/** An entry as a sentence: the actor, then `action`, the bold `subject` and `suffix`. */
+export interface Description {
+  action: string;
+  subject: string;
+  suffix: string;
+}
+
+function quoted(value: unknown): string {
+  return typeof value === "string" && value ? `“${value}”` : "";
+}
+
+export function describe(entry: NotificationEntry): Description {
+  const card = entry.card?.title ?? "a deleted card";
+  const say = (action: string, subject: string, suffix = ""): Description => ({ action, subject, suffix });
+  switch (entry.kind) {
+    case "comment_added":
+      return say(entry.reason === "mention" ? "mentioned you in a comment on" : "commented on", card);
+    case "card_created":
+      return say("added the card", card);
+    case "list_created":
+      return say("added the list", quoted(entry.data.title) || "a list");
+    case "card_moved":
+      return say("moved", card, `to ${entry.to_list?.title ?? "another list"}`);
+    case "card_due_changed":
+      return say("changed the due date of", card);
+    case "card_description_changed":
+      return say("edited the description of", card);
+    case "checklist_item_done":
+      return say(`completed ${quoted(entry.data.text) || "an item"} on`, card);
+    case "attachment_added":
+      return say(`attached ${typeof entry.data.filename === "string" ? entry.data.filename : "a file"} to`, card);
+    case "card_archived":
+      return say("archived", card);
+    case "card_restored":
+      return say("restored", card);
+    case "card_member_added":
+      return say("added you to", card);
+    case "board_member_added":
+      return say("added you to the board", entry.board?.title ?? "a board");
+    case "team_member_added":
+      return say("added you to the team", entry.team?.title ?? "a team");
+    case "chat_mentioned":
+      return say("mentioned you in the chat of", entry.board?.title ?? entry.team?.title ?? "a channel");
+    case "card_due_soon":
+      return say("", card, "is due soon");
+    default:
+      return say("changed", card);
+  }
+}
+
+/** Where clicking an entry leads, or null for a chat mention, which opens the chat. */
+export function entryPath(entry: NotificationEntry): string | null {
+  if (entry.kind === "chat_mentioned") return null;
+  if (entry.card && entry.board) return `/b/${entry.board.id}/c/${entry.card.id}`;
+  if (entry.board) return `/b/${entry.board.id}`;
+  if (entry.team) return `/t/${entry.team.id}`;
+  return "/";
+}

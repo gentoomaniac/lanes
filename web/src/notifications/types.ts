@@ -1,0 +1,44 @@
+// Shapes of the notification API, see "Notifications" in docs/design.md.
+
+export interface NotificationTarget {
+  id: string;
+  title: string;
+}
+
+export interface NotificationEntry {
+  id: number;
+  /** The activity kind, such as comment_added. */
+  kind: string;
+  /** Why the user got it. */
+  reason: "mention" | "added" | "due" | "watching";
+  is_read: boolean;
+  created_at: string;
+  /** Null for system notifications such as a due date coming up. */
+  actor: { id: string; name: string; avatar_color: string } | null;
+  card: NotificationTarget | null;
+  board: NotificationTarget | null;
+  team: NotificationTarget | null;
+  /** The list a card was moved to. */
+  to_list: NotificationTarget | null;
+  /** The chat channel of a chat mention. */
+  channel_id: string | null;
+  data: Record<string, unknown>;
+}
+
+export interface NotificationPage {
+  notifications: NotificationEntry[];
+  has_more: boolean;
+}
+
+/** What the stream sends for a new notification. */
+export interface NotificationFrame {
+  /** The number of unread notifications including the new one. */
+  unread: number;
+  notification: NotificationEntry;
+}
+
+export interface NotificationSettings {
+  watch_created_boards: boolean;
+  watch_created_cards: boolean;
+  watch_cards_added_to: boolean;
+}

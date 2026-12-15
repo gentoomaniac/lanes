@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useSession } from "../session";
 import { Avatar } from "./Avatar";
 import { Logo } from "./Logo";
+import { NotificationBell } from "../notifications/NotificationBell";
 import { CreateBoardDialog } from "./CreateBoardDialog";
 import { CreateTeamDialog } from "./CreateTeamDialog";
 import { Popover } from "./Popover";
@@ -56,6 +57,7 @@ export function TopBar() {
           </Popover>
           <span className="spacer" />
           <SearchBox />
+          <NotificationBell onOpenSettings={() => setIsProfileOpen(true)} />
           <Popover button={<Avatar name={user.name} color={user.avatar_color} />} buttonClassName="avatar-button" buttonTitle="Account" align="right" title={user.name}>
             {(close) => (
               <div className="menu">
