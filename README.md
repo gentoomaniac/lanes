@@ -43,7 +43,7 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Archive and restore, card search, board filter by label, member and due date | Done |
 | Chat side panel with channels, threads, `#card` links and `@mentions` | Done |
 | Card dependencies (blocks, relates to, parent of, with editable link types) | Done |
-| Activity log and notifications | Planned |
+| Activity log and notifications | Done |
 | Attachments (files, image previews, covers, board background photos) | Done |
 | New card view (quick actions, activity, phone layout) | Planned |
 | Registration modes (open, invite-only, admin-created) and server settings | Done |

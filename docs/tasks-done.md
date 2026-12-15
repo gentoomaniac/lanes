@@ -64,3 +64,8 @@
    access-granting change is recorded in the activity table; `GET /api/admin/teams`. Reviewed by
    Sonnet and three GPT 6.1 Sol rounds (audit gaps, stale admin checks, user lock order).
 17. **Team names on starred boards** (2026-12-15). Starred team boards show "(team name)".
+18. **Activity log and notifications** (2026-12-15). Activity rows for notifying changes, fan-out
+   to watchers who can read the object, bell with unread count and live updates, watch toggles
+   on boards, lists and cards, auto-watch settings, @mention notifications, due-soon reminders,
+   90-day cleanup. Reviewed by Sonnet and three GPT 6.1 Sol rounds (watch races, job batching
+   and lock order, A-B-A reminders).
