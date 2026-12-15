@@ -24,12 +24,12 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 3. **Bot accounts** (user, 2026-12-15: "a separate user type"). Token-only users owned by a
    person or a team (team bots managed by team admins), with scoped tokens and board/team
    membership; admins and owners can disable them. After API tokens.
-4. **Per-user quotas** (user, 2026-12-15). Server settings: boards per user (default unlimited)
-   and attachment storage per user in MiB (default unlimited), each with per-user overrides in
-   the admin Users tab. Boards count the personal boards a user owns (team boards count toward
-   no person); storage counts the attachment bytes a user uploaded. Over the limit: creating a
-   board or uploading gets a clear 403 naming the limit; existing data stays. The usage shows
-   in the user's settings and the admin Users tab.
+4. **Per-user storage quota** (user, 2026-12-15). Server setting: attachment storage per user in
+   MiB (default unlimited), with per-user overrides in the admin Users tab. Storage counts the
+   attachment and photo bytes a user uploaded. Over the limit, uploading gets a clear 403 naming
+   the limit; existing data stays. The usage shows in the user's settings and the admin Users
+   tab. No limit on boards per user (user: "skip the limited boards, there is likely no real use
+   case for it").
 5. **New card view** (asked by the user 2026-12-15, after a screenshot of the Trello Android
    card view; attachments are done). Card activity section, quick actions row, compact header
    with board/list and Move, phone layout with full-width rows. See "Card view" in
