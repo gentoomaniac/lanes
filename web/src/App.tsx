@@ -5,6 +5,7 @@ import { BoardPage } from "./board/BoardPage";
 import { CardModal } from "./board/card/CardModal";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
+import { ForcedPasswordChange } from "./pages/ForcedPasswordChange";
 import { HomePage } from "./pages/HomePage";
 import { TeamPage } from "./pages/TeamPage";
 import { useSession } from "./session";
@@ -33,6 +34,8 @@ function AppShell() {
 }
 
 export function App() {
+  const { user } = useSession();
+  if (user?.must_change_password) return <ForcedPasswordChange />;
   return (
     <Routes>
       <Route path="/login" element={<AuthPage mode="login" />} />

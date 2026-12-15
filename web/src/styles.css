@@ -648,3 +648,18 @@ label input {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.link-button {
+  border: 0;
+  background: none;
+  color: var(--primary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.invite-banner {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--surface-sunken);
+}

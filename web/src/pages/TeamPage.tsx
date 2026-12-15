@@ -5,7 +5,9 @@ import { Avatar } from "../components/Avatar";
 import { BoardTiles } from "../components/BoardTiles";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
 import { InlineEdit } from "../components/InlineEdit";
+import { InviteLinks } from "../components/InviteLinks";
 import { UserSearch } from "../components/UserSearch";
+import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
 import type { Board, BoardGroups, Team, TeamMember, TeamRole } from "../types";
 import "./team.css";
@@ -25,6 +27,7 @@ export function TeamPage() {
   const [boards, setBoards] = useState<Board[]>([]);
   const [error, setError] = useState("");
   const [isCreateBoardOpen, setIsCreateBoardOpen] = useState(false);
+  const registration = useRegistrationInfo();
 
   const loadBoards = useCallback(() => {
     api.get<BoardGroups>("/boards").then(
@@ -145,6 +148,14 @@ export function TeamPage() {
           </div>
         )}
       </section>
+
+      {isAdmin && registration?.mode === "invite" && (
+        <section className="home-section">
+          <h2>Invite links</h2>
+          <p className="hint">People who register with a link join {team.name}.</p>
+          <InviteLinks teamId={team.id} />
+        </section>
+      )}
 
       {team.my_role === "owner" && (
         <section className="home-section">

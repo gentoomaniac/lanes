@@ -318,7 +318,7 @@ Answers from the user (2026-12-15 question form):
 
 ## Registration modes
 
-Built (backend; the admin UI follows). An instance-wide setting stored in `server_settings`
+Built. An instance-wide setting stored in `server_settings`
 (`registration_mode`, edited by instance admins through `GET/PATCH /api/admin/settings` and the
 "Server settings" page; `REGISTRATION_MODE` is the default until one is stored and replaces
 `REGISTRATION_OPEN`):
@@ -357,6 +357,12 @@ Decisions:
   re-checks inside its transaction that the caller is still an active admin with a live session,
   because the check at the top of the handler ran before the body was read.
 - `REGISTRATION_OPEN=false` stays as an alias of `REGISTRATION_MODE=admin`.
+- Frontend: "Server settings" (`/admin`, avatar menu, instance admins) has the tabs General
+  (registration mode), Users and Invites. The Invites tab offers the whole server or the admin's
+  own teams (there is no endpoint listing all teams). Team admins find "Invite links" on the team
+  page. `/register?invite=<token>` shows the team; in `invite` or `admin` mode without a valid link
+  the register page explains that registration is closed. A user with `must_change_password`
+  sees only the "Choose a new password" screen, whatever the URL.
 
 ## Chat
 
