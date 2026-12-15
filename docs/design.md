@@ -196,7 +196,8 @@ Makefile            build, check, up, down, logs
 
 ## Running
 
-`make up` builds both images and (re)starts the pod; the app is at `http://<host>:8080`.
+`make up` builds both images and (re)starts the pod (with `--network pasta`: rootless netavark
+cannot create veth pairs on this host); the app is at `http://<host>:8080`.
 `make down` stops it and keeps the data. `make check` runs Go vet and the tests against a
 throwaway Postgres container (random local port, removed afterwards); the frontend checks join it
 with task 2.

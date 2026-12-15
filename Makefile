@@ -16,7 +16,12 @@ test:
 	trap 'podman rm -f --volumes "$$name" >/dev/null 2>&1 || true' EXIT; \
 	podman run -d --name "$$name" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data \
 		-e POSTGRES_PASSWORD=test "$(POSTGRES_IMAGE)" -c fsync=off >/dev/null; \
-	until podman exec "$$name" pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.5; done; \
+	ready=; \
+	for _ in $$(seq 120); do \
+		if podman exec "$$name" pg_isready -q -h 127.0.0.1 -U postgres; then ready=1; break; fi; \
+		sleep 0.5; \
+	done; \
+	[ -n "$$ready" ] || { echo "postgres did not become ready within 60s" >&2; exit 1; }; \
 	port=$$(podman port "$$name" 5432/tcp | sed 's/.*://'); \
 	TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:$$port/postgres?sslmode=disable" \
 		go test ./...
@@ -29,8 +34,10 @@ images:
 	podman build -t localhost/lanes-server:latest -f deploy/Containerfile.server .
 	podman build -t localhost/lanes-web:latest -f deploy/Containerfile.web .
 
+# pasta because rootless netavark cannot create veth pairs on this host ("Netlink error:
+# Operation not supported").
 up: images
-	podman kube play --replace deploy/pod.yaml
+	podman kube play --replace --network pasta deploy/pod.yaml
 
 # Keeps the lanes-pgdata volume (no --force).
 down:
