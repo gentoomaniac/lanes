@@ -1,13 +1,20 @@
 name: Run Tests
 
+# Tests run on pull requests only: a change reaches main through a PR whose head passed, and
+# main is fast-forwarded to that head, so main itself is not tested again. Changes that touch
+# only docs skip the run. workflow_dispatch runs it by hand on any branch.
 on:
   pull_request:
-  workflow_call:
-  push:
-    branches:
-      - "**"
-    tags:
-      - "!v*"
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+# A new push to the same PR cancels the run still going for the old head.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   tests:

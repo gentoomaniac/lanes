@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gentoomaniac/lanes/actions/workflows/tests.yaml"><img alt="Tests" src="https://github.com/gentoomaniac/lanes/actions/workflows/tests.yaml/badge.svg"></a>
+  <a href="https://github.com/gentoomaniac/lanes/actions/workflows/tests.yaml"><img alt="Tests" src="https://github.com/gentoomaniac/lanes/actions/workflows/tests.yaml/badge.svg?event=pull_request"></a>
   <a href="https://github.com/gentoomaniac/lanes/actions/workflows/releases.yaml"><img alt="Release build" src="https://github.com/gentoomaniac/lanes/actions/workflows/releases.yaml/badge.svg"></a>
   <a href="https://github.com/gentoomaniac/lanes/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/gentoomaniac/lanes?include_prereleases&sort=semver"></a>
   <a href="https://github.com/gentoomaniac/lanes/pkgs/container/lanes-server"><img alt="Container images on ghcr.io" src="https://img.shields.io/badge/images-ghcr.io-2496ED?logo=docker&logoColor=white"></a>
