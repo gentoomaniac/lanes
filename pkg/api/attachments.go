@@ -60,7 +60,11 @@ func (s *Server) registerAttachmentRoutes() {
 	s.routeAuthed("DELETE /api/attachments/{id}", s.deleteAttachment)
 }
 
-func (s *Server) maxUploadBytes() int64 { return int64(s.cfg.MaxUploadMB) << 20 }
+// maxUploadBytes is the current upload limit: the server setting, or MAX_UPLOAD_MB until one is stored.
+func (s *Server) maxUploadBytes(ctx context.Context, q rowQuerier) (int64, error) {
+	megabytes, err := getSetting(ctx, q, settingMaxUploadMB, s.cfg.MaxUploadMB)
+	return int64(megabytes) << 20, err
+}
 
 // cardAttachments returns the files of a card, oldest first.
 func (s *Server) cardAttachments(ctx context.Context, cardID string) ([]attachment, error) {
@@ -125,6 +129,10 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 // (which would orphan the file). A card-less upload is a board photo: in the same transaction
 // it becomes the background and replaces the previous photo.
 func (s *Server) receiveAttachment(r *http.Request, me *user, boardID string, cardID *string, imageOnly bool) (attachment, error) {
+	maxFileBytes, err := s.maxUploadBytes(r.Context(), s.db)
+	if err != nil {
+		return attachment{}, err
+	}
 	part, err := filePart(r)
 	if err != nil {
 		return attachment{}, err
@@ -132,7 +140,7 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID string, ca
 	head := make([]byte, sniffLength)
 	n, err := io.ReadFull(part, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return attachment{}, uploadError(err, s.maxUploadBytes())
+		return attachment{}, uploadError(err, maxFileBytes)
 	}
 	head = head[:n]
 	contentType, _, _ := strings.Cut(http.DetectContentType(head), ";")
@@ -140,9 +148,9 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID string, ca
 		return attachment{}, badRequest("the file must be a PNG, JPEG, GIF or WebP image")
 	}
 
-	stored, err := s.store.Put(r.Context(), io.MultiReader(bytes.NewReader(head), part), s.maxUploadBytes(), contentType)
+	stored, err := s.store.Put(r.Context(), io.MultiReader(bytes.NewReader(head), part), maxFileBytes, contentType)
 	if err != nil {
-		return attachment{}, uploadError(err, s.maxUploadBytes())
+		return attachment{}, uploadError(err, maxFileBytes)
 	}
 	var created attachment
 	var replacedKeys []string

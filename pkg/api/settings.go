@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
@@ -13,12 +14,22 @@ import (
 
 // Keys of the server_settings table. A setting that is not stored has the default given where
 // it is read, so a fresh database needs no seed rows.
-const settingRegistrationMode = "registration_mode"
+const (
+	settingRegistrationMode = "registration_mode"
+	settingMaxUploadMB      = "max_upload_mb"
+)
+
+// Range of the upload limit setting. nginx has to allow the maximum, see deploy/nginx.conf.
+const (
+	minUploadMB = 1
+	maxUploadMB = 1024
+)
 
 // serverSettings is what GET/PATCH /api/admin/settings exchange. New settings (OIDC, SMTP, ...)
 // become more fields here, each with its key and default in loadSettings and patchSettings.
 type serverSettings struct {
 	RegistrationMode string `json:"registration_mode"`
+	MaxUploadMB      int    `json:"max_upload_mb"`
 }
 
 func (s *Server) registerAdminRoutes() {
@@ -36,7 +47,11 @@ func requireInstanceAdmin(me *user) error {
 
 func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings, error) {
 	mode, err := getSetting(ctx, q, settingRegistrationMode, s.cfg.InitialRegistrationMode())
-	return serverSettings{RegistrationMode: mode}, err
+	if err != nil {
+		return serverSettings{}, err
+	}
+	maxUploadMB, err := getSetting(ctx, q, settingMaxUploadMB, s.cfg.MaxUploadMB)
+	return serverSettings{RegistrationMode: mode, MaxUploadMB: maxUploadMB}, err
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -57,12 +72,16 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	var body struct {
 		RegistrationMode *string `json:"registration_mode"`
+		MaxUploadMB      *int    `json:"max_upload_mb"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
 	if m := body.RegistrationMode; m != nil && *m != config.RegistrationOpen && *m != config.RegistrationInvite && *m != config.RegistrationAdmin {
 		return badRequest("registration_mode must be open, invite or admin")
+	}
+	if mb := body.MaxUploadMB; mb != nil && (*mb < minUploadMB || *mb > maxUploadMB) {
+		return badRequest(fmt.Sprintf("max_upload_mb must be between %d and %d", minUploadMB, maxUploadMB))
 	}
 
 	var updated serverSettings
@@ -72,6 +91,11 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if body.RegistrationMode != nil {
 			if err := setSetting(r.Context(), tx, settingRegistrationMode, *body.RegistrationMode, me.ID); err != nil {
+				return err
+			}
+		}
+		if body.MaxUploadMB != nil {
+			if err := setSetting(r.Context(), tx, settingMaxUploadMB, *body.MaxUploadMB, me.ID); err != nil {
 				return err
 			}
 		}

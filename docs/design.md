@@ -134,7 +134,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode}`, see "Registration modes" |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb}`, see "Registration modes" |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions, like deactivating; the last active admin cannot be demoted or deactivated (409) |
 | `GET /api/auth/registration` | public: `{mode, is_first_account}` for the login and register pages |
@@ -732,8 +732,9 @@ Built. Files of cards and photos for board backgrounds.
   readers never see partial files. An S3 backend would be another `Store` picked in
   `cmd/lanes/main.go`; nothing else changes.
 - **Upload.** `POST /api/cards/{id}/attachments` (member role), multipart with a `file` field,
-  streamed to the store; `MAX_UPLOAD_MB` (default 25) is enforced while streaming and answered
-  with `413`. The request body limit of this route is the upload limit plus 1 MB for the
+  streamed to the store; the upload limit (server setting `max_upload_mb`, 1 to 1024, initially
+  `MAX_UPLOAD_MB`, default 25) is read per request, enforced while streaming and answered with
+  `413`. The request body limit of this route is the upload limit plus 1 MB for the
   multipart framing. Response: `{id, card_id, filename, content_type, size_bytes, uploaded_by,
   created_at}`; the card detail has them as `attachments`, the card summaries on the board have
   `attachment_count` and `cover_attachment_id`.
@@ -764,7 +765,7 @@ Built. Files of cards and photos for board backgrounds.
   user to a sub-uid that cannot write to a directory owned by the host user, so `make up`
   creates the directory if missing and runs `podman unshare chown 65532:65532` on it (idempotent;
   the path is fixed in the Makefile and `pod.yaml`). nginx allows
-  bodies of 26 MB (`client_max_body_size`); raise it together with `MAX_UPLOAD_MB`.
+  bodies of 1025 MB (`client_max_body_size`), the largest upload limit plus form overhead.
   **docker-compose:** the `server` service sets `ATTACHMENTS_DIR` and mounts the named volume
   `files` at `/var/lib/lanes/files`; the server image contains that directory owned by 65532,
   so a new named volume is writable. A bind mount instead needs the host directory to belong

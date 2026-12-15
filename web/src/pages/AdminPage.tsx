@@ -48,10 +48,10 @@ function GeneralTab() {
     api.get<ServerSettings>("/admin/settings").then(setSettings, (e) => setError(errorMessage(e)));
   }, []);
 
-  const changeMode = async (mode: RegistrationMode) => {
+  const save = async (change: Partial<ServerSettings>) => {
     setError("");
     try {
-      setSettings(await api.patch<ServerSettings>("/admin/settings", { registration_mode: mode }));
+      setSettings(await api.patch<ServerSettings>("/admin/settings", change));
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -64,7 +64,7 @@ function GeneralTab() {
       <div className="mode-options">
         {MODES.map((mode) => (
           <label key={mode.value} className={`mode-option ${settings.registration_mode === mode.value ? "selected" : ""}`}>
-            <input type="radio" name="registration-mode" checked={settings.registration_mode === mode.value} onChange={() => void changeMode(mode.value)} />
+            <input type="radio" name="registration-mode" checked={settings.registration_mode === mode.value} onChange={() => void save({ registration_mode: mode.value })} />
             <span>
               <strong>{mode.label}</strong>
               <span className="hint">{mode.help}</span>
@@ -73,8 +73,31 @@ function GeneralTab() {
         ))}
       </div>
       <p className="hint">The very first account can always register and becomes an instance admin.</p>
+      <h2>Uploads</h2>
+      <UploadLimitForm key={settings.max_upload_mb} megabytes={settings.max_upload_mb} onSave={(megabytes) => save({ max_upload_mb: megabytes })} />
       {error && <p className="form-error">{error}</p>}
     </section>
+  );
+}
+
+function UploadLimitForm({ megabytes, onSave }: { megabytes: number; onSave: (megabytes: number) => Promise<void> }) {
+  const [value, setValue] = useState(String(megabytes));
+  return (
+    <form
+      className="invite-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSave(Number(value));
+      }}
+    >
+      <label>
+        Largest file (MB)
+        <input type="number" min={1} max={1024} required value={value} onChange={(e) => setValue(e.target.value)} />
+      </label>
+      <button type="submit" className="button primary" disabled={Number(value) === megabytes}>
+        Save
+      </button>
+    </form>
   );
 }
 

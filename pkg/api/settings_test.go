@@ -39,3 +39,32 @@ func TestServerSettingsPatchOverridesConfig(t *testing.T) {
 	// An empty patch keeps everything.
 	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{})
 }
+
+func TestUploadLimitSettingApplies(t *testing.T) {
+	f := newAttachmentFixture(t)
+	admin, bob := f.owner, f.bob
+	uploadPath := path("/api/cards/%s/attachments", f.cardID)
+	oneAndAHalfMB := make([]byte, 3<<19)
+
+	if mb := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)["max_upload_mb"]; mb != float64(1) {
+		t.Fatalf("initial limit should come from the config: %v", mb)
+	}
+	if status, _ := admin.upload(uploadPath, "big.bin", oneAndAHalfMB); status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("upload over the configured limit: %d, want 413", status)
+	}
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"max_upload_mb": 2})
+	admin.uploadOK(uploadPath, "fits.bin", oneAndAHalfMB)
+
+	bob.expect(http.StatusForbidden, "PATCH", "/api/admin/settings", obj{"max_upload_mb": 100})
+	for _, invalid := range []int{0, -5, 1025} {
+		admin.expect(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"max_upload_mb": invalid})
+	}
+
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"max_upload_mb": 1})
+	if status, _ := admin.upload(uploadPath, "big.bin", oneAndAHalfMB); status != http.StatusRequestEntityTooLarge {
+		t.Errorf("upload over the new limit: %d, want 413", status)
+	}
+
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"max_upload_mb": 1024})
+	admin.uploadOK(uploadPath, "fits-again.bin", oneAndAHalfMB)
+}

@@ -68,30 +68,44 @@ type handler func(w http.ResponseWriter, r *http.Request, me *user) error
 
 // routeOpen registers an endpoint that also serves logged-out visitors.
 func (s *Server) routeOpen(pattern string, h handler) {
-	s.mux.HandleFunc(pattern, s.wrap(h, false, maxBodyBytes))
+	s.mux.HandleFunc(pattern, s.wrap(h, false, fixedLimit(maxBodyBytes)))
 }
 
 // routeAuthed registers an endpoint that needs a logged-in user.
 func (s *Server) routeAuthed(pattern string, h handler) {
-	s.mux.HandleFunc(pattern, s.wrap(h, true, maxBodyBytes))
+	s.mux.HandleFunc(pattern, s.wrap(h, true, fixedLimit(maxBodyBytes)))
 }
 
 // routeUpload registers a logged-in endpoint that takes a file upload, so its body may be as
-// large as the upload limit allows.
+// large as the upload limit setting allows; the limit is read per request, so an admin's
+// change applies at once.
 func (s *Server) routeUpload(pattern string, h handler) {
-	s.routeUploadUpTo(pattern, h, s.maxUploadBytes())
+	s.mux.HandleFunc(pattern, s.wrap(h, true, func(r *http.Request) (int64, error) {
+		maxFileBytes, err := s.maxUploadBytes(r.Context(), s.db)
+		return maxFileBytes + maxBodyBytes, err
+	}))
 }
 
-// routeUploadUpTo is routeUpload for a file with its own size limit; the body may exceed it by
-// maxBodyBytes for the rest of the form.
+// routeUploadUpTo is routeUpload for a file with its own fixed size limit; the body may exceed it
+// by maxBodyBytes for the rest of the form.
 func (s *Server) routeUploadUpTo(pattern string, h handler, maxFileBytes int64) {
-	s.mux.HandleFunc(pattern, s.wrap(h, true, maxFileBytes+maxBodyBytes))
+	s.mux.HandleFunc(pattern, s.wrap(h, true, fixedLimit(maxFileBytes+maxBodyBytes)))
 }
 
-func (s *Server) wrap(h handler, loginRequired bool, maxBody int64) http.HandlerFunc {
+// bodyLimit says how many bytes the body of a request may have.
+type bodyLimit func(r *http.Request) (int64, error)
+
+func fixedLimit(bytes int64) bodyLimit {
+	return func(*http.Request) (int64, error) { return bytes, nil }
+}
+
+func (s *Server) wrap(h handler, loginRequired bool, limit bodyLimit) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		err := s.serve(w, r, h, loginRequired)
+		maxBody, err := limit(r)
+		if err == nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+			err = s.serve(w, r, h, loginRequired)
+		}
 		if err != nil {
 			writeError(w, r, err)
 		}

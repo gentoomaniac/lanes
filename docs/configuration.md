@@ -8,7 +8,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
 | `LISTEN_ADDR` | `:8000` | Address the HTTP server listens on |
 | `COOKIE_SECURE` | `false` | Mark the session cookie Secure (set `true` behind HTTPS) |
 | `ATTACHMENTS_DIR` | `/var/lib/lanes/files` | Directory where uploaded files are stored |
-| `MAX_UPLOAD_MB` | `25` | Largest accepted upload in megabytes |
+| `MAX_UPLOAD_MB` | `25` | Initial largest accepted upload in megabytes. Instance admins change it (1 to 1024) in the server settings, and the stored value wins |
 | `REGISTRATION_MODE` | `open` | Initial registration mode: `open`, `invite` or `admin`. Instance admins change it later in the server settings, and the stored value wins. The first account can always register |
 | `REGISTRATION_OPEN` | `true` | Deprecated: `false` means `REGISTRATION_MODE=admin`; `REGISTRATION_MODE` wins when both are set |
 
@@ -35,4 +35,5 @@ applies the database migrations.
   instead, make the host directory belong to uid 65532.
 - **nginx** proxies to `LANES_SERVER_ADDR` (default `127.0.0.1:8000`, the pod; compose sets
   `server:8000`). Restart `web` after recreating `server` in compose. It allows request bodies
-  of 26 MB (`client_max_body_size`): raise it together with `MAX_UPLOAD_MB`.
+  of 1025 MB (`client_max_body_size`: the largest upload limit an admin can set plus the form
+  overhead); the server enforces the actual limit.

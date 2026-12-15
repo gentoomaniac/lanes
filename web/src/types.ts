@@ -204,6 +204,8 @@ export interface InviteInfo {
 
 export interface ServerSettings {
   registration_mode: RegistrationMode;
+  /** Largest accepted upload in megabytes. */
+  max_upload_mb: number;
 }
 
 export interface AdminUser extends User {
