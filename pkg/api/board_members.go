@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -212,6 +213,160 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 	s.notifyChannelsChanged(r, targetID)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// memberTeamRequest names the team to add to a board.
+type memberTeamRequest struct {
+	TeamID string `json:"team_id"`
+	Role   string `json:"role"`
+}
+
+// addBoardTeam makes all people of a team members of the board. The editor needs to be in that
+// team themselves, so that nobody can pull a team they know nothing about onto a board.
+func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) error {
+	boardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
+		return err
+	}
+	var body memberTeamRequest
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if parseMemberRole(body.Role) == roleNone {
+		return badRequest("role must be editor or viewer")
+	}
+	teamID, err := parseID(body.TeamID)
+	if err != nil {
+		return badRequest("team_id is not a team id")
+	}
+	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember); err != nil {
+		return err
+	}
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockTeam(r.Context(), tx, teamID); err != nil {
+			return err
+		}
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
+			return err
+		}
+		var ownsBoard bool
+		err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM boards WHERE id = $1 AND owner_team_id = $2)`, boardID, teamID).Scan(&ownsBoard)
+		if err != nil {
+			return err
+		}
+		if ownsBoard {
+			return newError(http.StatusConflict, "the team owns the board")
+		}
+		_, err = tx.Exec(r.Context(), `INSERT INTO board_member_teams (board_id, team_id, role) VALUES ($1, $2, $3)`, boardID, teamID, body.Role)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
+	s.notifyChannelsChanged(r, "")
+	return s.writeBoardTeam(w, http.StatusCreated, r, boardID, teamID)
+}
+
+func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user) error {
+	boardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	teamID, err := pathID(r, "teamId")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
+		return err
+	}
+	var body struct {
+		Role string `json:"role"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if parseMemberRole(body.Role) == roleNone {
+		return badRequest("role must be editor or viewer")
+	}
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(r.Context(), `UPDATE board_member_teams SET role = $3 WHERE board_id = $1 AND team_id = $2`, boardID, teamID, body.Role)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
+	s.notifyChannelsChanged(r, "")
+	return s.writeBoardTeam(w, http.StatusOK, r, boardID, teamID)
+}
+
+// deleteBoardTeam removes a member team. Its people lose their access unless they have it by
+// another way, and stop watching.
+func (s *Server) deleteBoardTeam(w http.ResponseWriter, r *http.Request, me *user) error {
+	boardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	teamID, err := pathID(r, "teamId")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
+		return err
+	}
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := lockBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
+		if err := recheckBoardRole(r.Context(), tx, me, boardID, roleEditor); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(r.Context(), `DELETE FROM board_member_teams WHERE board_id = $1 AND team_id = $2`, boardID, teamID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID)
+	})
+	if err != nil {
+		return err
+	}
+	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
+	s.notifyChannelsChanged(r, "")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) writeBoardTeam(w http.ResponseWriter, status int, r *http.Request, boardID, teamID string) error {
+	teams, err := s.boardTeams(r.Context(), boardID)
+	if err != nil {
+		return err
+	}
+	for _, t := range teams {
+		if strings.EqualFold(t.TeamID, teamID) {
+			writeJSON(w, status, t)
+			return nil
+		}
+	}
+	return errNotFound
 }
 
 // recheckBoardRole repeats the access check under the board lock: the check before the

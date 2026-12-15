@@ -136,6 +136,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
+| `POST /api/boards/{id}/teams`, `PATCH/DELETE .../teams/{teamId}` | member teams, `{team_id, role: editor\|viewer}` (editor, who must be in that team); the people of the team get the role; removing the team drops their access, watches and streams |
 | `POST /api/boards/{id}/labels`, `PATCH/DELETE /api/labels/{id}` | labels |
 | `POST /api/boards/{id}/lists` | `{title}` (appended) |
 | `PATCH /api/lists/{id}` | `{title, archived}` |

@@ -116,6 +116,9 @@ func (s *Server) registerBoardRoutes() {
 	s.routeAuthed("POST /api/boards/{id}/members", s.addBoardMember)
 	s.routeAuthed("PATCH /api/boards/{id}/members/{userId}", s.patchBoardMember)
 	s.routeAuthed("DELETE /api/boards/{id}/members/{userId}", s.deleteBoardMember)
+	s.routeAuthed("POST /api/boards/{id}/teams", s.addBoardTeam)
+	s.routeAuthed("PATCH /api/boards/{id}/teams/{teamId}", s.patchBoardTeam)
+	s.routeAuthed("DELETE /api/boards/{id}/teams/{teamId}", s.deleteBoardTeam)
 
 	s.routeAuthed("POST /api/boards/{id}/labels", s.createLabel)
 	s.routeAuthed("PATCH /api/labels/{id}", s.patchLabel)
