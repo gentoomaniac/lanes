@@ -330,7 +330,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if view.Lists, err = s.boardLists(r.Context(), boardID, false); err != nil {
 		return err
 	}
-	view.Cards, err = s.queryCards(r.Context(), `c.board_id = $1 AND NOT c.archived AND NOT l.archived`, boardID)
+	view.Cards, err = s.queryCards(r.Context(), viewerIDOf(me), `c.board_id = $1 AND NOT c.archived AND NOT l.archived`, boardID)
 	if err != nil {
 		return err
 	}

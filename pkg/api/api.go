@@ -52,6 +52,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.registerCardRoutes()
 	s.registerCardLabelMemberRoutes()
 	s.registerLinkTypeRoutes()
+	s.registerLinkRoutes()
 	s.registerChecklistRoutes()
 	s.registerCommentRoutes()
 	s.registerAttachmentRoutes()

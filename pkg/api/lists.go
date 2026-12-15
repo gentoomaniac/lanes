@@ -176,7 +176,7 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	cards, err := s.queryCards(r.Context(), `c.board_id = $1 AND (c.archived OR l.archived)`, boardID)
+	cards, err := s.queryCards(r.Context(), viewerIDOf(me), `c.board_id = $1 AND (c.archived OR l.archived)`, boardID)
 	if err != nil {
 		return err
 	}

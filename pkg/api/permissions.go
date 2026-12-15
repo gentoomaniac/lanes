@@ -131,7 +131,12 @@ var boardIDQueries = [...]string{
 // item, comment or attachment with the given id. It returns that board's id.
 func (s *Server) requireRoleFor(ctx context.Context, me *user, kind objectKind, objectID string, minRole boardRole) (string, error) {
 	var boardID string
-	if err := s.db.QueryRow(ctx, boardIDQueries[kind], objectID).Scan(&boardID); err != nil {
+	err := s.db.QueryRow(ctx, boardIDQueries[kind], objectID).Scan(&boardID)
+	if errors.Is(err, pgx.ErrNoRows) && me == nil {
+		// Same answer as for an object on a board that needs a login, so that ids cannot be probed.
+		return "", errUnauthorized
+	}
+	if err != nil {
 		return "", err
 	}
 	if _, err := s.requireBoardRole(ctx, me, boardID, minRole); err != nil {

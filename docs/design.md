@@ -46,7 +46,7 @@ boards(id, title, team_id NULL, owner_id, visibility: private|team|public,
        background, archived, created_at)
 board_members(board_id, user_id, role: admin|member|observer)
 board_stars(board_id, user_id)
-lists(id, board_id, title, position, archived)
+lists(id, board_id, title, position, archived, is_done)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
       start_at, cover_color, cover_attachment_id NULL, archived, created_by, created_at, updated_at)
 labels(id, board_id, name, color)
@@ -57,6 +57,8 @@ checklist_items(id, checklist_id, text, done, position)
 comments(id, card_id, user_id, body, created_at, edited_at)
 attachments(id, board_id, card_id NULL, filename, content_type, size_bytes, storage_key,
             uploaded_by NULL, created_at)
+link_types(id, board_id NULL, outward_name, inward_name, is_symmetric, blocks_target, created_at)
+card_links(id, from_card_id, to_card_id, link_type_id, created_by, created_at)
 activity(id, board_id, card_id NULL, user_id, kind, data jsonb, created_at)
 server_settings(key pk, value jsonb, updated_at, updated_by)
 invites(id, token_hash unique, team_id NULL, created_by, created_at, expires_at, max_uses, uses,
@@ -262,8 +264,9 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   `board.updated` (board settings, labels), `board.deleted` (also sent for each board of a deleted
   team), `members.changed` (board members, and the members of the team for every board of that
   team), `list.created|updated|moved|deleted`, `card.created|updated|moved|deleted`, `card.detail`
-  (card labels, members, checklists, comments). `card_id` on `card.detail` is left out when the
-  handler did not resolve it (checklist items, comment edits); clients treat that as "any card".
+  (card labels, members, checklists, comments), `card.links` (card links). `card_id` on
+  `card.detail` is left out when the handler did not resolve it (checklist items, comment edits);
+  clients treat that as "any card".
   Stars and team renames are not events: nobody else's view shows them.
 - **Receiving.** Each server process keeps one dedicated `LISTEN board_events` connection and
   fans events out in process to the open streams of the board (`hub`). A stream that falls 32
@@ -509,12 +512,12 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
 ## Card links
 
 Asked for by the user on 2026-12-15: link cards to show dependencies, a bit towards Jira.
-Decisions in "User decisions". Planned, not built yet.
+Decisions in "User decisions". Built.
 
 - **Link types are editable** (user, 2026-12-15). Global types are managed by instance admins
-  on a "Link types" settings page; board-specific types are managed by the board's members in
-  board settings and are only visible on that board, so they can only link two cards of that
-  board. Each type has an outward and an inward name and two flags:
+  in the "Link types" tab of the server settings (`/admin`); board-specific types are managed by
+  the board's members in board settings and are only visible on that board, so they can only
+  link two cards of that board. Each type has an outward and an inward name and two flags:
   `symmetric` (one name both ways, e.g. "relates to") and `blocks_target` (the card at the
   outward end must be done before the card at the inward end can go on). Seeded with
   "blocks" / "is blocked by" (`blocks_target`), "relates to" (`symmetric`) and "is parent of" /
@@ -545,21 +548,69 @@ Decisions in "User decisions". Planned, not built yet.
   cards; changing a list's `is_done` sends `list.updated`; link type changes send
   `board.updated` to every board, as they rename badges everywhere.
 
-Data model:
+Data model (migration `00008_card_links.sql`):
 ```
-link_types(id, board_id NULL, outward_name, inward_name, symmetric bool, blocks_target bool,
-           created_at)                       -- board_id NULL: global
+link_types(id, board_id NULL, outward_name, inward_name, is_symmetric bool, blocks_target bool,
+           created_at, check(not (is_symmetric and blocks_target)))   -- board_id NULL: global
 card_links(id, from_card_id, to_card_id, link_type_id, created_by, created_at,
            unique(from_card_id, to_card_id, link_type_id), check(from_card_id <> to_card_id))
 lists.is_done bool not null default false
 ```
+The column is `is_symmetric` because `SYMMETRIC` is a reserved word in Postgres; the API field is
+still `symmetric`.
 
-Planned API: `GET /api/link-types?board_id=` (global plus that board's); `POST
-/api/link-types {board_id?, ...}`, `PATCH/DELETE /api/link-types/{id}` (instance admin for
-global, board member for board types; delete takes `?move_to=`); `GET /api/cards/{id}/links`;
-`POST /api/cards/{id}/links {link_type_id, other_card_id, direction: outward|inward}`;
-`DELETE /api/card-links/{id}`; `PATCH /api/lists/{id}` gains `is_done`. Board and card
-responses gain `blocked` and `link_count` per card.
+API (all need a login except the card's links, which follow the card's read access):
+
+| Method & path | Notes |
+|---------------|-------|
+| `GET /api/link-types[?board_id=]` | global types, plus the board's types when `board_id` is given (observer on that board); each has `link_count`: instance admins get the full count, everybody else only the links that touch the requested board (0 without `board_id`), so counts do not reveal activity on boards they cannot see |
+| `POST /api/link-types` | `{board_id?, outward_name, inward_name, symmetric, blocks_target}`; global: instance admin (403 otherwise), board: board member. A symmetric type has one name (inward is set to outward); `symmetric` and `blocks_target` together is 400 |
+| `PATCH /api/link-types/{id}` | names and flags; the flags of a type that has links are fixed (409), because stored directions only mean something for the flags they were created under |
+| `DELETE /api/link-types/{id}[?move_to=]` | 409 while links use it and no `move_to`; `move_to` must have the same flags and be global, or a type of the same board (400); a moved link that would duplicate an existing one of the target type is dropped |
+| `GET /api/cards/{id}/links` | `[{id, link_type_id, name, direction, blocks_target, other}]`: `name` is the type's name seen from this card, `other` is `{hidden:false, id, title, board_id, board_title, list_id, list_title, done}` or, without read access, `{hidden:true}` only |
+| `POST /api/cards/{id}/links` | `{link_type_id, other_card_id, direction: outward\|inward}` ("this card blocks other" = outward); 201 with the link as seen from this card; 409 for a duplicate or a blocking cycle; 400 for a self link or a board type used between cards of other boards |
+| `DELETE /api/card-links/{id}` | member of the board of either card (404 without any access, 403 as observer) |
+| `PATCH /api/lists/{id}` | gains `is_done` |
+
+- **Access.** Creating needs member rights on the card's board and read access to the other card
+  (404 otherwise, like any card you cannot see). Removing needs member rights on either end's
+  board, so nobody is stuck with a link to a card whose board they cannot write to. A logged-out
+  visitor gets 401 for a card id that does not exist as well as for a private one, so ids cannot
+  be probed.
+- **Hidden cards stay hidden.** The placeholder has no title, board, ids or done state, and
+  `blocked`, `blocking` (so also the board filter) are computed only from linked cards the
+  viewer can read: a card that is blocked only by cards on boards the reader cannot see does not
+  show Blocked to that reader. `link_count` still counts every link.
+- **Cycles.** For `blocks_target` types the API follows blocking links from the new link's inward
+  card; if that reaches the outward card the request is a 409. The walk has a budget of 10,000
+  cards: a longer chain is refused with 409 "dependency chain too long" rather than checked in
+  part. The check and the insert run in one transaction under
+  `pg_advisory_xact_lock(hashtext('card_links'))` with `lock_timeout` and `statement_timeout` of
+  5 s (503 "busy, try again" when hit). Link creation, type PATCH and type DELETE all take that
+  lock and read the type and its link count after taking it, so a flag change cannot race a new
+  link. Changes of global types first re-check `requireActiveAdminTx` in the same transaction.
+  **Lock order:** that admin check, then `lockBoard` (team, board, list/card, see
+  `position.go`) of every board involved, then the card-links lock. Link creation locks the
+  boards of both cards in id order first, because its INSERT takes foreign-key locks on both
+  cards and could otherwise deadlock with a list or board delete that cascades over them. A type
+  delete that moves links locks no board and can still meet such a delete on `card_links` rows;
+  Postgres then aborts one of them (`40P01`), and `writeError` answers 503 "busy, try again" for
+  deadlocks and lock or statement timeouts in every handler.
+- **Card summaries** (board view, archived view, card detail) gain `blocked`, `blocking` (this
+  card is not done and blocks a card that is not done either) and `link_count`. "Done" is
+  computed in SQL: `archived OR due_complete OR list.is_done`.
+- **Events.** `card.links` with the card id goes to the board of each end (two events when both
+  cards are on the same board), `list.updated` for `is_done`, `board.updated` for a type change
+  (to every board for a global type). Done state changes of a card in another tab do not push
+  `card.links`; that tab refetches its board on the card and list events as before, so a card on a
+  *different* board that is blocked by it updates on its next refetch.
+- **Frontend.** The card dialog's "Linked cards" section (`board/card/CardLinks.tsx`), badges on
+  card fronts, "Mark as Done list" in the list menu (check mark beside the title), "blocked" and
+  "blocking" in the board filter (`?links=blocked,blocking`), the board's own types in board
+  settings and the global types in the "Link types" tab of the server settings (`/admin`,
+  instance admins), both with `components/LinkTypeEditor.tsx`. The own tab does not receive its
+  own events, so it refetches the board after changes that move a link's done state (linked card
+  moved, patched, list flag toggled).
 
 ## Attachments
 
