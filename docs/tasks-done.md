@@ -92,3 +92,9 @@
    lists, cards, labels, comments, checklists, links, chat and notifications; search by board;
    limits and timeouts; docs/mcp.md. Reviewed by Sonnet and two GPT 6.1 Sol rounds. Gaps: no
    card moves across boards, no board descriptions.
+25. **Board ownership and access** (2026-12-15). Boards have an owner (account or team) and a
+   creator; editor and viewer roles; visibility members, instance or world (logged-out read
+   access by link); teams as board members; one SQL access function; owner-only options shown
+   read-only to members. Access is rechecked under the board lock on every change, with a
+   documented lock order and retries on deadlocks. Migration 00014 (reversible). Reviewed by
+   Opus twice and five GPT 6.1 Sol rounds.
