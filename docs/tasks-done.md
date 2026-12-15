@@ -128,3 +128,9 @@
    `TRUSTED_PROXIES` lists the proxies whose X-Forwarded-For entries count; nothing is trusted by
    default, the pod trusts its loopback nginx and compose its pinned nginx address. Rate limits
    now see each user's address behind Traefik.
+33. **Visibility confirmation and sudo mode** (2026-12-15, the user's request). Every board
+   visibility change asks first (title to widen, password to make public). A confirmed password
+   opens a 10-minute sudo window on the session (rotated secret, 60 s grace without sudo) that
+   guards making boards public, API tokens, transfers, team and instance admin grants, password
+   resets by admins and the mail, public URL and registration settings; one per-account limit for
+   password checks; team mutations recheck the actor's role under the team lock.
