@@ -627,6 +627,23 @@ try {
   await createdPage.waitForSelector(".topbar .avatar");
   await created.close();
 
+  step("admin email settings and the password reset pages");
+  await clickText(".admin-tabs button", "Email");
+  await page.waitForSelector('input[placeholder="smtp.example.com"]');
+  await shot("05m-admin-email-light");
+  const forgotPage = await browser.newPage();
+  forgotPage.on("pageerror", (error) => problems.push(`forgot pageerror: ${error.message}`));
+  await forgotPage.goto(`${baseUrl}/forgot-password`);
+  await forgotPage.waitForSelector('input[type="email"]');
+  await forgotPage.screenshot({ path: `${shotsDir}/05n-forgot-password.png` });
+  await forgotPage.goto(`${baseUrl}/reset-password?token=not-a-real-token`);
+  await forgotPage.waitForSelector('input[autocomplete="new-password"]');
+  await forgotPage.type('input[autocomplete="new-password"]', "a brand new password");
+  await forgotPage.click("button.primary");
+  await forgotPage.waitForSelector(".form-error");
+  await forgotPage.screenshot({ path: `${shotsDir}/05o-reset-password-invalid.png` });
+  await forgotPage.close();
+
   step("phone width, light");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await page.goto(`${baseUrl}/b/${boardId}`);

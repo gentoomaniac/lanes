@@ -21,10 +21,11 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
 The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the
 "Email" tab of the server settings (with a "Send test mail" button), and the stored values win.
 The SMTP password is write-only there (never shown again) and stored in plain text in the
-database. Every user may make the server send 50 emails per hour (test mails and invite
-mails); the count is kept in memory. The client address of rate limits comes from the
-`X-Forwarded-For` header that nginx sets, so the server port must only be reachable through the
-proxy (trusted-proxy settings come with the reverse proxy task).
+database. Every user may make the server send 50 emails per hour (test mails, invite mails and admin
+reset links), "Forgot password?" sends at most 3 mails per address and takes 20 requests per
+client address and hour; the counts are kept in memory (a restart resets them). The client
+address comes from the `X-Forwarded-For` header that nginx sets, so the server port must only be
+reachable through the proxy (trusted-proxy settings come with the reverse proxy task).
 
 `-v` / `-vv` give more log output (the pod runs the server with `-vv`). `lanes migrate` only
 applies the database migrations.

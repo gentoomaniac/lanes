@@ -258,6 +258,9 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		if err != nil || newHash == nil {
 			return err
 		}
+		if _, err := tx.Exec(r.Context(), `DELETE FROM password_resets WHERE user_id = $1`, me.ID); err != nil {
+			return err
+		}
 		// A changed password logs out every other device; the current session stays.
 		cookie, err := r.Cookie(sessionCookie)
 		if err != nil {

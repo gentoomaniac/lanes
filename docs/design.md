@@ -138,6 +138,8 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions, like deactivating; the last active admin cannot be demoted or deactivated (409) |
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
+| `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
+| `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled}` for the login and register pages |
 | `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
 | `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
@@ -472,7 +474,7 @@ Decisions:
 
 ## Email
 
-Built in three steps: the mailer and settings, invite mails, password reset links.
+Built: the mailer and settings, invite mails, password reset links.
 
 - **Mailer** (`pkg/mail`): an interface (`Mailer.Send(ctx, Message)`) and an SMTP implementation
   on the standard library's `net/smtp`. It covers what a client needs (STARTTLS, PLAIN auth, DATA)
@@ -502,12 +504,39 @@ Built in three steps: the mailer and settings, invite mails, password reset link
   only because the creator asked for it). The response adds `mailed` and `mail_failed` (addresses
   only), so the creator can copy the link for the failed ones. The invite form shows the field
   only while `mail_enabled`.
+- **Forgot password** (only while email is on, else `404`; "Forgot password?" on the login page
+  appears when `mail_enabled`): `POST /api/auth/forgot {email}` answers `202` with the same body
+  whether or not the address belongs to an active account, and lookup, token and sending happen in
+  a background goroutine, so the answer and its timing do not reveal accounts (deactivated
+  accounts get no mail). Only the limit per client address can answer `429`, and it counts every
+  request. The token is 32 random bytes (base64url) in the link
+  `<public_url>/reset-password?token=...`; only its SHA-256 hash is stored in `password_resets`
+  (one row per user, so a new token replaces the old one), valid for 1 hour. The reset page calls
+  `POST /api/auth/reset {token, password}`: a too short password is refused before the token is
+  used; then, in one transaction (user row locked first, like every other writer), the token is
+  consumed, the password set, `must_change_password` cleared, all sessions deleted and
+  `user.revoked` sent, like the admin reset. The token also dies with a password change, an admin
+  password reset, deactivation or reactivation, and is refused for a deactivated user. Issuing a
+  token locks and rechecks the user row first (`FOR NO KEY UPDATE`, like login), so a request that
+  waited cannot issue one for an account deactivated meanwhile; a token issued right after a
+  password change stays valid (the user asked for it before the change). `/api/auth/reset` is cheap before bcrypt: a
+  malformed token (not 43 base64url characters), a client over 20 attempts per hour or an unknown
+  or expired token is refused first, and at most 4 password hashes run at once. Limits: 3
+  mails per account and hour (counted in the background after the account is found, so made-up
+  addresses use up only the per-client budget), 20 requests per client address and hour. A full
+  limiter (50,000 keys) evicts an arbitrary old key instead of refusing new ones. The client address is the last entry of `X-Forwarded-For` (the one nginx
+  adds) or the peer address; a client without a proxy can fake it and so dodge only its own limit.
+- **Admin reset:** while email is on, the Users tab sends a reset link
+  (`POST /api/admin/users/{id}/reset-link`, counted in the admin's 50 mails per hour) instead of
+  an admin-chosen password, so nobody else learns it. With email off the temporary password flow
+  of `PATCH /api/admin/users/{id}` stays.
 - **Sending** goes through `Server.loadMailer`, always after the database transaction is done.
   Notification mails (a later task) use the same entry point; they add a per-user setting and a
   queue, nothing here. Admins see the SMTP error of a failed test mail (it is their setup);
   other users never get SMTP details, failures are only logged.
-- **Rate limit:** every mail a user makes the server send (test mail, invite mails; one per
-  address) counts against 50 per user and hour, `429` beyond that. The counters live in memory, so a restart resets them.
+- **Rate limit:** every mail a user makes the server send (test mail, invite mails, admin reset
+  links; one per address) counts against 50 per user and hour, `429` beyond that. The counters
+  live in memory, so a restart resets them.
 
 ## Chat
 

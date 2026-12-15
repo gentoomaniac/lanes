@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { Avatar } from "../components/Avatar";
+import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
 import type { AdminUser } from "../types";
 
@@ -13,6 +14,9 @@ export function UsersTab() {
   const [password, setPassword] = useState("");
   const [resettingId, setResettingId] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState("");
+  const [notice, setNotice] = useState("");
+  // With email on, a reset sends the user a link instead of an admin-chosen password.
+  const canMail = useRegistrationInfo()?.mail_enabled ?? false;
 
   const load = useCallback(() => {
     api.get<AdminUser[]>("/admin/users").then(setUsers, (e) => setError(errorMessage(e)));
@@ -38,6 +42,11 @@ export function UsersTab() {
       setEmail("");
       setPassword("");
     }
+  };
+
+  const sendResetLink = async (target: AdminUser) => {
+    setNotice("");
+    if (await run(() => api.post(`/admin/users/${target.id}/reset-link`))) setNotice(`A reset link was sent to ${target.email}.`);
   };
 
   const reset = async (event: FormEvent, target: AdminUser) => {
@@ -68,6 +77,7 @@ export function UsersTab() {
       </form>
       <p className="hint">The user has to choose a new password at the first login.</p>
       {error && <p className="form-error">{error}</p>}
+      {notice && <p className="hint">{notice}</p>}
 
       <h2>Users ({users.length})</h2>
       <ul className="member-list">
@@ -95,8 +105,11 @@ export function UsersTab() {
               <button className="button" onClick={() => void run(() => api.patch(`/admin/users/${target.id}`, { deactivated: !target.deactivated }))}>
                 {target.deactivated ? "Reactivate" : "Deactivate"}
               </button>
-              <button className="button" onClick={() => setResettingId(resettingId === target.id ? null : target.id)}>
-                Reset password
+              <button
+                className="button"
+                onClick={() => (canMail ? void sendResetLink(target) : setResettingId(resettingId === target.id ? null : target.id))}
+              >
+                {canMail ? "Send reset link" : "Reset password"}
               </button>
             </div>
             {resettingId === target.id && (

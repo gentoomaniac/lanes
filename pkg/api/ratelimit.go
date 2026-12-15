@@ -12,8 +12,8 @@ const (
 	mailsPerUserPerHour = 50
 	rateWindow          = time.Hour
 
-	// A limiter holds at most this many keys; new keys are refused while it is full, so unique
-	// keys (made-up email addresses) cannot grow its memory without bound.
+	// A limiter holds at most this many keys. When it is full, a new key evicts an arbitrary
+	// old one: memory stays bounded and a flood of made-up keys cannot lock real clients out.
 	rateLimiterMaxKeys = 50_000
 	// Expired keys are dropped at most this often: one sweep costs a pass over all keys.
 	rateLimiterSweepInterval = time.Minute
@@ -48,8 +48,14 @@ func (l *rateLimiter) allow(key string, n int) bool {
 		l.lastSweep = now
 	}
 	recent := l.expire(key, now)
-	if len(recent)+n > l.limit || (len(recent) == 0 && len(l.hits) >= rateLimiterMaxKeys) {
+	if len(recent)+n > l.limit {
 		return false
+	}
+	if len(recent) == 0 && len(l.hits) >= rateLimiterMaxKeys {
+		for evicted := range l.hits {
+			delete(l.hits, evicted)
+			break
+		}
 	}
 	for range n {
 		recent = append(recent, now)

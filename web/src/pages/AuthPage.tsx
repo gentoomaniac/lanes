@@ -103,6 +103,11 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
           />
         </label>
         {isRegister && <p className="hint">At least 8 characters.</p>}
+        {!isRegister && registration?.mail_enabled && (
+          <p className="auth-switch">
+            <Link to="/forgot-password">Forgot password?</Link>
+          </p>
+        )}
         {error && <p className="form-error">{error}</p>}
         <button className="button primary wide" disabled={isBusy}>
           {isRegister ? "Sign up" : "Log in"}

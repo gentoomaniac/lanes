@@ -201,6 +201,10 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		if isDeactivated == wasDeactivated && newHash == nil {
 			return nil
 		}
+		// A reset link must not outlive the password or the account state it was issued for.
+		if _, err = tx.Exec(r.Context(), `DELETE FROM password_resets WHERE user_id = $1`, targetID); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, targetID); err != nil {
 			return err
 		}

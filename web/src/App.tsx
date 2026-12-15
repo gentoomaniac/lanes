@@ -6,6 +6,7 @@ import { CardModal } from "./board/card/CardModal";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
 import { ForcedPasswordChange } from "./pages/ForcedPasswordChange";
+import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordReset";
 import { HomePage } from "./pages/HomePage";
 import { ImportTrelloPage } from "./pages/ImportTrelloPage";
 import { TeamPage } from "./pages/TeamPage";
@@ -41,6 +42,8 @@ export function App() {
     <Routes>
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<AppShell />}>
         <Route path="/b/:boardId" element={<BoardPage />}>
           <Route path="c/:cardId" element={<CardModal />} />

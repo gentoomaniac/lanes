@@ -46,7 +46,8 @@ func (r Received) Text(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := io.Reader(parsed.Body)
+	// The multipart reader decodes quoted-printable parts itself; a plain message needs it done.
+	body := io.Reader(quotedprintable.NewReader(parsed.Body))
 	if strings.HasPrefix(mediaType, "multipart/") {
 		part, err := multipart.NewReader(parsed.Body, params["boundary"]).NextPart() // the text comes first
 		if err != nil {
@@ -54,7 +55,7 @@ func (r Received) Text(t *testing.T) string {
 		}
 		body = part
 	}
-	decoded, err := io.ReadAll(quotedprintable.NewReader(body))
+	decoded, err := io.ReadAll(body)
 	if err != nil {
 		t.Fatal(err)
 	}

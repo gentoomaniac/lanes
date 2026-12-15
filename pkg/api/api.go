@@ -37,17 +37,26 @@ type Server struct {
 	hub *hub
 	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
 	mailLimit *rateLimiter
+	// resetByUser and resetByIP cap the "forgot password" requests, see password_reset.go.
+	resetByUser, resetByIP, resetAttemptsByIP *rateLimiter
+	// resetSlots holds a token while a password reset hashes its new password.
+	resetSlots chan struct{}
 }
 
 // New returns the API handler. Live updates (see events.go) run until ctx is done.
 func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
 	s := &Server{
 		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
-		mailLimit: newRateLimiter(mailsPerUserPerHour, rateWindow),
+		mailLimit:         newRateLimiter(mailsPerUserPerHour, rateWindow),
+		resetByUser:       newRateLimiter(resetMailsPerUserPerHour, rateWindow),
+		resetByIP:         newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
+		resetAttemptsByIP: newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
+		resetSlots:        make(chan struct{}, maxConcurrentResets),
 	}
 	go s.hub.listen(ctx, pool)
 	s.routeOpen("GET /api/healthz", s.health)
 	s.registerAuthRoutes()
+	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
 	s.registerAdminUserRoutes()
 	s.registerInviteRoutes()

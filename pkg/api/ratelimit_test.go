@@ -16,21 +16,20 @@ func TestRateLimiterAllowsTheLimitPerKey(t *testing.T) {
 	}
 }
 
-func TestRateLimiterRefusesNewKeysWhenFull(t *testing.T) {
+func TestRateLimiterEvictsWhenFull(t *testing.T) {
 	limiter := newRateLimiter(1, time.Hour)
 	for i := range rateLimiterMaxKeys {
 		if !limiter.allow(fmt.Sprint(i), 1) {
 			t.Fatalf("key %d refused before the limiter was full", i)
 		}
 	}
-	if limiter.allow("one too many", 1) {
-		t.Error("a new key was accepted into a full limiter")
+	if !limiter.allow("newcomer", 1) {
+		t.Error("a full limiter must still accept a new key")
 	}
-
-	// Once the events expire, the sweep makes room again.
-	limiter.window = time.Nanosecond
-	limiter.lastSweep = time.Time{}
-	if !limiter.allow("fresh", 1) {
-		t.Error("expired keys were not swept")
+	if limiter.allow("newcomer", 1) {
+		t.Error("the newcomer must be limited like any key")
+	}
+	if len(limiter.hits) > rateLimiterMaxKeys {
+		t.Errorf("%d keys, want at most %d", len(limiter.hits), rateLimiterMaxKeys)
 	}
 }
