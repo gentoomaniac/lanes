@@ -31,7 +31,12 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 		return err
 	}
 	for _, userID := range plan.BoardMemberIDs {
-		if err := exec(ctx, tx, `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'editor')`, plan.BoardID, userID); err != nil {
+		// The people of the owning team edit anyway through it.
+		err := exec(ctx, tx,
+			`INSERT INTO board_members (board_id, user_id, role)
+			 SELECT $1, $2, 'editor' WHERE NOT EXISTS (SELECT 1 FROM team_members WHERE team_id = $3 AND user_id = $2)`,
+			plan.BoardID, userID, target.OwnerTeamID)
+		if err != nil {
 			return err
 		}
 	}

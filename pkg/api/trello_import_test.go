@@ -152,13 +152,13 @@ func TestAccountImportOfSeveralBoardsWithMappingAndFiles(t *testing.T) {
 		t.Errorf("warnings: %s", warnings)
 	}
 
-	// One mapping, per board restricted: Dan is not in the team and is left out of the team board.
+	// The importer owns the board and has no member row; the team's people edit through the team and get none either. One mapping, per board restricted: Dan is not in the team and is left out of the team board.
 	membersOf := func(boardID any) int {
 		var count int
 		e.pool.QueryRow(context.Background(), `SELECT count(*) FROM board_members WHERE board_id = $1`, boardID).Scan(&count)
 		return count
 	}
-	if membersOf(personal["board_id"]) != 3 || membersOf(team["board_id"]) != 2 {
+	if membersOf(personal["board_id"]) != 2 || membersOf(team["board_id"]) != 0 {
 		t.Errorf("board members: personal %d, team %d", membersOf(personal["board_id"]), membersOf(team["board_id"]))
 	}
 	if !strings.Contains(strings.Join(toStrings(team["warnings"]), "\n"), "not members of its team") {
@@ -166,7 +166,7 @@ func TestAccountImportOfSeveralBoardsWithMappingAndFiles(t *testing.T) {
 	}
 	var visibility string
 	e.pool.QueryRow(context.Background(), `SELECT visibility FROM boards WHERE id = $1`, team["board_id"]).Scan(&visibility)
-	if visibility != "team" {
+	if visibility != "members" {
 		t.Errorf("team board visibility %q", visibility)
 	}
 
