@@ -35,6 +35,15 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
     }
   };
 
+  const toggleDone = async () => {
+    try {
+      const updated = await api.patch<List>(`/lists/${list.id}`, { is_done: !list.is_done });
+      setView((current) => ({ ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, is_done: updated.is_done } : item)) }));
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  };
+
   const addCard = async (title: string) => {
     const created = await api.post<CardDetail>(`/lists/${list.id}/cards`, { title });
     setView((current) => ({ ...current, cards: upsertCard(current.cards, toSummary(created)) }));
@@ -49,10 +58,24 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
               <h3 className="list-title">
                 <InlineEdit label="list title" value={list.title} isReadOnly={!canEdit} isMultiline onSave={(title) => void rename(title)} />
               </h3>
+              {list.is_done && (
+                <span className="list-done-mark" title="Done list: cards in it count as done" aria-label="Done list">
+                  <Icon name="check" size={16} />
+                </span>
+              )}
               {canEdit && (
                 <Popover button={<Icon name="more" size={16} />} buttonClassName="icon-button" buttonTitle="List actions" title="List actions" align="right">
                   {(close) => (
                     <div className="menu">
+                      <button
+                        className="menu-item"
+                        onClick={() => {
+                          close();
+                          void toggleDone();
+                        }}
+                      >
+                        <Icon name="check" /> {list.is_done ? "Remove Done list mark" : "Mark as Done list"}
+                      </button>
                       <button
                         className="menu-item"
                         onClick={() => {

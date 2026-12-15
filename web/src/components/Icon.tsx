@@ -21,6 +21,8 @@ const PATHS = {
   close: "M6 6l12 12M18 6L6 18",
   back: "M15 5l-7 7 7 7",
   reply: "M9 8L4 13l5 5M4 13h9a7 7 0 0 1 7 7",
+  check: "M5 12l5 5 9-10",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
 } as const;
 

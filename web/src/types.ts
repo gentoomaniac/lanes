@@ -79,6 +79,8 @@ export interface List {
   title: string;
   position: number;
   archived: boolean;
+  /** A "Done list": its cards count as done for blocking. */
+  is_done: boolean;
 }
 
 /** A card as the board view shows it. */
