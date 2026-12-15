@@ -87,3 +87,8 @@
    Sol rounds.
 23. **Trello token help** (2026-12-15). The import page explains how to get a key and token
    ("Get a token"), and shows Trello's reason when it refuses them.
+24. **MCP server** (2026-12-15). `lanes mcp` (stdio, talks to a Lanes URL with a token) and `/mcp`
+   (streamable HTTP, in-process through the API with the caller's token), 21 tools for boards,
+   lists, cards, labels, comments, checklists, links, chat and notifications; search by board;
+   limits and timeouts; docs/mcp.md. Reviewed by Sonnet and two GPT 6.1 Sol rounds. Gaps: no
+   card moves across boards, no board descriptions.
