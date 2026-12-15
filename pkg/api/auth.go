@@ -13,8 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
-
-	"github.com/gentoomaniac/trello/pkg/config"
 )
 
 const (
@@ -53,6 +51,7 @@ func scanUser(row pgx.Row) (*user, error) {
 }
 
 func (s *Server) registerAuthRoutes() {
+	s.routeOpen("GET /api/auth/registration", s.getRegistration)
 	s.routeOpen("POST /api/auth/register", s.register)
 	s.routeOpen("POST /api/auth/login", s.login)
 	s.routeOpen("POST /api/auth/logout", s.logout)
@@ -66,6 +65,8 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 		Email    string `json:"email"`
 		Name     string `json:"name"`
 		Password string `json:"password"`
+		// InviteToken is the secret of an invite link, see invites.go.
+		InviteToken string `json:"invite_token"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -75,29 +76,38 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 		return err
 	}
 
-	// The first account becomes the instance admin and may register even when registration
-	// is closed, so a fresh install is never locked out. The advisory lock makes concurrent
-	// requests on an empty instance take turns, so only one of them is the first.
+	// The first account becomes the instance admin and may register in every mode, so a fresh
+	// install is never locked out. The advisory lock makes concurrent requests on an empty
+	// instance take turns, so only one of them is the first.
 	var created *user
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock($1)`, registrationLockID); err != nil {
 			return err
 		}
-		settings, err := s.loadSettings(r.Context(), tx)
+		isFirst, err := isFirstAccount(r.Context(), tx)
 		if err != nil {
 			return err
 		}
+		var inviteTeamID *string
+		if !isFirst {
+			settings, err := s.loadSettings(r.Context(), tx)
+			if err != nil {
+				return err
+			}
+			if inviteTeamID, err = claimInvite(r.Context(), tx, settings.RegistrationMode, body.InviteToken); err != nil {
+				return err
+			}
+		}
 		created, err = scanUser(tx.QueryRow(r.Context(),
-			`WITH first AS (SELECT NOT EXISTS (SELECT 1 FROM users) AS is_first)
-			 INSERT INTO users (email, name, password_hash, is_admin)
-			 SELECT $1, $2, $3, is_first FROM first WHERE is_first OR $4
-			 RETURNING `+userColumns,
-			signup.email, signup.name, signup.passwordHash, settings.RegistrationMode == config.RegistrationOpen))
+			`INSERT INTO users (email, name, password_hash, is_admin) VALUES ($1, $2, $3, $4)
+			 RETURNING `+userColumns, signup.email, signup.name, signup.passwordHash, isFirst))
+		if err != nil || inviteTeamID == nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`,
+			*inviteTeamID, created.ID)
 		return err
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return newError(http.StatusForbidden, "registration is closed")
-	}
 	if err != nil {
 		return err
 	}
@@ -105,6 +115,28 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 		return err
 	}
 	writeJSON(w, http.StatusCreated, created)
+	return nil
+}
+
+func isFirstAccount(ctx context.Context, q rowQuerier) (bool, error) {
+	var hasUsers bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&hasUsers)
+	return !hasUsers, err
+}
+
+var errRegistrationClosed = newError(http.StatusForbidden, "registration is closed")
+
+// getRegistration tells the login and register pages how people can sign up.
+func (s *Server) getRegistration(w http.ResponseWriter, r *http.Request, _ *user) error {
+	settings, err := s.loadSettings(r.Context(), s.db)
+	if err != nil {
+		return err
+	}
+	isFirst, err := isFirstAccount(r.Context(), s.db)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mode": settings.RegistrationMode, "is_first_account": isFirst})
 	return nil
 }
 
@@ -336,11 +368,10 @@ type execer interface {
 
 // createSession stores a new session for the user and returns its secret and expiry.
 func createSession(ctx context.Context, db execer, userID string) (token string, expires time.Time, err error) {
-	raw := make([]byte, 32)
-	if _, err = rand.Read(raw); err != nil {
+	token, err = newToken()
+	if err != nil {
 		return "", time.Time{}, err
 	}
-	token = base64.RawURLEncoding.EncodeToString(raw)
 	expires = time.Now().Add(sessionTTL)
 	if _, err := db.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
 		return "", time.Time{}, err
@@ -372,6 +403,15 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, token string, expires t
 		Secure:   s.cfg.CookieSecure,
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// newToken returns a random secret for a session or an invite link.
+func newToken() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 // hashToken is what the database stores: a leaked database must not reveal usable sessions.

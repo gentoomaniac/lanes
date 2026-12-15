@@ -42,6 +42,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) http.Handle
 	s.registerAuthRoutes()
 	s.registerAdminRoutes()
 	s.registerAdminUserRoutes()
+	s.registerInviteRoutes()
 	s.registerTeamRoutes()
 	s.registerBoardRoutes()
 	s.registerListRoutes()
@@ -170,7 +171,11 @@ func readJSON(r *http.Request, into any) error {
 // pathID returns the UUID in the named path wildcard; anything else is a 404 so that
 // malformed ids never reach the database.
 func pathID(r *http.Request, name string) (string, error) {
-	id := r.PathValue(name)
+	return parseID(r.PathValue(name))
+}
+
+// parseID is pathID for ids that come from somewhere else, such as a query or JSON body.
+func parseID(id string) (string, error) {
 	var parsed pgtype.UUID
 	if err := parsed.Scan(id); err != nil {
 		return "", errNotFound

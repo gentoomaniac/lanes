@@ -57,6 +57,8 @@ checklist_items(id, checklist_id, text, done, position)
 comments(id, card_id, user_id, body, created_at, edited_at)
 activity(id, board_id, card_id NULL, user_id, kind, data jsonb, created_at)
 server_settings(key pk, value jsonb, updated_at, updated_by)
+invites(id, token_hash unique, team_id NULL, created_by, created_at, expires_at, max_uses, uses,
+        revoked_at)
 ```
 
 Planned for notifications (see "Notifications"): `activity.board_id` nullable plus `team_id`,
@@ -89,7 +91,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 
 | Method & path | Body / notes |
 |---------------|--------------|
-| `POST /api/auth/register` | `{email, name, password}` → user, sets cookie |
+| `POST /api/auth/register` | `{email, name, password, invite_token?}` → user, sets cookie |
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
 | `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, avatar_color, password?, current_password?}` |
@@ -127,6 +129,9 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode}`, see "Registration modes" |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`) / create `{name, email, password}`; the user must change the password on first login |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions, like deactivating; the last active admin cannot be demoted or deactivated (409) |
+| `GET /api/auth/registration` | public: `{mode, is_first_account}` for the login and register pages |
+| `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
+| `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
 | `GET /api/healthz` | liveness, checks DB |
 
 ### API details
@@ -144,8 +149,9 @@ While `must_change_password` is true the server answers every request except `GE
 `PATCH /api/me` (password change only) and logout with 403 "password change required". Deactivated
 users cannot log in (403), their sessions are deleted and they do not show up in `/api/users`.
 Passwords are 8 to 72 bytes. Registration returns 403 unless the registration mode is `open`, except
-for the very first account. Sessions last 30 days; the cookie is `lanes_session`. Logged-out visitors of public
-boards never get email addresses, neither in `members` nor in the card detail's members.
+for the very first account. Sessions last 30 days; the cookie is `lanes_session`. Logged-out
+visitors of public boards never get email addresses, neither in `members` nor in the card
+detail's members.
 
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
 member endpoints) include `members: [{user_id, name, email, avatar_color, role}]`. Deleting a team
@@ -267,10 +273,6 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   the same transaction, sends `pg_notify('user_events', {type: "user.revoked", user_id})`; every
   server process then closes all board and chat streams of that user. Each ping also checks that
   the stream's session still exists, as a backstop for a missed notification.
-- **Revoked users.** Deactivating a user or resetting their password deletes their sessions and, in
-  the same transaction, sends `pg_notify('user_events', {type: "user.revoked", user_id})`; every
-  server process then closes all board and chat streams of that user. Each ping also checks that
-  the stream's session still exists, as a backstop for a missed notification.
 - **`client_id`.** The frontend sends a random per-tab id as `X-Client-Id` on its requests (at most 64 characters, longer ones are ignored); it is
   copied into the events that request causes, so the tab can skip its own events (its optimistic
   updates are already applied). Streams do not need the header.
@@ -316,19 +318,45 @@ Answers from the user (2026-12-15 question form):
 
 ## Registration modes
 
-Planned. An instance-wide setting (stored in the database, editable by instance admins on a
-"Server settings" page; `REGISTRATION_MODE` sets the initial value, replacing
+Built (backend; the admin UI follows). An instance-wide setting stored in `server_settings`
+(`registration_mode`, edited by instance admins through `GET/PATCH /api/admin/settings` and the
+"Server settings" page; `REGISTRATION_MODE` is the default until one is stored and replaces
 `REGISTRATION_OPEN`):
 
-- `open`: anyone can register (today's behaviour).
-- `invite`: registration needs an invite link. Instance admins create links for the instance;
-  team admins create links that also add the new user to their team. A link has an expiry
-  (default 7 days) and a use limit (default 1), and can be revoked.
-- `admin`: only instance admins create accounts (name, email, initial password the user must
-  change on first login).
+- `open`: anyone can register (today's behaviour). An invite token is optional; a valid one
+  still adds the user to the link's team, an invalid one is refused (403).
+- `invite`: registration needs an invite link (`invite_token` in the register call). Instance
+  admins create links for the instance or any team; team admins and owners create links that
+  also add the new user to their team as member. A link has an expiry (default 7 days, at most
+  a year) and a use limit (default 1, at most 1000), and can be revoked. Revoked, expired and used
+  up links stay in the list with their status.
+- `admin`: registration is closed, even with a link; only instance admins create accounts
+  (`POST /api/admin/users`: name, email, initial password). Such accounts, and accounts whose
+  password an admin reset, have `must_change_password`: the server refuses everything but
+  reading the profile, the password change and logout until the user chose a new password.
 
-The very first account can always register and becomes instance admin, whatever the mode.
-Instance admins can also reset a user's password and deactivate users.
+The very first account can always register and becomes instance admin, whatever the mode (the
+advisory lock in `register` makes sure only one request is first). Instance admins can also
+promote users, reset passwords and deactivate users; the last active admin cannot be demoted or
+deactivated.
+
+Decisions:
+- Invite tokens are 32 random bytes (base64url); only the SHA-256 hash is stored, so the link
+  can be copied only when it is created. The register page asks `GET /api/invites/{token}`
+  (public) to show the team; unknown, expired, used and revoked links all answer `valid: false`.
+- A use is taken inside the sign-up transaction, so a sign-up that fails (duplicate email) keeps
+  the link usable, and two sign-ups cannot take the last use together.
+- Invites may be created in every mode (they are harmless outside `invite` mode); the team page
+  only offers them in `invite` mode.
+- Races between admin changes and sessions are closed with row locks: login holds the user row
+  `FOR NO KEY UPDATE` while it checks and creates the session (`FOR SHARE` would deadlock two
+  logins of one user), deactivation and reset hold it `FOR UPDATE` and delete the sessions
+  (reactivation deletes them too), and a password change re-verifies the old password and the
+  session under the row lock. A new password must differ from the current one. Every admin
+  mutation (settings, user create and patch, invites created or revoked with admin rights)
+  re-checks inside its transaction that the caller is still an active admin with a live session,
+  because the check at the top of the handler ran before the body was read.
+- `REGISTRATION_OPEN=false` stays as an alias of `REGISTRATION_MODE=admin`.
 
 ## Chat
 
