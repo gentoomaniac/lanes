@@ -49,7 +49,7 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Registration modes (open, invite-only, admin-created) and server settings | Done |
 | External boards (the current "public" visibility, renamed) | Planned |
 | Login via OIDC / SSO | Planned |
-| SMTP email (invites, password reset, notifications) | Planned |
+| SMTP email (invites, password reset; notification mails planned) | Done |
 | Reverse proxy and TLS settings | Planned |
 | Trello importer (board JSON export with member mapping) | Done |
 | CI: tests on every push, releases with binaries and ghcr images on `v*` tags | Done |
