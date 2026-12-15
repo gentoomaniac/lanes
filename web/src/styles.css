@@ -38,7 +38,11 @@
   --topbar-bg: #ffffff;
   --offline-bg: #fff1c2;
   --offline-text: #7f5f01;
-  --logo-lane: #ffffff;
+  --logo-lane: var(--surface);
+  --topbar-text: var(--text);
+  --topbar-accent: var(--primary);
+  --topbar-action-bg: var(--primary);
+  --topbar-action-text: var(--primary-text);
   --disabled-bg: #e0e3e8;
   --disabled-text: #5d6270;
   --scrim: rgba(28, 30, 38, 0.54);
@@ -69,7 +73,6 @@
   --topbar-bg: #15171c;
   --offline-bg: #4a3a05;
   --offline-text: #f5cd47;
-  --logo-lane: #15171c;
   --disabled-bg: #292d36;
   --disabled-text: #9ea3b0;
   --scrim: rgba(0, 0, 0, 0.7);
@@ -326,6 +329,7 @@ label input {
   height: calc(48px + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
   background: var(--topbar-bg);
+  color: var(--topbar-text);
   border-bottom: 1px solid var(--border);
   position: relative;
   z-index: 10;
@@ -344,20 +348,40 @@ label input {
 }
 
 .topbar-logo {
+  --logo-lane: var(--topbar-bg);
   text-decoration: none;
-  color: var(--primary);
+  color: var(--topbar-accent);
 }
 
 .topbar-link {
   padding: 6px 10px;
   border-radius: 4px;
-  color: var(--text);
+  color: var(--topbar-text);
   text-decoration: none;
   font-weight: 500;
 }
 
-.topbar-link:hover {
-  background: var(--surface-hover);
+.topbar-link:hover,
+.topbar .icon-button:hover,
+.chat-rail-button:hover,
+.chat-rail-button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--topbar-text) 14%, transparent);
+  color: var(--topbar-text);
+}
+
+.topbar .icon-button,
+.chat-rail-button {
+  color: color-mix(in srgb, var(--topbar-text) 80%, transparent);
+}
+
+/* The one primary button of the bar; on a bar in the brand colour it turns into a light chip. */
+.topbar .button.primary {
+  background: var(--topbar-action-bg);
+  color: var(--topbar-action-text);
+}
+
+.topbar .button.primary:hover {
+  filter: brightness(0.9);
 }
 
 .logo {
@@ -465,6 +489,7 @@ label input {
 }
 
 .auth-card .logo {
+  --logo-lane: var(--surface);
   color: var(--primary);
   align-self: center;
   gap: 10px;
@@ -541,6 +566,7 @@ label input {
   max-width: calc(100vw - 16px);
   overflow-y: auto;
   background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: var(--shadow-raised);

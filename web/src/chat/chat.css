@@ -32,14 +32,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-muted);
   cursor: pointer;
-}
-
-.chat-rail-button:hover,
-.chat-rail-button[aria-expanded="true"] {
-  background: var(--surface-hover);
-  color: var(--text);
 }
 
 .chat-badge {
