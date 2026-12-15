@@ -237,3 +237,75 @@ func TestMainMutationsWriteActivity(t *testing.T) {
 		t.Fatalf("activity kinds %v, want %v", kinds, want)
 	}
 }
+
+func TestCardEndpointsRejectForeignAndForbiddenRequests(t *testing.T) {
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	card := f.addCard(f.todo, "guarded")
+	checklist := id(f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/checklists", obj{"title": "Steps"}))
+	item := id(f.owner.expect(http.StatusCreated, "POST", "/api/checklists/"+checklist+"/items", obj{"text": "one"}))
+	comment := id(f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/comments", obj{"body": "mine"}))
+
+	observer := e.register("observer")
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "observer"})
+	peer := e.register("peer")
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": peer.id, "role": "member"})
+	nonMember := e.register("nonmember")
+
+	otherBoard := createBoard(f.owner, obj{"title": "Other"})
+	foreignList := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+otherBoard+"/lists", obj{"title": "x"}))
+	foreignLabel := id(f.owner.expect(http.StatusOK, "GET", "/api/boards/"+otherBoard, nil)["labels"].([]any)[0].(obj))
+
+	archivedList := id(f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/lists", obj{"title": "Old"}))
+	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+archivedList, obj{"archived": true})
+
+	tests := []struct {
+		name   string
+		who    *client
+		method string
+		path   string
+		body   any
+		status int
+	}{
+		{"move to a list of another board", f.owner, "POST", "/api/cards/" + card + "/move", obj{"list_id": foreignList, "index": 0}, http.StatusBadRequest},
+		{"move into an archived list", f.owner, "POST", "/api/cards/" + card + "/move", obj{"list_id": archivedList, "index": 0}, http.StatusBadRequest},
+		{"create a card in an archived list", f.owner, "POST", "/api/lists/" + archivedList + "/cards", obj{"title": "lost"}, http.StatusBadRequest},
+		{"add a label of another board", f.owner, "PUT", "/api/cards/" + card + "/labels/" + foreignLabel, nil, http.StatusNotFound},
+		{"add a user who is not a board member", f.owner, "PUT", "/api/cards/" + card + "/members/" + nonMember.id, nil, http.StatusBadRequest},
+		{"observer edits a checklist item", observer, "PATCH", "/api/checklist-items/" + item, obj{"done": true}, http.StatusForbidden},
+		{"observer edits a comment", observer, "PATCH", "/api/comments/" + comment, obj{"body": "x"}, http.StatusForbidden},
+		{"member edits another author's comment", peer, "PATCH", "/api/comments/" + comment, obj{"body": "x"}, http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.who.t = t
+			defer func() { tt.who.t = e.t }()
+			tt.who.expect(tt.status, tt.method, tt.path, tt.body)
+		})
+	}
+}
+
+func TestEmailsAreHiddenFromLoggedOutViewers(t *testing.T) {
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"visibility": "public"})
+	card := f.addCard(f.todo, "public card")
+	f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+f.owner.id, nil)
+
+	assertEmails := func(viewer *client, wantEmail bool) {
+		t.Helper()
+		var members []any
+		members = append(members, viewer.expect(http.StatusOK, "GET", f.boardViewPath, nil)["members"].([]any)...)
+		members = append(members, viewer.expect(http.StatusOK, "GET", "/api/cards/"+card, nil)["members"].([]any)...)
+		if len(members) != 2 {
+			t.Fatalf("members: %v", members)
+		}
+		for _, m := range members {
+			if _, has := m.(obj)["email"]; has != wantEmail {
+				t.Fatalf("email present = %v, want %v: %v", has, wantEmail, m)
+			}
+		}
+	}
+	assertEmails(e.newClient(), false)
+	assertEmails(f.owner, true)
+}

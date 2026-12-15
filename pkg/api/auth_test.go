@@ -109,3 +109,15 @@ func TestUserSearch(t *testing.T) {
 	}
 	e.newClient().expect(http.StatusUnauthorized, "GET", "/api/users?q=bo", nil)
 }
+
+func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
+	e := newEnv(t)
+	laptop := e.register("ada")
+	phone := e.newClient()
+	phone.expect(http.StatusOK, "POST", "/api/auth/login", obj{"email": "ada@example.com", "password": "password-ada"})
+
+	laptop.expect(http.StatusOK, "PATCH", "/api/me", obj{"password": "a-new-password", "current_password": "password-ada"})
+
+	laptop.expect(http.StatusOK, "GET", "/api/me", nil)
+	phone.expect(http.StatusUnauthorized, "GET", "/api/me", nil)
+}
