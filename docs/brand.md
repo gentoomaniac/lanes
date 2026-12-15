@@ -67,8 +67,8 @@ violet cast, so the one colour in the interface is the brand's own.
 Board backgrounds (`web/src/backgrounds.ts`) are a set of mid-dark colours that white text
 reaches AA on: slate `#5c5878` (the default), teal `#0f766e`, green `#3f7d3a`, brick `#b3402e`,
 orchid `#a1447f`, amber `#a85d12`, ocean `#2b6a99`, steel `#596273` and graphite `#262a36`, plus six
-gradients. The board header darkens whatever is behind it by a third, so its white text stays
-readable on photos.
+gradients. The board header darkens whatever is behind it by half, so its white text stays
+readable on photos (3.9:1 on a pure white photo, far more on anything else).
 
 ## Typography
 

@@ -17,7 +17,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  background: rgba(0, 0, 0, 0.32);
+  background: rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(6px);
   color: #fff;
 }
@@ -280,9 +280,9 @@
   font-weight: 500;
 }
 
-/* Translucent, so the board photo shows through. */
+/* Translucent and dark, so the board photo shows through and the white text reads on any of it. */
 .add-list {
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(28, 30, 38, 0.5);
   backdrop-filter: blur(4px);
   border-radius: 12px;
   padding: 4px;
@@ -290,7 +290,7 @@
 }
 
 .add-list:hover {
-  background: rgba(255, 255, 255, 0.32);
+  background: rgba(28, 30, 38, 0.62);
 }
 
 .add-list .composer-open {
