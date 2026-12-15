@@ -24,6 +24,12 @@ func equalIDs(a, b *string) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && strings.EqualFold(*a, *b))
 }
 
+type transferBoardRequest struct {
+	UserID string `json:"user_id" doc:"The new owner by id; give this, email or team_id."`
+	Email  string `json:"email" doc:"The new owner by email."`
+	TeamID string `json:"team_id" doc:"A team the caller is in, as the new owner."`
+}
+
 func (s *Server) registerBoardOwnershipRoutes() {
 	s.routeAuthed("POST /api/boards/{id}/transfer", s.transferBoardByOwner)
 }
@@ -38,11 +44,7 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleOwner); err != nil {
 		return err
 	}
-	var body struct {
-		UserID string `json:"user_id"`
-		Email  string `json:"email"`
-		TeamID string `json:"team_id"`
-	}
+	var body transferBoardRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

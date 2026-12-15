@@ -45,18 +45,22 @@ var operationDocs = map[string]operationDoc{
 	"GET /api/invites/{token}": {ID: "getInviteInfo", Desc: "Check an invite link and see which team it leads to.", Response: inviteInfo{}},
 
 	// Boards
-	"GET /api/boards":                          {ID: "listBoards", Desc: "List the boards the user can see, grouped into personal, team, shared and starred. Start here to find a board id.", Response: boardListing{}},
-	"POST /api/boards":                         {ID: "createBoard", Desc: "Create a board, personal or in a team.", Body: createBoardRequest{}, Required: []string{"title"}, Response: board{}, Status: http.StatusCreated},
+	"GET /api/boards":                          {ID: "listBoards", Desc: "List the boards the user is a member of, grouped into personal, team, shared and starred. Start here to find a board id.", Response: boardListing{}},
+	"POST /api/boards":                         {ID: "createBoard", Desc: "Create a board owned by the caller or by a team the caller is in (owner_team_id); visibility defaults to members.", Body: createBoardRequest{}, Required: []string{"title"}, Response: board{}, Status: http.StatusCreated},
 	"GET /api/boards/archived":                 {ID: "listArchivedBoards", Desc: "List the user's closed boards, for restoring or deleting them.", Response: []archivedBoard{}},
-	"GET /api/boards/{id}":                     {ID: "getBoard", Desc: "Get a whole board in one call: lists, open cards (summaries), labels, members and the caller's role. Use to see what is on a board; open a card for its details.", Response: boardView{}},
-	"PATCH /api/boards/{id}":                   {ID: "updateBoard", Desc: "Change a board's title, visibility, background or team, or archive and restore it.", Body: patchBoardRequest{}, Response: board{}},
-	"DELETE /api/boards/{id}":                  {ID: "deleteBoard", Desc: "Delete a board for good with everything on it. Archive it with updateBoard instead when unsure."},
+	"GET /api/boards/{id}":                     {ID: "getBoard", Desc: "Get a whole board in one call: lists, open cards (summaries), labels, people, teams and the caller's role. Use to see what is on a board; open a card for its details.", Response: boardView{}},
+	"PATCH /api/boards/{id}":                   {ID: "updateBoard", Desc: "Rename a board, change its background, or archive and restore it (editors); changing the visibility is for the owner only.", Body: patchBoardRequest{}, Response: board{}},
+	"DELETE /api/boards/{id}":                  {ID: "deleteBoard", Desc: "Delete a board for good with everything on it (owner only). Archive it with updateBoard instead when unsure."},
 	"GET /api/boards/{id}/archived":            {ID: "getArchivedContent", Desc: "List the archived lists and archived cards of a board.", Response: archivedContent{}},
-	"PUT /api/boards/{id}/star":                {ID: "starBoard", Desc: "Star a board for the user."},
+	"PUT /api/boards/{id}/star":                {ID: "starBoard", Desc: "Star a board for the user (members only)."},
 	"DELETE /api/boards/{id}/star":             {ID: "unstarBoard", Desc: "Remove the user's star from a board."},
-	"POST /api/boards/{id}/members":            {ID: "addBoardMember", Desc: "Add a user to a board by user_id or email, with a role.", Body: memberRequest{}, Required: []string{"role"}, Response: boardMember{}, Status: http.StatusCreated},
+	"POST /api/boards/{id}/members":            {ID: "addBoardMember", Desc: "Add a person to a board by user_id or email, with the role editor or viewer (editors only).", Body: memberRequest{}, Required: []string{"role"}, Response: boardMember{}, Status: http.StatusCreated},
 	"PATCH /api/boards/{id}/members/{userId}":  {ID: "updateBoardMember", Desc: "Change the role of a board member.", Body: patchBoardMemberRequest{}, Required: []string{"role"}, Response: boardMember{}},
 	"DELETE /api/boards/{id}/members/{userId}": {ID: "removeBoardMember", Desc: "Remove a member from a board, or leave it yourself."},
+	"POST /api/boards/{id}/teams":              {ID: "addBoardTeam", Desc: "Add a team the caller is in as a member of a board, so all its people get the role editor or viewer.", Body: memberTeamRequest{}, Required: []string{"team_id", "role"}, Response: boardTeam{}, Status: http.StatusCreated},
+	"PATCH /api/boards/{id}/teams/{teamId}":    {ID: "updateBoardTeam", Desc: "Change the role of a member team.", Body: patchBoardTeamRequest{}, Required: []string{"role"}, Response: boardTeam{}},
+	"DELETE /api/boards/{id}/teams/{teamId}":   {ID: "removeBoardTeam", Desc: "Remove a member team from a board; its people lose access unless they have it another way."},
+	"POST /api/boards/{id}/transfer":           {ID: "transferBoard", Desc: "Hand a board to another person (user_id or email) or to a team the caller is in (team_id). Owner only; the caller stays an editor.", Body: transferBoardRequest{}, Response: board{}},
 	"POST /api/boards/{id}/background-image":   {ID: "uploadBoardBackground", Desc: "Upload an image as the board's background.", Upload: true, Response: board{}, Status: http.StatusCreated},
 
 	// Labels
@@ -115,7 +119,7 @@ var operationDocs = map[string]operationDoc{
 	"DELETE /api/card-links/{id}": {ID: "deleteCardLink", Desc: "Remove a link between two cards."},
 
 	// Search
-	"GET /api/search": {ID: "searchCards", Desc: "Find open cards by title or description on the boards the user belongs to. Use to locate a card when its board is unknown.", Query: []queryParam{{"q", "string", "Text to look for."}, {"board_id", "string", "Only search this board."}}, Response: []searchResult{}},
+	"GET /api/search": {ID: "searchCards", Desc: "Find open cards by title or description on the boards the user is a member of. Use to locate a card when its board is unknown.", Query: []queryParam{{"q", "string", "Text to look for."}, {"board_id", "string", "Only search this board."}, {"include_public", "boolean", "Also search the instance and world boards the user only reads."}}, Response: []searchResult{}},
 
 	// Chat
 	"GET /api/chat/channels":                {ID: "listChatChannels", Desc: "List the chat channels the user can read, with unread counts.", Response: []chatChannel{}},

@@ -36,7 +36,7 @@ func registerBoardTools(server *mcp.Server, clients ClientSource) {
 		"Rename or recolour a board's label. Give the label by id, name or colour, with its board.",
 		false, updateLabel)
 	addTool(server, clients, "create_board",
-		"Create a board. Without team_id it is a personal board; visibility is optional and defaults to the server's default.",
+		"Create a board. Without team_id it is a personal board; visibility is optional and defaults to members.",
 		false, createBoard)
 }
 
@@ -220,7 +220,7 @@ func labelText(l apiLabel) string {
 type createBoardIn struct {
 	Title      string `json:"title" jsonschema:"board title"`
 	TeamID     string `json:"team_id,omitempty" jsonschema:"id of the team that owns the board; omit for a personal board"`
-	Visibility string `json:"visibility,omitempty" jsonschema:"who can see the board, as the server names it (for example private, team or public)"`
+	Visibility string `json:"visibility,omitempty" jsonschema:"who can see the board, as the server names it (members, instance or world)"`
 }
 
 type createBoardOut struct {
@@ -232,7 +232,7 @@ type createBoardOut struct {
 func createBoard(ctx context.Context, c *Client, in createBoardIn) (createBoardOut, error) {
 	body := map[string]any{"title": in.Title}
 	if in.TeamID != "" {
-		body["team_id"] = in.TeamID
+		body["owner_team_id"] = in.TeamID
 	}
 	if in.Visibility != "" {
 		body["visibility"] = in.Visibility

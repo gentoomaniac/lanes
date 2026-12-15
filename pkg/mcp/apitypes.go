@@ -15,7 +15,7 @@ import (
 type apiBoard struct {
 	ID         string  `json:"id"`
 	Title      string  `json:"title"`
-	TeamID     *string `json:"team_id"`
+	TeamID     *string `json:"owner_team_id"`
 	Visibility string  `json:"visibility"`
 	Archived   bool    `json:"archived"`
 	Starred    bool    `json:"starred"`

@@ -449,7 +449,7 @@ Later on 2026-12-15:
 ## Board ownership and access
 
 Decided by the user on 2026-12-15; replaces the visibility private|team|public and the board
-roles admin|member|observer. Built (migration 12, `pkg/api/permissions.go`, `board_ownership.go`,
+roles admin|member|observer. Built (migration 14, `pkg/api/permissions.go`, `board_ownership.go`,
 `board_members.go`). There was no real data, so the migration is simple. The decisions below
 stay as the user gave them; "How it is built" lists the choices where they left room.
 
@@ -504,7 +504,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
 
 ### How it is built
 
-- **One access function.** `board_access_level(board, user)` (SQL, migration 12) returns 0 none,
+- **One access function.** `board_access_level(board, user)` (SQL, migration 14) returns 0 none,
   1 reader, 2 viewer, 3 editor, 4 owner, the strongest of: the owning account (4), the owners and
   admins of the owning team (4), the other members of the owning team (3), an explicit
   `board_members` row, a member team (`board_member_teams`, through `team_members`), and, for
@@ -564,8 +564,10 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   `owner_user_id` or `owner_team_id`; joining makes the admin an editor.
 - **Not built.** "Activity visibility" (owner-only) does not exist yet, because the activity view
   is not built; the settings panel shows owner, visibility, transfer and delete.
-- **Migration numbering.** The migration is `00012`: `00011` belongs to the Trello account
-  import, which merges first.
+- **Tokens and MCP.** An API token acts as its user: it goes through the same `requireBoardRole`
+  and the same transactional rechecks, so a demotion reaches a token at once (tested). Tokens may
+  open the event stream; logged-out visitors may not. `/mcp` calls the API in-process and
+  inherits all of it; its `create_board` still takes `team_id` and sends `owner_team_id`.
 - **Access is checked again where the change happens.** `requireBoardRole` grants write access
   before the body or an upload is read, and remembers the grant in the request. Every
   transaction repeats it before it changes anything: `lockBoard` (so `inBoardTx`) does it under

@@ -465,7 +465,7 @@ func requireAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID s
 type memberRequest struct {
 	UserID string `json:"user_id"`
 	Email  string `json:"email"`
-	Role   string `json:"role" doc:"Board roles: observer, member, admin. Team roles: owner, admin, member."`
+	Role   string `json:"role" doc:"Board roles: editor, viewer. Team roles: owner, admin, member."`
 }
 
 func (s *Server) resolveUser(ctx context.Context, req memberRequest) (string, error) {

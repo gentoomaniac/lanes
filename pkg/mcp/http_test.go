@@ -66,7 +66,7 @@ func TestMCPEndpointRunsTheToolsAsTheTokenUser(t *testing.T) {
 	bob := s.register("bob")
 	adaTools, bobTools := ada.connectHTTP(), bob.connectHTTP()
 
-	boardID := str(adaTools.call("create_board", obj{"title": "Over HTTP", "visibility": "private"}), "id")
+	boardID := str(adaTools.call("create_board", obj{"title": "Over HTTP", "visibility": "members"}), "id")
 	listID := str(adaTools.call("create_list", obj{"board": "Over HTTP", "title": "Todo"}), "id")
 	adaTools.call("create_card", obj{"board": boardID, "list": "Todo", "title": "First"})
 	if view := adaTools.call("get_board", obj{"board": boardID}); len(list(list(view, "lists")[0], "cards")) != 1 {

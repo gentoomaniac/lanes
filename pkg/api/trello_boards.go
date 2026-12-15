@@ -59,8 +59,9 @@ func (s *Server) listTrelloBoards(w http.ResponseWriter, r *http.Request, me *us
 	}
 	rows, err := s.db.Query(r.Context(),
 		`SELECT DISTINCT ON (o.trello_id) o.trello_id, o.board_id
-		 FROM trello_objects o JOIN board_members m ON m.board_id = o.board_id AND m.user_id = $1
-		 WHERE o.kind = 'board' AND o.trello_id = ANY($2) ORDER BY o.trello_id, o.board_id`, me.ID, trelloIDs)
+		 FROM trello_objects o
+		 WHERE o.kind = 'board' AND o.trello_id = ANY($2) AND `+boardRoleAtLeastSQL("o.board_id", "$1::uuid", roleViewer)+`
+		 ORDER BY o.trello_id, o.board_id`, me.ID, trelloIDs)
 	if err != nil {
 		return err
 	}

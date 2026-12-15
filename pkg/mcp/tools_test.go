@@ -11,7 +11,7 @@ func TestToolsWorkflow(t *testing.T) {
 	ada := s.register("ada")
 	tools := ada.connect()
 
-	board := tools.call("create_board", obj{"title": "Roadmap", "visibility": "private"})
+	board := tools.call("create_board", obj{"title": "Roadmap", "visibility": "members"})
 	boardID := str(board, "id")
 	tools.call("create_list", obj{"board": "Roadmap", "title": "To do"})
 	doing := tools.call("create_list", obj{"board": boardID, "title": "Doing"})
@@ -128,7 +128,7 @@ func TestToolsRefuseBoardsTheUserCannotSee(t *testing.T) {
 	bob := s.register("bob")
 	adaTools, bobTools := ada.connect(), bob.connect()
 
-	boardID := str(adaTools.call("create_board", obj{"title": "Secret", "visibility": "private"}), "id")
+	boardID := str(adaTools.call("create_board", obj{"title": "Secret", "visibility": "members"}), "id")
 	listID := str(adaTools.call("create_list", obj{"board": boardID, "title": "Todo"}), "id")
 	cardID := str(adaTools.call("create_card", obj{"board": boardID, "list": listID, "title": "Hidden card"}), "id")
 

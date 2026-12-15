@@ -114,7 +114,7 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 }
 
 type patchBoardMemberRequest struct {
-	Role string `json:"role" enum:"observer,member,admin"`
+	Role string `json:"role" enum:"editor,viewer"`
 }
 
 func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -205,8 +205,12 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 
 // memberTeamRequest names the team to add to a board.
 type memberTeamRequest struct {
-	TeamID string `json:"team_id"`
-	Role   string `json:"role"`
+	TeamID string `json:"team_id" doc:"A team the caller is in."`
+	Role   string `json:"role" enum:"editor,viewer"`
+}
+
+type patchBoardTeamRequest struct {
+	Role string `json:"role" enum:"editor,viewer"`
 }
 
 // addBoardTeam makes all people of a team members of the board. The editor needs to be in that
@@ -274,9 +278,7 @@ func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
 	}
-	var body struct {
-		Role string `json:"role"`
-	}
+	var body patchBoardTeamRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}

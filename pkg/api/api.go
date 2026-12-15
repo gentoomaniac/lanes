@@ -151,7 +151,7 @@ func (s *Server) routePublicRead(pattern string, h handler) {
 		}
 		return h(w, r, me)
 	}
-	s.mux.HandleFunc(pattern, s.wrap(limited, false, fixedLimit(maxBodyBytes)))
+	s.handle(pattern, true, s.wrap(limited, false, fixedLimit(maxBodyBytes)))
 }
 
 // routeAuthed registers an endpoint that needs a logged-in user.
