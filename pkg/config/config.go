@@ -27,6 +27,8 @@ type Config struct {
 	// TrelloAPIKey is an initial value too; the stored setting wins.
 	TrelloAPIKey string `help:"Trello API key (a Power-Up key) for importing whole accounts from Trello." env:"TRELLO_API_KEY"`
 	PublicURL    string `help:"Address people reach Lanes at, used in links in emails, e.g. https://lanes.example.com." env:"PUBLIC_URL"`
+	// TrelloBaseURL replaces Trello's API address in tests (a fake server); it has no flag.
+	TrelloBaseURL string `kong:"-"`
 	// RegistrationOpen is the old switch: false means mode "admin". REGISTRATION_MODE wins.
 	RegistrationOpen bool `help:"Deprecated, use --registration-mode. False means --registration-mode=admin." env:"REGISTRATION_OPEN" default:"true" negatable:""`
 }
