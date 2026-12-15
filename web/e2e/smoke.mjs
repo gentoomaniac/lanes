@@ -51,6 +51,12 @@ async function clickText(selector, text, target = page) {
   await element.click();
 }
 
+/** Opens the board menu once the board (re)loaded: navigation and viewport changes re-render it. */
+async function openBoardMenu() {
+  await page.waitForSelector('[aria-label="Board menu"]');
+  await page.click('[aria-label="Board menu"]');
+}
+
 /** Answers the in-app confirm dialog by the label of one of its buttons. */
 async function answerConfirm(buttonText) {
   await page.waitForSelector(".confirm-dialog");
@@ -462,7 +468,7 @@ try {
   if (await hasBlockedBadge("Ship it")) problems.push("links: the Blocked badge stays after the blocker moved to a Done list");
 
   step("board settings: background, archive and restore");
-  await page.click('[aria-label="Board menu"]');
+  await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
   await page.click('.settings-dialog [aria-label="Background gradient ocean"]');
   await sleep(300);
@@ -476,7 +482,7 @@ try {
   await clickText(".popover .menu-item", "Archive this list");
   await sleep(500);
   if ((await page.$$(".list")).length !== 2) problems.push("archiving the third list did not remove it");
-  await page.click('[aria-label="Board menu"]');
+  await openBoardMenu();
   await page.waitForSelector(".archived-row");
   await shot("05c-archived");
   await clickText(".archived-row button", "Restore");
@@ -488,7 +494,7 @@ try {
   await page.click(".list-slot:nth-child(3) .icon-button");
   await clickText(".popover .menu-item", "Archive this list");
   await sleep(500);
-  await page.click('[aria-label="Board menu"]');
+  await openBoardMenu();
   await page.waitForSelector(".archived-row");
   await clickText(".archived-row button", "Delete");
   await answerConfirm("Delete list");
@@ -499,7 +505,7 @@ try {
   if (listsAfterDelete.length !== 2) problems.push("deleted list is still on the board");
 
   step("delete board confirm: needs the title, Escape cancels, light, dark and phone");
-  await page.click('[aria-label="Board menu"]');
+  await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
   await clickText(".settings-dialog button", "Delete board");
   await page.waitForSelector(".confirm-dialog");
@@ -525,9 +531,7 @@ try {
   const sprintUrl = page.url();
   const throwaway = await apiSend("POST", "/boards", { title: "Throwaway", visibility: "private" });
   await page.goto(`${baseUrl}/b/${throwaway.id}`);
-  // The board loads after navigation: wait for its header before opening the menu.
-  await page.waitForSelector('[aria-label="Board menu"]');
-  await page.click('[aria-label="Board menu"]');
+  await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
   await clickText(".settings-dialog button", "Delete board");
   await page.type(".confirm-dialog input", "Throwaway");
@@ -538,7 +542,7 @@ try {
   await page.goto(sprintUrl);
   // Switching to a touch viewport reloads the page, so the phone shot opens the dialog again.
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await page.click('[aria-label="Board menu"]');
+  await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
   await clickText(".settings-dialog button", "Delete board");
   await page.waitForSelector(".confirm-dialog");
@@ -558,7 +562,7 @@ try {
   await otherPage.type('input[type="password"]', "correct horse battery");
   await otherPage.click("button.primary");
   await otherPage.waitForSelector(".topbar .avatar");
-  await page.click('[aria-label="Board menu"]');
+  await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
   await page.type('.settings-dialog input[aria-label="Search people"]', `obs-${unique}`);
   await page.waitForSelector(".user-results .menu-item");
