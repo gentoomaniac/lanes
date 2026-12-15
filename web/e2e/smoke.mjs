@@ -12,7 +12,9 @@ const problems = [];
 const unique = Date.now().toString(36);
 const email = `e2e-${unique}@example.com`;
 
-const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox"] });
+// With back/forward caching, Chrome keeps the live-update streams of pages we navigated away from
+// open, and with six connections per host the later steps starve (see TASKS.md, Live update connections).
+const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox", "--disable-features=BackForwardCache"] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
 page.on("console", (message) => {
@@ -411,6 +413,69 @@ try {
   await page.waitForSelector(".tile");
   await shot("05f-home-light");
 
+  step("server settings: invite mode, an invite link for the team, a new user registers with it");
+  await page.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Server settings");
+  await page.waitForSelector(".mode-option");
+  await shot("05g-admin-general-light");
+  await clickText(".mode-option", "Invite only");
+  await sleep(400);
+  if ((await api("/admin/settings")).registration_mode !== "invite") problems.push("admin: the registration mode was not saved");
+  await clickText(".admin-tabs button", "Invites");
+  await page.waitForSelector(".invite-form select");
+  await page.select(".invite-form select", (await api("/teams"))[0].id);
+  await clickText(".invite-form button", "Create link");
+  await page.waitForSelector('input[aria-label="Invite link"]');
+  const inviteLink = await page.$eval('input[aria-label="Invite link"]', (input) => input.value);
+  await page.waitForSelector(".member-row");
+  await shot("05h-admin-invites-light");
+
+  const invited = await browser.createBrowserContext();
+  const invitedPage = await invited.newPage();
+  await invitedPage.setViewport({ width: 1280, height: 800 });
+  invitedPage.on("pageerror", (error) => problems.push(`invited pageerror: ${error.message}`));
+  await invitedPage.goto(`${baseUrl}/register`);
+  await invitedPage.waitForSelector(".auth-card");
+  if (!(await invitedPage.$eval(".auth-card", (el) => el.textContent)).includes("Registration is not open")) problems.push("register without a link in invite mode does not explain itself");
+  await invitedPage.screenshot({ path: `${shotsDir}/05i-register-closed.png` });
+  await invitedPage.goto(inviteLink);
+  await invitedPage.waitForSelector(".invite-banner");
+  if (!(await invitedPage.$eval(".invite-banner", (el) => el.textContent)).includes("Platform")) problems.push("register page does not show the invited team");
+  await invitedPage.type('input[autocomplete="name"]', "Ines Invited");
+  await invitedPage.type('input[type="email"]', `invited-${unique}@example.com`);
+  await invitedPage.type('input[type="password"]', "correct horse battery");
+  await invitedPage.screenshot({ path: `${shotsDir}/05j-register-invited.png` });
+  await invitedPage.click("button.primary");
+  await invitedPage.waitForSelector(".topbar .avatar");
+  const invitedTeams = await invitedPage.evaluate(async () => (await fetch("/api/teams")).json());
+  if (!invitedTeams.some((team) => team.name === "Platform")) problems.push("the invited user did not join the team");
+  await invited.close();
+
+  step("admin creates a user who must change the password");
+  await clickText(".admin-tabs button", "Users");
+  await page.waitForSelector(".user-row");
+  await page.type('.invite-form input:not([type])', "Carl Created");
+  await page.type('.invite-form input[type="email"]', `created-${unique}@example.com`);
+  await page.type('.invite-form input[autocomplete="off"]', "temporary-pass");
+  await clickText(".invite-form button", "Create user");
+  await sleep(600);
+  await shot("05k-admin-users-light");
+  const created = await browser.createBrowserContext();
+  const createdPage = await created.newPage();
+  await createdPage.setViewport({ width: 1280, height: 800 });
+  createdPage.on("pageerror", (error) => problems.push(`created pageerror: ${error.message}`));
+  await createdPage.goto(`${baseUrl}/login`);
+  await createdPage.type('input[type="email"]', `created-${unique}@example.com`);
+  await createdPage.type('input[type="password"]', "temporary-pass");
+  await createdPage.click("button.primary");
+  await createdPage.waitForSelector('input[autocomplete="new-password"]');
+  await createdPage.screenshot({ path: `${shotsDir}/05l-forced-password-change.png` });
+  await createdPage.type('input[autocomplete="current-password"]', "temporary-pass");
+  await createdPage.type('input[autocomplete="new-password"]', "my own new password");
+  await createdPage.click("button.primary");
+  await createdPage.waitForSelector(".topbar .avatar");
+  await created.close();
+
   step("phone width, light");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await page.goto(`${baseUrl}/b/${boardId}`);
@@ -424,6 +489,7 @@ try {
   await page.setViewport({ width: 1280, height: 800 });
 
   step("dark theme");
+  await page.waitForSelector(".topbar .avatar-button");
   await page.click(".topbar .avatar-button");
   await clickText(".popover .menu-item", "Profile");
   await clickText(".dialog .segmented button", "Dark");
@@ -458,7 +524,23 @@ try {
   await page.waitForSelector(".card-dialog");
   await shot("10-card-phone");
   await page.keyboard.press("Escape");
+  await page.goto(`${baseUrl}/admin`);
+  await page.waitForSelector(".mode-option");
+  await clickText(".admin-tabs button", "Users");
+  await page.waitForSelector(".user-row");
+  await shot("11-admin-users-phone");
   await page.setViewport({ width: 1280, height: 800 });
+
+  step("server settings in dark");
+  await page.goto(`${baseUrl}/admin`);
+  await page.waitForSelector(".mode-option");
+  await shot("08c-admin-general-dark");
+  await clickText(".admin-tabs button", "Users");
+  await page.waitForSelector(".user-row");
+  await shot("08d-admin-users-dark");
+  await clickText(".admin-tabs button", "Invites");
+  await page.waitForSelector(".member-row");
+  await shot("08e-admin-invites-dark");
 } catch (error) {
   problems.push(`script: ${error.stack}`);
   await shot("99-failure").catch(() => {});
