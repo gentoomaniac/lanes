@@ -1,0 +1,31 @@
+{
+  "id": "65b000000000000000000001",
+  "name": "  Sparse board  ",
+  "prefs": {
+    "background": "5f9c1a2b3c4d5e6f7a8b9c0d",
+    "backgroundColor": null,
+    "backgroundImage": "https://trello-backgrounds.example/photo.jpg",
+    "backgroundTopColor": "#1d2b64"
+  },
+  "labels": [
+    { "id": "l1", "name": "Odd colour", "color": "chartreuse" },
+    { "id": "l2", "color": "orange_light" }
+  ],
+  "lists": [
+    { "id": "li1", "name": "Only list" },
+    { "id": "li2", "name": "Same pos as first" }
+  ],
+  "cards": [
+    { "id": "c1", "idList": "li1", "name": "Second in the file" },
+    { "id": "c2", "idList": "li1", "name": "Third in the file", "cover": { "color": "chartreuse" } },
+    { "id": "c3", "idList": "li1", "name": "Has a due date but no flags", "due": "2026-03-01T00:00:00Z", "idLabels": ["l2", "unknown-label"], "idMembers": ["unknown-member"] }
+  ],
+  "checklists": [
+    { "id": "ch1", "idCard": "c1", "name": "No items", "checkItems": [{ "name": "No state field" }] }
+  ],
+  "actions": [
+    { "type": "commentCard", "date": "2026-02-01T00:00:00Z", "data": { "text": "  ", "card": { "id": "c1" } }, "memberCreator": { "id": "x" } },
+    { "type": "commentCard", "date": "2026-02-02T00:00:00Z", "data": { "text": "Author without a name", "card": { "id": "c1" } }, "memberCreator": { "id": "x" } },
+    { "type": "commentCard", "date": "2026-02-03T00:00:00Z", "data": { "text": "Author with a username only", "card": { "id": "c1" } }, "memberCreator": { "id": "y", "username": "whoever" } }
+  ]
+}
