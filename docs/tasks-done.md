@@ -134,3 +134,9 @@
    guards making boards public, API tokens, transfers, team and instance admin grants, password
    resets by admins and the mail, public URL and registration settings; one per-account limit for
    password checks; team mutations recheck the actor's role under the team lock.
+34. **Installable app with offline reading** (2026-12-15, the user's request). Web app manifest,
+   icons, safe-area insets and a service worker: the app installs on Android (HTTPS needed),
+   keeps the app shell, and, where offline saving is on (installed app by default, a profile
+   switch), keeps the last state of boards and cards for reading offline with an "Offline" pill
+   and edits turned off; cleared on logout (also offline), 401, user change, revocation or after
+   30 days.
