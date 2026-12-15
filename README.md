@@ -69,18 +69,22 @@
   stdio (`lanes mcp`)
 
 **Look and feel**
-- Light and dark themes, board photos and gradients, a phone layout
+- Light and dark mode, colour themes (presets or your own, shared by link), board photos and
+  gradients, a phone layout
+- Installable as an app on Android, with offline reading of the boards you opened
 
 **Running it**
 - An admin area for users, boards, invites and server settings
+- Password confirmation for risky changes like making a board public, and support for running
+  behind a reverse proxy (`TRUSTED_PROXIES`)
 - Tests on every push; tagged releases ship binaries and images on ghcr.io
 
 ## What's next
 
-Lanes is under active development. Next up: a searchable archive lane, bot accounts, a per-user
-storage quota, a new card view, login through OIDC, reverse proxy and TLS settings, browser
-notifications, user activity for admins, an audit log, a board activity view, server metrics and
-settings pages. The full queue is in [TASKS.md](TASKS.md).
+Lanes is under active development. Next up: login throttling, a clean shutdown, backup and restore,
+bot accounts, a per-user storage quota, a new card view, login through OIDC, reverse proxy and TLS
+settings, browser notifications, user activity for admins, an audit log, a board activity view,
+server metrics and settings pages. The full queue is in [TASKS.md](TASKS.md).
 
 ## Quick start
 
