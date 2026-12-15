@@ -11,3 +11,5 @@ to "User decisions" in [docs/design.md](docs/design.md).
 4. **OIDC provider.** Which identity provider (Authelia, Keycloak, Authentik, Google, ...)?
    Built generic (any OIDC issuer) until told.
 5. **SMTP server.** Host, port, sender address? Built configurable until told.
+6. **Unmapped Trello members.** A Trello member not mapped to a Lanes user is dropped from
+   cards; only their comments keep an "Originally by" note. Keep them some other way?

@@ -34,9 +34,6 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 9. **Go module path** (2026-12-15). Rename `github.com/gentoomaniac/trello` to
    `github.com/gentoomaniac/lanes` to match the repos. Run when no worker branch is open, as it
    touches every Go import.
-10. **Trello importer** (user, 2026-12-15). Import a Trello board JSON export into a new board,
-   with a member mapping step; optional Trello API key/token to download attachment files. See
-   "Trello import" in docs/design.md.
 
 ## Later
 

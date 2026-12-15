@@ -33,3 +33,9 @@
    image previews, card covers, board background photos, safe downloads (sandbox CSP,
    attachment disposition), streamed uploads through nginx, board-lock serialisation of
    uploads and deletes; see "Attachments" in docs/design.md.
+10. **Trello importer** (2026-12-15). "Import from Trello" in the Create menu: upload a board
+    JSON export, preview with counts and warnings, map Trello members to Lanes users, import
+    into a personal or team board in one transaction. Hardened against crafted exports (size,
+    nesting and per-type budgets, text caps, batched member matching). Follow-ups: attachment
+    file download with a Trello API key, card references as "relates to" links; see "Trello
+    import" in docs/design.md.

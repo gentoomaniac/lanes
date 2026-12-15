@@ -51,6 +51,7 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Login via OIDC / SSO | Planned |
 | SMTP email (invites, password reset, notifications) | Planned |
 | Reverse proxy and TLS settings | Planned |
+| Trello importer (board JSON export with member mapping) | Done |
 | CI: tests on every push, releases with binaries and ghcr images on `v*` tags | Done |
 | Calendar and table views, templates, automation rules | Later |
 
