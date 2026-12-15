@@ -4,6 +4,7 @@ import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { BackgroundPicker } from "../components/BackgroundPicker";
 import { Dialog, DialogHeader } from "../components/Dialog";
+import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { UserSearch } from "../components/UserSearch";
 import { useSession } from "../session";
 import type { ArchivedItems, Board, BoardRole, CardDetail } from "../types";
@@ -24,7 +25,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function BoardSettings({ onClose }: { onClose: () => void }) {
-  const { view, isAdmin, setView, reload } = useBoard();
+  const { view, isAdmin, canEdit, setView, reload } = useBoard();
   const { user } = useSession();
   const attempt = useAttempt();
   const navigate = useNavigate();
@@ -140,6 +141,13 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
         <Section title="Labels">
           <LabelList />
         </Section>
+
+        {canEdit && (
+          <Section title="Link types of this board">
+            <p className="hint">Only cards of this board can be linked with these. The global types are set by instance admins.</p>
+            <LinkTypeEditor boardId={boardId} />
+          </Section>
+        )}
 
         <ArchivedSection />
 

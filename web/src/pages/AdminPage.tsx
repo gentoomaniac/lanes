@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { InviteLinks } from "../components/InviteLinks";
+import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { useSession } from "../session";
 import type { RegistrationMode, ServerSettings, Team } from "../types";
 import { UsersTab } from "./UsersTab";
 import "./admin.css";
 
-const TABS = ["General", "Users", "Invites"] as const;
+const TABS = ["General", "Users", "Invites", "Link types"] as const;
 type Tab = (typeof TABS)[number];
 
 const MODES: { value: RegistrationMode; label: string; help: string }[] = [
@@ -34,6 +35,7 @@ export function AdminPage() {
       {tab === "General" && <GeneralTab />}
       {tab === "Users" && <UsersTab />}
       {tab === "Invites" && <InvitesTab />}
+      {tab === "Link types" && <LinkTypesTab />}
     </main>
   );
 }
@@ -86,6 +88,16 @@ function InvitesTab() {
       <h2>Invite links</h2>
       <p className="hint">Links for the whole server, or for one of your teams (the new user joins it).</p>
       <InviteLinks teams={teams} />
+    </section>
+  );
+}
+
+function LinkTypesTab() {
+  return (
+    <section className="admin-section">
+      <h2>Link types</h2>
+      <p className="hint">Global types can link cards of any board. Boards can add their own types in their settings.</p>
+      <LinkTypeEditor boardId={null} />
     </section>
   );
 }
