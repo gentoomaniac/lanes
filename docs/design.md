@@ -309,14 +309,19 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   on each open after its first one, so it refetches what it may have missed, and also when the
   server refuses the stream. A refused board (`404`, deleted, access lost) is dropped from the
   URL and the stream is reopened without it, so the chat keeps working.
+- **Hidden pages.** On `pagehide` the stream is closed, so that a page in the back/forward cache
+  holds no connection; `pageshow` reopens it and the followers resync. A tab that stays hidden
+  (`visibilitychange`) for 5 minutes closes its stream too and resyncs when it is shown again.
+  Coming back also tries a refused board again (the refusal may have been a passing server
+  error); retrying whenever the chat stream opens would loop on a board that is really gone.
 - **Frontend board.** On events from other tabs the board page refetches the board (debounced,
   and not during a drag). The open card dialog refetches its card on events for that card (or
   without a card id) and closes with a toast if the card was deleted or archived.
   `board.deleted` or a lost stream with `401`/`404` on refetch sends the user home with a toast.
   After a resync the board is refetched once.
-- **Limit.** Each open tab still holds one connection; a sixth tab of the same browser
-  that is open at the same time waits until one is free. HTTP/2, which comes with TLS at the
-  reverse proxy, lifts the limit.
+- **Limit.** Each open, visible tab still holds one connection; a sixth tab of the same browser
+  that is open at the same time waits until one is free (hidden tabs give theirs back after 5
+  minutes). HTTP/2, which comes with TLS at the reverse proxy, lifts the limit.
 
 ## User decisions
 
@@ -537,8 +542,8 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
 - **State.** `ChatProvider` holds the channel list (unread counts) and the panel state, and
   follows the chat events of the tab's stream (`followChat` in `web/src/liveEvents.ts`); views
   subscribe to events with `useChatEvents`. Events caused by the tab itself (`client_id`) are
-  skipped, the views apply the API response instead. After a resync (reconnect, board switch)
-  everything is reloaded. Opening a channel (or a message arriving in the open one)
+  skipped, the views apply the API response instead. After a resync (reconnect, board switch,
+  page shown again) everything is reloaded. Opening a channel (or a message arriving in the open one)
   marks it read.
 - **Views.** `ChannelView` pages back with `before=<oldest id>` when scrolled to the top (the
   scroll position is kept), `ThreadView` shows a message with its replies, `MessageItem` has

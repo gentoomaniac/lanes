@@ -2,10 +2,14 @@ import type { BoardEvent } from "./board/liveUpdates";
 import type { ChatEvent } from "./chat/types";
 
 // The one event stream of this tab, GET /api/me/events (see "Live updates" in docs/design.md).
-// Browsers allow six HTTP/1.1 connections per origin, so a tab holds at most one stream.
+// Browsers allow six HTTP/1.1 connections per origin, so a tab holds at most one stream, and
+// none while it sits in the back/forward cache or has been hidden for a while.
 
 /** Not sent by the server: the stream was down, so events may have been missed. */
 export const RESYNC = { type: "resync" };
+
+/** A hidden tab gives its connection back after this long and resyncs when it is shown again. */
+const HIDDEN_CLOSE_MS = 5 * 60 * 1000;
 
 interface Follower<Event> {
   onEvent: (event: Event) => void;
@@ -24,7 +28,9 @@ interface BoardFollower extends Follower<BoardEvent> {
 let board: BoardFollower | null = null;
 let chat: Follower<ChatEvent> | null = null;
 let source: EventSource | null = null;
+let isSuspended = false;
 let isReopenQueued = false;
+let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Sends the board's events, and RESYNC after interruptions, to onEvent until the returned function is called. */
 export function followBoard(boardId: string, onEvent: (event: BoardEvent) => void, onLiveChange: (isLive: boolean) => void): () => void {
@@ -64,6 +70,7 @@ function reopenSoon() {
 function reopen() {
   source?.close();
   source = null;
+  if (isSuspended) return;
   const followedBoard = board?.isRefused ? null : board;
   if (!followedBoard && !chat) return;
   const opened = new EventSource(followedBoard ? `/api/me/events?board=${encodeURIComponent(followedBoard.boardId)}` : "/api/me/events");
@@ -95,3 +102,29 @@ function reopen() {
   opened.addEventListener("board", (message) => board?.onEvent(JSON.parse(message.data)));
   opened.addEventListener("chat", (message) => chat?.onEvent(JSON.parse(message.data)));
 }
+
+function suspend() {
+  isSuspended = true;
+  source?.close();
+  source = null;
+  board?.onLiveChange(false);
+}
+
+// Coming back is also the moment to try a refused board again: it may have been a passing
+// server error. Retrying it at once, whenever the chat stream opens, would loop on a board that
+// is really gone.
+function resume() {
+  if (!isSuspended) return;
+  isSuspended = false;
+  if (board) board.isRefused = false;
+  reopen();
+}
+
+// A page in the back/forward cache must not keep its stream open; restored, it resyncs.
+window.addEventListener("pagehide", suspend);
+window.addEventListener("pageshow", resume);
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(hiddenTimer);
+  if (document.visibilityState === "hidden") hiddenTimer = setTimeout(suspend, HIDDEN_CLOSE_MS);
+  else resume();
+});
