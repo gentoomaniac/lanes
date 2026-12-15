@@ -274,8 +274,51 @@ try {
   await sleep(200);
   if ((await cardCount()) !== 3 || (await page.$(".filter-status"))) problems.push("clearing the filter did not bring the cards back");
 
-  step("board settings: background, archive and restore");
+  step("card links: a blocker marks the blocked card until it is in a Done list");
   const boardId = page.url().split("/b/")[1].split("/")[0];
+  const cardFrontWithTitle = async (title) => {
+    const handle = await page.evaluateHandle((title) => [...document.querySelectorAll(".card-front")].find((card) => card.textContent.includes(title)), title);
+    return handle.asElement();
+  };
+  const hasBlockedBadge = (title) =>
+    page.evaluate((title) => [...document.querySelectorAll(".card-front")].find((card) => card.textContent.includes(title))?.querySelector(".badge.blocked") != null, title);
+  await (await cardFrontWithTitle("Build the thing")).click();
+  await page.waitForSelector(".card-dialog");
+  await clickText(".card-links button", "Add link");
+  await page.waitForSelector(".add-link select option");
+  const blocksOption = await page.$$eval(".add-link select option", (options) => options.find((option) => option.textContent === "blocks")?.value);
+  await page.select(".add-link select", blocksOption);
+  await page.type(".add-link input", "Ship it");
+  await page.waitForSelector(".card-picker-result");
+  await page.click(".card-picker-result");
+  await page.waitForSelector(".link-row");
+  const linkGroup = await page.$eval(".link-group", (el) => el.textContent);
+  if (!linkGroup.includes("blocks") || !linkGroup.includes("Ship it")) problems.push(`links: the linked card section is wrong: "${linkGroup}"`);
+  await shot("05g-card-links-light");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".card-dialog", { hidden: true });
+  await sleep(300);
+  if (!(await hasBlockedBadge("Ship it"))) problems.push("links: the blocked card has no Blocked badge");
+  if (await hasBlockedBadge("Build the thing")) problems.push("links: the blocker shows a Blocked badge");
+  await shot("05h-blocked-badge");
+  await page.keyboard.press("f");
+  await page.waitForSelector(".filter-panel");
+  await clickText(".filter-panel .picker-row", "Blocked by another card");
+  await sleep(300);
+  if ((await cardCount()) !== 1) problems.push(`links: the blocked filter should leave 1 card, found ${await cardCount()}`);
+  await page.keyboard.press("Escape");
+  await clickText(".filter-status button", "Clear");
+  await sleep(200);
+
+  await page.click(".list-slot:nth-child(3) .icon-button");
+  await clickText(".popover .menu-item", "Mark as Done list");
+  await sleep(300);
+  if (!(await page.$(".list-done-mark"))) problems.push("links: the Done list has no marker");
+  await drag(await cardFrontWithTitle("Build the thing"), (await page.$$(".list-cards"))[2]);
+  await sleep(500);
+  if (await hasBlockedBadge("Ship it")) problems.push("links: the Blocked badge stays after the blocker moved to a Done list");
+
+  step("board settings: background, archive and restore");
   await page.click('[aria-label="Board menu"]');
   await page.waitForSelector(".settings-dialog");
   await page.click('.settings-dialog [aria-label="Background gradient ocean"]');
@@ -283,6 +326,8 @@ try {
   await (await page.$('input[aria-label="Upload background photo"]')).uploadFile(photoPath);
   await page.waitForFunction(() => document.querySelector(".board-page").style.background.includes("/api/attachments/"));
   await shot("05b-settings");
+  await page.evaluate(() => [...document.querySelectorAll(".settings-section")].find((section) => section.textContent.includes("Link types of this board"))?.scrollIntoView());
+  await shot("05b2-settings-link-types");
   await page.keyboard.press("Escape");
   await page.click(".list-slot:nth-child(3) .icon-button");
   await clickText(".popover .menu-item", "Archive this list");
@@ -460,6 +505,15 @@ try {
   await anonymousPage.screenshot({ path: `${shotsDir}/05e-public.png` });
   await anonymous.close();
 
+  step("link types tab of the server settings");
+  await page.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Server settings");
+  await page.waitForSelector(".admin-tabs");
+  await clickText(".admin-tabs button", "Link types");
+  await page.waitForSelector(".link-type-row");
+  if ((await page.$$(".link-type-row")).length !== 3) problems.push("link types: the seeded types are not listed");
+  await shot("05i-link-types-light");
+
   step("home page");
   await page.goto(`${baseUrl}/`);
   await page.waitForSelector(".tile");
@@ -573,6 +627,11 @@ try {
   await shot("08b-filter-dark");
   await page.keyboard.press("Escape");
   await clickText(".filter-status button", "Clear");
+  await sleep(300);
+  await (await cardFrontWithTitle("Ship it")).click();
+  await page.waitForSelector(".card-links");
+  await shot("08c-card-links-dark");
+  await page.keyboard.press("Escape");
 
   step("import a Trello board");
   await openTrelloImport();
@@ -624,6 +683,9 @@ try {
   await clickText(".admin-tabs button", "Invites");
   await page.waitForSelector(".member-row");
   await shot("08e-admin-invites-dark");
+  await clickText(".admin-tabs button", "Link types");
+  await page.waitForSelector(".link-type-row");
+  await shot("08f-admin-link-types-dark");
 } catch (error) {
   problems.push(`script: ${error.stack}`);
   await shot("99-failure").catch(() => {});
