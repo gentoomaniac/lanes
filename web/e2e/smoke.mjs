@@ -69,6 +69,13 @@ async function drag(from, to) {
   await sleep(500);
 }
 
+/** Picks a user in the admin Boards tab's user filter; Ines owns exactly one board. */
+async function filterBoardsByUser(name) {
+  await page.type('input[aria-label="Filter by user"]', name);
+  await clickText(".user-filter-results .menu-item", name);
+  await page.waitForFunction(() => document.querySelectorAll(".admin-boards tbody tr").length === 1);
+}
+
 async function api(path) {
   return page.evaluate(async (path) => (await fetch(`/api${path}`)).json(), path);
 }
@@ -784,9 +791,11 @@ try {
   await page.waitForSelector(".admin-tabs");
   await clickText(".admin-tabs button", "Boards");
   await page.waitForSelector(".admin-boards tbody tr");
+  await filterBoardsByUser("Ines");
+  await shot("05p-admin-boards-light");
+  await page.click('button[aria-label="Clear user filter"]');
   await page.type('.board-filters input[type="search"]', "Ines");
   await page.waitForFunction(() => document.querySelectorAll(".admin-boards tbody tr").length === 1);
-  await shot("05p-admin-boards-light");
   const rowAction = async (text) => {
     await page.click(".admin-boards tbody tr .board-actions-cell button");
     await clickText(".popover .menu-item", text);
@@ -898,6 +907,7 @@ try {
   await shot("11-admin-users-phone");
   await clickText(".admin-tabs button", "Boards");
   await page.waitForSelector(".admin-boards tbody tr");
+  await filterBoardsByUser("Ines");
   await shot("11b-admin-boards-phone");
   await page.setViewport({ width: 1280, height: 800 });
 
@@ -910,6 +920,7 @@ try {
   await shot("08d-admin-users-dark");
   await clickText(".admin-tabs button", "Boards");
   await page.waitForSelector(".admin-boards tbody tr");
+  await filterBoardsByUser("Ines");
   await shot("08g-admin-boards-dark");
   await clickText(".admin-tabs button", "Invites");
   await page.waitForSelector(".member-row");

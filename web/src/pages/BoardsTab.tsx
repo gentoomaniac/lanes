@@ -4,7 +4,8 @@ import { api, errorMessage } from "../api";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { Popover } from "../components/Popover";
 import { UserSearch } from "../components/UserSearch";
-import type { AdminBoard, AdminBoardPage, NamedRef, User, Visibility } from "../types";
+import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User, Visibility } from "../types";
+import { UserFilter } from "./UserFilter";
 
 const FILTER_DEBOUNCE_MS = 250;
 const PERSONAL = "personal";
@@ -24,6 +25,8 @@ export function BoardsTab() {
   const [teams, setTeams] = useState<NamedRef[]>([]);
   const [search, setSearch] = useState("");
   const [teamFilter, setTeamFilter] = useState("");
+  const [userFilter, setUserFilter] = useState<AdminUser | null>(null);
+  const [relationFilter, setRelationFilter] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState("");
   const [archivedFilter, setArchivedFilter] = useState("");
   const [error, setError] = useState("");
@@ -42,6 +45,8 @@ export function BoardsTab() {
       const params = new URLSearchParams();
       if (search.trim()) params.set("q", search.trim());
       if (teamFilter) params.set("team_id", teamFilter);
+      if (userFilter) params.set("user_id", userFilter.id);
+      if (userFilter && relationFilter) params.set("relation", relationFilter);
       if (visibilityFilter) params.set("visibility", visibilityFilter);
       if (archivedFilter) params.set("archived", archivedFilter);
       if (cursor) params.set("cursor", cursor);
@@ -58,7 +63,7 @@ export function BoardsTab() {
         if (request === latestRequest.current) setIsLoading(false);
       }
     },
-    [search, teamFilter, visibilityFilter, archivedFilter],
+    [search, teamFilter, userFilter, relationFilter, visibilityFilter, archivedFilter],
   );
 
   useEffect(() => {
@@ -96,6 +101,20 @@ export function BoardsTab() {
           </select>
         </label>
         <label>
+          User
+          <UserFilter value={userFilter} onChange={setUserFilter} />
+        </label>
+        {userFilter && (
+          <label>
+            Role
+            <select value={relationFilter} onChange={(e) => setRelationFilter(e.target.value)}>
+              <option value="">Owner or member</option>
+              <option value="owner">Owner</option>
+              <option value="member">Member</option>
+            </select>
+          </label>
+        )}
+        <label>
           Visibility
           <select value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value)}>
             <option value="">All</option>
@@ -121,7 +140,8 @@ export function BoardsTab() {
         <thead>
           <tr>
             <th>Board</th>
-            <th>Team or owner</th>
+            <th>Team</th>
+            <th>Owner</th>
             <th>Visibility</th>
             <th>Members</th>
             <th>Cards</th>
@@ -138,7 +158,8 @@ export function BoardsTab() {
                 {board.title}
                 {board.archived && <span className="role-badge">archived</span>}
               </td>
-              <td data-label="Team or owner">{board.team ? board.team.name : `${board.owner.name} (personal)`}</td>
+              <td data-label="Team">{board.team ? board.team.name : "Personal"}</td>
+              <td data-label="Owner">{board.owner.name}</td>
               <td data-label="Visibility">{board.visibility}</td>
               <td data-label="Members">{board.member_count}</td>
               <td data-label="Cards">{board.card_count}</td>

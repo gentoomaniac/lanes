@@ -661,7 +661,8 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
   rows: take all of them in one statement ordered by id (`patchUser` locks the active admins and
   its target that way), so that no two transactions wait for each other's row.
   `lockTeam` and `lockBoard` answer 404 when the row is gone.
-- **Frontend.** `web/src/pages/BoardsTab.tsx`: a table with search, team, visibility and
+- **Frontend.** `web/src/pages/BoardsTab.tsx`: a table (team and owner columns) with search, team, user
+  (a picker over all accounts, deactivated ones marked, with an owner or member role), visibility and
   archived filters, "Load more" paging and a row menu (open, join, archive/restore, visibility,
   move to team, make personal, transfer owner, delete). Join and delete confirm in a dialog
   (join says it is recorded; delete asks for the board title). On a phone the rows stack.
