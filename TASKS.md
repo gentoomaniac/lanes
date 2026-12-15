@@ -57,10 +57,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    pick boards and target per board, one member mapping, background import with progress,
    attachment files and cross-board card links. See "Account import from Trello" in
    docs/design.md. Can start any time (builds on the existing importer).
-14. **In-app dialogs instead of browser alerts** (user, 2026-12-15: "that needs a nicer in-app
-   modal than a javascript alert"). Replace every `window.confirm`, `alert` and `prompt` (16
-   places) with a shared confirm dialog in the app's style; destructive actions in red.
-15. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+14. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
    "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
    Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and

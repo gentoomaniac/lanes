@@ -69,3 +69,6 @@
    on boards, lists and cards, auto-watch settings, @mention notifications, due-soon reminders,
    90-day cleanup. Reviewed by Sonnet and three GPT 6.1 Sol rounds (watch races, job batching
    and lock order, A-B-A reminders).
+19. **In-app dialogs** (2026-12-15). Every browser confirm replaced by a shared in-app dialog
+   (`useConfirm`): specific titles and labels, red for destructive actions, type the title to
+   delete a board, focus trap, Escape and Enter; e2e fails on any native dialog.
