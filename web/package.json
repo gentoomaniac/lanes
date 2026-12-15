@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build --logLevel warn",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/theme/"
+    "test": "node --test 'src/**/*.test.ts'"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
