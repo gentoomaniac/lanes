@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test test-ci web-check e2e fmt fmt-check check images up down logs
+.PHONY: build test test-ci web-check e2e readme-shots fmt fmt-check check images up down logs
 
 build:
 	mkdir -p bin
@@ -44,6 +44,10 @@ web-check: web/node_modules
 # Screenshots go to SHOTS_DIR (default ~/.cache/trello-work/e2e-shots).
 e2e: web-check
 	web/e2e/run.sh
+
+# Retakes the README screenshots in docs/assets/screenshots from a seeded demo on the e2e stack.
+readme-shots: web-check
+	E2E_SCRIPT=readme-shots.mjs web/e2e/run.sh
 
 # Same gofumpt version as CI (.github/workflows/tests.yaml).
 GOFUMPT_VERSION := v0.12.0

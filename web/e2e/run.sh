@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the browser smoke test against a throwaway stack: Postgres container, its own build of the
+# Runs a browser script (E2E_SCRIPT in web/e2e/, default the smoke test) against a throwaway stack: Postgres container, its own build of the
 # server (go build -tags e2e, which allows the link preview test page) and the built frontend (vite
 # preview with an /api proxy), all on random localhost ports. Everything is stopped and removed
 # afterwards. Needs `npm run build` done before.
@@ -43,4 +43,4 @@ for _ in $(seq 60); do
   sleep 0.5
 done
 
-PREVIEW_PORT="$preview_port" BASE_URL="http://127.0.0.1:$web_port" node web/e2e/smoke.mjs
+PREVIEW_PORT="$preview_port" BASE_URL="http://127.0.0.1:$web_port" node "web/e2e/${E2E_SCRIPT:-smoke.mjs}"

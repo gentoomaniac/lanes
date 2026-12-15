@@ -4,6 +4,7 @@
 make check   # gofumpt, go vet, tests against a throwaway Postgres, frontend type check and build
 make fmt     # format the Go code with gofumpt (the version CI uses)
 make e2e     # browser smoke test with screenshots (needs Chrome)
+make readme-shots  # retake the README screenshots in docs/assets/screenshots from a seeded demo (needs Chrome)
 make build   # bin/lanes
 ```
 
@@ -14,6 +15,10 @@ and is not part of `make check`. The script builds its own server binary with `-
 (under `~/.cache/trello-work/`) and starts it with `LANES_E2E_PREVIEW_ADDRESS=127.0.0.1:<port>`:
 only that build can make link previews fetch, from exactly that local address (the test page
 server), and a normal build has no such switch.
+`make readme-shots` reuses that stack (`web/e2e/run.sh` with `E2E_SCRIPT=readme-shots.mjs`): the
+script seeds a demo team, board and cards through the API, generates every picture on a canvas
+(no network) and overwrites the ten PNGs in `docs/assets/screenshots/`; retake them when the
+board or card UI changes.
 To run the server by hand:
 
 ```
