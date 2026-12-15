@@ -12,8 +12,8 @@ import (
 const (
 	// maxRequestBytes bounds an MCP request; tool arguments are small.
 	maxRequestBytes = 1 << 20
-	// requestTimeout bounds reading a request and answering it.
-	requestTimeout = 60 * time.Second
+	// RequestTimeout bounds one /mcp request: reading it, checking the token and answering it.
+	RequestTimeout = 60 * time.Second
 )
 
 // RunStdio serves the tools on stdin and stdout until the client hangs up or ctx ends. The tools
@@ -26,7 +26,8 @@ func RunStdio(ctx context.Context, baseURL, token string) error {
 // NewHTTPHandler serves the tools over streamable HTTP, for /mcp. Every request carries its own
 // bearer token, and the tools call api with it, so they have the rights of the token's user and
 // nothing else. A request whose token api does not accept is refused before any MCP processing.
-func NewHTTPHandler(api http.Handler) http.Handler {
+// The whole request, the token check included, ends after timeout.
+func NewHTTPHandler(api http.Handler, timeout time.Duration) http.Handler {
 	server := NewServer(bearerClient(api))
 	// Stateless: no session to remember, so each request stands on its own token.
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
@@ -37,12 +38,11 @@ func NewHTTPHandler(api http.Handler) http.Handler {
 			// trust the network; this one trusts only a bearer token.
 			DisableLocalhostProtection: true,
 		})
-	bounded := http.TimeoutHandler(mcpHandler, requestTimeout, "the request took too long")
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The server has no global read timeout (event streams are long), so set one here.
 		// Not every ResponseWriter supports deadlines, hence the ignored error.
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(requestTimeout))
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 
 		token, ok := bearerToken(r.Header)
@@ -56,7 +56,7 @@ func NewHTTPHandler(api http.Handler) http.Handler {
 		var apiErr *APIError
 		switch {
 		case err == nil:
-			bounded.ServeHTTP(w, r)
+			mcpHandler.ServeHTTP(w, r)
 		case errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized:
 			refuse(w, http.StatusUnauthorized, "the Lanes API token is not valid: "+apiErr.Message)
 		case errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests:
@@ -66,6 +66,9 @@ func NewHTTPHandler(api http.Handler) http.Handler {
 			refuse(w, http.StatusBadGateway, "the Lanes API failed to check the token")
 		}
 	})
+	// TimeoutHandler gives the request a context with the deadline, which the token check and
+	// the tools inherit, and answers 503 when it passes.
+	return http.TimeoutHandler(inner, timeout, "the request took too long")
 }
 
 func refuse(w http.ResponseWriter, status int, message string) {

@@ -2,10 +2,14 @@ package mcp_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	lanesmcp "github.com/gentoomaniac/lanes/pkg/mcp"
 )
 
 // bearerTransport adds the Authorization header to every request.
@@ -110,5 +114,27 @@ func TestTokensStayOutOfAdminRoutesAndMCPHasNoAdminTools(t *testing.T) {
 		if strings.Contains(tool.Name, "admin") || strings.Contains(tool.Name, "token") {
 			t.Errorf("tool %s should not exist", tool.Name)
 		}
+	}
+}
+
+func TestMCPRequestEndsWhenTheAPIStalls(t *testing.T) {
+	stalled := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	handler := lanesmcp.NewHTTPHandler(stalled, 100*time.Millisecond)
+
+	req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer lanes_x")
+	recorder := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(recorder, req)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request hangs while the API stalls")
+	}
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", recorder.Code)
 	}
 }

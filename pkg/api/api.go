@@ -78,7 +78,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.registerRoutes()
 	// Not a Server.handle route: it is no part of the JSON API (openapi.json) and does its own
 	// token check. The MCP tools call this very mux, so they pass the same auth and permissions.
-	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux))
+	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux, mcp.RequestTimeout))
 	return s.mux
 }
 
