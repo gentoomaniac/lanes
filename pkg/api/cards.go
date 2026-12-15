@@ -140,14 +140,20 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		return tx.QueryRow(r.Context(),
+		err = tx.QueryRow(r.Context(),
 			`INSERT INTO cards (list_id, board_id, title, position, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
 			listID, boardID, title, position, me.ID).Scan(&cardID)
+		if err != nil {
+			return err
+		}
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_created",
+			Data: map[string]any{"list_id": listID, "title": title},
+		})
 	})
 	if err != nil {
 		return err
 	}
-	s.logActivity(r.Context(), boardID, &cardID, me, "card_created", map[string]any{"list_id": listID, "title": title})
 	s.notify(r, event{BoardID: boardID, Type: "card.created", CardID: cardID, ListID: listID})
 	return s.writeCard(w, r, me, http.StatusCreated, cardID)
 }
@@ -262,7 +268,17 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 				return badRequest("cover_attachment_id must be an image attached to this card")
 			}
 		}
-		_, err := tx.Exec(r.Context(),
+		var before struct {
+			dueAt       *time.Time
+			description string
+			archived    bool
+		}
+		err := tx.QueryRow(r.Context(), `SELECT due_at, description, archived FROM cards WHERE id = $1`, cardID).
+			Scan(&before.dueAt, &before.description, &before.archived)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(),
 			`UPDATE cards SET title = coalesce($2, title), description = coalesce($3, description),
 		        due_at = CASE WHEN $4 THEN $5::timestamptz ELSE due_at END,
 		        due_complete = coalesce($6, due_complete),
@@ -275,16 +291,46 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 			cardID, body.Title, body.Description, body.DueAt.Set, body.DueAt.Value, body.DueComplete,
 			body.StartAt.Set, body.StartAt.Value, body.CoverColor.Set, body.CoverColor.Value, body.Archived,
 			body.CoverAttachmentID.Set, body.CoverAttachmentID.Value)
-		return err
+		if err != nil {
+			return err
+		}
+		record := func(kind string, data map[string]any) error {
+			return recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: kind, Data: data,
+			})
+		}
+		if body.Archived != nil && *body.Archived != before.archived {
+			kind := "card_restored"
+			if *body.Archived {
+				kind = "card_archived"
+			}
+			if err := record(kind, map[string]any{}); err != nil {
+				return err
+			}
+		}
+		if body.DueAt.Set && !sameInstant(before.dueAt, body.DueAt.Value) {
+			if err := record("card_due_changed", map[string]any{"from": before.dueAt, "to": body.DueAt.Value}); err != nil {
+				return err
+			}
+		}
+		if body.Description != nil && *body.Description != before.description {
+			return record("card_description_changed", map[string]any{})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if body.Archived != nil && *body.Archived {
-		s.logActivity(r.Context(), boardID, &cardID, me, "card_archived", map[string]any{})
-	}
 	s.notify(r, event{BoardID: boardID, Type: "card.updated", CardID: cardID})
 	return s.writeCard(w, r, me, http.StatusOK, cardID)
+}
+
+// sameInstant compares two optional times by the instant they denote.
+func sameInstant(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // deleteCard deletes for good; cards have to be archived first so that a stray click cannot
@@ -362,13 +408,18 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 		}
 		var err error
 		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "cards", "list_id", body.ListID, cardID, body.Index)
-		return err
+		if err != nil || fromListID == body.ListID {
+			return err
+		}
+		// Reordering within a list is not news to anybody.
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_moved",
+			Data: map[string]any{"from_list_id": fromListID, "to_list_id": body.ListID},
+		})
 	})
 	if err != nil {
 		return err
 	}
-	s.logActivity(r.Context(), boardID, &cardID, me, "card_moved",
-		map[string]any{"from_list_id": fromListID, "to_list_id": body.ListID})
 	s.notify(r, event{BoardID: boardID, Type: "card.moved", CardID: cardID, ListID: body.ListID})
 	writeJSON(w, http.StatusOK, result)
 	return nil

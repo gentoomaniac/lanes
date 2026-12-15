@@ -59,16 +59,18 @@ attachments(id, board_id, card_id NULL, filename, content_type, size_bytes, stor
             uploaded_by NULL, created_at)
 link_types(id, board_id NULL, outward_name, inward_name, is_symmetric, blocks_target, created_at)
 card_links(id, from_card_id, to_card_id, link_type_id, created_by, created_at)
-activity(id, board_id, card_id NULL, user_id, kind, data jsonb, created_at)
+activity(id, board_id NULL, team_id NULL, card_id NULL, chat_message_id NULL, user_id NULL, kind,
+         data jsonb, created_at)             -- board_id or team_id is set; see "Notifications"
 server_settings(key pk, value jsonb, updated_at, updated_by)
 invites(id, token_hash unique, team_id NULL, created_by, created_at, expires_at, max_uses, uses,
         revoked_at)
 ```
 
-Planned for notifications (see "Notifications"): `activity.board_id` nullable plus `team_id`,
-`chat_message_id`; `watches(user_id, object_kind: card|list|board, object_id)`;
-`notifications(id, user_id, activity_id, read_at, created_at)`; per-user settings
-`users.watch_created_boards`, `users.watch_created_cards`, `users.watch_cards_added_to`.
+For notifications (see "Notifications"): `watches(user_id, object_kind: card|list|board,
+object_id)` (no foreign key on `object_id`; triggers delete the watches of deleted objects),
+`notifications(id, user_id, activity_id, read_at, created_at)`, `due_reminders(card_id, due_at)`
+and the per-user settings `users.watch_created_boards`, `users.watch_created_cards`,
+`users.watch_cards_added_to`.
 
 - A board with `team_id IS NULL` is a **personal** board of `owner_id`.
 - New boards get the six default label colours (green, yellow, orange, red, purple, blue),
@@ -1014,6 +1016,27 @@ cards you create. Planned, as part of the activity log task. Defaults taken:
 - **Live.** New notifications go to the tab's one stream, `GET /api/me/events` (built, see
   Live updates), as frames named `notification` next to `board` and `chat`.
 - **Email** copies (per-user setting, off by default) come with the SMTP task.
+
+### Notifications: what was built
+
+- **Activity and fan-out.** `recordActivity` (`pkg/api/activity.go`) is called inside the
+  transaction of each mutation. It inserts the activity row and, in the same statement, the
+  notifications: the direct recipients (`Direct`) plus, for the kinds in `watcherKinds`, the
+  watchers of the card, of its current list and of the board. It is one `INSERT ... SELECT`, so
+  the cost does not grow with the number of recipients. The actor is never a recipient, and a
+  recipient must pass `canReadSQL` (deactivated users and users who lost access do not), which
+  is applied again when notifications are listed. Each new notification also runs `pg_notify`
+  in the same transaction, so it is delivered only if the change commits.
+- **Kinds.** `card_created`, `list_created`, `comment_added` (`data.mentioned` holds the
+  `@user:<id>` ids of the body, who are direct recipients), `card_moved` (only between lists),
+  `card_due_changed`, `card_description_changed`, `checklist_item_done` (only when an item goes
+  from open to done), `attachment_added` (cards only, not board photos), `card_archived`,
+  `card_restored`; direct only: `card_member_added`, `board_member_added`, `team_member_added`,
+  `chat_mentioned` (`chat_message_id` set, plus the channel's board or team), `card_due_soon`.
+  Card, board and list creation by the actor are the only way a card or list shows up for a
+  watcher of the board; renames, labels and due-complete toggles do not notify.
+- **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
+  tokens; the comment composer has no picker for them yet.
 
 ## Trello import
 

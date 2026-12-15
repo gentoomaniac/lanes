@@ -275,8 +275,16 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`,
-		teamID, userID, body.Role)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`,
+			teamID, userID, body.Role); err != nil {
+			return err
+		}
+		return recordActivity(r.Context(), tx, activityEntry{
+			TeamID: &teamID, ActorID: me.ID, Kind: "team_member_added",
+			Data: map[string]any{"user_id": userID, "role": body.Role}, Direct: []string{userID},
+		})
+	})
 	if err != nil {
 		return err
 	}

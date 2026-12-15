@@ -93,7 +93,6 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	s.logActivity(r.Context(), boardID, &cardID, me, "attachment_added", map[string]any{"filename": created.Filename})
 	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	writeJSON(w, http.StatusCreated, created)
 	return nil
@@ -163,8 +162,14 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID string, ca
 			 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+attachmentColumns,
 			boardID, cardID, cleanFilename(part.FileName()), contentType, stored.Size, stored.Key, me.ID).
 			Scan(&created.ID, &created.CardID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.UploadedBy, &created.CreatedAt)
-		if err != nil || cardID != nil {
+		if err != nil {
 			return err
+		}
+		if cardID != nil {
+			return recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, CardID: cardID, ActorID: me.ID, Kind: "attachment_added",
+				Data: map[string]any{"filename": created.Filename},
+			})
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE boards SET background = $2 WHERE id = $1`, boardID, photoPrefix+created.ID); err != nil {
 			return err

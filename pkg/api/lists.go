@@ -42,18 +42,26 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 	if title == "" {
 		return badRequest("title is required")
 	}
-	position, err := nextPosition(r.Context(), s.db, "lists", "board_id", boardID)
-	if err != nil {
-		return err
-	}
 	var created list
-	err = s.db.QueryRow(r.Context(),
-		`INSERT INTO lists (board_id, title, position) VALUES ($1, $2, $3) RETURNING id, title, position, archived, is_done`,
-		boardID, title, position).Scan(&created.ID, &created.Title, &created.Position, &created.Archived, &created.IsDone)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		position, err := nextPosition(r.Context(), tx, "lists", "board_id", boardID)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(r.Context(),
+			`INSERT INTO lists (board_id, title, position) VALUES ($1, $2, $3) RETURNING id, title, position, archived, is_done`,
+			boardID, title, position).Scan(&created.ID, &created.Title, &created.Position, &created.Archived, &created.IsDone)
+		if err != nil {
+			return err
+		}
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, ActorID: me.ID, Kind: "list_created",
+			Data: map[string]any{"list_id": created.ID, "title": title},
+		})
+	})
 	if err != nil {
 		return err
 	}
-	s.logActivity(r.Context(), boardID, nil, me, "list_created", map[string]any{"list_id": created.ID, "title": title})
 	s.notify(r, event{BoardID: boardID, Type: "list.created", ListID: created.ID})
 	writeJSON(w, http.StatusCreated, created)
 	return nil

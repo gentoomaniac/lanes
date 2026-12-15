@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Server) registerCardLabelMemberRoutes() {
@@ -72,8 +74,17 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	if role == roleNone {
 		return badRequest("user has no access to this board")
 	}
-	_, err = s.db.Exec(r.Context(),
-		`INSERT INTO card_members (card_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, userID)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		tag, err := tx.Exec(r.Context(),
+			`INSERT INTO card_members (card_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, userID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_member_added",
+			Data: map[string]any{"user_id": userID}, Direct: []string{userID},
+		})
+	})
 	if err != nil {
 		return err
 	}

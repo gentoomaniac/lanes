@@ -219,10 +219,27 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 		return badRequest("text must not be empty")
 	}
 	var updated checklistItem
-	err = s.db.QueryRow(r.Context(),
-		`UPDATE checklist_items SET text = coalesce($2, text), done = coalesce($3, done) WHERE id = $1
-		 RETURNING id, text, done, position`, itemID, body.Text, body.Done).
-		Scan(&updated.ID, &updated.Text, &updated.Done, &updated.Position)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		var cardID string
+		var wasDone bool
+		err := tx.QueryRow(r.Context(),
+			`SELECT cl.card_id, ci.done FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
+			 WHERE ci.id = $1 FOR UPDATE OF ci`, itemID).Scan(&cardID, &wasDone)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(r.Context(),
+			`UPDATE checklist_items SET text = coalesce($2, text), done = coalesce($3, done) WHERE id = $1
+			 RETURNING id, text, done, position`, itemID, body.Text, body.Done).
+			Scan(&updated.ID, &updated.Text, &updated.Done, &updated.Position)
+		if err != nil || wasDone || !updated.Done {
+			return err
+		}
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "checklist_item_done",
+			Data: map[string]any{"text": updated.Text},
+		})
+	})
 	if err != nil {
 		return err
 	}

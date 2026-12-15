@@ -52,8 +52,17 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, $3)`,
-		boardID, userID, body.Role); err != nil {
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, $3)`,
+			boardID, userID, body.Role); err != nil {
+			return err
+		}
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, ActorID: me.ID, Kind: "board_member_added",
+			Data: map[string]any{"user_id": userID, "role": body.Role}, Direct: []string{userID},
+		})
+	})
+	if err != nil {
 		return err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "members.changed"})

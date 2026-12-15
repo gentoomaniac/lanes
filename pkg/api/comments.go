@@ -55,12 +55,21 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	var commentID string
-	err = s.db.QueryRow(r.Context(), `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, $3) RETURNING id`,
-		cardID, me.ID, body).Scan(&commentID)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		err := tx.QueryRow(r.Context(), `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, $3) RETURNING id`,
+			cardID, me.ID, body).Scan(&commentID)
+		if err != nil {
+			return err
+		}
+		mentioned := mentionedUserIDs(body)
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "comment_added",
+			Data: map[string]any{"comment_id": commentID, "mentioned": mentioned}, Direct: mentioned,
+		})
+	})
 	if err != nil {
 		return err
 	}
-	s.logActivity(r.Context(), boardID, &cardID, me, "comment_added", map[string]any{"comment_id": commentID})
 	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	return s.writeComment(w, r, http.StatusCreated, commentID)
 }

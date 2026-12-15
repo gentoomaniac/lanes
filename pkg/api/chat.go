@@ -419,9 +419,28 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		}
 	}
 	var messageID string
-	err = s.db.QueryRow(r.Context(),
-		`INSERT INTO chat_messages (channel_id, parent_id, user_id, body) VALUES ($1, $2, $3, $4) RETURNING id`,
-		channelID, req.ParentID, me.ID, req.Body).Scan(&messageID)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		err := tx.QueryRow(r.Context(),
+			`INSERT INTO chat_messages (channel_id, parent_id, user_id, body) VALUES ($1, $2, $3, $4) RETURNING id`,
+			channelID, req.ParentID, me.ID, req.Body).Scan(&messageID)
+		if err != nil {
+			return err
+		}
+		mentioned := mentionedUserIDs(req.Body)
+		if len(mentioned) == 0 {
+			return nil
+		}
+		var boardID, teamID *string
+		err = tx.QueryRow(r.Context(), `SELECT board_id, team_id FROM chat_channels WHERE id = $1`, channelID).
+			Scan(&boardID, &teamID)
+		if err != nil {
+			return err
+		}
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: "chat_mentioned",
+			Data: map[string]any{"channel_id": channelID}, Direct: mentioned,
+		})
+	})
 	if err != nil {
 		return err
 	}
