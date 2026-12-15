@@ -19,7 +19,7 @@ built in. It is one podman pod: Go, PostgreSQL and a React frontend behind nginx
 |------|-------|
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/card-dark.png"><img alt="Card dialog with checklist and comments" src="docs/assets/screenshots/card-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/phone-dark.png"><img alt="The board on a phone" src="docs/assets/screenshots/phone-light.png" width="260"></picture> <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/phone-card-dark.png"><img alt="A card on a phone" src="docs/assets/screenshots/phone-card-light.png" width="260"></picture> |
 
-The screenshots follow your GitHub theme. They are produced by `make e2e`.
+The screenshots follow your GitHub theme. They were taken with `make e2e`.
 
 ## Status
 
@@ -32,15 +32,17 @@ Lanes is under active development; the queue is in [TASKS.md](TASKS.md).
 | Light and dark themes, board backgrounds, phone layout | Done |
 | Live updates (Server-Sent Events fed by Postgres `LISTEN/NOTIFY`) | Done |
 | Archive and restore, card search, board filter by label, member and due date | Done |
-| Chat side panel with channels, threads, `#card` links and `@mentions` | In progress |
+| Chat side panel with channels, threads, `#card` links and `@mentions` | In review |
 | Card dependencies (blocks, relates to, parent of, with editable link types) | Planned |
 | Activity log and notifications | Planned |
-| Attachments and the new card view | Planned |
-| Registration modes (open, invite-only, admin-created) and server settings | Planned |
+| Attachments | In progress |
+| New card view (quick actions, activity, phone layout) | Planned |
+| Registration modes (open, invite-only, admin-created) and server settings | In progress |
 | External boards (the current "public" visibility, renamed) | Planned |
 | Login via OIDC / SSO | Planned |
 | SMTP email (invites, password reset, notifications) | Planned |
 | Reverse proxy and TLS settings | Planned |
+| CI: tests on every push, releases with binaries and ghcr images on `v*` tags | Done |
 | Calendar and table views, templates, automation rules | Later |
 
 ## Quick start
@@ -56,6 +58,15 @@ make up
 This builds the images and starts the pod. Open `http://<this host>:8080`; the first account you
 register becomes the instance admin. `make down` stops the pod and keeps the data (podman volume
 `lanes-pgdata`); `make logs` follows the logs.
+
+With Docker or another compose tool instead:
+
+```
+docker compose up -d --build
+```
+
+It serves on port 8080 too (`LANES_PORT` changes that). The default database password in
+`docker-compose.yml` is for local testing only; set `POSTGRES_PASSWORD` for anything else.
 
 ## Development
 
@@ -95,7 +106,7 @@ Details and decisions are in [docs/design.md](docs/design.md).
 
 ## Configuration
 
-Flags or environment variables of `lanes serve`:
+Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
@@ -109,6 +120,7 @@ Flags or environment variables of `lanes serve`:
 - [docs/design.md](docs/design.md): architecture, data model, API, decisions
 - [docs/research.md](docs/research.md): research behind the feature set
 - [docs/brand.md](docs/brand.md): logo, colours and artwork
+- [docs/ci.md](docs/ci.md): CI workflows and how to cut a release
 - [TASKS.md](TASKS.md): task queue; [QUESTIONS.md](QUESTIONS.md): open questions
 
 ## License
