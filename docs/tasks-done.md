@@ -74,3 +74,9 @@
    delete a board, focus trap, Escape and Enter; e2e fails on any native dialog.
 20. **User filter in the admin Boards tab** (2026-12-15). Pick a user (combobox over all accounts)
    and an owner/member relation; Team and Owner columns. Reviewed by Sonnet and GPT 6.1 Sol.
+21. **Trello account import** (2026-12-15). Connect a Trello account (admin API key + authorize
+   page with a single-use state, or pasted key and token), pick boards and targets, one member
+   mapping, background import with progress, queue, cancel and limits; attachment files
+   downloaded from Trello hosts only (public addresses, byte budgets); Trello ids kept in
+   `trello_objects` for a later mirror. Reviewed by Sonnet and four GPT 6.1 Sol rounds. Not
+   built: cross-board "relates to" links.
