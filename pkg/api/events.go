@@ -29,7 +29,7 @@ const (
 // refetch what they show. It is the payload of pg_notify, which is limited to 8000 bytes.
 type event struct {
 	BoardID string `json:"board_id"`
-	// Type is board.updated, board.deleted, members.changed, list.created|updated|moved,
+	// Type is board.updated, board.deleted, members.changed, list.created|updated|moved|deleted,
 	// card.created|updated|moved|deleted or card.detail (labels, members, checklists, comments).
 	Type   string `json:"type"`
 	CardID string `json:"card_id,omitempty"`

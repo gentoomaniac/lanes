@@ -151,6 +151,13 @@ function ArchivedSection() {
       setView((current) => ({ ...current, lists: [...current.lists, restored] }));
     });
 
+  const deleteList = (list: ArchivedItems["lists"][number]) =>
+    attempt(async () => {
+      if (!window.confirm(`Delete the list "${list.title}" and all its cards for good?`)) return;
+      await api.delete(`/lists/${list.id}`);
+      setArchived((current) => current && { ...current, lists: current.lists.filter((other) => other.id !== list.id), cards: current.cards.filter((card) => card.list_id !== list.id) });
+    });
+
   const restoreCard = (cardId: string) =>
     attempt(async () => {
       const restored = await api.patch<CardDetail>(`/cards/${cardId}`, { archived: false });
@@ -179,9 +186,14 @@ function ArchivedSection() {
                 <span className="role-badge">List</span> {list.title}
               </span>
               {canEdit && (
-                <button className="button" onClick={() => void restoreList(list.id)}>
-                  Restore
-                </button>
+                <>
+                  <button className="button" onClick={() => void restoreList(list.id)}>
+                    Restore
+                  </button>
+                  <button className="button danger" onClick={() => void deleteList(list)}>
+                    Delete
+                  </button>
+                </>
               )}
             </li>
           ))}

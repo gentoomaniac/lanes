@@ -100,6 +100,7 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/boards/{id}/labels`, `PATCH/DELETE /api/labels/{id}` | labels |
 | `POST /api/boards/{id}/lists` | `{title}` (appended) |
 | `PATCH /api/lists/{id}` | `{title, archived}` |
+| `DELETE /api/lists/{id}` | delete for good with its cards (member role; only archived lists, else 409) |
 | `POST /api/lists/{id}/move` | `{index}` |
 | `POST /api/lists/{id}/cards` | `{title}` (appended) |
 | `GET /api/cards/{id}` | card with checklists, comments, labels, members |
@@ -123,7 +124,7 @@ The contract the frontend relies on. All field names are snake_case, ids are UUI
 DELETE and PUT. `400` bad input, `401` not logged in (also for logged-out visitors of boards that
 are not public), `403` role too low or CSRF header missing, `404` unknown id *or* no access (ids
 of boards/teams you cannot see are not revealed), `409` conflict (duplicate email or member,
-last owner/admin, deleting a card that is not archived).
+last owner/admin, deleting a card or list that is not archived).
 
 **Users** are `{id, email, name, avatar_color, theme, is_admin, created_at}`. Passwords are 8 to
 72 bytes. Registration returns 403 when `REGISTRATION_OPEN=false`, except for the very first
@@ -191,7 +192,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
 - **Payload** (JSON, ids only): `{board_id, type, card_id?, list_id?, client_id?}`. Types:
   `board.updated` (board settings, labels), `board.deleted` (also sent for each board of a deleted
   team), `members.changed` (board members, and the members of the team for every board of that
-  team), `list.created|updated|moved`, `card.created|updated|moved|deleted`, `card.detail`
+  team), `list.created|updated|moved|deleted`, `card.created|updated|moved|deleted`, `card.detail`
   (card labels, members, checklists, comments). `card_id` on `card.detail` is left out when the
   handler did not resolve it (checklist items, comment edits); clients treat that as "any card".
   Stars and team renames are not events: nobody else's view shows them.

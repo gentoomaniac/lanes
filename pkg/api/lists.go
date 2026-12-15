@@ -18,6 +18,7 @@ type moveResult struct {
 func (s *Server) registerListRoutes() {
 	s.routeAuthed("POST /api/boards/{id}/lists", s.createList)
 	s.routeAuthed("PATCH /api/lists/{id}", s.patchList)
+	s.routeAuthed("DELETE /api/lists/{id}", s.deleteList)
 	s.routeAuthed("POST /api/lists/{id}/move", s.moveList)
 	s.routeAuthed("POST /api/lists/{id}/cards", s.createCard)
 	s.routeOpen("GET /api/boards/{id}/archived", s.getArchived)
@@ -87,6 +88,29 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 	s.notify(r, event{BoardID: boardID, Type: "list.updated", ListID: listID})
 	writeJSON(w, http.StatusOK, updated)
+	return nil
+}
+
+// deleteList deletes for good, with the list's cards; like cards, lists have to be archived
+// first so that a stray click cannot destroy work.
+func (s *Server) deleteList(w http.ResponseWriter, r *http.Request, me *user) error {
+	listID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleMember)
+	if err != nil {
+		return err
+	}
+	tag, err := s.db.Exec(r.Context(), `DELETE FROM lists WHERE id = $1 AND archived`, listID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return newError(http.StatusConflict, "only archived lists can be deleted")
+	}
+	s.notify(r, event{BoardID: boardID, Type: "list.deleted", ListID: listID})
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

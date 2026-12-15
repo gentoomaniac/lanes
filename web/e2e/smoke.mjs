@@ -20,6 +20,7 @@ page.on("console", (message) => {
   if (message.type() === "error" && !message.text().includes("401")) problems.push(`console: ${message.text()}`);
 });
 page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+page.on("dialog", (dialog) => void dialog.accept());
 
 const step = (name) => console.log(`- ${name}`);
 const shot = (name) => page.screenshot({ path: `${shotsDir}/${name}.png` });
@@ -203,6 +204,19 @@ try {
   await sleep(500);
   await page.keyboard.press("Escape");
   if ((await page.$$(".list")).length !== 3) problems.push("restoring the list did not bring it back");
+
+  step("delete an archived list for good");
+  await page.click(".list-slot:nth-child(3) .icon-button");
+  await clickText(".popover .menu-item", "Archive this list");
+  await sleep(500);
+  await page.click('[aria-label="Board menu"]');
+  await page.waitForSelector(".archived-row");
+  await clickText(".archived-row button", "Delete");
+  await sleep(500);
+  if (await page.$(".archived-row")) problems.push("deleting the archived list left it in the archived items");
+  await page.keyboard.press("Escape");
+  const listsAfterDelete = (await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`)).lists;
+  if (listsAfterDelete.length !== 2) problems.push("deleted list is still on the board");
 
   step("second user: add as observer, check read-only view");
   const other = await browser.createBrowserContext();
