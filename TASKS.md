@@ -16,12 +16,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 4. **Reverse proxy / TLS** (user, 2026-12-15). Public URL setting, secure cookies, trusted proxy
    headers. With a command-line flag Lanes serves TLS itself with a self-signed certificate
    (user, 2026-12-15), which also brings HTTP/2.
-5. **Admin boards panel** (user, 2026-12-15: "admin panel needs a way to see and manage
-   boards"). A "Boards" tab in /admin listing every board (title, team or owner, visibility,
-   members, cards, last activity, archived) with search and filters; instance admins archive,
-   restore, delete, change visibility, move to a team or transfer ownership. Reading a board's
-   content still needs adding yourself as a member (one click, recorded in the activity log).
-6. **Board ownership and access** (user, 2026-12-15). Owner (account or team) and creator per
+5. **Board ownership and access** (user, 2026-12-15). Owner (account or team) and creator per
    board; people and teams as members, all members equal; only the owner deletes, changes
    visibility and transfers; visibility members | instance ("Public") | world (with link,
    without login), replacing public boards and board roles. Covers the earlier "external
@@ -29,7 +24,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    docs/design.md. Board roles become editor | viewer (observer renamed, user 2026-12-15). After
    notifications and the admin boards panel merge (both build on the
    current roles and get adapted here).
-7. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
+6. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
    updates etc.; which notifications to send can be set in the user settings"). Desktop/system
    notifications through the browser's Notification API while Lanes is open in any tab, fed by
    the `notification` and `chat` frames of `GET /api/me/events`; one tab shows them (no
@@ -40,26 +35,26 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    (reverse proxy or the self-signed flag); the settings page says so when unavailable. Web Push
    (notifications with no tab open, service worker + VAPID keys) is a later step. After
    notifications merges.
-8. **API tokens and API docs** (user, 2026-12-15, for agents). Personal access tokens and an
+7. **API tokens and API docs** (user, 2026-12-15, for agents). Personal access tokens and an
    OpenAPI description; see "API tokens, bot accounts and MCP" in docs/design.md. After board
    ownership and access.
-9. **Bot accounts** (user, 2026-12-15: "a separate user type"). Token-only users owned by a
+8. **Bot accounts** (user, 2026-12-15: "a separate user type"). Token-only users owned by a
    person or a team (team bots managed by team admins), with scoped tokens and board/team
    membership; admins and owners can disable them. After API tokens.
-10. **MCP server** (user, 2026-12-15: "agents use it and move cards"). `lanes mcp` (stdio) and
+9. **MCP server** (user, 2026-12-15: "agents use it and move cards"). `lanes mcp` (stdio) and
    `/mcp` (HTTP) over the API with the token's permissions. After bot accounts.
-11. **User activity for admins** (user, 2026-12-15). "Last active" next to last login in the
+10. **User activity for admins** (user, 2026-12-15). "Last active" next to last login in the
    Users tab, sorting, "inactive for more than N days" filter. Small; any time.
-12. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
+11. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
    activity"). Security and admin events plus every setting change (server, board,
    team, account; old and new value), admin tab, retention setting. After the admin boards
    panel (its admin_* activity rows move here).
-13. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
+12. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
    whom"). Activity panel per board and card, visibility per editors / viewers / world set by
    the owner. After notifications and board ownership and access.
-14. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
+13. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
    Overview tab with a few numbers.
-15. **Trello account import** (user, 2026-12-15: "fill their account by providing an API
+14. **Trello account import** (user, 2026-12-15: "fill their account by providing an API
    token to log in to Trello, then select which boards to import"). Connect a Trello account,
    pick boards and target per board, one member mapping, background import with progress,
    attachment files and cross-board card links. See "Account import from Trello" in

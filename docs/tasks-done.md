@@ -59,3 +59,8 @@
    TLS mode, sender, test mail), invite links by mail, forgot password and admin reset links
    (hashed single-use tokens, per-IP and per-account limits); the upload limit (default 25 MB)
    is a server setting. Reviewed by Sonnet and three GPT 6.1 Sol rounds.
+16. **Admin boards panel** (2026-12-15). Boards tab in Server settings: list with search and
+   filters, join (recorded), archive, visibility, move to team, transfer owner, delete; every
+   access-granting change is recorded in the activity table; `GET /api/admin/teams`. Reviewed by
+   Sonnet and three GPT 6.1 Sol rounds (audit gaps, stale admin checks, user lock order).
+17. **Team names on starred boards** (2026-12-15). Starred team boards show "(team name)".
