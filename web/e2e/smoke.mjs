@@ -111,6 +111,84 @@ try {
   const doingList = view.lists.find((list) => list.title === "Doing");
   if (moved.list_id !== doingList.id) problems.push("drag: card was not moved to the second list on the server");
   await shot("03-after-drag");
+
+  step("open the card detail");
+  await page.click(".card-front");
+  await page.waitForSelector(".card-dialog");
+  if (!page.url().includes("/c/")) problems.push("card dialog did not change the URL");
+
+  step("edit description, labels, members, dates and cover");
+  await page.click(".description-placeholder");
+  await page.type(".card-dialog textarea", "Some **bold** text\n\n- one\n- two");
+  await clickText(".card-dialog .segmented button", "Preview");
+  if (!(await page.$(".description-preview strong"))) problems.push("description preview did not render Markdown");
+  await clickText(".card-dialog button", "Save");
+  await sleep(300);
+  await clickText(".sidebar-button", "Labels");
+  await page.click(".popover .label-row:nth-child(1) input");
+  await page.click(".popover .label-row:nth-child(4) input");
+  await page.keyboard.press("Escape");
+  await clickText(".sidebar-button", "Members");
+  await page.click(".popover .picker-row input");
+  await page.keyboard.press("Escape");
+  await clickText(".sidebar-button", "Dates");
+  await page.$eval('.popover label:nth-child(2) input', (input) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, new Date(Date.now() + 3600_000 * 5).toISOString().slice(0, 16));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await sleep(400);
+  await page.keyboard.press("Escape");
+  await clickText(".sidebar-button", "Cover");
+  await page.click('.popover [aria-label="Cover blue"]');
+  await sleep(300);
+
+  step("checklist and comment");
+  await clickText(".sidebar-button", "Checklist");
+  await page.click(".popover button.primary");
+  await page.waitForSelector(".checklist");
+  for (const item of ["Draft", "Review"]) {
+    if (!(await page.$(".checklist .composer-input"))) await clickText(".checklist .composer-open", "Add an item");
+    await page.type(".checklist .composer-input", item);
+    await page.keyboard.press("Enter");
+    await sleep(300);
+  }
+  await page.keyboard.press("Escape");
+  await page.click(".checklist-item input");
+  await page.type('.card-dialog textarea[aria-label="Write a comment"]', "Looks *good* to me");
+  await clickText(".card-dialog button.primary", "Save");
+  await page.waitForSelector(".comment");
+  await sleep(300);
+  await shot("04-card-light");
+
+  step("close the dialog and check the card front");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".card-dialog", { hidden: true });
+  const front = await page.$eval(".card-front", (el) => el.textContent);
+  if (!front.includes("1/2")) problems.push(`card front misses the checklist badge: "${front}"`);
+  await shot("05-board-with-badges");
+
+  step("dark theme");
+  await page.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Profile");
+  await clickText(".dialog .segmented button", "Dark");
+  await sleep(300);
+  await shot("06-profile-dark");
+  await page.keyboard.press("Escape");
+  await page.click(".card-front");
+  await page.waitForSelector(".card-dialog");
+  await shot("07-card-dark");
+  await page.keyboard.press("Escape");
+  await shot("08-board-dark");
+
+  step("phone width");
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await shot("09-board-phone");
+  await page.click(".card-front");
+  await page.waitForSelector(".card-dialog");
+  await shot("10-card-phone");
+  await page.keyboard.press("Escape");
+  await page.setViewport({ width: 1280, height: 800 });
 } catch (error) {
   problems.push(`script: ${error.stack}`);
   await shot("99-failure").catch(() => {});

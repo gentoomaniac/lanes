@@ -1,6 +1,7 @@
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { TopBar } from "./components/TopBar";
 import { BoardPage } from "./board/BoardPage";
+import { CardModal } from "./board/card/CardModal";
 import { AuthPage } from "./pages/AuthPage";
 import { HomePage } from "./pages/HomePage";
 import { TeamPage } from "./pages/TeamPage";
@@ -30,7 +31,9 @@ export function App() {
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
       <Route element={<WithTopBar />}>
-        <Route path="/b/:boardId" element={<BoardPage />} />
+        <Route path="/b/:boardId" element={<BoardPage />}>
+          <Route path="c/:cardId" element={<CardModal />} />
+        </Route>
         <Route element={<RequireLogin />}>
           <Route path="/" element={<HomePage />} />
           <Route path="/t/:teamId" element={<TeamPage />} />

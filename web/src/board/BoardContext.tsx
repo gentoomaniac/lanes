@@ -1,4 +1,5 @@
 import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
+import { errorMessage } from "../api";
 import type { BoardView } from "../types";
 
 export interface BoardContextValue {
@@ -18,4 +19,16 @@ export function useBoard(): BoardContextValue {
   const board = useContext(BoardContext);
   if (!board) throw new Error("useBoard outside BoardPage");
   return board;
+}
+
+/** Returns a function that runs an API action and shows a failure as a toast instead of throwing. */
+export function useAttempt(): (action: () => Promise<unknown>) => Promise<void> {
+  const { showError } = useBoard();
+  return async (action) => {
+    try {
+      await action();
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  };
 }

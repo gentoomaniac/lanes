@@ -4,6 +4,8 @@
   --surface: #ffffff;
   --surface-hover: #f1f2f4;
   --surface-sunken: #ebecf0;
+  --button-bg: rgba(9, 30, 66, 0.07);
+  --button-hover: rgba(9, 30, 66, 0.14);
   --text: #172b4d;
   --text-muted: #5e6c84;
   --border: #dcdfe4;
@@ -29,6 +31,8 @@
   --surface: #282e33;
   --surface-hover: #323940;
   --surface-sunken: #1d2125;
+  --button-bg: rgba(255, 255, 255, 0.1);
+  --button-hover: rgba(255, 255, 255, 0.18);
   --text: #c7d1db;
   --text-muted: #8c9bab;
   --border: #3b444c;
@@ -167,12 +171,12 @@ label input {
   padding: 7px 12px;
   border-radius: 4px;
   font-weight: 500;
-  background: var(--surface-sunken);
+  background: var(--button-bg);
   white-space: nowrap;
 }
 
 .button:hover {
-  background: var(--border);
+  background: var(--button-hover);
 }
 
 .button.primary {

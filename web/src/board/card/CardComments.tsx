@@ -1,0 +1,110 @@
+import { useState } from "react";
+import { api } from "../../api";
+import { Avatar } from "../../components/Avatar";
+import { Markdown } from "../../components/Markdown";
+import { useSession } from "../../session";
+import type { CardDetail, Comment } from "../../types";
+import { useAttempt, useBoard } from "../BoardContext";
+import { formatDateTime } from "../dates";
+
+interface CardCommentsProps {
+  card: CardDetail;
+  setCard: (update: (card: CardDetail) => CardDetail) => void;
+}
+
+export function CardComments({ card, setCard }: CardCommentsProps) {
+  const { user } = useSession();
+  const { canEdit } = useBoard();
+  const attempt = useAttempt();
+  const [newBody, setNewBody] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBody, setEditBody] = useState("");
+
+  const replaceComment = (updated: Comment) => setCard((current) => ({ ...current, comments: current.comments.map((comment) => (comment.id === updated.id ? updated : comment)) }));
+
+  const add = () =>
+    attempt(async () => {
+      const created = await api.post<Comment>(`/cards/${card.id}/comments`, { body: newBody.trim() });
+      setCard((current) => ({ ...current, comments: [...current.comments, created] }));
+      setNewBody("");
+    });
+
+  const saveEdit = (comment: Comment) =>
+    attempt(async () => {
+      replaceComment(await api.patch<Comment>(`/comments/${comment.id}`, { body: editBody.trim() }));
+      setEditingId(null);
+    });
+
+  const remove = (comment: Comment) =>
+    attempt(async () => {
+      if (!window.confirm("Delete this comment?")) return;
+      await api.delete(`/comments/${comment.id}`);
+      setCard((current) => ({ ...current, comments: current.comments.filter((existing) => existing.id !== comment.id) }));
+    });
+
+  return (
+    <div className="stack">
+      {canEdit && user && (
+        <div className="comment-new">
+          <Avatar name={user.name} color={user.avatar_color} />
+          <div className="stack grow">
+            <textarea aria-label="Write a comment" placeholder="Write a comment…" rows={2} value={newBody} onChange={(e) => setNewBody(e.target.value)} />
+            {newBody.trim() && (
+              <div>
+                <button className="button primary" onClick={() => void add()}>
+                  Save
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {[...card.comments].reverse().map((comment) => (
+        <div key={comment.id} className="comment">
+          <Avatar name={comment.user_name} color={comment.avatar_color} />
+          <div className="grow">
+            <div className="comment-meta">
+              <strong>{comment.user_name}</strong> <span className="hint">{formatDateTime(comment.created_at)}</span>
+              {comment.edited_at && <span className="hint"> (edited)</span>}
+            </div>
+            {editingId === comment.id ? (
+              <div className="stack">
+                <textarea aria-label="Edit comment" rows={3} value={editBody} autoFocus onChange={(e) => setEditBody(e.target.value)} />
+                <div className="row">
+                  <button className="button primary" disabled={!editBody.trim()} onClick={() => void saveEdit(comment)}>
+                    Save
+                  </button>
+                  <button className="button" onClick={() => setEditingId(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="comment-body">
+                  <Markdown source={comment.body} />
+                </div>
+                {user?.id === comment.user_id && canEdit && (
+                  <div className="comment-actions">
+                    <button
+                      className="link-button"
+                      onClick={() => {
+                        setEditingId(comment.id);
+                        setEditBody(comment.body);
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button className="link-button" onClick={() => void remove(comment)}>
+                      Delete
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
