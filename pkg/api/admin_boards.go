@@ -72,10 +72,29 @@ func loadAdminBoard(ctx context.Context, q rowQuerier, adminID, boardID string) 
 }
 
 func (s *Server) registerAdminBoardRoutes() {
+	s.routeAuthed("GET /api/admin/teams", s.listAdminTeams)
 	s.routeAuthed("GET /api/admin/boards", s.listAdminBoards)
 	s.routeAuthed("PATCH /api/admin/boards/{id}", s.patchAdminBoard)
 	s.routeAuthed("DELETE /api/admin/boards/{id}", s.deleteAdminBoard)
 	s.routeAuthed("POST /api/admin/boards/{id}/join", s.joinAdminBoard)
+}
+
+// listAdminTeams names every team, for the team filter and the "move to team" choice of the
+// boards panel (GET /api/teams only lists the caller's own teams).
+func (s *Server) listAdminTeams(w http.ResponseWriter, r *http.Request, me *user) error {
+	if err := requireInstanceAdmin(me); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT id, name FROM teams ORDER BY lower(name)`)
+	if err != nil {
+		return err
+	}
+	teams, err := pgx.CollectRows(rows, pgx.RowToStructByPos[namedRef])
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, teams)
+	return nil
 }
 
 // adminBoardsFilter collects the WHERE conditions of the list; their arguments start at $2

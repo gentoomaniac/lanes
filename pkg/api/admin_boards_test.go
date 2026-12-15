@@ -44,6 +44,7 @@ func TestAdminBoardEndpointsAreAdminOnly(t *testing.T) {
 
 	for _, who := range []*client{f.bob, f.eve} {
 		who.expect(http.StatusForbidden, "GET", f.listPath, nil)
+		who.expect(http.StatusForbidden, "GET", "/api/admin/teams", nil)
 		who.expect(http.StatusForbidden, "PATCH", f.boardPath, obj{"archived": true})
 		who.expect(http.StatusForbidden, "DELETE", f.boardPath, nil)
 		who.expect(http.StatusForbidden, "POST", f.boardPath+"/join", nil)
@@ -145,6 +146,17 @@ func TestAdminBoardListFiltersAndPages(t *testing.T) {
 	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?archived=maybe", nil)
 	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?cursor=junk", nil)
 	f.ada.expect(http.StatusNotFound, "GET", f.listPath+"?team_id=junk", nil)
+}
+
+func TestAdminListsAllTeams(t *testing.T) {
+	f := newAdminBoardsFixture(t)
+	f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"})
+	f.eve.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Alpha"})
+
+	teams := f.ada.expectList(http.StatusOK, "GET", "/api/admin/teams", nil)
+	if len(teams) != 2 || teams[0]["name"] != "Alpha" || teams[1]["name"] != "Platform" {
+		t.Errorf("teams: %v", teams)
+	}
 }
 
 func TestAdminJoinGrantsAccessAndRecordsActivity(t *testing.T) {
