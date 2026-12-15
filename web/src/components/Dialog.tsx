@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 interface DialogProps {
@@ -7,6 +7,8 @@ interface DialogProps {
   children: ReactNode;
   /** Extra class on the panel, e.g. for the large card dialog. */
   className?: string;
+  /** "alertdialog" for confirming destructive actions. */
+  role?: "dialog" | "alertdialog";
 }
 
 /**
@@ -14,7 +16,9 @@ interface DialogProps {
  * because an ancestor with backdrop-filter (the board header) would become the containing
  * block of the fixed backdrop.
  */
-export function Dialog({ title, onClose, children, className = "" }: DialogProps) {
+export function Dialog({ title, onClose, children, className = "", role = "dialog" }: DialogProps) {
+  const panel = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) onClose();
@@ -23,6 +27,30 @@ export function Dialog({ title, onClose, children, className = "" }: DialogProps
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
+  // Tab cycles within the topmost dialog instead of reaching the page behind it.
+  useEffect(() => {
+    const trapTab = (event: KeyboardEvent) => {
+      const current = panel.current;
+      if (event.key !== "Tab" || !current) return;
+      const dialogs = document.querySelectorAll(".dialog");
+      if (dialogs[dialogs.length - 1] !== current) return;
+      const focusable = current.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])');
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const focused = document.activeElement;
+      if (event.shiftKey && (focused === first || !current.contains(focused))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (focused === last || !current.contains(focused))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", trapTab);
+    return () => window.removeEventListener("keydown", trapTab);
+  }, []);
+
   return createPortal(
     <div
       className="backdrop"
@@ -30,7 +58,7 @@ export function Dialog({ title, onClose, children, className = "" }: DialogProps
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className={`dialog ${className}`} role="dialog" aria-label={title}>
+      <div ref={panel} className={`dialog ${className}`} role={role} aria-modal="true" aria-label={title}>
         {children}
       </div>
     </div>,

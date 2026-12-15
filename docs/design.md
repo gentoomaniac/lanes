@@ -29,6 +29,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 | CSRF | SameSite=Lax cookie plus a required `X-Requested-With: lanes` header on mutating requests | Cheap and sufficient for a same-origin SPA |
 | Frontend | React 18 + TypeScript + Vite, `react-router`, `@hello-pangea/dnd` for drag and drop | Mature drag and drop with the exact list/card feel, touch support |
 | Styling | Plain CSS with CSS custom properties for themes | Theming = swapping variables, no build-time CSS framework |
+| Dialogs | In-app only (`web/src/components/Confirm.tsx`): `const confirm = useConfirm(); if (!(await confirm({title, message, confirmLabel, danger}))) return;`, `requireText` makes the user type a title first | No native `confirm`/`alert`/`prompt`: they look foreign and cannot be styled or tested |
 | Markdown | `marked` + `DOMPurify` | Card descriptions and comments |
 | Live updates | One Server-Sent Events stream per browser tab (chat plus the open board), fed by Postgres `LISTEN/NOTIFY` | One-way push is enough; works with several backend instances; one stream keeps tabs within the browser's six HTTP/1.1 connections per host |
 | Ordering | `position` as `double precision`; server computes the new position from the target index (midpoint), renumbers the list when gaps get too small | Clients only send "move to index N" |

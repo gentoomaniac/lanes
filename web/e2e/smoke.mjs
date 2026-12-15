@@ -40,6 +40,13 @@ async function clickText(selector, text) {
   await element.click();
 }
 
+/** Answers the in-app confirm dialog by the label of one of its buttons. */
+async function answerConfirm(buttonText) {
+  await page.waitForSelector(".confirm-dialog");
+  await clickText(".confirm-dialog button", buttonText);
+  await page.waitForSelector(".confirm-dialog", { hidden: true });
+}
+
 async function typeInto(selector, text) {
   await page.waitForSelector(selector);
   await page.type(selector, text);
@@ -346,11 +353,59 @@ try {
   await page.click('[aria-label="Board menu"]');
   await page.waitForSelector(".archived-row");
   await clickText(".archived-row button", "Delete");
+  await answerConfirm("Delete list");
   await sleep(500);
   if (await page.$(".archived-row")) problems.push("deleting the archived list left it in the archived items");
   await page.keyboard.press("Escape");
   const listsAfterDelete = (await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`)).lists;
   if (listsAfterDelete.length !== 2) problems.push("deleted list is still on the board");
+
+  step("delete board confirm: needs the title, Escape cancels, light, dark and phone");
+  await page.click('[aria-label="Board menu"]');
+  await page.waitForSelector(".settings-dialog");
+  await clickText(".settings-dialog button", "Delete board");
+  await page.waitForSelector(".confirm-dialog");
+  if (!(await page.$eval(".confirm-dialog .danger-solid", (button) => button.disabled))) problems.push("delete board: the button is enabled before the title is typed");
+  await shot("05r-delete-board-confirm-light");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await shot("08h-delete-board-confirm-dark");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+  await page.type(".confirm-dialog input", "Sprint board");
+  if (await page.$eval(".confirm-dialog .danger-solid", (button) => button.disabled)) problems.push("delete board: the button stays disabled after typing the title");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".confirm-dialog", { hidden: true });
+  if (!(await page.$(".settings-dialog"))) problems.push("Escape on the confirm dialog also closed the settings dialog");
+  await clickText(".settings-dialog button", "Delete board");
+  await page.type(".confirm-dialog input", "Sprint board");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".confirm-dialog", { hidden: true });
+  if ((await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`)).board?.title !== "Sprint board") problems.push("Enter on Cancel deleted the board");
+  await page.keyboard.press("Escape");
+
+  step("delete a throwaway board with the typed title and Enter");
+  const sprintUrl = page.url();
+  const throwaway = await apiSend("POST", "/boards", { title: "Throwaway", visibility: "private" });
+  await page.goto(`${baseUrl}/b/${throwaway.id}`);
+  await page.click('[aria-label="Board menu"]');
+  await page.waitForSelector(".settings-dialog");
+  await clickText(".settings-dialog button", "Delete board");
+  await page.type(".confirm-dialog input", "Throwaway");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => location.pathname === "/");
+  const boards = await api("/boards");
+  if (JSON.stringify(boards).includes(throwaway.id)) problems.push("the typed-title confirm did not delete the board");
+  await page.goto(sprintUrl);
+  // Switching to a touch viewport reloads the page, so the phone shot opens the dialog again.
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.click('[aria-label="Board menu"]');
+  await page.waitForSelector(".settings-dialog");
+  await clickText(".settings-dialog button", "Delete board");
+  await page.waitForSelector(".confirm-dialog");
+  await shot("09a-delete-board-confirm-phone");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.setViewport({ width: 1280, height: 800 });
 
   step("second user: add as observer, check read-only view");
   const other = await browser.createBrowserContext();

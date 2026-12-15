@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api, errorMessage } from "../api";
 import type { ArchivedBoard } from "../types";
+import { useConfirm } from "./Confirm";
 
 /** The closed boards of the user, to open, restore or (for admins) delete for good. */
 export function ArchivedBoards({ onRestored }: { onRestored: () => void }) {
   const [boards, setBoards] = useState<ArchivedBoard[] | null>(null);
   const [error, setError] = useState("");
+  const confirm = useConfirm();
 
   useEffect(() => {
     api.get<ArchivedBoard[]>("/boards/archived").then(setBoards, (e) => setError(errorMessage(e)));
@@ -30,7 +32,14 @@ export function ArchivedBoards({ onRestored }: { onRestored: () => void }) {
 
   const remove = (board: ArchivedBoard) =>
     attempt(async () => {
-      if (!window.confirm(`Delete "${board.title}" with all its lists and cards for good?`)) return;
+      const confirmed = await confirm({
+        title: "Delete board?",
+        message: "This deletes the board with all its lists and cards for good.",
+        confirmLabel: "Delete board",
+        danger: true,
+        requireText: board.title,
+      });
+      if (!confirmed) return;
       await api.delete(`/boards/${board.id}`);
       setBoards((current) => current && current.filter((other) => other.id !== board.id));
     });

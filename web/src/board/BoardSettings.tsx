@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { BackgroundPicker } from "../components/BackgroundPicker";
+import { useConfirm } from "../components/Confirm";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { UserSearch } from "../components/UserSearch";
@@ -28,6 +29,7 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
   const { view, isAdmin, canEdit, setView, reload } = useBoard();
   const { user } = useSession();
   const attempt = useAttempt();
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const boardId = view.board.id;
 
@@ -59,7 +61,13 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
   const removeMember = (userId: string) =>
     attempt(async () => {
       const isSelf = userId === user?.id;
-      if (!window.confirm(isSelf ? "Leave this board?" : "Remove this member from the board?")) return;
+      const confirmed = await confirm({
+        title: isSelf ? "Leave board?" : "Remove member?",
+        message: isSelf ? "You lose access to this board." : "This member loses access to the board.",
+        confirmLabel: isSelf ? "Leave board" : "Remove member",
+        danger: true,
+      });
+      if (!confirmed) return;
       await api.delete(`/boards/${boardId}/members/${userId}`);
       if (isSelf && view.board.visibility !== "public") navigate("/");
       else await reload();
@@ -67,14 +75,26 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
 
   const archiveBoard = () =>
     attempt(async () => {
-      if (!window.confirm("Archive this board? It disappears from your boards.")) return;
+      const confirmed = await confirm({
+        title: "Archive board?",
+        message: "It disappears from your boards.",
+        confirmLabel: "Archive board",
+      });
+      if (!confirmed) return;
       await api.patch(`/boards/${boardId}`, { archived: true });
       navigate("/");
     });
 
   const deleteBoard = () =>
     attempt(async () => {
-      if (!window.confirm(`Delete "${view.board.title}" with all its lists and cards for good?`)) return;
+      const confirmed = await confirm({
+        title: "Delete board?",
+        message: "This deletes the board with all its lists and cards for good.",
+        confirmLabel: "Delete board",
+        danger: true,
+        requireText: view.board.title,
+      });
+      if (!confirmed) return;
       await api.delete(`/boards/${boardId}`);
       navigate("/");
     });
@@ -171,6 +191,7 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
 function ArchivedSection() {
   const { view, canEdit, setView } = useBoard();
   const attempt = useAttempt();
+  const confirm = useConfirm();
   const [archived, setArchived] = useState<ArchivedItems | null>(null);
 
   useEffect(() => {
@@ -186,7 +207,13 @@ function ArchivedSection() {
 
   const deleteList = (list: ArchivedItems["lists"][number]) =>
     attempt(async () => {
-      if (!window.confirm(`Delete the list "${list.title}" and all its cards for good?`)) return;
+      const confirmed = await confirm({
+        title: "Delete list?",
+        message: `This deletes the list "${list.title}" and all its cards for good.`,
+        confirmLabel: "Delete list",
+        danger: true,
+      });
+      if (!confirmed) return;
       await api.delete(`/lists/${list.id}`);
       setArchived((current) => current && { ...current, lists: current.lists.filter((other) => other.id !== list.id), cards: current.cards.filter((card) => card.list_id !== list.id) });
     });
@@ -200,7 +227,13 @@ function ArchivedSection() {
 
   const deleteCard = (cardId: string) =>
     attempt(async () => {
-      if (!window.confirm("Delete this card for good?")) return;
+      const confirmed = await confirm({
+        title: "Delete card?",
+        message: "This deletes the card for good.",
+        confirmLabel: "Delete card",
+        danger: true,
+      });
+      if (!confirmed) return;
       await api.delete(`/cards/${cardId}`);
       setArchived((current) => current && { ...current, cards: current.cards.filter((card) => card.id !== cardId) });
     });

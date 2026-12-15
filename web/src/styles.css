@@ -192,6 +192,16 @@ label input {
   color: var(--danger);
 }
 
+.button.danger-solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.button.danger-solid:hover:not(:disabled) {
+  filter: brightness(0.9);
+}
+
 .button.wide {
   width: 100%;
 }
@@ -410,6 +420,16 @@ label input {
   background: var(--surface);
   border-radius: 8px;
   box-shadow: var(--shadow-raised);
+}
+
+.confirm-dialog {
+  max-width: 400px;
+}
+
+.confirm-dialog h2,
+.confirm-dialog p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .dialog-header {
