@@ -210,7 +210,7 @@ const fakeImportView = (phase) => {
     boards_total: 3,
     boards_done: isQueued ? 0 : isEnded ? 3 : 1,
     boards: [
-      { trello_id: "65a000000000000000000001", team_id: null, name: "Website Relaunch", state: isQueued ? "pending" : "done", board_id: isQueued ? null : "00000000-0000-4000-8000-000000000002", cards: isQueued ? 0 : 12, files: isQueued ? 0 : 3, warnings: isQueued ? [] : ["The board has a photo background; it is replaced by a gradient."] },
+      { trello_id: "65a000000000000000000001", team_id: null, name: "Website Relaunch", state: isQueued ? "pending" : "done", board_id: isQueued ? null : "00000000-0000-4000-8000-000000000002", cards: isQueued ? 0 : 12, files: isQueued ? 0 : 3, warnings: isQueued ? [] : ["Board \"Website Relaunch\": the photo background could not be copied; it is replaced by a gradient."] },
       { trello_id: "65a000000000000000000002", team_id: null, name: "Content calendar", state: isQueued ? "pending" : isEnded ? "done" : "running", board_id: isEnded ? "00000000-0000-4000-8000-000000000003" : null, cards: isEnded ? 19 : 0, files: isEnded ? 4 : 0, warnings: isEnded ? ["2 files are larger than the upload limit (25 MB) or than what this import or the server may still download, and stay links in the card descriptions."] : [] },
       isEnded
         ? { trello_id: "65a000000000000000000005", team_id: null, name: "Groceries", state: "failed", board_id: null, cards: 0, files: 0, warnings: [], error: "Could not read the board from Trello." }
@@ -562,10 +562,40 @@ try {
   await page.click('.settings-dialog [aria-label="Background gradient ocean"]');
   await sleep(300);
   await (await page.$('input[aria-label="Upload background photo"]')).uploadFile(photoPath);
-  await page.waitForFunction(() => document.querySelector(".board-page").style.background.includes("/api/attachments/"));
+  await page.waitForFunction(() => document.querySelector(".board-page").style.background.includes("/api/background-photos/"));
+  // Uploaded photos stay as tiles next to the colours; the one in use cannot be removed.
+  await page.waitForSelector(".settings-dialog .swatch-photo");
+  await (await page.$('input[aria-label="Upload background photo"]')).uploadFile(photoPath);
+  await page.waitForFunction(() => document.querySelectorAll(".settings-dialog .swatch-photo").length === 2);
+  const photoTiles = await page.$$eval(".settings-dialog .swatch-photo", (tiles) =>
+    tiles.map((tile) => ({ isSelected: tile.querySelector(".swatch").classList.contains("selected"), hasRemove: !!tile.querySelector(".swatch-remove") })),
+  );
+  if (photoTiles.filter((tile) => tile.isSelected && tile.hasRemove).length !== 0 || photoTiles.filter((tile) => !tile.isSelected && tile.hasRemove).length !== 1) {
+    problems.push(`background photo tiles: ${JSON.stringify(photoTiles)}`);
+  }
   await shot("05b-settings");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await shot("08i-settings-photos-dark");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
   await page.evaluate(() => [...document.querySelectorAll(".settings-section")].find((section) => section.textContent.includes("Link types of this board"))?.scrollIntoView());
   await shot("05b2-settings-link-types");
+  await page.keyboard.press("Escape");
+  // Switching to a touch viewport reloads the page, so the phone shot opens the dialog again.
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await openBoardMenu();
+  await page.waitForSelector(".settings-dialog .swatch-photo");
+  await shot("09b-settings-photos-phone");
+  await page.keyboard.press("Escape");
+  await page.setViewport({ width: 1280, height: 800 });
+  // Choosing the other photo makes it the background, and the one that is not in use can go.
+  await openBoardMenu();
+  await page.waitForSelector(".settings-dialog .swatch-photo");
+  const backgroundBefore = await page.$eval(".board-page", (board) => board.style.background);
+  await page.click(".settings-dialog .swatch-photo:has(.swatch-remove) .swatch");
+  await page.waitForFunction((before) => document.querySelector(".board-page").style.background !== before, {}, backgroundBefore);
+  await page.waitForSelector(".settings-dialog .swatch-photo:not(:has(.swatch.selected)) .swatch-remove");
+  await page.click(".settings-dialog .swatch-photo .swatch-remove");
+  await page.waitForFunction(() => document.querySelectorAll(".settings-dialog .swatch-photo").length === 1);
   await page.keyboard.press("Escape");
   await page.click(".list-slot:nth-child(3) .icon-button");
   await clickText(".popover .menu-item", "Archive this list");

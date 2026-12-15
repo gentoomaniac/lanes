@@ -22,7 +22,10 @@ type positionedRow struct {
 // The lock order of every transaction, so that none can wait for another that waits for it:
 //
 //	users (all of them in one statement, in id order) -> teams (id order) -> boards (id order)
-//	-> lists and cards
+//	-> lists and cards -> background photo rows -> the owner's photo library (advisory) -> the files
+//	of photos (advisory, in key order; see lockLibrary and lockFiles). A photo row may be
+//	share-locked after the library lock but never after a file lock: a deleter holds the row and
+//	then waits for the file.
 //
 // A change that needs a user, team or board lock takes it in this order; a request that finds
 // it needs an earlier kind after a later one (the owner of a board is only known by reading it)

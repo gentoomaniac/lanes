@@ -44,11 +44,12 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 		return err
 	}
 	if photo := plan.BackgroundPhoto; photo != nil {
+		// The photo goes into the library of the board's owner, like an uploaded one.
 		var photoID string
 		err := tx.QueryRow(ctx,
-			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by)
-			 VALUES ($1, NULL, $2, $3, $4, $5, $6) RETURNING id`,
-			plan.BoardID, photo.Name, photo.ContentType, photo.Size, photo.StorageKey, target.CreatedBy).Scan(&photoID)
+			`INSERT INTO background_photos (owner_user_id, owner_team_id, filename, content_type, size_bytes, storage_key, uploaded_by)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+			ownerUserID, target.OwnerTeamID, photo.Name, photo.ContentType, photo.Size, photo.StorageKey, target.CreatedBy).Scan(&photoID)
 		if err != nil {
 			return err
 		}

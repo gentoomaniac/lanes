@@ -9,7 +9,7 @@ import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { UserSearch } from "../components/UserSearch";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
 import { useSession } from "../session";
-import type { ArchivedItems, Board, BoardTeam, CardDetail, MemberRole, Team, Visibility } from "../types";
+import type { ArchivedItems, BackgroundPhoto, Board, BoardTeam, CardDetail, MemberRole, Team, Visibility } from "../types";
 import { useAttempt, useBoard } from "./BoardContext";
 import { LabelList } from "./LabelList";
 import { toSummary, upsertCard } from "./model";
@@ -41,10 +41,17 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
     if (canEdit) api.get<Team[]>("/teams").then(setMyTeams, () => setMyTeams([]));
   }, [canEdit]);
 
+  const [photos, setPhotos] = useState<BackgroundPhoto[]>([]);
+  const loadPhotos = () => api.get<BackgroundPhoto[]>(`/boards/${boardId}/background-photos`).then(setPhotos, () => setPhotos([]));
+  useEffect(() => {
+    if (canEdit) void loadPhotos();
+  }, [canEdit, boardId]);
+
   const changeBackground = (background: string) =>
     attempt(async () => {
       const updated = await api.patch<Board>(`/boards/${boardId}`, { background });
       setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+      await loadPhotos(); // which photo is in use decides what can be deleted
     });
 
   const photoInput = useRef<HTMLInputElement>(null);
@@ -52,6 +59,13 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
     attempt(async () => {
       const updated = await api.upload<Board>(`/boards/${boardId}/background-image`, file, () => {});
       setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+      await loadPhotos();
+    });
+
+  const removePhoto = (photo: BackgroundPhoto) =>
+    attempt(async () => {
+      await api.delete(`/background-photos/${photo.id}`);
+      await loadPhotos();
     });
 
   const changeVisibility = (visibility: Visibility) =>
@@ -149,7 +163,12 @@ export function BoardSettings({ onClose }: { onClose: () => void }) {
       <div className="dialog-body stack">
         {canEdit && (
           <Section title="Background">
-            <BackgroundPicker value={view.board.background} onChange={(background) => void changeBackground(background)} />
+            <BackgroundPicker
+              value={view.board.background}
+              onChange={(background) => void changeBackground(background)}
+              photos={photos}
+              onRemovePhoto={(photo) => void removePhoto(photo)}
+            />
             <div className="row photo-upload">
               <button className="button" onClick={() => photoInput.current?.click()}>
                 Upload photo

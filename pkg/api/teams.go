@@ -255,6 +255,11 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
+		photoKeys, err := deletePhotoRows(r.Context(), tx, `owner_team_id = $1`, teamID)
+		if err != nil {
+			return err
+		}
+		keys = append(keys, photoKeys...)
 		rows, err := tx.Query(r.Context(), `DELETE FROM boards WHERE owner_team_id = $1 RETURNING id`, teamID)
 		if err != nil {
 			return err

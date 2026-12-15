@@ -64,7 +64,10 @@ var operationDocs = map[string]operationDoc{
 	"PATCH /api/boards/{id}/teams/{teamId}":    {ID: "updateBoardTeam", Desc: "Change the role of a member team.", Body: patchBoardTeamRequest{}, Required: []string{"role"}, Response: boardTeam{}},
 	"DELETE /api/boards/{id}/teams/{teamId}":   {ID: "removeBoardTeam", Desc: "Remove a member team from a board; its people lose access unless they have it another way."},
 	"POST /api/boards/{id}/transfer":           {ID: "transferBoard", Desc: "Hand a board to another person (user_id or email) or to a team the caller is in (team_id). Owner only; the caller stays an editor.", Body: transferBoardRequest{}, Response: board{}},
-	"POST /api/boards/{id}/background-image":   {ID: "uploadBoardBackground", Desc: "Upload an image as the board's background.", Upload: true, Response: board{}, Status: http.StatusCreated},
+	"POST /api/boards/{id}/background-image":   {ID: "uploadBoardBackground", Desc: "Upload an image into the photo library of the board's owner and make it the board's background. At most 50 photos per owner.", Upload: true, Response: board{}, Status: http.StatusCreated},
+	"GET /api/boards/{id}/background-photos":   {ID: "listBoardBackgroundPhotos", Desc: "List the photo library of the board's owner, newest first (editors of the board). Choose one with updateBoard and the background image:<id>.", Response: []backgroundPhoto{}},
+	"GET /api/background-photos/{id}":          {ID: "downloadBackgroundPhoto", Desc: "Download a background photo: readers of a board that uses it, editors of boards of the same owner and the library's managers.", RawContentType: "application/octet-stream"},
+	"DELETE /api/background-photos/{id}":       {ID: "deleteBackgroundPhoto", Desc: "Delete a photo from the library: the owning account, or the owners and admins of the owning team. A photo that is the background of a board is refused (409)."},
 
 	// Labels
 	"POST /api/boards/{id}/labels": {ID: "createLabel", Desc: "Create a label on a board; put it on cards with addCardLabel.", Body: label{}, Required: []string{"color"}, Response: label{}, Status: http.StatusCreated},

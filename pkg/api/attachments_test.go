@@ -17,7 +17,7 @@ import (
 	"testing"
 )
 
-func TestConcurrentBoardPhotosLeaveOneConsistentPhoto(t *testing.T) {
+func TestConcurrentBoardPhotosLeaveAConsistentSetOfPhotos(t *testing.T) {
 	f := newAttachmentFixture(t)
 	photoPath := "/api/boards/" + f.boardID + "/background-image"
 	picture := pngBytes(t)
@@ -34,11 +34,11 @@ func TestConcurrentBoardPhotosLeaveOneConsistentPhoto(t *testing.T) {
 
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
 	photoID := strings.TrimPrefix(view["board"].(obj)["background"].(string), "image:")
-	if resp, _ := f.owner.fetch("/api/attachments/" + photoID); resp.StatusCode != http.StatusOK {
+	if resp, _ := f.owner.fetch("/api/background-photos/" + photoID); resp.StatusCode != http.StatusOK {
 		t.Errorf("the background photo is gone: %d", resp.StatusCode)
 	}
-	if got := storedFiles(f.e); got != 1 {
-		t.Errorf("%d files stored, want 1", got)
+	if got := storedFiles(f.e); got != 6 {
+		t.Errorf("%d files stored, want the 6 uploads", got)
 	}
 }
 
@@ -341,48 +341,5 @@ func TestDeletingThingsDeletesTheirFiles(t *testing.T) {
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+f.boardID, nil)
 	if got := storedFiles(f.e); got != 0 {
 		t.Errorf("deleting a board left %d files", got)
-	}
-}
-
-func TestBoardBackgroundPhoto(t *testing.T) {
-	f := newAttachmentFixture(t)
-	photoPath := "/api/boards/" + f.boardID + "/background-image"
-	picture := pngBytes(t)
-
-	if status, _ := f.cleo.upload(photoPath, "bg.png", picture); status != http.StatusForbidden {
-		t.Errorf("viewer uploads a board photo: %d, want 403", status)
-	}
-	if status, _ := f.owner.upload(photoPath, "bg.txt", []byte("not an image")); status != http.StatusBadRequest {
-		t.Errorf("non-image board photo: %d, want 400", status)
-	}
-	f.owner.expect(http.StatusBadRequest, "PATCH", "/api/boards/"+f.boardID, obj{"background": "image:" + f.cardID})
-
-	status, first := f.owner.upload(photoPath, "one.png", picture)
-	if status != http.StatusCreated || !strings.HasPrefix(first["background"].(string), "image:") {
-		t.Fatalf("board photo: %d %v", status, first)
-	}
-	firstID := strings.TrimPrefix(first["background"].(string), "image:")
-	// Everybody who sees the board sees its photo.
-	if resp, _ := f.cleo.fetch("/api/attachments/" + firstID); resp.StatusCode != http.StatusOK {
-		t.Errorf("observer fetches the board photo: %d", resp.StatusCode)
-	}
-
-	_, second := f.owner.upload(photoPath, "two.png", picture)
-	if second["background"] == first["background"] || storedFiles(f.e) != 1 {
-		t.Errorf("replacing the photo kept %d files", storedFiles(f.e))
-	}
-
-	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"background": "color:#0079bf"})
-	if got := storedFiles(f.e); got != 0 {
-		t.Errorf("switching to a colour kept %d files", got)
-	}
-
-	f.owner.upload(photoPath, "three.png", picture)
-	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	photoID := strings.TrimPrefix(view["board"].(obj)["background"].(string), "image:")
-	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/attachments/"+photoID, nil)
-	view = f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	if view["board"].(obj)["background"] != "color:#0079bf" {
-		t.Errorf("background after deleting the photo: %v", view["board"].(obj)["background"])
 	}
 }

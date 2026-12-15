@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -440,35 +441,47 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 	}
+	// A photo background must be one of the photos of the board's owner, which is checked under the lock.
+	var photoID string
+	background := body.Background // a photo's is rewritten under the lock
 	if body.Background != nil && strings.HasPrefix(*body.Background, photoPrefix) {
-		return badRequest("a photo background is set by uploading the photo")
+		if photoID, err = parseID(strings.TrimPrefix(*body.Background, photoPrefix)); err != nil {
+			return badRequest("the photo is not one of the board's photos")
+		}
 	}
 
-	var photoKeys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		photoKeys = nil // set only below, and only for the last run
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
+		}
+		if photoID != "" {
+			// The share lock keeps the photo from being deleted before the board uses it.
+			// The background is stored with the id as the database spells it, whatever case the
+			// client used, so that comparing backgrounds finds the photo.
+			var canonicalID string
+			err := tx.QueryRow(r.Context(),
+				`SELECT p.id::text FROM background_photos p JOIN boards b ON b.id = $2
+				   AND (p.owner_user_id = b.owner_user_id OR p.owner_team_id = b.owner_team_id)
+				 WHERE p.id = $1 FOR SHARE OF p`, photoID, boardID).Scan(&canonicalID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return badRequest("the photo is not one of the board owner's photos")
+			}
+			if err != nil {
+				return err
+			}
+			photoBackground := photoPrefix + canonicalID
+			background = &photoBackground
 		}
 		_, err := tx.Exec(r.Context(),
 			`UPDATE boards SET title = coalesce($2, title), visibility = coalesce($3, visibility),
 			        background = coalesce($4, background), archived = coalesce($5, archived)
 			 WHERE id = $1`,
-			boardID, body.Title, body.Visibility, body.Background, body.Archived)
-		if err != nil {
-			return err
-		}
-		if body.Background == nil {
-			return nil
-		}
-		// A photo that is no longer the background is not reachable any more.
-		photoKeys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1 AND card_id IS NULL`, boardID)
+			boardID, body.Title, body.Visibility, background, body.Archived)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	s.removeFiles(r.Context(), photoKeys)
 	updated, err := s.loadBoard(r.Context(), me.ID, boardID)
 	if err != nil {
 		return err

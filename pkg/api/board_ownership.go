@@ -116,9 +116,9 @@ var errOwnerChanged = newError(http.StatusConflict, "the owner of the board chan
 // readBoardOwner is the owner of the board as it is now, read without a lock: the snapshot that
 // lockTransferUsers and lockTransferTeams lock for and transferBoardOwnership validates under
 // the board lock.
-func readBoardOwner(ctx context.Context, tx pgx.Tx, boardID string) (boardOwner, error) {
+func readBoardOwner(ctx context.Context, q rowQuerier, boardID string) (boardOwner, error) {
 	var owner boardOwner
-	err := tx.QueryRow(ctx, `SELECT owner_user_id, owner_team_id FROM boards WHERE id = $1`, boardID).Scan(&owner.UserID, &owner.TeamID)
+	err := q.QueryRow(ctx, `SELECT owner_user_id, owner_team_id FROM boards WHERE id = $1`, boardID).Scan(&owner.UserID, &owner.TeamID)
 	return owner, err
 }
 
@@ -188,6 +188,10 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 	}
 	_, err = tx.Exec(ctx, `UPDATE boards SET owner_user_id = $2, owner_team_id = $3 WHERE id = $1`, boardID, target.UserID, target.TeamID)
 	if err != nil {
+		return from, err
+	}
+	// The board's photo must stay usable: it moves into the new owner's library.
+	if err := movePhotoToOwner(ctx, tx, boardID, target); err != nil {
 		return from, err
 	}
 	if target.UserID != nil {

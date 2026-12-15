@@ -59,11 +59,13 @@ card_members(card_id, user_id)
 checklists(id, card_id, title, position)
 checklist_items(id, checklist_id, text, done, position)
 comments(id, card_id, user_id, body, created_at, edited_at)
-attachments(id, board_id, card_id NULL, filename, content_type, size_bytes, storage_key,
+attachments(id, board_id, card_id, filename, content_type, size_bytes, storage_key,
             uploaded_by NULL, created_at)
 link_previews(board_id, url, fetched_at, expires_at, last_used_at, error NULL, title, description,
               site_name, image_key NULL, favicon_key NULL, size_bytes)  -- pk (board_id, url); the
               cache of fetched pages, see "Link previews"
+background_photos(id, owner_user_id NULL, owner_team_id NULL, filename, content_type, size_bytes,
+                  storage_key, uploaded_by NULL, created_at)
 link_types(id, board_id NULL, outward_name, inward_name, is_symmetric, blocks_target, created_at)
 card_links(id, from_card_id, to_card_id, link_type_id, created_by, created_at)
 activity(id, board_id NULL, team_id NULL, card_id NULL, chat_message_id NULL, user_id NULL, kind,
@@ -160,7 +162,9 @@ JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutation
 | `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
 | `GET /api/cards/{id}/link-preview-image?url=&kind=image\|favicon` | the stored picture or icon of a link preview of the card (reader of its board); see "Link previews" |
-| `POST /api/boards/{id}/background-image` | multipart upload of a board photo (editor) → board |
+| `POST /api/boards/{id}/background-image` | multipart upload of a photo into the owner's library (editor) → board; see "Board photos" |
+| `GET /api/boards/{id}/background-photos` | the photo library of the board's owner (editor), newest first |
+| `GET/DELETE /api/background-photos/{id}` | download / delete (library managers; 409 while a board uses it) |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived` | archived lists and cards |
 | `GET /api/notifications?unread=1&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, see "Notifications" |
@@ -1163,10 +1167,53 @@ Built. Files of cards and photos for board backgrounds.
 - **Cover.** `PATCH /api/cards/{id}` with `cover_attachment_id` (an image attachment of that
   card, or `null`); deleting the attachment clears it (`ON DELETE SET NULL`). The card front shows the
   image above the colour cover.
-- **Board photo.** `POST /api/boards/{id}/background-image` (editor, images only) stores the
-  photo with `card_id NULL` and sets `background` to `image:<id>`; the previous photo is
-  deleted, as is the photo when the background is changed to a colour or gradient. `image:`
-  cannot be set through `PATCH`/`POST /api/boards`.
+- **Board photos.** Background photos are a library of the board's *owner* (an account or a
+  team), table `background_photos(id, owner_user_id | owner_team_id, filename, content_type,
+  size_bytes, storage_key, uploaded_by, created_at)` (migration 17 moved the card-less
+  attachments there, keeping their ids, so `image:<id>` backgrounds stayed valid; attachments are
+  now always files of a card). A board uses one with `background = image:<photo id>`; every board
+  of the same owner can use every photo of the library. Images only (uploads: PNG, JPEG, GIF,
+  WebP; the Trello import: JPEG, PNG, WebP); the file store holds the content.
+  - **Upload.** `POST /api/boards/{id}/background-image` (any editor of the board, under the
+    owner locks users, team, board, see `inBoardLibraryTx`) stores the photo in the owner's
+    library and makes it the background. At most 50 photos per owner (409 beyond, counted under an
+    advisory lock so that two boards of one owner cannot overshoot); the Trello import is not
+    capped. The rows keep the sizes, so a storage quota per owner can be added.
+  - **Choose.** `GET /api/boards/{id}/background-photos` (editors) lists the owner's library
+    newest first with `in_use_by` (how many boards use it) and `can_delete`.
+    `PATCH /api/boards/{id}` accepts `image:<id>` for a photo of the board's owner (400
+    otherwise; the photo row is share-locked so that it cannot be deleted before the board uses
+    it); `POST /api/boards` cannot set a photo. Changing the background to a colour or gradient
+    keeps the photos.
+  - **Manage.** `DELETE /api/background-photos/{id}`: the owning account, or the owners and
+    admins of the owning team (other editors get 403, people without access 404), under the team
+    lock and the photo's row lock. A photo that is the background of any board is refused with
+    409 naming how many boards use it. Deleting a team deletes its library (and the files);
+    deleting a board leaves the owner's photos.
+  - **Access to the image.** `GET /api/background-photos/{id}`: everybody who can read a board
+    that uses the photo (so world boards show their photo to visitors), the editors of boards of
+    the same owner (they choose from the library), and the library's managers. Others get 404
+    (401 when logged out).
+  - **Transfer.** When a board changes owner (owner transfer or the admin panel), its photo
+    background moves along, under the new owner's library lock: if that library already has a
+    row for the same file (from an earlier transfer) the board uses it, else a copy of the row,
+    sharing the file, is added and the board uses the copy; the previous owner keeps the
+    original. A new copy has no uploader and counts toward the 50-photo limit; when the
+    destination library is full the transfer still succeeds and the board falls back to the
+    default background (the photo stays in the previous owner's library). A file is removed
+    only when no row refers to it any more: deletes lock the file's key (advisory lock) before
+    that check, so two rows of one file deleted at once cannot both leave the file behind.
+    (Keeping a reference to the old owner's photo instead would leave the new owner unable to
+    manage or delete it, and the old owner unable to clean up.)
+  - **Ids.** Photo ids are compared through the row (never as the text the client sent): a
+    background is stored with the id as the database spells it, so an upper-case id cannot hide a
+    photo from the in-use check. The listing checks the editor's access in its own query.
+  - **Lock order.** Users, teams, boards, lists and cards, photo rows, then the advisory locks:
+    the owner's library (`lockLibrary`), then the files of photos in key order (`lockFiles`).
+  - **Frontend.** The background picker shows the library as tiles after the colours and
+    gradients under a "Photos" label, next to "Upload photo"; clicking one sets the background;
+    a tile has a remove button when `can_delete`. Tiles are lazy `<img>`s of the full photo; there
+    are no thumbnails.
 - **Live.** Card attachment changes send `card.detail` with the card id, board photo changes send
   `board.updated`.
 - **Deployment.** `deploy/pod.yaml` mounts the host directory
@@ -1537,7 +1584,7 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   - **Background:** `prefs.backgroundColor` is mapped to the nearest colour preset (Trello's
     named colours are exactly the presets). A photo (`prefs.backgroundImageScaled`: the smallest
     image at least 1920 px wide, else the largest, else `backgroundImage`) is downloaded, stored as
-    a card-less attachment of the board (like an uploaded board photo, within the upload limit)
+    a photo in the library of the board's owner (like an uploaded one, within the upload limit)
     and set as `image:<id>`. Only JPEG, PNG and WebP content (sniffed, not trusted from the
     header) is kept. Both imports do it: the photos are public, so the file import downloads
     them too, without credentials; the account import counts them in its download budgets. When

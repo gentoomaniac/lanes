@@ -23,7 +23,7 @@ func photoBoard(boardID, smallURL, bigURL string) obj {
 func backgroundOf(t *testing.T, e *env, boardID any) (background string, photos int) {
 	t.Helper()
 	err := e.pool.QueryRow(context.Background(),
-		`SELECT b.background, (SELECT count(*) FROM attachments a WHERE a.board_id = b.id AND a.card_id IS NULL) FROM boards b WHERE b.id = $1`,
+		`SELECT b.background, (SELECT count(*) FROM background_photos p WHERE p.owner_user_id = b.owner_user_id OR p.owner_team_id = b.owner_team_id) FROM boards b WHERE b.id = $1`,
 		boardID).Scan(&background, &photos)
 	if err != nil {
 		t.Fatal(err)

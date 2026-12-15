@@ -349,6 +349,20 @@ export interface TrelloImport {
   boards: TrelloImportBoard[];
 }
 
+/** A photo of the library of a board's owner, which every board of that owner can use as its background. */
+export interface BackgroundPhoto {
+  id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  uploaded_by: string | null;
+  created_at: string;
+  /** How many boards have it as their background. */
+  in_use_by: number;
+  /** The caller manages the library and no board uses the photo. */
+  can_delete: boolean;
+}
+
 /** Answer of POST /api/import/trello: the new board and what could not be carried over. */
 export interface TrelloImportResult {
   board: Board;

@@ -24,8 +24,6 @@ const (
 	sniffLength = 512
 	// maxFilenameRunes keeps absurd names out of the database and the headers.
 	maxFilenameRunes = 200
-	// photoPrefix is how boards.background refers to an uploaded photo.
-	photoPrefix = "image:"
 )
 
 // inlineTypes are the only types the browser may show in a page. SVG and HTML can run scripts
@@ -55,9 +53,9 @@ const attachmentColumns = `id, card_id, filename, content_type, size_bytes, uplo
 
 func (s *Server) registerAttachmentRoutes() {
 	s.routeUpload("POST /api/cards/{id}/attachments", s.uploadAttachment)
-	s.routeUpload("POST /api/boards/{id}/background-image", s.uploadBackgroundImage)
 	s.routePublicRead("GET /api/attachments/{id}", s.downloadAttachment)
 	s.routeAuthed("DELETE /api/attachments/{id}", s.deleteAttachment)
+	s.registerBackgroundPhotoRoutes()
 }
 
 // maxUploadBytes is the current upload limit: the server setting, or MAX_UPLOAD_MB until one is stored.
@@ -89,7 +87,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	created, err := s.receiveAttachment(r, me, boardID, &cardID, false)
+	created, err := s.receiveAttachment(r, me, boardID, cardID)
 	if err != nil {
 		return err
 	}
@@ -98,91 +96,72 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, me *us
 	return nil
 }
 
-// uploadBackgroundImage makes an uploaded photo the board background and drops the previous photo.
-func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, me *user) error {
-	boardID, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
-		return err
-	}
-	if _, err := s.receiveAttachment(r, me, boardID, nil, true); err != nil {
-		return err
-	}
-	updated, err := s.loadBoard(r.Context(), me.ID, boardID)
-	if err != nil {
-		return err
-	}
-	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
-	writeJSON(w, http.StatusCreated, updated)
-	return nil
+// uploadedFile is an upload that is in the file store but not recorded yet.
+type uploadedFile struct {
+	Filename    string
+	ContentType string
+	Key         string
+	Size        int64
 }
 
-// receiveAttachment stores the "file" part of the multipart request and records it. The type
-// comes from the file's first bytes: the client's claim is not trusted. With imageOnly, other
-// types are refused before anything is stored.
-//
-// Recording happens under the board's row lock, like every deletion of attachments, so an
-// upload cannot slip in between a deleter collecting the file keys and deleting the parent
-// (which would orphan the file). A card-less upload is a board photo: in the same transaction
-// it becomes the background and replaces the previous photo.
-func (s *Server) receiveAttachment(r *http.Request, me *user, boardID string, cardID *string, imageOnly bool) (attachment, error) {
+// storeUpload stores the "file" part of the multipart request. The type comes from the file's
+// first bytes: the client's claim is not trusted. With imageOnly, other types are refused before
+// anything is stored. The caller records the file and removes it again if that fails.
+func (s *Server) storeUpload(r *http.Request, imageOnly bool) (uploadedFile, error) {
 	maxFileBytes, err := s.maxUploadBytes(r.Context(), s.db)
 	if err != nil {
-		return attachment{}, err
+		return uploadedFile{}, err
 	}
 	part, err := filePart(r)
 	if err != nil {
-		return attachment{}, err
+		return uploadedFile{}, err
 	}
 	head := make([]byte, sniffLength)
 	n, err := io.ReadFull(part, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return attachment{}, uploadError(err, maxFileBytes)
+		return uploadedFile{}, uploadError(err, maxFileBytes)
 	}
 	head = head[:n]
 	contentType, _, _ := strings.Cut(http.DetectContentType(head), ";")
 	if imageOnly && !inlineTypes[contentType] {
-		return attachment{}, badRequest("the file must be a PNG, JPEG, GIF or WebP image")
+		return uploadedFile{}, badRequest("the file must be a PNG, JPEG, GIF or WebP image")
 	}
-
 	stored, err := s.store.Put(r.Context(), io.MultiReader(bytes.NewReader(head), part), maxFileBytes, contentType)
 	if err != nil {
-		return attachment{}, uploadError(err, maxFileBytes)
+		return uploadedFile{}, uploadError(err, maxFileBytes)
+	}
+	return uploadedFile{Filename: cleanFilename(part.FileName()), ContentType: contentType, Key: stored.Key, Size: stored.Size}, nil
+}
+
+// receiveAttachment stores the upload and records it as a file of the card.
+//
+// Recording happens under the board's row lock, like every deletion of attachments, so an
+// upload cannot slip in between a deleter collecting the file keys and deleting the parent
+// (which would orphan the file).
+func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID string) (attachment, error) {
+	upload, err := s.storeUpload(r, false)
+	if err != nil {
+		return attachment{}, err
 	}
 	var created attachment
-	var replacedKeys []string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		replacedKeys = nil // set only for a board photo, and only by the last run
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(r.Context(),
 			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+attachmentColumns,
-			boardID, cardID, cleanFilename(part.FileName()), contentType, stored.Size, stored.Key, me.ID).
+			boardID, cardID, upload.Filename, upload.ContentType, upload.Size, upload.Key, me.ID).
 			Scan(&created.ID, &created.CardID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.UploadedBy, &created.CreatedAt)
 		if err != nil {
 			return err
 		}
-		if cardID != nil {
-			return recordActivity(r.Context(), tx, activityEntry{
-				BoardID: &boardID, CardID: cardID, ActorID: me.ID, Kind: "attachment_added",
-				Data: map[string]any{"filename": created.Filename},
-			})
-		}
-		if _, err := tx.Exec(r.Context(), `UPDATE boards SET background = $2 WHERE id = $1`, boardID, photoPrefix+created.ID); err != nil {
-			return err
-		}
-		replacedKeys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1 AND card_id IS NULL AND id <> $2`, boardID, created.ID)
-		return err
+		return recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "attachment_added",
+			Data: map[string]any{"filename": created.Filename},
+		})
 	})
 	if err != nil {
-		s.removeFiles(r.Context(), []string{stored.Key})
+		s.removeFiles(r.Context(), []string{upload.Key})
 		return attachment{}, err
 	}
-	s.removeFiles(r.Context(), replacedKeys)
 	return created, nil
 }
 
@@ -251,6 +230,12 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
+	return s.serveStoredFile(w, r, attachmentID, filename, contentType, key, isWorldReadable)
+}
+
+// serveStoredFile sends a stored file whose access the caller has checked. The file never
+// changes, so its id is a good ETag; revalidating on every use keeps lost access effective.
+func (s *Server) serveStoredFile(w http.ResponseWriter, r *http.Request, id, filename, contentType, key string, isWorldReadable bool) error {
 	file, err := s.store.Open(r.Context(), key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return errNotFound
@@ -269,9 +254,7 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	header.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filename}))
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Security-Policy", "sandbox")
-	// The file never changes, so the id is a good ETag; revalidating on every use keeps lost
-	// access effective.
-	header.Set("ETag", `"`+attachmentID+`"`)
+	header.Set("ETag", `"`+id+`"`)
 	if isWorldReadable {
 		// Anybody may read it, so the browser may keep it as long as it revalidates.
 		header.Set("Cache-Control", "private, no-cache")
@@ -286,8 +269,7 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	var boardID string
-	var cardID *string
+	var boardID, cardID string
 	err = s.db.QueryRow(r.Context(), `SELECT board_id, card_id FROM attachments WHERE id = $1`, attachmentID).Scan(&boardID, &cardID)
 	if err != nil {
 		return err
@@ -296,16 +278,8 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 		return err
 	}
 	var keys []string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
-		// A deleted board photo must not leave the board pointing at nothing.
-		_, err := tx.Exec(r.Context(), `UPDATE boards SET background = $3 WHERE id = $1 AND background = $2`,
-			boardID, photoPrefix+attachmentID, defaultBackground)
-		if err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		var err error
 		keys, err = deleteAttachmentRows(r.Context(), tx, `id = $1`, attachmentID)
 		return err
 	})
@@ -313,11 +287,7 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 		return err
 	}
 	s.removeFiles(r.Context(), keys)
-	if cardID != nil {
-		s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: *cardID})
-	} else {
-		s.notify(r, event{BoardID: boardID, Type: "board.updated"})
-	}
+	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
