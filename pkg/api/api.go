@@ -51,6 +51,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store stora
 	s.registerListRoutes()
 	s.registerCardRoutes()
 	s.registerCardLabelMemberRoutes()
+	s.registerLinkTypeRoutes()
 	s.registerChecklistRoutes()
 	s.registerCommentRoutes()
 	s.registerAttachmentRoutes()
@@ -166,11 +167,19 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		apiErr = errNotFound
 	case errors.As(err, &pgErr) && pgErr.Code == "23505":
 		apiErr = newError(http.StatusConflict, "already exists")
+	case errors.As(err, &pgErr) && isBusyCode(pgErr.Code):
+		apiErr = newError(http.StatusServiceUnavailable, "busy, try again")
 	default:
 		log.Error().Err(err).Str("method", r.Method).Str("path", r.URL.Path).Msg("request failed")
 		apiErr = newError(http.StatusInternalServerError, "internal error")
 	}
 	writeJSON(w, apiErr.status, map[string]string{"error": apiErr.message})
+}
+
+// isBusyCode is true for Postgres errors that a retry usually cures: a deadlock Postgres broke up
+// (40P01) and a lock or statement timeout (55P03, 57014).
+func isBusyCode(code string) bool {
+	return code == "40P01" || code == "55P03" || code == "57014"
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
