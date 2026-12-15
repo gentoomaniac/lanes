@@ -1,0 +1,17 @@
+# Agent rules for this project
+
+Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/workflow.md`) apply; this file adds the
+project specifics.
+
+- Read [docs/design.md](docs/design.md) before changing code; update it in the same commit when
+  a decision changes. Questions for the user go to [QUESTIONS.md](QUESTIONS.md) with the default
+  taken. The task queue is [TASKS.md](TASKS.md).
+- Workers use git worktrees under `~/git/trello.worktrees/<task>` on branch `claude/<task>`.
+- Scratch output goes to `~/.cache/trello-work/<task>/`, never `/tmp`.
+- Checks: `make check` (Go vet + tests against a throwaway Postgres container, frontend
+  type check + build). Test containers use unique names and are removed afterwards. Never touch
+  the running app's pod or its volume `lanes-pgdata` from tests.
+- The host already runs another Postgres on `127.0.0.1:5432` (`ows-postgres`); don't use or
+  publish that port. Test Postgres publishes a random free port.
+- The coordinator runs `make up` after merges; workers don't restart the live pod.
+- Nothing is pushed until the user sets up a remote (QUESTIONS.md #10).

@@ -1,0 +1,27 @@
+# Open questions
+
+Asked while building; each has the default taken so work isn't blocked. Answered questions move
+to [docs/design.md](docs/design.md).
+
+1. **Name.** Working name "Lanes" (no Trello name or logo in the UI). Want another name?
+2. **Port.** The app listens on `0.0.0.0:8080` for the LAN. Another port, or a hostname / TLS
+   (e.g. behind an existing reverse proxy)?
+3. **Frontend stack.** React + TypeScript + Vite with `@hello-pangea/dnd`. Prefer Svelte, Vue or
+   something else?
+4. **Login.** Local email + password accounts. Need OIDC/SSO (Authelia, Keycloak, Google, ...)
+   or LDAP later?
+5. **Registration.** Open sign-up; the first user becomes instance admin. Should sign-up be
+   invite-only instead?
+6. **Email.** No mail sending (no SMTP), so no email invites, password reset by mail or
+   notification mails. Is there an SMTP server to use?
+7. **Public boards.** Supported as read-only for anyone with the link, including logged-out
+   visitors. Keep that, or LAN users only?
+8. **Attachments / board photos.** Not in the first version. If wanted: store files on a podman
+   volume (default) or S3/MinIO?
+9. **Priorities after the MVP.** Proposed order in [TASKS.md](TASKS.md): live updates, search
+   and filters, activity and notifications, attachments, calendar/table views, templates.
+10. **Repo hosting and pushing.** The repo has no remote yet. Push to
+    `github.com/gentoomaniac/trello` (the Go module path assumes that)? Until told, nothing is
+    pushed.
+11. **Parallel work.** Tasks run one at a time (your workflow rule). Backend and frontend could
+    run in parallel against the API contract in the design doc to get there faster. Want that?

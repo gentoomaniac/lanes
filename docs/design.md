@@ -1,0 +1,136 @@
+# Design
+
+Living design document. Each decision lists why; open points are in
+[QUESTIONS.md](../QUESTIONS.md). Working name of the app: **Lanes** (we don't use the Trello
+name or branding; see Q1).
+
+## Architecture
+
+```
+browser ──HTTP :8080──▶ nginx (web container)
+                          ├── /            static SPA (React build)
+                          └── /api/*       proxy ──▶ lanes-server (Go, :8000)
+                                                         └──▶ PostgreSQL 17 (:5432)
+```
+
+- All three containers run in one **podman pod** started with `podman kube play`
+  (`deploy/pod.yaml`). No compose tool is installed on the host and kube play is built in.
+  Containers in a pod share localhost, so Postgres is not published to the host.
+- Only nginx publishes a port: `0.0.0.0:8080`, reachable from the LAN.
+- Postgres data lives in the podman volume `lanes-pgdata` and survives `make down`/`make up`.
+
+| Decision | Choice | Why |
+|----------|--------|-----|
+| Backend | Go, layout from `~/git/go-template` (kong CLI, zerolog, `pkg/cli`, `pkg/logging`) | User's template |
+| HTTP | stdlib `net/http` ServeMux (Go 1.22+ patterns) | No framework needed |
+| DB access | `pgx/v5` + `pgxpool`, hand-written SQL | Simple, fast, explicit |
+| Migrations | `pressly/goose/v3`, SQL files embedded with `embed`, run on server start and by `lanes migrate` | Well known, no extra binary |
+| Auth | email + password (bcrypt), random session token in an HttpOnly, SameSite=Lax cookie; only its SHA-256 hash is stored | No external IdP needed for a LAN app (Q4) |
+| CSRF | SameSite=Lax cookie plus a required `X-Requested-With: lanes` header on mutating requests | Cheap and sufficient for a same-origin SPA |
+| Frontend | React 18 + TypeScript + Vite, `react-router`, `@hello-pangea/dnd` for drag and drop | Mature drag and drop with the exact list/card feel, touch support (Q3) |
+| Styling | Plain CSS with CSS custom properties for themes | Theming = swapping variables, no build-time CSS framework |
+| Markdown | `marked` + `DOMPurify` | Card descriptions and comments |
+| Live updates | Server-Sent Events per board, fed by Postgres `LISTEN/NOTIFY` | One-way push is enough; works with several backend instances |
+| Ordering | `position` as `double precision`; server computes the new position from the target index (midpoint), renumbers the list when gaps get too small | Clients only send "move to index N" |
+| IDs | UUID v4 (`gen_random_uuid()`) | Safe in URLs, no enumeration |
+
+## Data model
+
+```
+users(id, email unique, name, password_hash, avatar_color, theme, is_admin, created_at)
+sessions(token_hash pk, user_id, created_at, expires_at)
+teams(id, name, description, created_at)
+team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
+boards(id, title, team_id NULL, owner_id, visibility: private|team|public,
+       background, archived, created_at)
+board_members(board_id, user_id, role: admin|member|observer)
+board_stars(board_id, user_id)
+lists(id, board_id, title, position, archived)
+cards(id, list_id, board_id, title, description, position, due_at, due_complete,
+      start_at, cover_color, archived, created_by, created_at, updated_at)
+labels(id, board_id, name, color)
+card_labels(card_id, label_id)
+card_members(card_id, user_id)
+checklists(id, card_id, title, position)
+checklist_items(id, checklist_id, text, done, position)
+comments(id, card_id, user_id, body, created_at, edited_at)
+activity(id, board_id, card_id NULL, user_id, kind, data jsonb, created_at)
+```
+
+- A board with `team_id IS NULL` is a **personal** board of `owner_id`.
+- New boards get the six default label colours (green, yellow, orange, red, purple, blue),
+  unnamed, like Trello.
+- `background` is a string: `color:#0079bf` or `gradient:<preset name>`. Image uploads later.
+- `theme` on users: `system|light|dark`.
+
+### Permissions
+
+Effective board role = the highest of:
+- the user's `board_members` row;
+- if `visibility = team`: team owner/admin → board `admin`, team member → board `member`;
+- if `visibility = public`: everyone (even logged out) → `observer` (read only).
+
+Observers read only. Members edit lists/cards/labels/comments. Board admins also change board
+settings, visibility, members and delete the board. Team owners/admins manage team members.
+The board creator becomes its admin. The first registered user becomes instance admin
+(`is_admin`); instance admins can switch off open registration later (Q5).
+
+## API
+
+JSON over `/api`. Errors: `{"error": "message"}` with a fitting status. Mutations need the
+`X-Requested-With: lanes` header. Timestamps are RFC 3339.
+
+| Method & path | Body / notes |
+|---------------|--------------|
+| `POST /api/auth/register` | `{email, name, password}` → user, sets cookie |
+| `POST /api/auth/login` | `{email, password}` → user, sets cookie |
+| `POST /api/auth/logout` | clears session |
+| `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, avatar_color, password?, current_password?}` |
+| `GET /api/users?q=` | search users by name/email (for invites) |
+| `GET /api/teams` / `POST /api/teams` | my teams / create `{name, description}` |
+| `GET/PATCH/DELETE /api/teams/{id}` | team with members |
+| `POST /api/teams/{id}/members` | `{user_id or email, role}` |
+| `PATCH/DELETE /api/teams/{id}/members/{userId}` | change role / remove (also leave) |
+| `GET /api/boards` | boards I can see: `{personal: [...], teams: [{team, boards}], starred: [...]}` |
+| `POST /api/boards` | `{title, team_id?, visibility, background}` |
+| `GET /api/boards/{id}` | full board: board, my role, members, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
+| `PATCH/DELETE /api/boards/{id}` | `{title, visibility, background, archived, team_id}` |
+| `PUT/DELETE /api/boards/{id}/star` | star / unstar |
+| `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | board members |
+| `POST /api/boards/{id}/labels`, `PATCH/DELETE /api/labels/{id}` | labels |
+| `POST /api/boards/{id}/lists` | `{title}` (appended) |
+| `PATCH /api/lists/{id}` | `{title, archived}` |
+| `POST /api/lists/{id}/move` | `{index}` |
+| `POST /api/lists/{id}/cards` | `{title}` (appended) |
+| `GET /api/cards/{id}` | card with checklists, comments, labels, members |
+| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, archived}` |
+| `DELETE /api/cards/{id}` | delete for good (only archived cards) |
+| `POST /api/cards/{id}/move` | `{list_id, index}` |
+| `PUT/DELETE /api/cards/{id}/labels/{labelId}` | add/remove label |
+| `PUT/DELETE /api/cards/{id}/members/{userId}` | add/remove member |
+| `POST /api/cards/{id}/checklists`, `PATCH/DELETE /api/checklists/{id}` | checklists |
+| `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
+| `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
+| `GET /api/boards/{id}/archived` | archived lists and cards |
+| `GET /api/boards/{id}/events` | SSE stream (task 3) |
+| `GET /api/healthz` | liveness, checks DB |
+
+## Repository layout
+
+```
+cmd/lanes/          main.go: kong CLI (serve, migrate, version)
+pkg/cli, pkg/logging  from go-template
+pkg/config          env/flags (DATABASE_URL, LISTEN_ADDR, ...)
+pkg/db              pool, migrations (embedded SQL in pkg/db/migrations)
+pkg/store           queries per entity
+pkg/api             HTTP handlers, middleware, auth, permissions
+web/                React SPA (Vite)
+deploy/             pod.yaml, nginx.conf, Containerfiles
+Makefile            build, check, up, down, logs
+```
+
+## Running
+
+`make up` builds both images and (re)starts the pod; the app is at `http://<host>:8080`.
+`make down` stops it and keeps the data. `make check` runs Go vet/tests (against a throwaway
+Postgres container) and the frontend type check and build.
