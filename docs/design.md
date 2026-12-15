@@ -610,53 +610,22 @@ Makefile            build, check, up, down, logs
 
 ## Running
 
-`make up` builds both images and (re)starts the pod (with `--network pasta`: rootless netavark
-cannot create veth pairs on this host); the app is at `http://<host>:8080`.
-`make down` stops it and keeps the data. `make check` runs Go vet and the tests against a
-throwaway Postgres container (random local port, removed afterwards), then type checks and builds
-the frontend (`make web-check`).
+How to run, configure and develop Lanes is in [configuration.md](configuration.md) and
+[development.md](development.md); the frontend layout is in [architecture.md](architecture.md).
+Design notes behind them:
 
-Configuration (flags or environment variables of `lanes serve`): `DATABASE_URL` (required),
-`LISTEN_ADDR` (default `:8000`), `COOKIE_SECURE` (default `false`; set `true` behind HTTPS),
-`REGISTRATION_OPEN` (default `true`; the first account can always register; to be replaced by
-the registration mode setting). Use `-v`/`-vv` for
-more log output (the pod runs the server with `-vv`).
-
-The Postgres password (`lanes`) is written in `deploy/pod.yaml`: Postgres is only reachable
-inside the pod and this is a LAN setup. The server retries its database connection for up to two
-minutes, so it survives Postgres starting later. nginx proxies `/api/` to `127.0.0.1:8000`, with
-buffering off and a one hour read timeout for `/api/boards/{id}/events` (SSE).
-
-#### docker-compose alternative
-
-`docker-compose.yml` (docker compose or `podman-compose`) runs the same three containers:
-`docker compose up -d` pulls `ghcr.io/gentoomaniac/lanes-{server,web}:latest` (see
-[ci.md](ci.md)), `docker compose up -d --build` builds them from the checkout. Settings come
-from the environment or an `.env` file: `LANES_PORT` (host port, default `8080`),
-`POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB` (default `lanes`), `COOKIE_SECURE`,
-`REGISTRATION_OPEN`. The defaults match `deploy/pod.yaml` and are only fine for a LAN test:
-set a real `POSTGRES_PASSWORD` before the first start and `COOKIE_SECURE=true` behind HTTPS.
-Data lives in the named volume `pgdata`.
-
-Unlike in the pod, the server is a separate host there, so nginx reads its upstream from
-`LANES_SERVER_ADDR` (the nginx image renders `deploy/nginx.conf` as a template at start). It
-defaults to `127.0.0.1:8000` for the pod; compose sets it to `server:8000`. nginx resolves the
-name once at start, so restart `web` after recreating `server`.
-
-`deploy/Containerfile.web` is a two-stage build: a node stage runs `npm ci && npm run build` in
-`web/`, and nginx serves the resulting `web/dist`.
-
-### Frontend layout
-
-`web/src`: `api.ts` (typed fetch wrapper, CSRF header, 401 handling), `session.tsx` (current
-user, theme), `types.ts` (API shapes), `components/` (shared widgets: dialog, popover, inline
-edit, composer, avatar, card picker), `pages/` (routes), `board/` (board view and card dialog)
-and `chat/` (chat panel). State is
-plain React state; the board page holds the board view and applies optimistic updates itself.
-`make e2e` runs a puppeteer smoke test (`web/e2e/`) against a throwaway Postgres, `bin/lanes` and
-the built frontend, and saves screenshots; it needs Chrome and is not part of `make check`.
-For development run `bin/lanes serve` and `npm run dev` in `web/` (the Vite dev server proxies
-`/api` to `LANES_API`, default `http://127.0.0.1:8000`).
+- `make up` uses `podman kube play --network pasta`: rootless netavark cannot create veth pairs
+  on this host.
+- The Postgres password (`lanes`) is written in `deploy/pod.yaml`: Postgres is only reachable
+  inside the pod and this is a LAN setup. Compose has the same defaults, documented as for LAN
+  tests only.
+- The server retries its database connection for up to two minutes, so it survives Postgres
+  starting later.
+- nginx reads its upstream from `LANES_SERVER_ADDR` (the nginx image renders `deploy/nginx.conf`
+  as a template): in the pod everything shares localhost, in compose the server is its own host.
+  nginx resolves the name once at start, so `web` needs a restart after `server` is recreated.
+  The SSE location has buffering off and a one hour read timeout.
+- `REGISTRATION_OPEN` is to be replaced by the registration mode setting.
 
 ## Known limitations
 

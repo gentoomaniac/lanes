@@ -68,60 +68,12 @@ docker compose up -d --build
 It serves on port 8080 too (`LANES_PORT` changes that). The default database password in
 `docker-compose.yml` is for local testing only; set `POSTGRES_PASSWORD` for anything else.
 
-## Development
-
-```
-make check   # go vet, tests against a throwaway Postgres container, frontend type check and build
-make e2e     # browser smoke test with screenshots (needs Chrome)
-make build   # bin/lanes
-```
-
-The frontend lives in `web/`; `npm run dev` serves it with an `/api` proxy to a local server.
-To run the server by hand:
-
-```
-DATABASE_URL=postgres://user:pass@localhost:5433/lanes bin/lanes -vv serve
-```
-
-`lanes migrate` only applies the database migrations. Project rules for contributors and agents
-are in [AGENTS.md](AGENTS.md).
-
-## Architecture
-
-```mermaid
-flowchart LR
-  browser -->|":8080"| nginx
-  subgraph pod["podman pod"]
-    nginx -->|"/"| spa["static React SPA"]
-    nginx -->|"/api/*"| server["lanes server (Go, :8000)"]
-    server --> pg[("PostgreSQL 17")]
-  end
-```
-
-nginx serves the single-page app and proxies `/api` to the Go server, which talks to Postgres
-with hand-written SQL (`pgx`). Sessions are cookies, mutating requests need an
-`X-Requested-With` header. Board changes go out to browsers as Server-Sent Events, fed by
-Postgres `NOTIFY`, so several server instances would work too. Only nginx publishes a port.
-Details and decisions are in [docs/design.md](docs/design.md).
-
-## Configuration
-
-Flags or environment variables of `lanes` (they apply to `serve` and `migrate`):
-
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `DATABASE_URL` | required | PostgreSQL connection URL |
-| `LISTEN_ADDR` | `:8000` | Address the HTTP server listens on |
-| `COOKIE_SECURE` | `false` | Mark the session cookie Secure (set `true` behind HTTPS) |
-| `REGISTRATION_OPEN` | `true` | Let anyone register; the first account is always allowed |
-
 ## Documentation
 
-- [docs/design.md](docs/design.md): architecture, data model, API, decisions
-- [docs/research.md](docs/research.md): research behind the feature set
-- [docs/brand.md](docs/brand.md): logo, colours and artwork
-- [docs/ci.md](docs/ci.md): CI workflows and how to cut a release
-- [TASKS.md](TASKS.md): task queue; [QUESTIONS.md](QUESTIONS.md): open questions
+More in [docs/](docs/README.md): [architecture](docs/architecture.md),
+[configuration](docs/configuration.md), [development](docs/development.md),
+[CI and releases](docs/ci.md), [design and decisions](docs/design.md). The task queue is in
+[TASKS.md](TASKS.md), open questions in [QUESTIONS.md](QUESTIONS.md).
 
 ## License
 

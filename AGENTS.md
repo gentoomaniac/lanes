@@ -4,8 +4,11 @@ Global rules (`~/.claude/CLAUDE.md`, `~/git/claude/docs/workflow.md`) apply; thi
 project specifics.
 
 - Read [docs/design.md](docs/design.md) before changing code; update it in the same commit when
-  a decision changes. Questions for the user go to [QUESTIONS.md](QUESTIONS.md) with the default
-  taken. The task queue is [TASKS.md](TASKS.md).
+  a decision changes. Keep the user docs in `docs/` current in the same commit too: settings and
+  env vars in docs/configuration.md, commands in docs/development.md. The README stays short
+  (pitch, status, screenshots, quick start, links).
+- Questions for the user go to [QUESTIONS.md](QUESTIONS.md) with the default taken. The task
+  queue is [TASKS.md](TASKS.md).
 - Workers run in the worktree the agent isolation creates (`.claude/worktrees/agent-<id>`,
   git-ignored) on branch `claude/<task>`.
 - `TASKS.md`, `docs/tasks-done.md` and `QUESTIONS.md` are owned by the coordinator, who updates

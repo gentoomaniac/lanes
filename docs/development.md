@@ -1,0 +1,22 @@
+# Development
+
+```
+make check   # go vet, tests against a throwaway Postgres container, frontend type check and build
+make e2e     # browser smoke test with screenshots (needs Chrome)
+make build   # bin/lanes
+```
+
+The frontend lives in `web/`; `npm run dev` serves it with an `/api` proxy to `LANES_API`
+(default `http://127.0.0.1:8000`). `make e2e` runs a puppeteer smoke test (`web/e2e/`) against
+a throwaway Postgres, `bin/lanes` and the built frontend and saves screenshots; it needs Chrome
+and is not part of `make check`.
+To run the server by hand:
+
+```
+DATABASE_URL=postgres://user:pass@localhost:5433/lanes bin/lanes -vv serve
+```
+
+`lanes migrate` only applies the database migrations. Project rules for contributors and agents
+are in [AGENTS.md](../AGENTS.md).
+
+CI runs these checks plus gofumpt on every push; see [ci.md](ci.md).
