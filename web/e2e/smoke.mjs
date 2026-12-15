@@ -14,9 +14,7 @@ const problems = [];
 const unique = Date.now().toString(36);
 const email = `e2e-${unique}@example.com`;
 
-// With back/forward caching, Chrome keeps the live-update streams of pages we navigated away from
-// open, and with six connections per host the later steps starve (see TASKS.md, Live update connections).
-const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox", "--disable-features=BackForwardCache"] });
+const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox"] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
 page.on("console", (message) => {
@@ -64,8 +62,8 @@ async function api(path) {
   return page.evaluate(async (path) => (await fetch(`/api${path}`)).json(), path);
 }
 
-async function apiSend(method, path, body) {
-  return page.evaluate(
+async function apiSend(method, path, body, target = page) {
+  return target.evaluate(
     async (method, path, body) => {
       const response = await fetch(`/api${path}`, {
         method,
@@ -488,6 +486,53 @@ try {
   await closeChat(otherPage);
 
   await other.close();
+
+  // Browsers allow six HTTP/1.1 connections per host. Each tab holds one live stream, so five
+  // tabs leave one connection for everything else.
+  step("five tabs in one browser: requests still get through");
+  const tabs = [];
+  for (const path of [`/b/${boardId}`, `/b/${secret.id}`, "/", `/b/${boardId}`]) {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: 1280, height: 800 });
+    tab.on("pageerror", (error) => problems.push(`tab pageerror: ${error.message}`));
+    await tab.goto(`${baseUrl}${path}`);
+    await tab.waitForSelector(path === "/" ? ".tile" : ".board-page", { timeout: 10000 });
+    tabs.push(tab);
+  }
+  if (!(await tabs[0].$(".chat-panel:not([hidden]) .chat-editor"))) problems.push("five tabs: the chat panel is not open in the other tabs");
+  // Chrome throttles background tabs; the new tabs went in front of the first one.
+  await page.bringToFront();
+  try {
+    await page.goto(`${baseUrl}/b/${boardId}`);
+    await page.waitForSelector(".card-front", { timeout: 10000 });
+    await page.click(".card-front");
+    await page.waitForSelector(".card-dialog", { timeout: 10000 });
+    await page.type('.card-dialog textarea[aria-label="Write a comment"]', "Written with five tabs open");
+    await clickText(".card-dialog button.primary", "Save");
+    await page.waitForFunction(() => [...document.querySelectorAll(".comment")].some((comment) => comment.textContent.includes("Written with five tabs open")), { timeout: 10000 });
+  } catch (error) {
+    problems.push(`five tabs: the page stopped responding (${error.message})`);
+  }
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".card-dialog", { hidden: true });
+
+  step("back/forward cache: a restored board still gets live updates");
+  await page.evaluate(() => {
+    window.lanesBeforeLeaving = true;
+  });
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".tile");
+  await page.goBack();
+  await page.waitForSelector(".board-page");
+  if (!(await page.evaluate(() => window.lanesBeforeLeaving))) problems.push("bfcache: the board was not restored from the back/forward cache");
+  const restoredLists = (await api(`/boards/${boardId}`)).lists;
+  await apiSend("POST", `/lists/${restoredLists[0].id}/cards`, { title: "After the round trip" }, tabs[2]);
+  try {
+    await page.waitForFunction(cardInList, { timeout: 5000 }, 0, "After the round trip");
+  } catch (error) {
+    problems.push(`bfcache: the restored board did not get the live update (${error.message})`);
+  }
+  for (const tab of tabs) await tab.close();
 
   step("public board while logged out");
   await page.click(".board-header .board-button:not(.icon)");
