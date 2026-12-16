@@ -614,8 +614,7 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSetti
 	if !isActive || !hasLiveSession {
 		return oidcFailed
 	}
-	_, err = tx.Exec(r.Context(), `INSERT INTO external_identities (provider, issuer, subject, user_id, email) VALUES ($1, $2, $3, $4, $5)`,
-		provider.ID, provider.Issuer, claims.Subject, userID, claims.Email)
+	err = insertIdentity(r.Context(), tx, provider, claims, userID)
 	if isUniqueViolation(err) {
 		return oidcAlreadyLinked
 	}
@@ -701,6 +700,14 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+// insertIdentity links the identity of the claims to the user; a unique violation means the
+// identity or the user's identity at this provider exists already.
+func insertIdentity(ctx context.Context, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO external_identities (provider, issuer, subject, user_id, email) VALUES ($1, $2, $3, $4, $5)`,
+		provider.ID, provider.Issuer, claims.Subject, userID, claims.Email)
+	return err
+}
+
 // identityUser finds the user an identity belongs to. A deactivated user or a bot never logs in
 // this way.
 func identityUser(ctx context.Context, tx pgx.Tx, provider providerSettings, subject string) (userID string, found bool, err error) {
@@ -784,8 +791,7 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider provide
 	}
 	// A person has one identity per provider and issuer: another subject for an account that has
 	// one is not the same person, whatever its email says.
-	_, err = tx.Exec(ctx, `INSERT INTO external_identities (provider, issuer, subject, user_id, email) VALUES ($1, $2, $3, $4, $5)`,
-		provider.ID, provider.Issuer, claims.Subject, userID, claims.Email)
+	err = insertIdentity(ctx, tx, provider, claims, userID)
 	if isUniqueViolation(err) {
 		return "", oidcFailed
 	}
@@ -841,8 +847,7 @@ func (s *Server) createUserOfIdentity(ctx context.Context, tx pgx.Tx, provider p
 	if err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO external_identities (provider, issuer, subject, user_id, email) VALUES ($1, $2, $3, $4, $5)`,
-		provider.ID, provider.Issuer, claims.Subject, userID, claims.Email); err != nil {
+	if err := insertIdentity(ctx, tx, provider, claims, userID); err != nil {
 		return "", err
 	}
 	details := map[string]any{"method": "oidc", "provider": provider.ID}
