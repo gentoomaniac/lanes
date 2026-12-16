@@ -165,3 +165,7 @@
    images` and compose builds carry the version and commit; instance admins see "Lanes 0.2.0
    (commit abc1234)" in the General tab of the server settings (not in healthz). Also fixed the
    centred Link previews checkbox.
+41. **Simplify for one process** (2026-12-16, architecture review, "Scale target"). The
+   notification jobs run without a leader lock; Trello imports lose their owner, heartbeat and
+   reaping. At startup an import still queued or running is failed with "The import was
+   interrupted by a server restart. Start it again."; batching and the deadline stay.
