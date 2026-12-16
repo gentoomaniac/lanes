@@ -32,6 +32,10 @@ page.on("console", (message) => {
   if (message.type() === "error" && !isExpected) problems.push(`console: ${message.text()}`);
 });
 page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+// The preview server sends the content security policy of nginx; a blocked resource is a problem, whatever the page does with it.
+await page.evaluateOnNewDocument(() => {
+  document.addEventListener("securitypolicyviolation", (event) => console.error(`CSP violation: ${event.violatedDirective} ${event.blockedURI}`));
+});
 // The app has its own confirm dialogs; a native one means something still calls window.confirm.
 page.on("dialog", (dialog) => {
   problems.push(`native dialog: ${dialog.message()}`);
@@ -813,6 +817,14 @@ try {
   await openSettingsPage("/settings/profile");
   await page.waitForSelector('input[aria-label="Avatar picture"]', { hidden: true });
   await (await page.$('input[aria-label="Avatar picture"]')).uploadFile(photoPath);
+  // The preview of an upload is a blob: URL, which the policy must allow (it is gone again when the upload is done).
+  const isBlobImageAllowed = await page.evaluate(() => new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(true);
+    img.onerror = () => resolve(false);
+    img.src = URL.createObjectURL(new Blob(["<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>"], { type: "image/svg+xml" }));
+  }));
+  if (!isBlobImageAllowed) problems.push("avatar: an image from a blob: URL does not load (content security policy)");
   // "Remove" is only offered once the upload is done.
   await page.waitForFunction(() => [...document.querySelectorAll(".settings-page button")].some((button) => button.textContent === "Remove"));
   // Back leads to the board; the board view loads the members once, like their names and colours: a reload shows the change.

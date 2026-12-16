@@ -1,13 +1,8 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import { markdownSanitizer } from "./markdownSanitizer";
 
-// Links in user content open in a new tab and cannot reach back to the app.
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  if (node.tagName === "A") {
-    node.setAttribute("target", "_blank");
-    node.setAttribute("rel", "noopener noreferrer");
-  }
-});
+const sanitize = markdownSanitizer(DOMPurify);
 
 interface MarkdownProps {
   source: string;
@@ -17,7 +12,7 @@ interface MarkdownProps {
 
 export function Markdown({ source, decorate }: MarkdownProps) {
   const root = document.createElement("div");
-  root.append(DOMPurify.sanitize(marked.parse(source, { async: false, breaks: true, gfm: true }), { RETURN_DOM_FRAGMENT: true }) ?? "");
+  root.append(sanitize(marked.parse(source, { async: false, breaks: true, gfm: true })));
   decorate?.(root);
   return <div className="markdown" dangerouslySetInnerHTML={{ __html: root.innerHTML }} />;
 }
