@@ -981,11 +981,12 @@ Asked by the user on 2026-12-15.
   counter is in `withRequestLog`, next to the request log, so a route is counted where it is
   logged; unmatched paths (404 from the mux) are neither, which keeps junk paths out of the
   labels. The instance counts scan users, boards, cards and attachments, so they are cached for
-  30 seconds. Not built yet: logins and failed logins, notifications and mail sent, active users
+  30 seconds. The user counts (here and in the Overview tab) are people only: bots are service
+  accounts and are listed separately in the Users tab. Not built yet: logins and failed logins, notifications and mail sent, active users
   over 7 and 30 days.
   The admin "Overview" tab of the server settings (built) shows a few numbers from
   `GET /api/admin/overview` (instance admins only, 403 for others, not documented in the
-  OpenAPI like the other admin routes): active and deactivated users, boards, cards, files
+  OpenAPI like the other admin routes): active and deactivated people (bots not counted), boards, cards, files
   stored (attachments, background photos, link preview cache), database size, uptime and the
   version. It reads the database on each call, not the 30 second cache of `/metrics`. Active
   users over 7 and 30 days and the mail status wait for their metrics.
