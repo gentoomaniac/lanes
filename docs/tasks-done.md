@@ -306,3 +306,9 @@
    owner's avatar with the bot's icon overlapping, named "Bot (bot of Owner)", in activity,
    comments, members, chat, notifications and the admin list. Visitors never see the owner.
    Reviewed by Sonnet (two rounds) and GPT 6.1 Sol.
+64. **Files in comments and pasted images** (2026-12-16, the user's cards). Files pasted or
+   dropped into a card description are uploaded as card attachments and linked in the text.
+   Comment boxes take pasted, dropped or picked files too; those belong to their comment, show
+   under it and are deleted with it. A comment's files are drafts, visible only to their uploader,
+   until the comment is saved; unclaimed drafts are removed after a day. Reviewed by Sonnet and
+   GPT 6.1 Sol.
