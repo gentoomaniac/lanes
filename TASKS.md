@@ -3,20 +3,11 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-1. **Global cap for anonymous board reads** (Opus review of the resource limits, 2026-12-16): the
-   per-address limit doesn't bound parallel reads from many addresses; a worst-case world board
-   is ~45 MB JSON per read. A small global gate or a short-lived cached answer for anonymous
-   `GET /api/boards/{id}`.
-2. **Read deadline for `/mcp` bodies** (same review): `http.TimeoutHandler` hides the
-   connection, so the body read deadline silently fails there (token holders only).
-3. **Archive panel e2e race** (Sonnet review, 2026-12-16): after `setViewport` back to desktop,
-   `web/e2e/smoke.mjs` (~1130-1141) can click the archive button of the page before the reload;
-   wait for the reload (a window marker or `waitForNavigation`) before clicking.
-4. **Duplication follow-ups** (GPT 6.1 Sol duplication review, ~/.cache findings 3-9): one
+1. **Duplication follow-ups** (GPT 6.1 Sol duplication review, ~/.cache findings 3-9): one
    channel/thread history loader, member rows with the bot badge everywhere, a shared user
    search with stale-answer guard, one activity feed, one chat ref resolver, one copy button
    that works over HTTP, one admin cursor listing.
-5. **History follow-ups** (Sol history review): card and team PATCH answers built inside the
+2. **History follow-ups** (Sol history review): card and team PATCH answers built inside the
    checked transaction; async UI guards (CardModal answer for another card, chat event fetch
    order, loadError reset); UUID case via one ParseID (self-removal with an upper-case id gets
    403); legacy comment paging with a deleted anchor; archived cards' `watching`.
