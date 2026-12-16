@@ -865,6 +865,26 @@ label input {
   background: var(--surface-sunken);
 }
 
+/* The setup guides of the single sign-on tab. */
+.setup-guide {
+  background: var(--surface-sunken);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.setup-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.setup-guide ol {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 /* Login providers: a row of equal buttons with the providers' marks, then an "or" divider. */
 .provider-row {
   display: grid;

@@ -990,6 +990,14 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   the cookie) says which provider the callback belongs to. `providerSettings`
   (pkg/api/login_providers.go) is what the flow needs of any of them. No migration was needed to
   add Google: the tables already had the provider column.
+- **Settings page.** The Single sign-on tab has one form per provider (generic, Google, GitHub)
+  and, in each, a collapsible "How to set up" guide of a few numbered steps with links to the
+  provider's console and the exact redirect address with a copy button (the guides are mirrored
+  in docs/configuration.md). The login and register pages show one button per configured
+  provider: with several, a row of equal square-ish buttons with the provider's mark (Google's
+  G, GitHub's Invertocat in the text colour, a key for the generic one) and the name in the
+  `aria-label` and `title`, with one a full-width button with the text; an "or" divider follows
+  before the email form, and with none neither shows.
 - **Google** is the generic flow with the fixed issuer `https://accounts.google.com`
   (`defaultGoogleIssuer`; tests replace it through `Options.GoogleIssuer`), scopes
   `openid email profile` and the name `Google`. Only the client id and secret are settings
