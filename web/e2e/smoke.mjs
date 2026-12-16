@@ -5,30 +5,20 @@ import { createServer } from "node:http";
 import { crc32, deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { TimeoutError } from "puppeteer-core";
-import { baseUrl, createHelpers, finish, launchBrowser, logStep as step, registerThroughForm, sleep, submitLoginForm, watchPage } from "./lib.mjs";
+import { baseUrl, createErrorExpectations, createHelpers, finish, launchBrowser, logStep as step, registerThroughForm, sleep, submitLoginForm, watchPage } from "./lib.mjs";
 
 const shotsDir = process.env.SHOTS_DIR ?? `${process.env.HOME}/.cache/trello-work/e2e-shots`;
 
 const fixture = fileURLToPath(new URL("../../testdata/trello/board.json", import.meta.url));
 const problems = [];
-let isConnectionCut = false;
-let connectionRestoredAt = 0;
-/** Statuses a test provokes on purpose (a revoked board answers 404), so that their console errors are no problem. */
-const expectedStatus = [];
 const unique = Date.now().toString(36);
 const email = `e2e-${unique}@example.com`;
 
 const browser = await launchBrowser();
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
-let isForbiddenExpected = false; // the wrong password of the visibility dialog
-// The failures of requests while the test cut the connection are expected. The browser can deliver the message of a request that
-// failed while cut just after the restore (more often on a busy machine).
-const isExpectedError = (text) => {
-  const isLateCutFailure = text.includes("ERR_INTERNET_DISCONNECTED") && Date.now() - connectionRestoredAt < 2000;
-  return (isConnectionCut && /ERR_INTERNET_DISCONNECTED|ERR_FAILED/.test(text)) || isLateCutFailure || expectedStatus.some((status) => text.includes(status)) || (isForbiddenExpected && text.includes("403"));
-};
-watchPage(page, problems, { isExpected: isExpectedError });
+const { isExpected, expect: expectErrors, expectDuring: expectErrorsDuring } = createErrorExpectations();
+watchPage(page, problems, { isExpected });
 const { clickText, typeInto, shot, api, apiSend } = createHelpers(page, { shotsDir });
 // The preview server sends the content security policy of nginx; a blocked resource is a problem, whatever the page does with it.
 await page.evaluateOnNewDocument(() => {
@@ -333,20 +323,22 @@ async function waitForSavedData(isSaved, path) {
 }
 
 let workerSession = null;
+let stopExpectingCutFailures = null;
 
 /**
  * Cuts or restores the connection of the page and of its service worker; puppeteer's
  * setOfflineMode only reaches the page, and the worker would still fetch from the network.
+ * The requests that fail while it is cut are expected.
  */
 async function setOffline(isOffline) {
-  if (isOffline) isConnectionCut = true;
+  if (isOffline && !stopExpectingCutFailures) stopExpectingCutFailures = expectErrors(/ERR_INTERNET_DISCONNECTED|ERR_FAILED/);
   await page.setOfflineMode(isOffline);
   // The worker's emulation lasts as long as the session is attached.
   await workerSession?.detach().catch(() => {});
   workerSession = null;
   if (!isOffline) {
-    isConnectionCut = false;
-    connectionRestoredAt = Date.now();
+    stopExpectingCutFailures?.();
+    stopExpectingCutFailures = null;
     return;
   }
   const workerTarget = browser.targets().find((target) => target.type() === "service_worker");
@@ -679,10 +671,7 @@ try {
   await clickText(".card-dialog .comment-actions button", "Delete");
   await answerConfirm("Delete comment");
   await page.waitForFunction(() => !document.querySelector(".card-dialog .comment .comment-file"));
-  expectedStatus.push("404");
-  const fileStatus = await page.evaluate(async (url) => (await fetch(url)).status, commentFileUrl);
-  await sleep(300);
-  expectedStatus.pop();
+  const fileStatus = await expectErrorsDuring(/404/, () => page.evaluate(async (url) => (await fetch(url)).status, commentFileUrl));
   if (fileStatus !== 404) problems.push(`the file of a deleted comment is still served: ${fileStatus}`);
 
   step("close the dialog and check the card front");
@@ -767,9 +756,7 @@ try {
   const doomed = await apiSend("POST", "/boards", { title: "Doomed", visibility: "members" });
   await openAndSave(`${baseUrl}/b/${doomed.id}`, `/api/boards/${doomed.id}`);
   await apiSend("DELETE", `/boards/${doomed.id}`);
-  expectedStatus.push("404");
-  if ((await fetchApiStatus(`/api/boards/${doomed.id}`)) !== 404) problems.push("the deleted board still answers");
-  expectedStatus.pop();
+  if ((await expectErrorsDuring(/404/, () => fetchApiStatus(`/api/boards/${doomed.id}`))) !== 404) problems.push("the deleted board still answers");
   await waitForSavedData(false, `/api/boards/${doomed.id}`);
   await waitForSavedData(false, savedBoardPath);
 
@@ -836,15 +823,15 @@ try {
   await waitForSavedData(true, kept.cardPath);
 
   // The live path: the board is open when access ends.
-  expectedStatus.push("404");
-  await page.goto(kept.url);
-  await page.waitForSelector(".card-front");
-  await page.waitForSelector(".live-status", { hidden: true });
-  await apiSend("DELETE", `/boards/${kept.boardId}/members/${myId}`, undefined, grantorPage);
-  await page.waitForSelector(".card-front", { hidden: true, timeout: 10000 });
-  await waitForSavedData(false, kept.boardPath);
-  await waitForSavedData(false, kept.cardPath);
-  expectedStatus.pop();
+  await expectErrorsDuring(/404/, async () => {
+    await page.goto(kept.url);
+    await page.waitForSelector(".card-front");
+    await page.waitForSelector(".live-status", { hidden: true });
+    await apiSend("DELETE", `/boards/${kept.boardId}/members/${myId}`, undefined, grantorPage);
+    await page.waitForSelector(".card-front", { hidden: true, timeout: 10000 });
+    await waitForSavedData(false, kept.boardPath);
+    await waitForSavedData(false, kept.cardPath);
+  });
   await grantor.close();
   await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "off"));
   await page.goto(savedBoardUrl);
@@ -2221,10 +2208,10 @@ try {
   await chooseInHeader("Anyone with the link");
   await page.type(".confirm-dialog input[aria-label='Board title']", "Sprint board");
   await page.type(".confirm-dialog input[type=password]", "not my password");
-  isForbiddenExpected = true;
-  await page.click(confirmButton);
-  await page.waitForSelector(".confirm-dialog .form-error");
-  isForbiddenExpected = false;
+  await expectErrorsDuring(/403/, async () => {
+    await page.click(confirmButton);
+    await page.waitForSelector(".confirm-dialog .form-error");
+  });
   if ((await visibilityNow()) !== "instance") problems.push("visibility: a wrong password changed the board");
   await page.$eval(".confirm-dialog input[type=password]", (input) => input.select());
   await page.type(".confirm-dialog input[type=password]", "correct horse battery");

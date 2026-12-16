@@ -30,6 +30,34 @@ export function watchPage(page, problems, { label = "", isExpected = () => false
 }
 
 /**
+ * Console errors that a test provokes on purpose (a revoked board answers 404, a wrong password 403,
+ * a cut connection fails every request) are no problem while the test that provokes them runs.
+ * `expect` opens such a window and returns the function that closes it; `expectDuring` is the
+ * window around one block. A window closes a little late, as the browser can report a failed
+ * request after the one that caused it (more often on a busy machine).
+ */
+export function createErrorExpectations() {
+  const lateReportMs = 2000;
+  const patterns = new Set();
+
+  function expect(pattern) {
+    patterns.add(pattern);
+    return () => setTimeout(() => patterns.delete(pattern), lateReportMs).unref();
+  }
+
+  async function expectDuring(pattern, run) {
+    const close = expect(pattern);
+    try {
+      return await run();
+    } finally {
+      close();
+    }
+  }
+
+  return { isExpected: (text) => [...patterns].some((pattern) => pattern.test(text)), expect, expectDuring };
+}
+
+/**
  * Helpers that work on `page` by default; most take `target` (another page or a frame) as the last
  * argument. Screenshots go to `shotsDir`.
  */
