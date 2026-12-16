@@ -12,15 +12,33 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/api"
 )
 
-// blockingBoard makes the fake hold back the answer for the board until the returned function
-// is called.
-func blockingBoard(fake *fakeTrello, board obj) (release func()) {
+// blockingBoard makes the fake hold back the answer for the board until release is called; the
+// cleanup releases it too, so a failing test cannot hang the fake's Close. waitForBoardRequested
+// returns once the fake has been asked for the board.
+func blockingBoard(t *testing.T, fake *fakeTrello, board obj) (waitForBoardRequested func(), release func()) {
+	t.Helper()
 	gate := make(chan struct{})
+	boardRequested := make(chan struct{}, 1)
 	fake.handle("/1/boards/"+board["id"].(string), func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case boardRequested <- struct{}{}:
+		default:
+		}
 		<-gate
 		writeFakeJSON(w, board)
 	})
-	return func() { close(gate) }
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	waitForBoardRequested = func() {
+		t.Helper()
+		select {
+		case <-boardRequested:
+		case <-time.After(15 * time.Second):
+			t.Fatal("the import never asked Trello for the first board")
+		}
+	}
+	return waitForBoardRequested, release
 }
 
 // waitForStatus polls the latest import of the client until it has the status.
@@ -42,7 +60,7 @@ func waitForStatus(t *testing.T, c *client, status string) obj {
 func TestImportsBeyondTheWorkerLimitWaitInOrderAndCanBeCancelled(t *testing.T) {
 	t.Parallel()
 	e, fake, ada := connectedFixture(t)
-	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "Slow board"))
+	_, release := blockingBoard(t, fake, fakeBoard(fakeBoardOne, "Slow board"))
 	request := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
 	users := []*client{ada, e.register("bob"), e.register("cy"), e.register("dan")}
 	for _, user := range users[1:] {
@@ -99,12 +117,13 @@ func TestStartingImportsIsRateLimitedPerUser(t *testing.T) {
 func TestRunningImportStopsAfterTheBoardWhenCancelled(t *testing.T) {
 	t.Parallel()
 	_, fake, ada := connectedFixture(t)
-	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "First"))
+	waitForBoardRequested, release := blockingBoard(t, fake, fakeBoard(fakeBoardOne, "First"))
 	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Second"), "http://127.0.0.1:1")
 
 	started := ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{
 		"boards": []obj{{"trello_id": fakeBoardOne}, {"trello_id": fakeBoardTwo}},
 	})
+	waitForBoardRequested() // the first board is under way, so the stop comes after it
 	waitForStatus(t, ada, "running")
 	ada.expect(http.StatusOK, "POST", "/api/import/trello/imports/"+id(started)+"/cancel", nil)
 	release()
@@ -122,12 +141,13 @@ func TestRunningImportStopsAfterTheBoardWhenCancelled(t *testing.T) {
 func TestImportStopsWhenTheConnectionEnds(t *testing.T) {
 	t.Parallel()
 	_, fake, ada := connectedFixture(t)
-	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "First"))
+	waitForBoardRequested, release := blockingBoard(t, fake, fakeBoard(fakeBoardOne, "First"))
 	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Second"), "http://127.0.0.1:1")
 
 	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{
 		"boards": []obj{{"trello_id": fakeBoardOne}, {"trello_id": fakeBoardTwo}},
 	})
+	waitForBoardRequested() // the first board is under way, so the stop comes after it
 	waitForStatus(t, ada, "running")
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/import/trello/connection", nil)
 	release()
@@ -231,7 +251,7 @@ func TestTheDailyBudgetIsSharedByTheBoardsOfAnImport(t *testing.T) {
 func TestQueuedImportFailsWhenItsConnectionExpiredWhileWaiting(t *testing.T) {
 	t.Parallel()
 	e, fake, ada := connectedFixture(t)
-	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "Slow board"))
+	_, release := blockingBoard(t, fake, fakeBoard(fakeBoardOne, "Slow board"))
 	request := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
 	bob, cy := e.register("bob"), e.register("cy")
 	bob.connectTrello()
