@@ -2,14 +2,12 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import { api, errorMessage } from "../../api";
 import { useSearchParams } from "react-router";
 import { Avatar } from "../../components/Avatar";
+import { AVATAR_TYPES, avatarFileProblem } from "../../components/avatarFile";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { StorageSection } from "../../components/StorageSection";
 import { useSession } from "../../session";
 import type { Identities, RegistrationInfo, User } from "../../types";
 import { useProfilePatch } from "./useProfilePatch";
-
-const AVATAR_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-const AVATAR_MAX_BYTES = 5 << 20;
 
 export const AVATAR_COLORS = ["#5c5878", "#17714b", "#b92d26", "#a54800", "#7a4fb0", "#0f766e", "#cd519d", "#596273"];
 
@@ -47,8 +45,8 @@ export function ProfilePage() {
     if (!file) return;
     setError("");
     setMessage("");
-    if (!AVATAR_TYPES.includes(file.type)) return setError("The picture must be a PNG, JPEG, GIF or WebP image.");
-    if (file.size > AVATAR_MAX_BYTES) return setError("The picture is larger than 5 MB.");
+    const problem = avatarFileProblem(file);
+    if (problem) return setError(problem);
     const previewUrl = URL.createObjectURL(file);
     setUploading({ previewUrl, progress: 0 });
     try {

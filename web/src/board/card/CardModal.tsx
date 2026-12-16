@@ -257,7 +257,7 @@ export function CardModal() {
                         <li key={member.user_id}>
                           <label className="picker-row">
                             <input type="checkbox" checked={card.members.some((existing) => existing.user_id === member.user_id)} onChange={(e) => void toggleMember(member.user_id, e.target.checked)} />
-                            <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" /> {member.name}
+                            <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" bot={member.bot} /> {member.name}
                           </label>
                         </li>
                       ))}

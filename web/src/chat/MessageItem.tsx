@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, errorMessage } from "../api";
-import { Avatar } from "../components/Avatar";
+import { Avatar, botLabel } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { useSession } from "../session";
 import { ChatComposer } from "./ChatComposer";
@@ -40,10 +40,10 @@ export function MessageItem({ message, members, canWrite, onOpenThread, onChange
 
   return (
     <div className="chat-message">
-      <Avatar name={message.user_name} color={message.avatar_color} url={message.avatar_url} size="sm" />
+      <Avatar name={message.user_name} color={message.avatar_color} url={message.avatar_url} size="sm" bot={message.bot} />
       <div className="chat-message-main">
         <div className="chat-message-head">
-          <strong>{message.user_name}</strong>
+          <strong>{botLabel(message.user_name, message.bot)}</strong>
           <time dateTime={message.created_at} title={new Date(message.created_at).toLocaleString()}>
             {formatTime(message.created_at)}
           </time>

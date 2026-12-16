@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../../api";
-import { Avatar } from "../../components/Avatar";
+import { Avatar, botLabel } from "../../components/Avatar";
 import { Markdown } from "../../components/Markdown";
 import { newestRequestGuard } from "../../newestRequest";
 import { useSession } from "../../session";
@@ -150,13 +150,13 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
       )}
       {items.map((item) => {
         const author = item.user_name ?? "Someone";
-        const avatar = <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} />;
+        const avatar = <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} bot={item.bot} />;
         if (item.kind !== "comment") {
           return (
             <div key={item.id} className="activity-entry">
               {avatar}
               <div className="grow">
-                <strong>{author}</strong> {describeChange(item, view)}
+                <strong>{botLabel(author, item.bot)}</strong> {describeChange(item, view)}
                 <div className="hint">{formatDateTime(item.created_at)}</div>
               </div>
             </div>
@@ -167,7 +167,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
             {avatar}
             <div className="grow">
               <div className="comment-meta">
-                <strong>{author}</strong> <span className="hint">{formatDateTime(item.created_at)}</span>
+                <strong>{botLabel(author, item.bot)}</strong> <span className="hint">{formatDateTime(item.created_at)}</span>
                 {item.edited_at && <span className="hint"> (edited)</span>}
               </div>
               {editingId === item.id ? (

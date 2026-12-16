@@ -73,7 +73,7 @@ function ArchivedCardItem({ card, onGone }: { card: ArchivedCard; onGone: (id: s
   const by = card.archived_by;
   return (
     <>
-      {by && <Avatar name={by.name} color={by.avatar_color} url={by.avatar_url} size="sm" />}
+      {by && <Avatar name={by.name} color={by.avatar_color} url={by.avatar_url} size="sm" bot={by.bot} />}
       <div className="archive-item-main">
         <button className="archive-item-title" onClick={() => openCard(card.id)}>
           {card.title}

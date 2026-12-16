@@ -1,5 +1,7 @@
 // Shapes of the notification API, see "Notifications" in docs/design.md.
 
+import type { BotInfo } from "../components/Avatar";
+
 export interface NotificationTarget {
   id: string;
   title: string;
@@ -14,7 +16,7 @@ export interface NotificationEntry {
   is_read: boolean;
   created_at: string;
   /** Null for system notifications such as a due date coming up. */
-  actor: { id: string; name: string; avatar_color: string; avatar_url: string | null } | null;
+  actor: { id: string; name: string; avatar_color: string; avatar_url: string | null; bot?: BotInfo | null } | null;
   card: NotificationTarget | null;
   board: NotificationTarget | null;
   team: NotificationTarget | null;

@@ -2312,6 +2312,47 @@ try {
   await page.waitForSelector("#api-tokens .member-row", { hidden: true });
   if ((await apiStatus(apiToken)) !== 401) problems.push("revoked API token still works");
 
+  step("bot icon: upload one in the Applications settings; the bot's comment shows the owner's avatar with the bot's icon on the card");
+  // The password window of the token steps may be over by now.
+  await apiSend("POST", "/me/sudo", { password: "correct horse battery" });
+  await openSettingsPage("/settings/applications");
+  await typeInto('.bots input[aria-label="Bot name"]', "E2E Triage");
+  await page.click(".bots form .button");
+  await page.waitForSelector(".bots .user-row");
+  if (await page.$(".bots .user-row .avatar img")) problems.push("bot icon: a bot without an upload shows a picture");
+  if (!(await page.$(".bots .user-row .avatar .avatar-robot"))) problems.push("bot icon: a bot without an upload does not show the default robot");
+  await (await page.$('input[aria-label="Icon picture of E2E Triage"]')).uploadFile(photoPath);
+  await page.waitForFunction(() => {
+    const img = document.querySelector(".bots .user-row .avatar img");
+    return img?.complete && img.naturalWidth > 0;
+  });
+  await shot("05-bot-icon-settings");
+  const botBoardPath = savedBoardPath.slice("/api".length);
+  const bot = (await api("/bots")).find((candidate) => candidate.name === "E2E Triage");
+  const botToken = (await apiSend("POST", `/bots/${bot.id}/tokens`, { name: "e2e" })).token;
+  await apiSend("POST", `${botBoardPath}/members`, { user_id: bot.id, role: "editor" });
+  const botCardId = (await api(botBoardPath)).cards[0].id;
+  const botComment = await fetch(`${baseUrl}/api/cards/${botCardId}/comments`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${botToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ body: "Triaged by the bot" }),
+  });
+  if (botComment.status !== 201) problems.push(`bot icon: the bot's comment answered ${botComment.status}`);
+  const ownerName = (await api("/me")).name;
+  await page.goto(`${savedBoardUrl}/c/${botCardId}`);
+  await page.waitForSelector(".card-dialog .comment .avatar-bot");
+  const botAvatarLabel = await page.$eval(".card-dialog .comment .avatar-bot", (el) => el.getAttribute("aria-label"));
+  if (botAvatarLabel !== `E2E Triage (bot of ${ownerName})`) problems.push(`bot icon: the comment's avatar is labelled "${botAvatarLabel}"`);
+  const isBotIconLoaded = await page
+    .waitForFunction(() => {
+      const img = document.querySelector(".card-dialog .comment .avatar-bot-badge img");
+      return img?.complete && img.naturalWidth > 0;
+    }, { timeout: 5000 })
+    .then(() => true, () => false);
+  if (!isBotIconLoaded) problems.push("bot icon: the badge of the comment's avatar does not show the uploaded icon");
+  await shot("05-bot-avatar-card-activity");
+  await page.keyboard.press("Escape");
+
   step("settings pages: the sidebar leads to every page and marks the current one, back and forward work, it is a menu on a phone");
   const platformId = (await api("/teams")).find((team) => team.name === "Platform").id;
   const isAdmin = (await api("/me")).is_admin;
