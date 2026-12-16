@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errorMessage } from "../api";
+import { useEffect, useMemo, useState } from "react";
 import { Avatar, botLabel } from "../components/Avatar";
 import { SidePanel } from "../components/SidePanel";
-import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
-import type { BoardActivityItem, BoardActivityPage } from "../types";
+import type { BoardActivityItem } from "../types";
 import { useOpenCard } from "./archive";
 import { useBoard } from "./BoardContext";
-import { olderFeed, refreshedFeed } from "./card/activityFeed";
+import { useActivityFeed } from "./card/useActivityFeed";
 import { describeChange } from "./card/describeChange";
 import { formatDateTime } from "./dates";
 import "./archive.css";
@@ -21,44 +19,10 @@ export function ActivityPanel() {
   const { isOffline } = useOnline();
   const openCard = useOpenCard();
   const [cardId, setCardId] = useState("");
-  const [items, setItems] = useState<BoardActivityItem[]>([]);
-  const [hasOlder, setHasOlder] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
-  const [error, setError] = useState("");
-  const beginRequest = useMemo(newestRequestGuard, []);
   const feedPath = `/boards/${view.board.id}/activity${cardId ? `?card=${cardId}` : ""}`;
-  // Tells a load of older items that the card filter switched the feed meanwhile.
-  const currentFeedPath = useRef(feedPath);
-  currentFeedPath.current = feedPath;
+  const { items, hasOlder, isLoading, isLoadingOlder, error, refresh, loadOlder } = useActivityFeed<BoardActivityItem>(feedPath, isOffline);
 
   const cards = useMemo(() => [...view.cards].sort((a, b) => a.title.localeCompare(b.title)), [view.cards]);
-
-  // Takes the newest page and keeps the older ones already loaded.
-  const refresh = useCallback(async () => {
-    if (isOffline) {
-      setIsLoading(false);
-      return;
-    }
-    const isNewest = beginRequest();
-    try {
-      const page = await api.get<BoardActivityPage>(feedPath);
-      if (!isNewest()) return;
-      setError("");
-      setHasOlder(page.has_more);
-      setItems((current) => refreshedFeed(current, page, null));
-    } catch (e) {
-      if (isNewest()) setError(errorMessage(e));
-    } finally {
-      if (isNewest()) setIsLoading(false);
-    }
-  }, [beginRequest, feedPath, isOffline]);
-
-  useEffect(() => {
-    setItems([]);
-    setIsLoading(true);
-    void refresh();
-  }, [refresh]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -71,24 +35,6 @@ export function ActivityPanel() {
       clearTimeout(timer);
     };
   }, [subscribe, refresh]);
-
-  const loadOlder = async () => {
-    const oldest = items[items.length - 1];
-    if (!oldest) return;
-    setIsLoadingOlder(true);
-    try {
-      // The time lets the server continue even when the oldest item is gone meanwhile.
-      const cursor = `before=${oldest.id}&before_at=${encodeURIComponent(oldest.created_at)}`;
-      const page = await api.get<BoardActivityPage>(`${feedPath}${cardId ? "&" : "?"}${cursor}`);
-      if (currentFeedPath.current !== feedPath) return;
-      setHasOlder(page.has_more);
-      setItems((current) => olderFeed(current, page));
-    } catch (e) {
-      if (currentFeedPath.current === feedPath) setError(errorMessage(e));
-    } finally {
-      setIsLoadingOlder(false);
-    }
-  };
 
   return (
     <SidePanel title="Activity" onClose={() => setActivityOpen(false)}>
@@ -104,7 +50,7 @@ export function ActivityPanel() {
         </select>
       </label>
       {isOffline && <p className="hint">The activity is not available offline.</p>}
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error">{error.message}</p>}
       {isLoading && !isOffline && <p className="hint">Loading…</p>}
       {!isLoading && !error && !isOffline && items.length === 0 && <p className="hint">No activity yet.</p>}
       <ul className="archive-items">
