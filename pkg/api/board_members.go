@@ -455,3 +455,11 @@ func loadBoardMember(ctx context.Context, db querier, boardID, userID string) (b
 	}
 	return members[0], nil
 }
+
+// addBoardEditor makes the user an explicit editor of the board (also lifting a viewer).
+func addBoardEditor(ctx context.Context, tx pgx.Tx, boardID, userID string) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'editor')
+		 ON CONFLICT (board_id, user_id) DO UPDATE SET role = 'editor'`, boardID, userID)
+	return err
+}

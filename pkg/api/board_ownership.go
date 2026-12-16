@@ -203,9 +203,7 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 		return from, err
 	}
 	if from.UserID != nil {
-		_, err = tx.Exec(ctx,
-			`INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'editor')
-			 ON CONFLICT (board_id, user_id) DO UPDATE SET role = 'editor'`, boardID, from.UserID)
+		err = addBoardEditor(ctx, tx, boardID, *from.UserID)
 	} else {
 		_, err = tx.Exec(ctx,
 			`INSERT INTO board_member_teams (board_id, team_id, role) VALUES ($1, $2, 'editor')
