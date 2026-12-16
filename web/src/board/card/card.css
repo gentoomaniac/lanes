@@ -540,3 +540,46 @@ a.link-title:hover {
   align-items: center;
   gap: 8px;
 }
+
+.comment-files {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.comment-file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.comment-file-thumb {
+  width: 120px;
+  height: 80px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: block;
+}
+
+.comment-file-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.comment-file-chip {
+  padding: 4px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.comment-file-delete {
+  font-size: 12px;
+}

@@ -14,6 +14,7 @@ const item = (id: string, createdAt: string, kind = "comment"): ActivityItem => 
   body: null,
   edited_at: null,
   data: null,
+  attachments: [],
 });
 const page = (items: ActivityItem[], hasMore: boolean, changesIncluded = true): ActivityPage => ({ items, has_more: hasMore, changes_included: changesIncluded });
 const idsOf = (items: ActivityItem[]) => items.map((entry) => entry.id).join("");

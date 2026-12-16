@@ -2108,6 +2108,14 @@ features, not the look one to one:
   view. The feed refetches its newest page on every live event for the card and keeps the older
   pages already loaded. `card.comments` of the card JSON is no longer used by the dialog (it
   stays for API clients) but `comment_count` is kept in step for the card front.
+- Comment files (built, see "Attachments"): the new-comment and the edit box take pasted and
+  dropped files like the description does, and have an "Attach files" button; each file goes up as
+  a draft (`?draft=true`) and its reference is put in the text, the box shows the uploads as
+  thumbnails or chips (with delete), and saving sends their ids as `attachment_ids`. A comment
+  shows its files under the body (thumbnail for an image, chip otherwise, each opens or downloads
+  like a card attachment) except those its text already shows through the pasted reference; the
+  author can delete them there (or all of them in the edit box). The card's Attachments section
+  never lists them.
 - One column on every width (the sidebar is gone): up to 768 px on desktop, and on phones
   (640 px and narrower) the dialog is a full screen sheet with no side margin, rows at full width,
   and the quick actions two per row. Colours come from the theme tokens, so light and dark need
