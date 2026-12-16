@@ -1025,7 +1025,9 @@ contract. Plan, in three steps:
      view carries `has_description` instead of a description excerpt, and boards have no
      description to set. Not built: MCP resources and prompts, bot accounts and scopes (step 2).
    - Hardening: each tool call has a 30 s deadline; `/mcp` bodies are capped at 1 MiB (nginx
-     4 MB, streamed) and requests time out after 60 s; in-process answers are capped at 16 MiB
+     4 MB, streamed) and requests time out after 60 s, the body read included (an absolute read
+     deadline on the connection, set outside `http.TimeoutHandler`, whose writer cannot carry it);
+     in-process answers are capped at 16 MiB
      while they are written; ids that go into API paths are checked to be UUIDs. Every MCP
      request makes one `GET /api/me` to check the token (401 for a bad one, 429 with
      `Retry-After` passed on, 502 for a backend failure), then each tool call is an API call
