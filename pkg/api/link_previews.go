@@ -115,6 +115,10 @@ const (
 		WHERE ` + linkPreviewMatch + ` ORDER BY array_position(c.link_urls, p.url) LIMIT 1) q)`
 )
 
+// liveCardSQL is the condition on a card c that is worth fetching previews for: archived cards
+// and boards are skipped.
+const liveCardSQL = `EXISTS (SELECT 1 FROM boards b WHERE b.id = c.board_id AND NOT b.archived) AND NOT c.archived`
+
 // defaultLinkPreviewsEnabled is the value of the setting until one is stored.
 const defaultLinkPreviewsEnabled = true
 
@@ -146,9 +150,44 @@ func cardLinkPreviews(ctx context.Context, db querier, cardID, title string) ([]
 	return previews, err
 }
 
+// cardDismissedLinks returns the addresses the card has no previews for.
+func cardDismissedLinks(ctx context.Context, db querier, cardID string) ([]string, error) {
+	rows, err := db.Query(ctx, `SELECT url FROM card_preview_dismissals WHERE card_id = $1 ORDER BY url`, cardID)
+	if err != nil {
+		return nil, err
+	}
+	dismissed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if dismissed == nil {
+		dismissed = []string{}
+	}
+	return dismissed, err
+}
+
+// cardPendingLinks returns the addresses of the card that wait for their preview: the ones the
+// queue and the sweep look for, so the card can show a placeholder until the worker is done.
+func cardPendingLinks(ctx context.Context, db querier, cardID string) ([]string, error) {
+	enabled, err := linkPreviewsEnabled(ctx, db)
+	if err != nil || !enabled {
+		return []string{}, err
+	}
+	rows, err := db.Query(ctx,
+		`SELECT u.url FROM cards c CROSS JOIN LATERAL unnest(c.link_urls) WITH ORDINALITY AS u(url, position)
+		 LEFT JOIN link_previews p ON p.board_id = c.board_id AND p.url = u.url
+		 WHERE c.id = $1 AND (p.url IS NULL OR p.expires_at < now()) AND `+liveCardSQL+`
+		 ORDER BY u.position`, cardID)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if pending == nil {
+		pending = []string{}
+	}
+	return pending, err
+}
+
 // markTitleLink sets IsTitle when the card's title is just the address of the preview.
 func markTitleLink(title string, preview *linkPreview) {
-	titleLinks := extractLinkURLs(title, "")
+	titleLinks := extractLinkURLs(title, "", nil)
 	preview.IsTitle = len(titleLinks) == 1 && titleLinks[0] == preview.URL
 }
 
@@ -157,16 +196,11 @@ var linkPattern = regexp.MustCompile(`https?://[^\s<>"'\x60\[\]()]+`)
 // extractLinkURLs finds the addresses a card gets previews for: its title when that is one
 // address, then the addresses in its description. Parentheses end an address, so the closing
 // bracket of a Markdown link is not taken along (and addresses that contain parentheses are cut).
-func extractLinkURLs(title, description string) []string {
-	candidates := []string{strings.TrimSpace(title)}
-	if strings.ContainsAny(candidates[0], " \t\r\n") {
-		candidates = nil
-	}
-	candidates = append(candidates, linkPattern.FindAllString(description, 50)...)
+// Dismissed addresses are skipped before the limit, so the next address takes their place.
+func extractLinkURLs(title, description string, dismissed []string) []string {
 	urls := []string{}
-	for _, candidate := range candidates {
-		address, err := linkpreview.Normalize(strings.TrimRight(candidate, ".,;:!?*_"))
-		if err != nil || slices.Contains(urls, address) {
+	for _, address := range linkCandidates(title, description) {
+		if slices.Contains(dismissed, address) {
 			continue
 		}
 		if urls = append(urls, address); len(urls) == maxCardPreviews {
@@ -176,14 +210,43 @@ func extractLinkURLs(title, description string) []string {
 	return urls
 }
 
-// refreshCardLinks stores the addresses of the card's title and description; call it in the
-// transaction that changed them.
+// linkCandidates are the distinct normalised addresses of the title and description, in order,
+// before the dismissals and the limit of previews are applied.
+func linkCandidates(title, description string) []string {
+	candidates := []string{strings.TrimSpace(title)}
+	if strings.ContainsAny(candidates[0], " \t\r\n") {
+		candidates = nil
+	}
+	candidates = append(candidates, linkPattern.FindAllString(description, 50)...)
+	addresses := []string{}
+	for _, candidate := range candidates {
+		address, err := linkpreview.Normalize(strings.TrimRight(candidate, ".,;:!?*_"))
+		if err == nil && !slices.Contains(addresses, address) {
+			addresses = append(addresses, address)
+		}
+	}
+	return addresses
+}
+
+// refreshCardLinks stores the addresses of the card's title and description that are not
+// dismissed and forgets the dismissals of addresses that are gone from the text; call it in the
+// transaction that changed the text or the dismissals.
 func refreshCardLinks(ctx context.Context, tx pgx.Tx, cardID string) error {
 	var title, description string
-	if err := tx.QueryRow(ctx, `SELECT title, description FROM cards WHERE id = $1`, cardID).Scan(&title, &description); err != nil {
+	var dismissed []string
+	err := tx.QueryRow(ctx,
+		`SELECT title, description, coalesce((SELECT array_agg(url) FROM card_preview_dismissals WHERE card_id = c.id), '{}')
+		 FROM cards c WHERE id = $1`, cardID).Scan(&title, &description, &dismissed)
+	if err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE cards SET link_urls = $2 WHERE id = $1`, cardID, extractLinkURLs(title, description))
+	// A dismissal of an address the text no longer has would only count towards the limit.
+	_, err = tx.Exec(ctx, `DELETE FROM card_preview_dismissals WHERE card_id = $1 AND NOT url = ANY($2)`,
+		cardID, linkCandidates(title, description))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE cards SET link_urls = $2 WHERE id = $1`, cardID, extractLinkURLs(title, description, dismissed))
 	return err
 }
 
@@ -193,7 +256,7 @@ func (s *Server) queueCardPreviews(ctx context.Context, cardID string) {
 	s.queueJobs(ctx,
 		`SELECT DISTINCT c.board_id, u.url FROM cards c CROSS JOIN LATERAL unnest(c.link_urls) AS u(url)
 		 LEFT JOIN link_previews p ON p.board_id = c.board_id AND p.url = u.url
-		 WHERE c.id = $1 AND (p.url IS NULL OR p.expires_at < now())`, cardID)
+		 WHERE c.id = $1 AND (p.url IS NULL OR p.expires_at < now()) AND `+liveCardSQL, cardID)
 }
 
 // queueJobs queues the (board, address) pairs the query returns.
@@ -243,6 +306,17 @@ func (j *linkPreviewJobs) waitForInstanceSlot(ctx context.Context) bool {
 		}
 	}
 	return true
+}
+
+// collectFileKeys returns the file keys of a DELETE of link_previews that returns the image and
+// the icon key of each row, without the empty ones.
+func collectFileKeys(rows pgx.Rows) ([]string, error) {
+	keyPairs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ImageKey, FaviconKey string }])
+	var keys []string
+	for _, pair := range keyPairs {
+		keys = append(keys, pair.ImageKey, pair.FaviconKey)
+	}
+	return nonEmpty(keys), err
 }
 
 func nonEmpty(values []string) []string {

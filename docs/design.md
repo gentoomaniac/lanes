@@ -200,7 +200,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/lists/{id}/move` | `{index}` |
 | `POST /api/lists/{id}/cards` | `{title}` (appended), or `{template_id, title?}`: a copy of a template card of the same board, see "Templates" |
 | `GET /api/cards/{id}` | card with checklists, comments, labels, members |
-| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, archived, is_template}` |
+| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, archived, is_template, dismiss_link_previews}` (`dismiss_link_previews`: at most three addresses the card gets no preview for, stored with the same save; see "Link previews") |
 | `DELETE /api/cards/{id}` | delete for good (only archived cards) |
 | `POST /api/cards/{id}/move` | `{list_id, index}` |
 | `PUT/DELETE /api/cards/{id}/labels/{labelId}` | add/remove label |
@@ -216,6 +216,8 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/cards/{id}/activity?before=&before_at=&limit=&only=comments` | the card's activity, newest first: `{items, has_more, changes_included}` (`changes_included` is false when the changes were left out, so a client that loaded some drops them), at most 50, those before the item `before`, whose `created_at` goes in `before_at` (both required together; the time keeps paging working when that item was deleted meanwhile, and a missing or malformed pair is `400`). An item is a comment (`kind` `comment`, with `body` and `edited_at`) or a recorded change (`kind` = the activity kind, `data` its details, e.g. `card_moved` has `from_list_id` and `to_list_id`); `comment_added` rows are left out because the comment is in the feed. `user_*` fields are null once the actor's account is gone. Comments are read like the comments endpoint (anyone who can read the card). The changes are only returned to those the board's activity setting lets see them (by default editors and the owner); everyone else, readers and logged-out visitors included, gets the comments alone. `only=comments` drops the changes for everybody |
 | `POST /api/cards/{id}/attachments[?draft=true]` | multipart upload, field `file` → attachment (`draft=true`: a file for the caller's next comment); see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
+| `POST /api/cards/{id}/dismissed-link-previews` | `{url}` (editor): remove one link preview from the card; answers the card detail; see "Link previews" |
+| `DELETE /api/cards/{id}/dismissed-link-previews` | (editor) show the previews of all the card's addresses again; answers the card detail |
 | `GET /api/cards/{id}/link-preview-image?url=&kind=image\|favicon` | the stored picture or icon of a link preview of the card (reader of its board); see "Link previews" |
 | `POST /api/boards/{id}/background-image` | multipart upload of a photo into the owner's library (editor) → board; see "Board photos" |
 | `GET /api/boards/{id}/background-photos` | the photo library of the board's owner (editor), newest first |
@@ -2519,7 +2521,7 @@ fetches the pages, so the browser never contacts the third-party site.
   card: the title when the whole title is one http(s) address, then the addresses in the
   description (found by pattern; parentheses end an address, which keeps the bracket of a
   Markdown `[text](url)` out). It is worked out in the transaction that creates or changes the
-  title or description; NULL means "not yet", and the sweep fills it for cards that existed
+  title or description; NULL means "not yet", and the sweep fills it (card by card under the board lock, from the text and dismissals as they are then) for cards that existed
   before and for imports (imported Trello link attachments are links in the description, so
   they get previews too). Lanes has no link attachment type; file attachments never get
   previews.
@@ -2554,6 +2556,25 @@ fetches the pages, so the browser never contacts the third-party site.
   unexpired entry of the card's own board for an address the card links to now, with `nosniff`, `Content-Security-Policy: sandbox`,
   `inline`, an ETag and `private, no-cache` like attachments. The browser therefore never
   contacts the linked site.
+- **Removing a preview** (asked for by the user on 2026-12-16: "like in slack"). Editors of the
+  board dismiss one preview of a card (`POST /api/cards/{id}/dismissed-link-previews`, or
+  `dismiss_link_previews` in the card save for the placeholders of the editor, see "Frontend"). The
+  address goes into `card_preview_dismissals (card_id, url)` (cascades with the card, at most 50
+  per card, `400` beyond), and `refreshCardLinks` leaves dismissed addresses out of `link_urls`
+  *before* the limit of three, so the next address takes the slot. Everything else follows from
+  `link_urls`: the card shows no preview, the picture is `404`, `queueCardPreviews` and the sweep
+  never queue it. In the same transaction the cached entry of the board and address and its
+  files are deleted (files after the commit) unless another card of the board still links to the
+  address, so the cache accounting (`size_bytes`) drops at once. A job that is already queued is
+  dropped by the worker: `isPreviewWanted` (a live, that is not archived, card of the board still
+  has the address in `link_urls`) is checked before the fetch and again, under a shared lock of the
+  board, in the transaction that stores the result, so a dismissal that commits meanwhile wins.
+  Undo is `DELETE .../dismissed-link-previews`, "Show link previews again" in the card's menu: it
+  clears the card's dismissals, works the addresses out again and queues them. Dismissing is not
+  recorded in the card's activity: previews are derived from the text, not an edit of it. The card
+  detail carries `dismissed_link_previews` (the addresses) and `pending_link_previews` (the
+  addresses of `link_urls` without a fresh entry, which the queue or the sweep is about to fetch;
+  empty while the server switch is off), so a client can draw placeholders.
 - **Switch.** The server setting `link_previews_enabled` (default on; General tab of the server
   settings) stops fetching and hides every preview and picture; cached rows stay and show again
   when it is turned back on. A host deny list was left out for now.

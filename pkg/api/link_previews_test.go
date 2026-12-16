@@ -20,6 +20,8 @@ type previewSite struct {
 	hits atomic.Int32
 	// status is what the page answers; changing it makes a refresh fail.
 	status atomic.Int32
+	// gate, when set before the first request, holds every page request until it is closed.
+	gate chan struct{}
 }
 
 func newPreviewSite(t *testing.T, status int) *previewSite {
@@ -35,6 +37,9 @@ func newPreviewSite(t *testing.T, status int) *previewSite {
 			http.NotFound(w, r)
 		default:
 			site.hits.Add(1)
+			if site.gate != nil {
+				<-site.gate
+			}
 			if status := int(site.status.Load()); status != http.StatusOK {
 				http.Error(w, "no", status)
 				return
@@ -91,15 +96,17 @@ func TestExtractLinkURLs(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		title, description string
+		dismissed          []string
 		want               []string
 	}{
-		{"https://Example.com/a#x", "", []string{"https://example.com/a"}},
-		{"Read this https://example.com", "", []string{}},
-		{"Title", "see [docs](https://example.com/docs). And https://example.org/x, then <https://example.net>", []string{"https://example.com/docs", "https://example.org/x", "https://example.net/"}},
-		{"https://a.example", "https://a.example/ https://b.example https://c.example https://d.example", []string{"https://a.example/", "https://b.example/", "https://c.example/"}},
-		{"ftp://example.com", "javascript:alert(1) file:///etc/passwd https://user:pw@example.com/", []string{}},
+		{"https://Example.com/a#x", "", nil, []string{"https://example.com/a"}},
+		{"Read this https://example.com", "", nil, []string{}},
+		{"Title", "see [docs](https://example.com/docs). And https://example.org/x, then <https://example.net>", nil, []string{"https://example.com/docs", "https://example.org/x", "https://example.net/"}},
+		{"https://a.example", "https://a.example/ https://b.example https://c.example https://d.example", nil, []string{"https://a.example/", "https://b.example/", "https://c.example/"}},
+		{"ftp://example.com", "javascript:alert(1) file:///etc/passwd https://user:pw@example.com/", nil, []string{}},
+		{"https://a.example", "https://b.example https://c.example https://d.example https://e.example", []string{"https://b.example/", "https://d.example/"}, []string{"https://a.example/", "https://c.example/", "https://e.example/"}},
 	} {
-		if got := api.ExtractLinkURLs(tc.title, tc.description); !slices.Equal(got, tc.want) {
+		if got := api.ExtractLinkURLs(tc.title, tc.description, tc.dismissed); !slices.Equal(got, tc.want) {
 			t.Errorf("ExtractLinkURLs(%q, %q) = %v, want %v", tc.title, tc.description, got, tc.want)
 		}
 	}
