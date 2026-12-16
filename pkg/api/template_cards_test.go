@@ -40,10 +40,10 @@ func TestTemplateCardsAreSkippedByDueRemindersAndComeLastInSearch(t *testing.T) 
 	plain := f.addCard(f.todo, "Bug: crash")
 	f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+template+"/members/"+bob.id, nil)
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+template, obj{"due_at": dueIn(2 * time.Hour), "is_template": true})
-	before := len(e.notificationKinds(bob.id))
+	before := len(e.notificationKindsInDB(bob.id))
 
 	e.runJobs()
-	if got := e.notificationKinds(bob.id)[before:]; slices.Contains(got, "card_due_soon") {
+	if got := e.notificationKindsInDB(bob.id)[before:]; slices.Contains(got, "card_due_soon") {
 		t.Fatalf("a template card is not reminded of: %v", got)
 	}
 

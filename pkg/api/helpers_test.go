@@ -343,3 +343,62 @@ func (f boardFixture) cardTitles(listID string) []string {
 func (f boardFixture) addBoardMember(user *client, role string) {
 	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": user.id, "role": role})
 }
+
+// count runs a query that returns one number, such as SELECT count(*), against the database.
+func (e *env) count(query string, args ...any) (n int) {
+	e.t.Helper()
+	if err := e.pool.QueryRow(e.t.Context(), query, args...).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+// notificationKindsShownTo returns the kinds of the notifications the API shows the client, newest
+// first; env.notificationKindsInDB reads them from the database instead, oldest first.
+func notificationKindsShownTo(c *client) []string {
+	kinds := []string{}
+	for _, n := range notificationsOf(c, "") {
+		kinds = append(kinds, n["kind"].(string))
+	}
+	return kinds
+}
+
+// notificationKindsInDB returns the activity kinds of the user's notifications, oldest first.
+func (e *env) notificationKindsInDB(userID string) []string {
+	e.t.Helper()
+	rows, err := e.pool.Query(e.t.Context(),
+		`SELECT a.kind FROM notifications n JOIN activity a ON a.id = n.activity_id
+		 WHERE n.user_id = $1 ORDER BY n.id`, userID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	kinds := []string{}
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			e.t.Fatal(err)
+		}
+		kinds = append(kinds, kind)
+	}
+	return kinds
+}
+
+func countKind(kinds []string, kind string) int {
+	count := 0
+	for _, k := range kinds {
+		if k == kind {
+			count++
+		}
+	}
+	return count
+}
+
+// bodiesOf returns the bodies of the items under key (messages, comments) of a page, in page order.
+func bodiesOf(page obj, key string) []string {
+	var out []string
+	for _, item := range page[key].([]any) {
+		out = append(out, item.(obj)["body"].(string))
+	}
+	return out
+}

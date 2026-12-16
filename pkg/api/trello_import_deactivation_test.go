@@ -19,14 +19,6 @@ func waitForImportEnd(t *testing.T, e *env, userID string) (status string) {
 	return status
 }
 
-func countRows(t *testing.T, e *env, query string, args ...any) (count int) {
-	t.Helper()
-	if err := e.pool.QueryRow(context.Background(), query, args...).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	return count
-}
-
 func TestDeactivatingAUserStopsTheirRunningTrelloImport(t *testing.T) {
 	t.Parallel()
 	e, fake, admin := connectedFixture(t)
@@ -42,10 +34,10 @@ func TestDeactivatingAUserStopsTheirRunningTrelloImport(t *testing.T) {
 	if status := waitForImportEnd(t, e, bob.id); status == "done" || status == "done_with_errors" {
 		t.Fatalf("the import of a deactivated user ended as %s", status)
 	}
-	if boards := countRows(t, e, `SELECT count(*) FROM boards WHERE created_by = $1`, bob.id); boards != 0 {
+	if boards := e.count(`SELECT count(*) FROM boards WHERE created_by = $1`, bob.id); boards != 0 {
 		t.Fatalf("a deactivated user's import wrote %d boards", boards)
 	}
-	if connections := countRows(t, e, `SELECT count(*) FROM trello_connections WHERE user_id = $1`, bob.id); connections != 0 {
+	if connections := e.count(`SELECT count(*) FROM trello_connections WHERE user_id = $1`, bob.id); connections != 0 {
 		t.Fatal("the stored Trello connection should be gone")
 	}
 }
@@ -65,7 +57,7 @@ func TestDeactivatingAUserCancelsTheirQueuedTrelloImport(t *testing.T) {
 	if status := waitForImportEnd(t, e, bob.id); status != "cancelled" {
 		t.Fatalf("status %s", status)
 	}
-	if connections := countRows(t, e, `SELECT count(*) FROM trello_connections WHERE user_id = $1`, bob.id); connections != 0 {
+	if connections := e.count(`SELECT count(*) FROM trello_connections WHERE user_id = $1`, bob.id); connections != 0 {
 		t.Fatal("the stored Trello connection should be gone")
 	}
 }
@@ -89,7 +81,7 @@ func TestImportTransactionRefusesADeactivatedImporter(t *testing.T) {
 	if status := waitForImportEnd(t, e, bob.id); status != "failed" {
 		t.Fatalf("status %s", status)
 	}
-	if boards := countRows(t, e, `SELECT count(*) FROM boards WHERE created_by = $1`, bob.id); boards != 0 {
+	if boards := e.count(`SELECT count(*) FROM boards WHERE created_by = $1`, bob.id); boards != 0 {
 		t.Fatalf("a deactivated user's import wrote %d boards", boards)
 	}
 }

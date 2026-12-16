@@ -375,7 +375,7 @@ func TestReactionsNeitherNotifyNorShowInActivity(t *testing.T) {
 		t.Errorf("%d activity rows about reactions", activities)
 	}
 	for _, c := range []*client{f.ada, f.eve} {
-		for _, kind := range f.e.notificationKinds(c.id) {
+		for _, kind := range f.e.notificationKindsInDB(c.id) {
 			if strings.Contains(kind, "reaction") {
 				t.Errorf("%s was notified of a reaction: %s", c.id, kind)
 			}
