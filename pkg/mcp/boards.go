@@ -27,7 +27,7 @@ func registerBoardTools(server *mcp.Server, clients ClientSource) {
 			"Use it to find card ids and to see what is where. Long lists are cut at max_cards_per_list; pass `list` to read only one list in full.",
 		true, getBoard)
 	addTool(server, clients, "update_board",
-		"Rename a board. (Boards have no description field; record a project's purpose on a card instead.)",
+		"Rename a board, or mark it as a template (or not; owners only). (Boards have no description field; record a project's purpose on a card instead.)",
 		false, updateBoard)
 	addTool(server, clients, "create_label",
 		"Add a label to a board. Colours: "+labelColors+". Labels without a name show as their colour.",
@@ -36,7 +36,8 @@ func registerBoardTools(server *mcp.Server, clients ClientSource) {
 		"Rename or recolour a board's label. Give the label by id, name or colour, with its board.",
 		false, updateLabel)
 	addTool(server, clients, "create_board",
-		"Create a board. Without team_id it is a personal board; visibility is optional and defaults to members.",
+		"Create a board. Without team_id it is a personal board; visibility is optional and defaults to members. "+
+			"With `template` (a board marked as a template, see list_boards) the new board copies its labels, lists and cards; the title then defaults to the template's.",
 		false, createBoard)
 }
 
@@ -52,6 +53,7 @@ type boardOut struct {
 	Team       string `json:"team,omitempty"`
 	TeamID     string `json:"team_id,omitempty"`
 	Starred    bool   `json:"starred,omitempty"`
+	Template   bool   `json:"template,omitempty" jsonschema:"the board is a template: create_board can copy it"`
 }
 
 type listBoardsOut struct {
@@ -74,7 +76,7 @@ func listBoards(ctx context.Context, c *Client, in listBoardsIn) (listBoardsOut,
 	end := min(start+limit, len(all))
 	out := listBoardsOut{Boards: []boardOut{}, Total: len(all), More: end < len(all)}
 	for _, b := range all[start:end] {
-		entry := boardOut{ID: b.ID, Title: b.Title, Visibility: b.Visibility, Team: b.Team, Starred: b.Starred}
+		entry := boardOut{ID: b.ID, Title: b.Title, Visibility: b.Visibility, Team: b.Team, Starred: b.Starred, Template: b.IsTemplate}
 		if b.TeamID != nil {
 			entry.TeamID = *b.TeamID
 		}
@@ -218,9 +220,11 @@ func labelText(l apiLabel) string {
 }
 
 type createBoardIn struct {
-	Title      string `json:"title" jsonschema:"board title"`
-	TeamID     string `json:"team_id,omitempty" jsonschema:"id of the team that owns the board; omit for a personal board"`
-	Visibility string `json:"visibility,omitempty" jsonschema:"who can see the board, as the server names it (members, instance or world)"`
+	Title        string `json:"title,omitempty" jsonschema:"board title; required unless a template is given"`
+	Template     string `json:"template,omitempty" jsonschema:"copy this template board (id or title)"`
+	KeepDueDates bool   `json:"keep_due_dates,omitempty" jsonschema:"with a template: keep the due dates of the copied cards (dropped by default)"`
+	TeamID       string `json:"team_id,omitempty" jsonschema:"id of the team that owns the board; omit for a personal board"`
+	Visibility   string `json:"visibility,omitempty" jsonschema:"who can see the board, as the server names it (members, instance or world)"`
 }
 
 type createBoardOut struct {
@@ -231,6 +235,14 @@ type createBoardOut struct {
 
 func createBoard(ctx context.Context, c *Client, in createBoardIn) (createBoardOut, error) {
 	body := map[string]any{"title": in.Title}
+	if in.Template != "" {
+		templateID, err := c.resolveBoard(ctx, in.Template)
+		if err != nil {
+			return createBoardOut{}, err
+		}
+		body["template_id"] = templateID
+		body["keep_due_dates"] = in.KeepDueDates
+	}
 	if in.TeamID != "" {
 		body["owner_team_id"] = in.TeamID
 	}
@@ -245,8 +257,9 @@ func createBoard(ctx context.Context, c *Client, in createBoardIn) (createBoardO
 }
 
 type updateBoardIn struct {
-	Board string `json:"board" jsonschema:"board id or title"`
-	Title string `json:"title" jsonschema:"the new title"`
+	Board      string  `json:"board" jsonschema:"board id or title"`
+	Title      *string `json:"title,omitempty" jsonschema:"the new title"`
+	IsTemplate *bool   `json:"is_template,omitempty" jsonschema:"true marks the board as a template for new boards, false unmarks it; only owners can"`
 }
 
 func updateBoard(ctx context.Context, c *Client, in updateBoardIn) (createBoardOut, error) {
@@ -254,8 +267,15 @@ func updateBoard(ctx context.Context, c *Client, in updateBoardIn) (createBoardO
 	if err != nil {
 		return createBoardOut{}, err
 	}
+	patch := map[string]any{}
+	if in.Title != nil {
+		patch["title"] = *in.Title
+	}
+	if in.IsTemplate != nil {
+		patch["is_template"] = *in.IsTemplate
+	}
 	var board apiBoard
-	if err := c.patch(ctx, "/api/boards/"+boardID, map[string]string{"title": in.Title}, &board); err != nil {
+	if err := c.patch(ctx, "/api/boards/"+boardID, patch, &board); err != nil {
 		return createBoardOut{}, err
 	}
 	return createBoardOut{ID: board.ID, Title: board.Title, Visibility: board.Visibility}, nil

@@ -62,15 +62,15 @@ is an error that asks for the id). Cards are addressed by id, which `get_board` 
 
 | Tool | What it does |
 |------|--------------|
-| `list_boards` | Boards you can see: id, title, visibility, team (paged) |
+| `list_boards` | Boards you can see: id, title, visibility, team, whether it is a template (paged) |
 | `get_board` | Lists with their cards (id, title, labels, due date, members), the board's labels and members; long lists are cut |
-| `create_board`, `update_board` | New board, optionally for a team and with a visibility; rename a board |
+| `create_board`, `update_board` | New board, optionally for a team, with a visibility, or as a copy of a template board (`template`, `keep_due_dates`); rename a board or mark it as a template |
 | `create_label`, `update_label` | Labels of a board: name and colour (green, yellow, orange, red, purple, blue, sky, lime, pink, gray) |
 | `search_cards` | Cards by words in title or description, optionally on one board |
 | `list_due_cards` | Open cards due in a date range (`from` inclusive, `to` exclusive) across all your boards, optionally only those assigned to you; at most 500, earliest first |
 | `get_card` | One card in full: description, checklists, latest comments (up to 50; `comments_total` is the card's `comment_count`; a comment lists the `attachments` added through its box), reactions, links, attachment metadata of the card |
-| `create_card` | Card at the bottom of a list, with description, labels, due date, members |
-| `update_card` | Title, description, due date, labels and members (add/remove), archive |
+| `create_card` | Card at the bottom of a list, with description, labels, due date, members; or a copy of a template card (`template_card`) |
+| `update_card` | Title, description, due date, labels and members (add/remove), archive, mark as a template |
 | `move_card` | To another list of the same board, at the top, bottom or an index |
 | `add_comment` | Comment on a card |
 | `react` | Add or remove your emoji reaction on a card, a comment or a chat message (`get_card` shows the reactions) |

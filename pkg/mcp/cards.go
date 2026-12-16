@@ -31,11 +31,13 @@ func registerCardTools(server *mcp.Server, clients ClientSource) {
 			"links to other cards and attachment metadata.",
 		true, getCard)
 	addTool(server, clients, "create_card",
-		"Add a card at the bottom of a list. The list is given by id or title; labels and members by name.",
+		"Add a card at the bottom of a list. The list is given by id or title; labels and members by name. "+
+			"With `template_card` (the id of a template card of the board) the card copies its description, labels and checklists; "+
+			"a description you pass replaces the template's, labels and members you pass are added, and a due date is set.",
 		false, createCard)
 	addTool(server, clients, "update_card",
 		"Change a card. Only the fields you pass change. Use add_labels/remove_labels and add_members/remove_members to change "+
-			"labels and members; archived=true takes the card off the board.",
+			"labels and members; archived=true takes the card off the board; is_template marks it as a template for new cards.",
 		false, updateCard)
 	addTool(server, clients, "move_card",
 		"Move a card to another list of its board (list by id or title), to the bottom unless you say otherwise. "+
@@ -311,13 +313,14 @@ func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
 }
 
 type createCardIn struct {
-	Board       string   `json:"board" jsonschema:"board id or title"`
-	List        string   `json:"list" jsonschema:"list id or title on that board"`
-	Title       string   `json:"title" jsonschema:"card title"`
-	Description string   `json:"description,omitempty" jsonschema:"Markdown"`
-	Labels      []string `json:"labels,omitempty" jsonschema:"label names or ids of the board"`
-	Due         string   `json:"due,omitempty" jsonschema:"RFC 3339 time or YYYY-MM-DD"`
-	Members     []string `json:"members,omitempty" jsonschema:"board members, by name, email or user id"`
+	Board        string   `json:"board" jsonschema:"board id or title"`
+	List         string   `json:"list" jsonschema:"list id or title on that board"`
+	Title        string   `json:"title,omitempty" jsonschema:"card title; required unless a template card is given"`
+	TemplateCard string   `json:"template_card,omitempty" jsonschema:"id of a template card of the board to copy; what you pass besides is added on top"`
+	Description  string   `json:"description,omitempty" jsonschema:"Markdown"`
+	Labels       []string `json:"labels,omitempty" jsonschema:"label names or ids of the board"`
+	Due          string   `json:"due,omitempty" jsonschema:"RFC 3339 time or YYYY-MM-DD"`
+	Members      []string `json:"members,omitempty" jsonschema:"board members, by name, email or user id"`
 }
 
 type createCardOut struct {
@@ -360,8 +363,12 @@ func createCard(ctx context.Context, c *Client, in createCardIn) (createCardOut,
 		patch["due_at"] = due
 	}
 
+	body := map[string]string{"title": in.Title}
+	if in.TemplateCard != "" {
+		body["template_id"] = in.TemplateCard
+	}
 	var card apiCardDetail
-	if err := c.post(ctx, "/api/lists/"+list.ID+"/cards", map[string]string{"title": in.Title}, &card); err != nil {
+	if err := c.post(ctx, "/api/lists/"+list.ID+"/cards", body, &card); err != nil {
 		return createCardOut{}, err
 	}
 	out := createCardOut{ID: card.ID, Title: card.Title, List: list.Title}
@@ -411,6 +418,7 @@ type updateCardIn struct {
 	Due           *string  `json:"due,omitempty" jsonschema:"RFC 3339 time or YYYY-MM-DD; an empty string clears the due date"`
 	DueComplete   *bool    `json:"due_complete,omitempty" jsonschema:"mark the due date as done"`
 	Archived      *bool    `json:"archived,omitempty" jsonschema:"true archives the card, false restores it"`
+	IsTemplate    *bool    `json:"is_template,omitempty" jsonschema:"true marks the card as a template for new cards of the board, false unmarks it"`
 	AddLabels     []string `json:"add_labels,omitempty" jsonschema:"label names or ids of the board"`
 	RemoveLabels  []string `json:"remove_labels,omitempty"`
 	AddMembers    []string `json:"add_members,omitempty" jsonschema:"board members, by name, email or user id"`
@@ -439,6 +447,9 @@ func updateCard(ctx context.Context, c *Client, in updateCardIn) (updateCardOut,
 	}
 	if in.Archived != nil {
 		patch["archived"] = *in.Archived
+	}
+	if in.IsTemplate != nil {
+		patch["is_template"] = *in.IsTemplate
 	}
 	if in.Due != nil {
 		if *in.Due == "" {

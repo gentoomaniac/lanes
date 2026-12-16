@@ -19,6 +19,7 @@ type apiBoard struct {
 	Visibility string  `json:"visibility"`
 	Archived   bool    `json:"archived"`
 	Starred    bool    `json:"starred"`
+	IsTemplate bool    `json:"is_template"`
 }
 
 type apiBoardListing struct {
@@ -29,7 +30,8 @@ type apiBoardListing struct {
 		} `json:"team"`
 		Boards []apiBoard `json:"boards"`
 	} `json:"teams"`
-	Shared []apiBoard `json:"shared"`
+	Shared    []apiBoard `json:"shared"`
+	Templates []apiBoard `json:"templates"`
 }
 
 type apiLabel struct {
@@ -160,6 +162,9 @@ func (c *Client) boards(ctx context.Context) ([]boardWithTeam, error) {
 		}
 	}
 	for _, b := range listing.Shared {
+		all = append(all, boardWithTeam{b, ""})
+	}
+	for _, b := range listing.Templates {
 		all = append(all, boardWithTeam{b, ""})
 	}
 	return all, nil
