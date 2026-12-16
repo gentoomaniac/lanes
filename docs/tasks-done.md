@@ -173,3 +173,7 @@
    with liveness checks and log tails on failure) until the API answers through the web
    server, and two runs from different worktrees no longer collide. The smoke test waits for
    the register form and excuses only late disconnect messages right after the offline step.
+43. **User activity for admins** (2026-12-16, the user's request). Users carry `last_active_at`,
+   written at most every 5 minutes per user on authenticated requests (session or API token).
+   The admin Users tab shows it next to the last login, sorts by name, last login or last
+   active, and filters "inactive for more than N days".
