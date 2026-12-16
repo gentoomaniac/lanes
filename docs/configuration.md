@@ -105,6 +105,10 @@ then use one connection for all requests and event streams) and makes the sessio
 `Secure`. The pod and compose setups keep serving plain HTTP behind nginx and are unchanged.
 HTTPS and plain HTTP are not served on the same port.
 
+**Desktop notifications** (profile, Notifications) need HTTPS or `localhost`: browsers offer the
+Notification API and Web Locks to secure pages only. A self-signed certificate works once the
+browser accepts it; over plain HTTP on another host the setting says it is unavailable.
+
 **Client address.** Rate limits and the request log count clients by address. nginx adds the
 address it sees to `X-Forwarded-For`; behind another reverse proxy (Traefik, Caddy, ...) that
 address is the proxy's, so all users would share one limit. `TRUSTED_PROXIES` lists the

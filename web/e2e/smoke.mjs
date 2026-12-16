@@ -1286,6 +1286,72 @@ try {
   await otherPage.setViewport({ width: 1280, height: 800 });
   await apiSend("PATCH", "/me", { theme: "system" }, otherPage);
 
+  step("browser notifications: off until enabled, one tab shows them, another takes over");
+  // Headless Chrome shows no system notifications; a stand-in records them. The browser context
+  // is a secure one (127.0.0.1), so the app takes it for the real thing.
+  const stubNotification = () => {
+    window.__shown = [];
+    window.Notification = class {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      constructor(title, options) {
+        this.title = title;
+        this.body = options.body;
+        window.__shown.push(this);
+      }
+      close() {}
+    };
+  };
+  const shownCount = (tab) => tab.evaluate(() => window.__shown.length);
+  const commentOnWatched = (text) => apiSend("POST", `/cards/${watchedCard.id}/comments`, { body: text });
+  await otherPage.evaluateOnNewDocument(stubNotification);
+  await otherPage.reload();
+  await otherPage.waitForSelector(".board-page");
+  await commentOnWatched("Off by default");
+  await waitForBadge("2");
+  if ((await shownCount(otherPage)) !== 0) problems.push("browser notifications: shown although the user never turned them on");
+
+  await apiSend("PATCH", "/me/notification-settings", { browser_notifications: true, browser_only_hidden: false }, otherPage);
+  await otherPage.reload();
+  await otherPage.waitForSelector(".board-page");
+  const secondTab = await other.newPage();
+  await secondTab.evaluateOnNewDocument(stubNotification);
+  await secondTab.goto(otherPage.url());
+  await secondTab.waitForSelector(".board-page");
+  // The tabs load the settings and queue for the lock after the page is up.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await commentOnWatched("Shown once");
+  // Which tab leads depends on who got the lock first. A tab behind another is not painted, so
+  // the waits poll by time, not per animation frame.
+  const tabsOfOther = [otherPage, secondTab];
+  const hasShown = [false, false];
+  try {
+    await Promise.any(tabsOfOther.map((tab) => tab.waitForFunction(() => window.__shown.length > 0, { timeout: 8000, polling: 100 })));
+  } catch {
+    problems.push("browser notifications: no tab showed the notification");
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const counts = await Promise.all(tabsOfOther.map(shownCount));
+  counts.forEach((count, i) => (hasShown[i] = count > 0));
+  if (counts.join() !== "1,0" && counts.join() !== "0,1") problems.push(`browser notifications: the tabs showed ${counts.join(" and ")} notifications, not one in total`);
+  const leader = tabsOfOther[hasShown[0] ? 0 : 1];
+  const follower = tabsOfOther[hasShown[0] ? 1 : 0];
+  const shown = await leader.evaluate(() => window.__shown.map((n) => `${n.title}: ${n.body}`));
+  if (!shown[0]?.includes("Erin E2E: commented on Ship it")) problems.push(`browser notifications: the leader showed ${JSON.stringify(shown)}`);
+
+  // The leader closes; the other tab takes the lock over.
+  await leader.close();
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await commentOnWatched("Shown by the new leader");
+  try {
+    await follower.waitForFunction(() => window.__shown.length > 0, { timeout: 8000, polling: 100 });
+    await follower.evaluate(() => window.__shown[0].onclick());
+    await follower.waitForSelector(".card-dialog");
+    if (!follower.url().endsWith(`/c/${watchedCard.id}`)) problems.push(`browser notifications: clicking one went to ${follower.url()}`);
+  } catch {
+    problems.push("browser notifications: no tab took over after the leader closed");
+  }
+
   await other.close();
 
   // Browsers allow six HTTP/1.1 connections per host. Each tab holds one live stream, so five

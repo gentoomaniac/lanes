@@ -59,7 +59,7 @@
 **Working together**
 - Live updates: everybody on a board sees changes at once
 - A chat side panel with channels, threads, `#card` links and `@mentions`
-- Activity log and notifications
+- Activity log, notifications and desktop notifications for chat and card updates (HTTPS or localhost)
 
 **Getting data in and out**
 - Trello import, from a board's JSON export or a whole account through the Trello API, with
@@ -83,7 +83,7 @@
 
 Lanes is under active development. Next up: login throttling, a clean shutdown, backup and restore,
 bot accounts, a per-user storage quota, a new card view, login through OIDC, reverse proxy and TLS
-settings, browser notifications, user activity for admins, an audit log, a board activity view,
+settings, user activity for admins, an audit log, a board activity view,
 server metrics and settings pages. The full queue is in [TASKS.md](TASKS.md).
 
 ## Quick start
