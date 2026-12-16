@@ -864,3 +864,50 @@ label input {
   border-radius: 6px;
   background: var(--surface-sunken);
 }
+
+/* Login providers: a row of equal buttons with the providers' marks, then an "or" divider. */
+.provider-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.provider-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.provider-button:hover {
+  background: var(--surface-hover);
+}
+
+.provider-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}

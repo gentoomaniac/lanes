@@ -45,7 +45,11 @@ if ! podman exec "$name" pg_isready -q -h 127.0.0.1 -U postgres; then
 fi
 db_port=$(podman port "$name" 5432/tcp | sed 's/.*://')
 
+# All three login providers are configured (they are never contacted: only the buttons show), so
+# the login page is checked with its row of provider buttons.
 DATABASE_URL="postgres://postgres:test@127.0.0.1:$db_port/postgres?sslmode=disable" \
+  PUBLIC_URL="http://127.0.0.1:$web_port" OIDC_ISSUER="http://127.0.0.1:9/" OIDC_CLIENT_ID=e2e OIDC_NAME="Corporate SSO" \
+  GOOGLE_CLIENT_ID=e2e GOOGLE_CLIENT_SECRET=e2e GITHUB_CLIENT_ID=e2e GITHUB_CLIENT_SECRET=e2e \
   ATTACHMENTS_DIR="$files_dir" LANES_E2E_PREVIEW_ADDRESS="127.0.0.1:$preview_port" LISTEN_ADDR="127.0.0.1:$api_port" "$server_bin" serve >"$files_dir/server.log" 2>&1 &
 server_pid=$!
 # exec makes the subshell's pid the pid of vite itself, so killing it stops vite.
