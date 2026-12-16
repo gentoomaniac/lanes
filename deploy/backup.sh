@@ -60,7 +60,7 @@ if [ -n "$if_present" ] && ! pg_running; then
     podman rm -f "$stale" > /dev/null
   done
   busy=$(podman ps -a --filter "volume=$pg_volume" --format '{{.Names}} ({{.State}})' | grep -v '(exited)' || true)
-  [ -z "$busy" ] || { echo "backup FAILED: the volume $pg_volume is in use by $busy; refusing to start a second Postgres on it" >&2; exit 1; }
+  [ -z "$busy" ] || { echo "backup FAILED: the volume $pg_volume is in use by $busy; refusing to start a second Postgres on it (if you know nothing uses it, skip the backup: SKIP_BACKUP=1 make up)" >&2; exit 1; }
   pg_image=$(podman inspect -f '{{.ImageName}}' "$pg" 2> /dev/null || echo "${POSTGRES_IMAGE:-docker.io/library/postgres:17}")
   # An empty volume (a first start that failed) would make Postgres run initdb: nothing to back up.
   if ! podman run --rm -v "$pg_volume:/d:ro" --entrypoint test "$pg_image" -f /d/PG_VERSION; then
