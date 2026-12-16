@@ -161,3 +161,7 @@
    background workers; on SIGINT/SIGTERM it stops accepting, cancels streams and jobs, waits up
    to 10 s for the HTTP drain and the workers, then closes PostgreSQL. Exit 0 when clean, 1 at
    the deadline with the unfinished jobs logged; interrupted Trello imports are marked failed.
+40. **Version in the server settings** (2026-12-16, the user's request). Release images, `make
+   images` and compose builds carry the version and commit; instance admins see "Lanes 0.2.0
+   (commit abc1234)" in the General tab of the server settings (not in healthz). Also fixed the
+   centred Link previews checkbox.
