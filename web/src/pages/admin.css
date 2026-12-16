@@ -154,6 +154,12 @@
   text-align: right;
 }
 
+.admin-audit .audit-details,
+.admin-audit .audit-target {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* Phone: each board becomes a card, the column names move in front of the values. */
 @media (max-width: 720px) {
   .admin-boards,

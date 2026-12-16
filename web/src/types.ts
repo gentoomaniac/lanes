@@ -420,6 +420,8 @@ export interface ServerSettings {
   trello_api_key: string;
   /** The colour theme of everybody who picked none; empty is the built-in one. */
   default_color_theme: string;
+  /** Days the audit log keeps its entries; 0 keeps them for ever. */
+  audit_retention_days: number;
   smtp_host: string;
   smtp_port: number;
   smtp_tls: string;
@@ -625,6 +627,25 @@ export interface AdminBoard {
   created_at: string;
   /** The calling admin can already open the board. */
   is_member: boolean;
+}
+
+/** One row of the server's audit log. */
+export interface AuditEntry {
+  id: number;
+  at: string;
+  /** Null for a visitor who was not logged in, and for an account that is gone. */
+  actor: { id: string; name: string; email: string } | null;
+  actor_kind: "person" | "bot" | "token" | "anonymous";
+  address: string;
+  kind: string;
+  target_type: string;
+  target_id: string;
+  details: Record<string, unknown>;
+}
+
+export interface AuditPage {
+  entries: AuditEntry[];
+  next_cursor: string | null;
 }
 
 export interface AdminBoardPage {

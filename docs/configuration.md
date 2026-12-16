@@ -35,6 +35,13 @@ do not count. An upload over the limit is refused with `403`, existing files sta
 own usage and limit (the server setting unless an admin gave it one). People see their usage in
 their profile. The free disk space check (`MIN_FREE_DISK_MB`) applies in addition.
 
+**Audit log.** Instance admins see who did what in the "Audit log" tab of the server settings:
+logins and failed logins, password and token events, invites, admin actions and every setting
+change with its old and new value (secrets only as "changed"). Rows are kept for
+`audit_retention_days` (default 365, 0 keeps everything; General tab, changing it needs a recent
+password confirmation) and deleted by an hourly job. A failed login keeps nothing of
+the typed text and every row the client address; see "Instance audit log" in [design.md](design.md).
+
 **Link previews.** A card whose title or description holds web addresses shows a preview (picture,
 title, description, site). The server fetches the pages itself (only public addresses on ports 80
 and 443, at most 60 pages per minute) and stores the pictures, so browsers never contact the

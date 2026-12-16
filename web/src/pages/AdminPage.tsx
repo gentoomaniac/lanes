@@ -5,6 +5,7 @@ import { InviteLinks } from "../components/InviteLinks";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { useSession } from "../session";
 import type { RegistrationMode, ServerSettings, Team } from "../types";
+import { AuditLogTab } from "./AuditLogTab";
 import { BoardsTab } from "./BoardsTab";
 import { MailSettings } from "./MailSettings";
 import { OidcSettings } from "./OidcSettings";
@@ -12,7 +13,7 @@ import { OverviewTab } from "./OverviewTab";
 import { UsersTab } from "./UsersTab";
 import "./admin.css";
 
-const TABS = ["General", "Overview", "Email", "Single sign-on", "Users", "Boards", "Invites", "Link types"] as const;
+const TABS = ["General", "Overview", "Email", "Single sign-on", "Users", "Boards", "Invites", "Link types", "Audit log"] as const;
 type Tab = (typeof TABS)[number];
 
 const MODES: { value: RegistrationMode; label: string; help: string }[] = [
@@ -45,6 +46,7 @@ export function AdminPage() {
       {tab === "Boards" && <BoardsTab />}
       {tab === "Invites" && <InvitesTab />}
       {tab === "Link types" && <LinkTypesTab />}
+      {tab === "Audit log" && <AuditLogTab />}
     </main>
   );
 }
@@ -110,6 +112,16 @@ function GeneralTab() {
         megabytes={settings.link_preview_cache_mb}
         onSave={(megabytes) => save({ link_preview_cache_mb: megabytes })}
       />
+      <h2>Audit log</h2>
+      <MegabytesForm
+        label="Keep entries for (days, 0 is for ever)"
+        min={0}
+        max={3650}
+        key={settings.audit_retention_days}
+        megabytes={settings.audit_retention_days}
+        onSave={(days) => save({ audit_retention_days: days })}
+      />
+      <p className="hint">Older entries are deleted every hour. Changing this needs your password again.</p>
       <h2>Integrations</h2>
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       {error && <p className="form-error">{error}</p>}

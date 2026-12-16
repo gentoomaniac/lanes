@@ -1256,6 +1256,11 @@ log should also contain setting changes, not only board activity".
   `from` (included) and `to` (not included) as RFC 3339, and `cursor` (`<micros>.<id>`, from
   `next_cursor`, ordered by `(at, id)`). An entry holds the actor with the current name and
   email, `actor_kind`, `address`, `kind`, the target and `details`.
+- **Admin tab.** `web/src/pages/AuditLogTab.tsx`, the "Audit log" tab of the server settings:
+  a table (time, who with the address, kind, target, details as `old → new` pairs) with the
+  filters who (the user picker of the Boards tab), what (the kind families), target type and
+  id, and from and until, and "Load more" paging with the cursor. The retention is a field of
+  the General tab. The e2e smoke test checks that the tab lists a setting change and shows no secret.
 
 ## Email
 
