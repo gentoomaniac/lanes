@@ -115,6 +115,7 @@ through a reverse proxy; see [Installable app](docs/design.md#installable-app).
 ## Documentation
 
 - [Configuration](docs/configuration.md): settings and environment variables
+- [Operations](docs/operations.md): upgrades, backup and restore
 - [Agents through MCP](docs/mcp.md)
 - [Architecture](docs/architecture.md) and [design decisions](docs/design.md)
 - [Development](docs/development.md) and [CI and releases](docs/ci.md)

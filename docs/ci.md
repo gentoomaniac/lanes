@@ -42,6 +42,10 @@ git tag v0.1.0
 git push github v0.1.0
 ```
 
+Before tagging, set the default of `LANES_VERSION` in `docker-compose.yml` (it appears in both
+image names) to the new version, so that the compose file of a release pulls that release's images
+and not whatever is newest.
+
 The `release` job runs goreleaser (`.goreleaser.yaml`): static `lanes` binaries for linux
 amd64 and arm64 (plain binary and `tar.gz`), `sha256sums.txt` and a changelog, attached to a
 GitHub release. The `images` job builds `deploy/Containerfile.server` and
