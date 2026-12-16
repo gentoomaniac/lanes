@@ -195,3 +195,7 @@
    Traefik setups. `--tls-self-signed` serves HTTPS (and HTTP/2) with a certificate kept in the
    file store's reserved `tls/` directory, renewed before expiry or on a host change;
    `--tls-cert`/`--tls-key` take a real one.
+47. **Flaky tests under load** (2026-12-16). Shutdown no longer waits 5 s for connections that
+   never sent a request (a real server bug behind the shutdown test flake); the Trello import
+   tests cancel only once the first board is under way; the smoke test waits for the state
+   each step needs (dialog open, tab in front, mutation polling in background tabs).
