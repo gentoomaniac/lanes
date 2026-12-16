@@ -1928,8 +1928,9 @@ taken by the coordinator).
   `DELETE /api/chat/files/{id}` removes an own draft, or a file of an own message (anybody else's file answers `404`, like an unknown id, also for a viewer; with `?draft=true` only an unsent file is
   deleted and a taken one is left alone, `204` either way, which is what a composer cleaning up
   uses, since after a lost response it cannot know whether its message exists)
-  (`message.updated` is sent); a message without text keeps at least one file (`400`, delete the
-  message instead).
+  (`message.updated` is sent). A file of a message leaves a placeholder (see "Tombstones" under
+  "Storage page and my files"); deleting the placeholder removes it, and a message without text
+  keeps at least one file or placeholder (`400`, delete the message instead).
 - **Payloads.** Every message (REST, so also what the client fetches when a live event arrives;
   live events themselves carry ids only) has `files`; the MCP tool `post_chat_message` returns
   only the new id and sends no files. A message may have no text when it has files; its
@@ -2298,7 +2299,9 @@ Built. Files of cards and photos for board backgrounds.
   inline`, everything else (SVG, HTML, text, ...) is `attachment`, so uploaded files cannot run
   script on the app's origin.
 - **Delete.** `DELETE /api/attachments/{id}`: any editor of the board (all editors are equal,
-  not only the uploader). Deleting a card, list, board or team deletes its attachment rows
+  not only the uploader). A file shown on a card or in a comment is not removed but leaves a
+  placeholder (see "Tombstones" under "Storage page and my files"); deleting the placeholder, or a
+  draft, removes the row. Deleting a card, list, board or team deletes its attachment rows
   in the same transaction and the files after the commit; a failure there is logged and leaves
   an orphan file, which is harmless.
 - **Comment files.** A file added from a comment box belongs to that comment:
@@ -2439,8 +2442,9 @@ Asked for by the user on 2026-12-16 ("how can a user clean up their files?"): th
   `can_delete` test inside the transaction (`requireMyFileDeletable`), under the locks of the
   file's own delete (board lock, the channel's team or board, the photo's team), so it never
   allows more than the list offered; somebody else's file or an unknown id is `404`, a file the
-  caller may see but not delete `403`. The existing per-file endpoints are unchanged (they remove
-  the row, and a comment text that refers to the file shows a broken link).
+  caller may see but not delete `403`. The per-file endpoints (`DELETE /api/attachments/{id}`,
+  `DELETE /api/chat/files/{id}`) leave the same placeholder, so a deleted file looks the same
+  whichever way it went.
 - **Tombstones** (user, 2026-12-17: a deleted file leaves "Deleted file" / "Deleted image" where it
   appeared). A card attachment, a comment's file and a chat message's file are not removed but
   kept as a tombstone row: migration 00045 adds `deleted_at` to `attachments` and `chat_files`,
@@ -2453,11 +2457,12 @@ Asked for by the user on 2026-12-16 ("how can a user clean up their files?"): th
   `size_bytes` 0; the card's `attachment_count` and its cover ignore it (a cover that is deleted
   is cleared). Its download is `410` for those who may read the place (the same access check as
   for the file; a non-member still gets `404` and a visitor `401`, so the id tells nothing new).
-  The editors who could delete the attachment may dismiss the placeholder with
-  `DELETE /api/attachments/{id}` (a chat placeholder, its uploader, with
-  `DELETE /api/chat/files/{id}`). To keep placeholders from growing without bound, the oldest
-  placeholders of a card, comment or message beyond 20 are removed whenever a new one is made
-  (`maxPlaceholdersPerParent`). A draft was never shown anywhere and is removed without a
+  Those who could delete the attachment (the editors; a chat file's uploader) dismiss the
+  placeholder with the same `DELETE /api/attachments/{id}` (`/api/chat/files/{id}`), which then
+  removes the row. A chat message holds at most 10 live files; placeholders do not count, so to
+  keep them from growing without bound the oldest placeholders of a card, comment or message
+  beyond 20 are removed whenever a new one is made (`maxPlaceholdersPerParent`). A draft was
+  never shown anywhere and is removed without a
   trace. A board photo is removed too: the boards that use it get the default background (the
   page, unlike `DELETE /api/background-photos/{id}`, does not refuse a photo in use) and a
   `board.updated` event; they are locked with the transaction, and a board that takes the photo
