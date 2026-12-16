@@ -246,3 +246,11 @@
    `access.revoked` and ends; every event is checked after its commit, so nothing written after
    the revocation reaches the device. Titles in other saved cards' links may stay. Reviewed by
    Sonnet and GPT 6.1 Sol (two rounds).
+55. **Login via generic OIDC** (2026-12-16, the user's request; Google and GitHub follow).
+   Authorization code with PKCE through go-oidc; identities keyed by issuer and subject; a new
+   SSO user with a verified email gets an account per the registration mode (invite links pass
+   through; never the first account); an existing account with a password is linked only from
+   the profile after a password sign-in (open question with that default). Only a fresh
+   provider sign-in opens sudo, also "Confirm with <provider>" for SSO-only admins. Settings in
+   the admin "Single sign-on" tab or `OIDC_*` env (env wins, secret write-only). Reviewed by
+   Opus (two rounds) and GPT 6.1 Sol (three rounds).
