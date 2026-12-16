@@ -25,6 +25,7 @@ import "./board.css";
 const ERROR_TOAST_MS = 6000;
 /** Several events often arrive together (a move sends one per request); one refetch covers them. */
 const REFETCH_DEBOUNCE_MS = 150;
+const DUE_FILTER_REFRESH_MS = 60_000;
 
 export function BoardPage() {
   const { boardId } = useParams();
@@ -44,6 +45,15 @@ export function BoardPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   isLoaded.current = view !== null;
   const filter = useMemo(() => parseFilter(searchParams), [searchParams]);
+  // "Overdue" and "due soon" depend on the time, so an open page re-evaluates them every minute.
+  // Without a due filter nothing ticks, so the board does not re-render for nothing.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (filter.due === null) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), DUE_FILTER_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [filter.due]);
   // The board view holds open cards only; archived ones are fetched apart. One list for every "From template…" menu.
   const templateCards = useMemo(() => view?.cards.filter((card) => card.is_template && !card.archived) ?? [], [view?.cards]);
   const viewParam = searchParams.get("view");
@@ -153,7 +163,7 @@ export function BoardPage() {
   const context = useMemo<BoardContextValue | null>(() => {
     if (!view) return null;
     const isFiltering = isFilterActive(filter);
-    const filterContext = { labels: view.labels, members: view.members, myUserId: user?.id, now: Date.now() };
+    const filterContext = { labels: view.labels, members: view.members, myUserId: user?.id, now };
     return {
       view,
       // Offline the board is read-only for everyone: what the user sees is a saved copy.
@@ -186,7 +196,7 @@ export function BoardPage() {
       isFiltering,
       isCardShown: (card: CardSummary) => !isFiltering || matchesFilter(card, filter, filterContext),
     };
-  }, [view, reload, subscribe, settings, archiveOrigin, isActivityOpen, archiveVersion, archiveChanged, viewKind, setViewKind, filter, setFilter, user?.id, isOffline]);
+  }, [view, reload, subscribe, settings, archiveOrigin, isActivityOpen, archiveVersion, archiveChanged, viewKind, setViewKind, filter, setFilter, now, user?.id, isOffline]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;
