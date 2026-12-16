@@ -45,7 +45,7 @@ export function BoardsTab() {
 
   useEffect(() => {
     api.get<NamedRef[]>("/admin/teams").then(setTeams, (e) => setError(errorMessage(e)));
-  }, []);
+  }, [setError]);
 
   const replaceBoard = (updated: AdminBoard) => update((current) => current.map((board) => (board.id === updated.id ? updated : board)));
 

@@ -14,7 +14,7 @@ interface CardCalendarProps {
   onOpen: (card: ViewCard) => void;
   /** Called when an editor drops a card on another day; the due time of day stays. */
   onMoveDue: (card: ViewCard, dueAt: string) => void;
-  /** Told the shown date range (ISO times, end exclusive) on first render and whenever it changes, for views that load cards by range. */
+  /** Told the shown date range (ISO times, end exclusive) on first render and whenever it or this callback changes (pass a stable one), for views that load cards by range. */
   onRangeChange?: (range: { from: string; to: string }) => void;
 }
 
@@ -28,7 +28,7 @@ export function CardCalendar({ cards, showBoard, onOpen, onMoveDue, onRangeChang
 
   const days = useMemo(() => (mode === "month" ? monthDays(anchor, weekStart) : weekDays(anchor, weekStart)), [mode, anchor, weekStart]);
   const { from, to } = rangeOf(days);
-  useEffect(() => onRangeChange?.({ from, to }), [from, to]);
+  useEffect(() => onRangeChange?.({ from, to }), [from, to, onRangeChange]);
 
   const cardsByDay = useMemo(() => {
     const byDay = new Map<string, ViewCard[]>();

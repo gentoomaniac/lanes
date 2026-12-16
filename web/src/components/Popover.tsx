@@ -71,7 +71,7 @@ export function Popover({ button, buttonClassName = "", buttonTitle, buttonLabel
       document.removeEventListener("mousedown", closeOnOutsideClick);
       window.removeEventListener("keydown", closeOnEscape, true);
     };
-  }, [isOpen]);
+  }, [isOpen, setIsOpen]);
 
   return (
     <>
