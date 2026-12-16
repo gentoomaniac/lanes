@@ -4,7 +4,6 @@ import { BackgroundPicker } from "../../components/BackgroundPicker";
 import type { BackgroundPhoto, Board } from "../../types";
 import { useLoad } from "../../useLoad";
 import { useAttempt, useBoard } from "../BoardContext";
-import { SettingsSection } from "./SettingsSection";
 
 /** Colour, gradient or photo behind the board, for editors. */
 export function BackgroundSection() {
@@ -34,7 +33,7 @@ export function BackgroundSection() {
     });
 
   return (
-    <SettingsSection title="Background">
+    <>
       <BackgroundPicker
         value={view.board.background}
         onChange={(background) => void changeBackground(background)}
@@ -58,6 +57,6 @@ export function BackgroundSection() {
           }}
         />
       </div>
-    </SettingsSection>
+    </>
   );
 }

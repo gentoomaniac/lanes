@@ -3,7 +3,6 @@ import { api } from "../../api";
 import { useConfirm } from "../../components/Confirm";
 import { OWNER_ONLY_NOTE } from "../../components/visibility";
 import { useAttempt, useBoard } from "../BoardContext";
-import { SettingsSection } from "./SettingsSection";
 
 /** Archiving and deleting the whole board. */
 export function DangerSection() {
@@ -40,7 +39,7 @@ export function DangerSection() {
     });
 
   return (
-    <SettingsSection title="Danger zone">
+    <>
       <div className="row">
         <button className="button" disabled={!canEdit} aria-describedby={canEdit ? undefined : "owner-only-delete-note"} onClick={() => void archiveBoard()}>
           Archive board
@@ -54,6 +53,6 @@ export function DangerSection() {
           {canEdit ? OWNER_ONLY_NOTE : "Only editors can archive the board and only the board owner can delete it"}
         </p>
       )}
-    </SettingsSection>
+    </>
   );
 }

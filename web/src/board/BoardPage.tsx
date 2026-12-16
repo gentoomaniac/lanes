@@ -1,6 +1,6 @@
 import { DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Outlet, useLocation, useMatch, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { ApiError } from "../httpResult";
 import { backgroundStyle } from "../backgrounds";
@@ -33,6 +33,7 @@ export function BoardPage() {
   const { isOffline } = useOnline();
   const location = useLocation();
   const navigate = useNavigate();
+  const isSettingsOpen = useMatch({ path: "/b/:boardId/settings", end: false }) !== null;
   const [view, setView] = useState<BoardView | null>(null);
   const isLoaded = useRef(false);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
@@ -254,39 +255,45 @@ export function BoardPage() {
     <BoardContext.Provider value={context}>
       <BoardDisplayContext.Provider value={display}>
         <BoardPanelsProvider>
-          <div className="board-page" style={backgroundStyle(view.board.background)}>
-            <BoardHeader />
-            {view.my_role === "reader" && (
-              <p className="board-notice" role="status">
-                You can read this board but not change it.{" "}
-                {user ? "Ask a member to add you if you need to edit." : <Link to="/login" state={{ from: location.pathname }}>Log in</Link>}
-              </p>
-            )}
-            {viewKind === "board" ? (
-              <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
-                <Droppable droppableId="board" type="LIST" direction="horizontal">
-                  {(provided) => (
-                    <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
-                      {sortedLists(view.lists).map((list, index) => (
-                        <ListColumn key={list.id} list={list} index={index} templateCards={templateCards} />
-                      ))}
-                      {provided.placeholder}
-                      {canEdit && (
-                        <div className="list-slot">
-                          <div className="add-list">
-                            <Composer openLabel={view.lists.length ? "Add another list" : "Add a list"} placeholder="Enter list title…" submitLabel="Add list" onSubmit={addList} />
-                          </div>
+          <div className="board-page" style={isSettingsOpen ? undefined : backgroundStyle(view.board.background)}>
+            {isSettingsOpen ? (
+              <Outlet />
+            ) : (
+              <>
+                <BoardHeader />
+                {view.my_role === "reader" && (
+                  <p className="board-notice" role="status">
+                    You can read this board but not change it.{" "}
+                    {user ? "Ask a member to add you if you need to edit." : <Link to="/login" state={{ from: location.pathname }}>Log in</Link>}
+                  </p>
+                )}
+                {viewKind === "board" ? (
+                  <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
+                    <Droppable droppableId="board" type="LIST" direction="horizontal">
+                      {(provided) => (
+                        <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
+                          {sortedLists(view.lists).map((list, index) => (
+                            <ListColumn key={list.id} list={list} index={index} templateCards={templateCards} />
+                          ))}
+                          {provided.placeholder}
+                          {canEdit && (
+                            <div className="list-slot">
+                              <div className="add-list">
+                                <Composer openLabel={view.lists.length ? "Add another list" : "Add a list"} placeholder="Enter list title…" submitLabel="Add list" onSubmit={addList} />
+                              </div>
+                            </div>
+                          )}
+                          {view.board.show_archive_lane && <ArchiveLane />}
                         </div>
                       )}
-                      {view.board.show_archive_lane && <ArchiveLane />}
-                    </div>
-                  )}
-                </Droppable>
-              </DragDropContext>
-            ) : (
-              <BoardCardViews kind={viewKind} />
+                    </Droppable>
+                  </DragDropContext>
+                ) : (
+                  <BoardCardViews kind={viewKind} />
+                )}
+                <OpenSidePanel />
+              </>
             )}
-            <OpenSidePanel />
             {!isLive && !isOffline && <div className="live-status">Reconnecting…</div>}
             {toast && (
               <div className="toast" role="alert">
@@ -294,7 +301,7 @@ export function BoardPage() {
               </div>
             )}
           </div>
-          <Outlet />
+          {!isSettingsOpen && <Outlet />}
         </BoardPanelsProvider>
       </BoardDisplayContext.Provider>
     </BoardContext.Provider>

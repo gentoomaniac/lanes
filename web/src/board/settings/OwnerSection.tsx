@@ -6,7 +6,6 @@ import { teamPath } from "../../pages/settings/sections";
 import type { Visibility } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { TransferBoardDialog } from "../TransferBoardDialog";
-import { SettingsSection } from "./SettingsSection";
 
 /** Who owns the board and who can read it; the owner changes visibility, template state and the owner. */
 export function OwnerSection() {
@@ -27,7 +26,7 @@ export function OwnerSection() {
   const ownerPerson = view.members.find((member) => member.source === "owner");
 
   return (
-    <SettingsSection title="Owner and visibility">
+    <>
       <p>
         Owner:{" "}
         <strong>
@@ -77,6 +76,6 @@ export function OwnerSection() {
       {isTransferOpen && (
         <TransferBoardDialog boardId={view.board.id} boardTitle={view.board.title} onClose={() => setIsTransferOpen(false)} onTransferred={() => void reload()} />
       )}
-    </SettingsSection>
+    </>
   );
 }

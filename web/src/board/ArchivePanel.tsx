@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import { Avatar } from "../components/Avatar";
 import { SidePanel } from "../components/SidePanel";
 import type { ArchiveKind, ArchivedCard, ArchivedList } from "../types";
+import { boardSettingsPath } from "../pages/settings/sections";
 import { ArchiveActions, cardCountLabel, useArchived, useOpenCard } from "./archive";
+import { useBoard } from "./BoardContext";
 import { useBoardPanels } from "./BoardPanels";
 import { formatDateTime } from "./dates";
 import "./archive.css";
@@ -16,14 +19,16 @@ const TABS: { id: ArchiveKind; label: string }[] = [
 
 /** The board's archive as a side panel: a title search over its archived cards and lists. */
 export function ArchivePanel() {
-  const { archiveOrigin, setArchiveOrigin, setSettings } = useBoardPanels();
+  const { view } = useBoard();
+  const { archiveOrigin, setArchiveOrigin } = useBoardPanels();
+  const navigate = useNavigate();
   const [tab, setTab] = useState<ArchiveKind>("cards");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
 
   const backToSettings = () => {
     setArchiveOrigin(null);
-    setSettings({});
+    navigate(boardSettingsPath(view.board.id, "archive"));
   };
 
   useEffect(() => {

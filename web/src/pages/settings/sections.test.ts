@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Team } from "../../types.ts";
-import { adminSections, currentSettingsItem, settingsSections, teamPath } from "./sections.ts";
+import { adminSections, boardSettingsPath, currentSettingsItem, settingsSections, teamPath } from "./sections.ts";
 
 const team = { id: "t1", name: "Design" } as Team;
 
@@ -40,4 +40,9 @@ test("the current item is found by the address, with its group", () => {
   assert.deepEqual(currentSettingsItem(sections, teamPath("t1", "members")), { path: "/settings/teams/t1/members", label: "Members", section: "Design" });
   assert.equal(currentSettingsItem(sections, "/settings/profile")?.label, "Profile");
   assert.equal(currentSettingsItem(sections, "/settings/nowhere"), undefined);
+});
+
+test("the board settings addresses live under the board", () => {
+  assert.equal(boardSettingsPath("b1"), "/b/b1/settings");
+  assert.equal(boardSettingsPath("b1", "people"), "/b/b1/settings/people");
 });
