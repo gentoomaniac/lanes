@@ -1728,7 +1728,10 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
   page shown again) everything is reloaded. Opening a channel (or a message arriving in the open one)
   marks it read.
 - **Views.** `ChannelView` pages back with `before=<oldest id>` when scrolled to the top (the
-  scroll position is kept), `ThreadView` shows a message with its replies, `MessageItem` has
+  scroll position is kept), `ThreadView` shows a message with its replies (both read their pages
+  through `useMessageHistory`: a refetch keeps the older pages the user loaded, except after a
+  resync, where events were missed and older pages may hold edited or deleted messages, so only
+  the newest page is kept; only the newest request applies its answer), `MessageItem` has
   reply, edit and delete (own messages), `MessageScroller` adds the day separators.
 - **Composer.** A contenteditable element, because a textarea cannot hold chips. `#` opens
   `CardPicker` (search through `/api/search`, so only cards of boards the user belongs to),
