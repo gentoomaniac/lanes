@@ -2061,6 +2061,25 @@ old "my cards" list of the settings (assigned cards are `assigned=true`). Decisi
   to allow dragging; the change itself still goes through `PATCH /api/cards/{id}`, which checks
   the role again.
 
+### Workspace page
+
+`/cards` ("Cards" in the top bar; the account menu on phones, where the bar has no room, and the
+old `/settings/cards` redirects there). It is a page of its own, not a settings page: the views
+need the full width. Its controls live in the URL (`?view=calendar`, `?scope=personal|team:<id>`,
+`?assigned=true`), so a link keeps them.
+
+- **Scope selector:** "All my boards", "Personal boards" and one entry per team of the user;
+  "Only cards assigned to me" is a checkbox next to it.
+- **Table** shows the first 500 cards by due date with a Board column; a note says when the list
+  was cut. **Calendar** loads the visible days (`due_from`/`due_to`) and refetches when the user
+  moves to another month or week.
+- Clicking a card opens it on its board (`/b/<id>/c/<card>`); an editor can drag a card in the
+  calendar to another day, which sends the same `PATCH /api/cards/{id}` as the board calendar.
+- **Offline:** nothing of this page is saved for offline reading (it spans boards, which the
+  offline copy does not); it says so. The views of a single board do work offline, see below.
+- The workspace page does not follow live events: they are per board, and one stream per tab
+  already serves the board page and the chat. It loads again when the controls change.
+
 ## Board layout
 
 Asked for by the user on 2026-12-15 with a screenshot of a Trello board as the layout to improve
@@ -2720,13 +2739,13 @@ Built; sections of features that do not exist are not offered.
 - **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password, storage;
   the OIDC link returns here), `/settings/activity` (the changes I made, `GET /api/me/activity`,
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
-  `/settings/cards` (the open cards I am a member of, due ones first, `GET /api/me/cards`),
   `/settings/preferences`, labelled "Settings" (appearance, colour theme, offline reading,
   notifications with the desktop notifications and auto-watch) and `/settings/applications` (API
   tokens, bots, and the Trello connection with Disconnect and a link to the import page). The
   components of the old dialog moved unchanged (the Trello section of Applications is new); `useProfilePatch` is the profile save they share.
-  The activity and cards lists only show boards the user can still read and, for activity, only
-  what the board's activity setting lets the user see (see the API table).
+  The activity list only shows boards the user can still read and only what the board's activity
+  setting lets the user see (see the API table). The old `/settings/cards` leads to `/cards`, the
+  workspace page of "Calendar and table views".
 - **Team pages.** `/settings/teams/{id}/boards`, `members` and `settings` replace `/t/{id}`
   (which redirects to the boards): Boards (the tiles, create board), Members (roles, add, remove,
   leave) and Settings (name and description, the team's bots, invite links in `invite` mode, delete

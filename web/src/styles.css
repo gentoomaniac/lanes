@@ -361,6 +361,24 @@ label input {
   font-weight: 500;
 }
 
+/* The top bar has no room for a second link on a phone, which finds Cards in the account menu instead. */
+.topbar-link.wide-only,
+.menu-item.phone-only {
+  display: none;
+}
+
+@media (min-width: 601px) {
+  .topbar-link.wide-only {
+    display: inline;
+  }
+}
+
+@media (max-width: 600px) {
+  .menu-item.phone-only {
+    display: flex;
+  }
+}
+
 .topbar-link:hover,
 .topbar .icon-button:hover,
 .chat-rail-button:hover,

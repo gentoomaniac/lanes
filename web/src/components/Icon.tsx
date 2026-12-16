@@ -25,6 +25,9 @@ const PATHS = {
   link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
   bell: "M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21a2 2 0 0 0 4 0",
+  board: "M4 4h6v16H4zM14 4h6v10h-6z",
+  table: "M3 5h18v14H3zM3 10h18M3 15h18M9 5v14",
+  calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
   eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
 } as const;
 

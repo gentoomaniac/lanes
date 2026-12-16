@@ -2124,7 +2124,6 @@ try {
   if (!(await page.$('nav[aria-label="Settings"]'))) problems.push("settings: the sidebar is not a labelled nav landmark");
   const pages = [
     ["/settings/activity", "Activity"],
-    ["/settings/cards", "Cards"],
     ["/settings/preferences", "Settings"],
     ["/settings/applications", "Applications"],
     [`/settings/teams/${platformId}/boards`, "Platform"],
