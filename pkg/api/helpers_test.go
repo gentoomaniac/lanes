@@ -325,6 +325,19 @@ func waitForState(t *testing.T, what string, condition func() (bool, any)) {
 	}
 }
 
+// quietPeriod is how long settle waits.
+const quietPeriod = 300 * time.Millisecond
+
+// settle gives the server's background work time to run, for a test that asserts that nothing
+// happens (no second fetch, no mail) or whose effect nothing observable marks. There is nothing to
+// poll for in those cases, so the wait is a guess: it can only let a wrong "nothing" pass, never
+// fail a right one. why says what should not happen; it shows in the log of a failing test.
+func settle(t *testing.T, why string) {
+	t.Helper()
+	t.Logf("waiting %v: %s", quietPeriod, why)
+	time.Sleep(quietPeriod)
+}
+
 // waitForLockWaits returns once n transactions of the test database wait for a lock: the test then
 // knows that they reached their lock, without guessing how long that takes.
 func waitForLockWaits(t *testing.T, e *env, n int) {

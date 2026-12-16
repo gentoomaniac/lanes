@@ -3,7 +3,6 @@ package api_test
 import (
 	"net/http"
 	"testing"
-	"time"
 )
 
 // A team change waits for the team lock; while it waits, the actor loses the role it was let in
@@ -60,7 +59,7 @@ func TestTeamChangesRecheckTheActorsRoleUnderTheLock(t *testing.T) {
 
 			status := make(chan int)
 			go func() { status <- tc.do(bob, team, carol.id) }()
-			time.Sleep(300 * time.Millisecond) // the request is waiting for the team lock
+			waitForLockWaits(t, e, 1) // the request is waiting for the team lock
 			if err := tx.Commit(t.Context()); err != nil {
 				t.Fatal(err)
 			}

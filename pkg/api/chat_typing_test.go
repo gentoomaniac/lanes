@@ -116,7 +116,7 @@ func TestTypingIsAnnouncedAgainAfterTheInterval(t *testing.T) {
 
 	f.bob.typeIn(f.teamChannel, nil)
 	adas.next()
-	time.Sleep(lim.TypingInterval)
+	time.Sleep(lim.TypingInterval) // the interval has to pass for real: the server reads the clock
 	f.bob.typeIn(f.teamChannel, nil)
 	if got := adas.next(); got["type"] != "typing" || got["channel_id"] != f.teamChannel {
 		t.Errorf("after the interval: %v", got)
