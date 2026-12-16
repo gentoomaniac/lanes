@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
-type ArchiveOrigin = "settings" | "lane";
+type ArchiveOrigin = "settings" | "lane" | "button";
 
 interface BoardPanelsValue {
   /** Where the open archive panel was opened from, null while it is closed. The panel from the settings can go back there. */

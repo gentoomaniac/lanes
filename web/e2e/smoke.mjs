@@ -781,6 +781,16 @@ try {
   await shot("05h-offline-board-dark");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await shot("05h-offline-board-phone");
+  // On a phone the archive button sits above the chat launcher, so both stay clickable.
+  const coveredOnPhone = await page.evaluate(() =>
+    [".chat-rail-button", ".archive-button"].filter((selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return false;
+      const box = element.getBoundingClientRect();
+      return !element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }),
+  );
+  if (coveredOnPhone.length) problems.push(`phone board: covered buttons ${coveredOnPhone.join(", ")}`);
   await page.setViewport({ width: 1280, height: 800 });
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
   // Leaving the phone emulation reloads the page.
@@ -1354,6 +1364,12 @@ try {
   await page.waitForSelector(".side-panel");
   // From the lane the panel only closes; from the board settings it also goes back to them.
   if (await page.$('.side-panel [aria-label="Back"]')) problems.push("archive panel: back arrow when opened from the lane");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".side-panel", { hidden: true });
+  // The corner button opens the same panel and hides while it is open.
+  await page.click('.board-page [aria-label="Open the archive"]');
+  await page.waitForSelector(".side-panel");
+  if (await page.$('.board-page [aria-label="Open the archive"]')) problems.push("archive button: still shown with the panel open");
   await page.keyboard.press("Escape");
   await page.waitForSelector(".side-panel", { hidden: true });
   await openBoardSettings("archive");

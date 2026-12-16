@@ -591,8 +591,10 @@ Later on 2026-12-15:
   The lane (`ArchiveLane`) lists archived lists (with their card counts) and then archived cards
   (with their list), 50 at a time with "Show more"; it is read-only (no drag, no add card), cards
   open read-only in the card dialog, and editors restore or delete for good (in-app confirm). The
-  panel (`ArchivePanel`, opened from "Open archive" in the board settings or from the lane's
-  search button) is built on the reusable `SidePanel` shell (header with optional back arrow and
+  panel (`ArchivePanel`, opened from "Open archive" in the board settings, from the lane's
+  search button, or from the round archive button in the board's lower right corner, which every
+  reader of the board sees while no side panel is open; user, 2026-12-16: "The archive is hard to
+  reach") is built on the reusable `SidePanel` shell (header with optional back arrow and
   close, tabs, scrolling body; overlays the right 360 px of the board, full width on phones; Esc
   closes it unless a dialog is open) that the board activity view will use too. Opened from the
   settings' "Open archive" it has a back arrow that returns to the settings; opened from the

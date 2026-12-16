@@ -454,6 +454,36 @@
   z-index: 40;
 }
 
+/* The archive button sits in the board's lower right corner, above the lanes' scrollbar. */
+.archive-button {
+  position: absolute;
+  right: 16px;
+  bottom: 24px;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-raised);
+  cursor: pointer;
+}
+
+.archive-button:hover {
+  background: var(--surface-hover);
+}
+
+/* On phones the chat launcher takes the corner, so the archive button sits just above it. */
+@media (max-width: 640px) {
+  .archive-button {
+    right: max(18px, calc(env(safe-area-inset-right) + 4px));
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 60px);
+  }
+}
+
 .toast {
   position: absolute;
   bottom: 16px;
