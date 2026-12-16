@@ -232,3 +232,9 @@
    naming the limit and its file is removed; the check runs in the upload transaction with the
    uploader's row locked, so parallel uploads can't slip past. Usage shows in the profile and
    the Users tab. Sonnet review approved.
+53. **Login throttling for real accounts** (2026-12-16, from a GPT 6.1 Sol review). Made-up
+   emails could fill the capped per-account login limiter and leave real accounts unthrottled.
+   A lookup before bcrypt now sends real accounts to their own limiter (no cap; only real
+   accounts can create keys) and made-up emails to the capped one; both answer the same 429.
+   Password change and sudo checks are uncapped too. The residual enumeration once 50,000
+   made-up emails were sent is documented. Reviewed by Sonnet and GPT 6.1 Sol.

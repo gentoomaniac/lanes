@@ -19,11 +19,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
    connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
    replacing the team page layout. Sections for unbuilt features appear when they are built.
-5. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
-   account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
-   separate counters for existing accounts after the lookup and before bcrypt, so made-up
-   emails can't use up their room; weigh the enumeration trade-off.
-6. **Offline copies drop boards that lost access** (user, 2026-12-16: "When the app comes online
+5. **Offline copies drop boards that lost access** (user, 2026-12-16: "When the app comes online
    the server might want to send an event that lets the app remove the board ... Important is
    that there's no more updates"). Today a saved board is only cleared when the app reads it
    and gets 403/404. When the app comes back online (and on a live access-revoked event), check
