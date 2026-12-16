@@ -170,7 +170,9 @@ func (s *Server) registerCardRoutes() {
 }
 
 type createCardRequest struct {
-	Title string `json:"title"`
+	Title string `json:"title" doc:"Required, unless the card is made from a template: then it defaults to the template's."`
+	// TemplateID makes the card a copy of a template card of the same board.
+	TemplateID string `json:"template_id" doc:"A template card of the same board: its description, cover colour, labels and checklists (unchecked) are copied."`
 }
 
 func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -187,11 +189,17 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	title := strings.TrimSpace(body.Title)
-	if title == "" {
+	if title == "" && body.TemplateID == "" {
 		return badRequest("title is required")
 	}
 	if err := checkTitle("title", title); err != nil {
 		return err
+	}
+	templateID := ""
+	if body.TemplateID != "" {
+		if templateID, err = parseID(body.TemplateID); err != nil {
+			return badRequest("template_id must be a template card of this board")
+		}
 	}
 	var cardID string
 	var created cardDetail
@@ -208,15 +216,24 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := s.requireRoomForOpenCard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		position, err := nextPosition(r.Context(), tx, "cards", "list_id", listID)
-		if err != nil {
-			return err
-		}
-		err = tx.QueryRow(r.Context(),
-			`INSERT INTO cards (list_id, board_id, title, position, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			listID, boardID, title, position, me.ID).Scan(&cardID)
-		if err != nil {
-			return err
+		activityData := map[string]any{"list_id": listID, "title": title}
+		if templateID != "" {
+			if cardID, title, err = copyTemplateCard(r.Context(), tx, boardID, listID, templateID, title, me.ID); err != nil {
+				return err
+			}
+			activityData["title"] = title
+			activityData["template_id"] = templateID
+		} else {
+			position, err := nextPosition(r.Context(), tx, "cards", "list_id", listID)
+			if err != nil {
+				return err
+			}
+			err = tx.QueryRow(r.Context(),
+				`INSERT INTO cards (list_id, board_id, title, position, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+				listID, boardID, title, position, me.ID).Scan(&cardID)
+			if err != nil {
+				return err
+			}
 		}
 		if err := refreshCardLinks(r.Context(), tx, cardID); err != nil {
 			return err
@@ -225,8 +242,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_created",
-			Data: map[string]any{"list_id": listID, "title": title},
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_created", Data: activityData,
 		})
 		if err != nil {
 			return err
