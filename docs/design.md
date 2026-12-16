@@ -805,7 +805,7 @@ contract. Plan, in three steps:
      with `Retry-After: 60`. Each token request is logged (info) with token id, method and path,
      never the secret.
    - Deviation from the plan: none. The settings page with a sidebar is still to come, so
-     the tokens are managed in the profile dialog.
+     the tokens are managed on the Applications settings page.
    - **OpenAPI.** `GET /api/openapi.json` (OpenAPI 3.1, no login) is generated at start-up
      (`pkg/api/openapi.go`) from the registered routes and an operation descriptor per route in
      `openapi_operations.go`: operationId, a short description written for people and LLM
@@ -956,8 +956,8 @@ Decisions:
   (public) to show the team; unknown, expired, used and revoked links all answer `valid: false`.
 - A use is taken inside the sign-up transaction, so a sign-up that fails (duplicate email) keeps
   the link usable, and two sign-ups cannot take the last use together.
-- Invites may be created in every mode (they are harmless outside `invite` mode); the team page
-  only offers them in `invite` mode.
+- Invites may be created in every mode (they are harmless outside `invite` mode); the team's
+  Settings page only offers them in `invite` mode.
 - Races between admin changes and sessions are closed with row locks: login holds the user row
   `FOR NO KEY UPDATE` while it checks and creates the session (`FOR SHARE` would deadlock two
   logins of one user), deactivation and reset hold it `FOR UPDATE` and delete the sessions
@@ -1725,7 +1725,7 @@ Built. Members upload a picture; everywhere a person is shown, the picture repla
 - **Frontend.** One `Avatar` component (`size`: sm 24 px, md 32 px, lg 48 px) shows the image
   with the user's name as `alt` text, and falls back to the initials on the colour when there is
   no `avatar_url` or the image fails to load. `AvatarStack` shows overlapping circles with a
-  ring in the surface colour, at most `max` of them and a "+N" circle. The profile dialog
+  ring in the surface colour, at most `max` of them and a "+N" circle. The Profile settings page
   has "Change avatar" (file picker, preview, upload progress, "Remove", errors for a wrong type
   or a file over 5 MB), next to the colour swatches, which stay as the fallback.
   A changed avatar reaches open board views on the next load, like a changed name or colour (no
@@ -1988,15 +1988,15 @@ cards you create. Built as part of the activity log task. Defaults taken:
   badge (99+ above 99) comes from `GET /api/notifications/unread-count` and the stream's
   `notification` frames (`followNotifications` in `liveEvents.ts`, with a resync after every
   interruption). The panel is a popover with "Only show unread" (on by default), a "..." menu
-  (Mark all as read, Notification settings, which opens the profile dialog), entries with the
+  (Mark all as read, Notification settings, which opens the Settings page), entries with the
   actor's avatar (a clock for system entries), the sentence from `describe.ts`, board and time,
   a button to mark one entry read, "Load more" paging and an empty state with a small SVG. An
   entry stays in the list after it was read until the panel is reloaded. Clicking opens the
-  card (or board, team page) and marks it read; a chat mention opens the chat on its channel
+  card (or board, team's Boards page) and marks it read; a chat mention opens the chat on its channel
   (window event `lanes:open-chat`, handled by `ChatProvider`). On screens up to 640 px the
   panel is as wide as the screen. Watch buttons (members only, `canWatch` in the board
   context): card dialog, list menu, board header; watched cards and lists show an eye. The
-  settings are a section of the profile dialog.
+  settings are a section of the Settings page.
 - **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
   tokens; the comment composer has no picker for them yet.
 
@@ -2016,8 +2016,8 @@ is open, with the kinds chosen in the user settings. Built on the browser's Noti
   permission (needs the click). Then one switch per kind (chat messages in my channels, mentions,
   updates on watched cards, being added to a card, board or team, due soon, all on) and "only when
   the Lanes tab is hidden" (on). They live on the server, so they follow the user to every browser;
-  the permission is per browser. The section sits in the Notifications fieldset of the profile
-  dialog (`BrowserNotificationSettings`); it saves at once and tells the other tabs through a
+  the permission is per browser. The section sits in the Notifications fieldset of the Settings
+  page (`BrowserNotificationSettings`); it saves at once and tells the other tabs through a
   `BroadcastChannel`, so the tab that shows the notifications uses them without a reload.
 - **Kinds** (`policy.ts`, pure and unit tested): by `reason` of the entry: mention, added, due,
   else a card update. A chat mention reaches the user as a `notification` frame (`chat_mentioned`)
@@ -2331,7 +2331,7 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
 
 - **A choice per device** (`web/src/offlineSaving.ts`). Saving is **on by default in an installed
   app** (`display-mode: standalone`) and **off in a browser tab**, where the computer may be
-  shared. The profile has the switch "Keep boards for offline reading on this device" (kept in
+  shared. The Settings page has the switch "Keep boards for offline reading on this device" (kept in
   `localStorage`, and in memory first, so the switch shows what is in force even when storing it
   fails; it then says so). While it is off the worker keeps the shell only; turning it off deletes
   what was saved.
@@ -2427,7 +2427,7 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
 
 ## Colour themes
 
-Everybody can pick a colour theme in the profile dialog; it is separate from the light, dark or
+Everybody can pick a colour theme on the Settings page; it is separate from the light, dark or
 system mode (`users.theme`), so every theme has both. Board backgrounds stay per board and are
 never changed by a theme.
 
@@ -2452,7 +2452,7 @@ never changed by a theme.
   (synced across devices) wins. The `theme-color` metas of `index.html` follow the theme's top bar
   (in the app's light or dark mode, not the system's), so the browser and the installed app are
   painted in it.
-- **Custom themes and sharing:** the profile dialog edits a custom theme with colour inputs
+- **Custom themes and sharing:** the Settings page edits a custom theme with colour inputs
   (primary, top bar, optional page), shows a miniature and the contrast of the result, and takes a
   theme string, a preset name or a theme link as pasted text. "Copy theme" puts the string and a link
   (`/?theme=<string>`) on the clipboard. Everyone sees and can share every preset and custom theme,
@@ -2464,10 +2464,51 @@ never changed by a theme.
 - **Instance default:** instance admins pick the default colour theme in the server settings
   (General tab: a preset or a theme string; setting `default_color_theme`, validated like a user's
   theme). Everybody who picked none, new accounts included, wears it; a user's own choice wins and
-  "Use the default theme" in the profile goes back to it. It is public through
+  "Use the default theme" on the Settings page goes back to it. It is public through
   `GET /api/auth/registration`, so the login page already has it.
 - **Top bar tokens:** the bar has its own `--topbar-*` variables (background, text, accent for the
   logo, action button), so a theme can paint it in a colour; they default to the page's.
+
+## Settings pages
+
+Asked for by the user on 2026-12-15 (a screenshot of a settings sidebar with "Personal settings"
+and "Workspace" sections): `/settings/...` pages replace the profile dialog and the team page.
+Built; sections of features that do not exist are not offered.
+
+- **Layout** (`web/src/pages/settings/`). `SettingsLayout` is a left sidebar (`<nav aria-label=
+  "Settings">`, one `<section>` per group, the current page marked with `aria-current="page"`)
+  beside the page. Up to 640 px the sidebar is hidden behind a button that names the current page
+  ("Personal settings: Profile") and closes again when a page is picked. The groups come from
+  `settingsSections` (`sections.ts`, unit-tested): "Personal settings", one group per team the user
+  is in (named like the team), and for instance admins "Administration" with a link to the server
+  settings (`/admin`, which keeps its own tabs). Every page has its own address, so back and
+  forward work.
+- **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password, storage;
+  the OIDC link returns here), `/settings/activity` (the changes I made, `GET /api/me/activity`,
+  newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
+  `/settings/cards` (the open cards I am a member of, due ones first, `GET /api/me/cards`),
+  `/settings/preferences`, labelled "Settings" (appearance, colour theme, offline reading,
+  notifications with the desktop notifications and auto-watch) and `/settings/applications` (API
+  tokens, bots, and the Trello connection with Disconnect and a link to the import page). The
+  components of the old dialog moved unchanged (the Trello section of Applications is new); `useProfilePatch` is the profile save they share.
+  The activity and cards lists only show boards the user can still read and, for activity, only
+  what the board's activity setting lets the user see (see the API table).
+- **Team pages.** `/settings/teams/{id}/boards`, `members` and `settings` replace `/t/{id}`
+  (which redirects to the boards): Boards (the tiles, create board), Members (roles, add, remove,
+  leave) and Settings (name and description, the team's bots, invite links in `invite` mode, delete
+  team). `TeamLayout` loads the team once and the three pages share it; a rename, leave or
+  delete refreshes the sidebar's team list. Links to a team (home page, notifications, board
+  settings, create team) go to `teamPath`.
+- **Entry points.** The avatar menu's "Profile and settings" goes to `/settings/profile`, the
+  notification panel's "Notification settings" to `/settings/preferences`. The service worker
+  treats `/settings/...` as an app page.
+- **Offline.** The pages whose data is not kept for offline reading (activity, cards,
+  applications) say "... is not available offline" (`OnlineOnly`). Profile, Settings and the team
+  pages open from the saved `/api/me` and `/api/teams` answers; saving a change is refused with the
+  usual offline message.
+- **Left out for now:** the activity and cards pages are not live (they load when opened), the
+  cards list is capped at 200 without paging, and activity lines do not name lists or people
+  (the rows carry ids only, `describeChange` without a board view says "moved a card").
 
 ## Repository layout
 

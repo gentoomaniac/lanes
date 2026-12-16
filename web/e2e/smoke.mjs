@@ -128,6 +128,24 @@ async function openBoardMenu() {
   throw new Error("the board settings did not open after 3 clicks on the board menu");
 }
 
+/** Clicks a link of the settings sidebar; on a phone the sidebar is a menu that opens first. */
+async function goToSettingsPage(path, target = page) {
+  await target.waitForSelector(".settings-menu-toggle");
+  const isMenu = await target.$eval(".settings-menu-toggle", (toggle) => getComputedStyle(toggle).display !== "none");
+  if (isMenu) await target.click(".settings-menu-toggle");
+  await target.click(`.settings-nav a[href="${path}"]`);
+  await target.waitForFunction((path) => document.querySelector('.settings-nav [aria-current="page"]')?.getAttribute("href") === path, { timeout: 5000 }, path);
+}
+
+/** Opens a settings page from the avatar menu, then the sidebar. */
+async function openSettingsPage(path, target = page) {
+  await target.waitForSelector(".topbar .avatar-button");
+  await target.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Profile", target);
+  await target.waitForSelector(".settings-page h1");
+  if (path !== "/settings/profile") await goToSettingsPage(path, target);
+}
+
 /** Answers the in-app confirm dialog by the label of one of its buttons. */
 async function answerConfirm(buttonText) {
   await page.waitForSelector(".confirm-dialog");
@@ -415,7 +433,7 @@ try {
   await clickText(".popover .menu-item", "Create team");
   await typeInto('.dialog input', "Platform");
   await page.click(".dialog button.primary");
-  await page.waitForSelector(".member-row");
+  await page.waitForSelector(".tile-create");
   await shot("01-team");
 
   step("create board in the team");
@@ -634,12 +652,9 @@ try {
   await page.setCookie(...sessionCookies);
 
   await openAndSave(savedBoardUrl, savedBoardPath);
-  await page.click(".topbar .avatar-button");
-  await clickText(".popover .menu-item", "Profile");
-  await clickText(".dialog label", "Keep boards for offline reading");
+  await openSettingsPage("/settings/preferences");
+  await clickText(".settings-page label", "Keep boards for offline reading");
   await waitForSavedData(false, null);
-  await page.keyboard.press("Escape");
-  await page.waitForSelector(".dialog", { hidden: true });
   if ((await page.evaluate(() => localStorage.getItem("lanes-offline-saving"))) !== "off") problems.push("the offline reading switch did not turn off");
   await page.goto(savedBoardUrl);
   await page.waitForSelector(".card-front");
@@ -703,15 +718,13 @@ try {
   // A picture that is still loading right after the reload is not a failure.
   const avatarImageLoads = (selector) =>
     page.waitForFunction((selector) => { const img = document.querySelector(`${selector} img`); return img?.complete && img.naturalWidth > 0; }, { timeout: 5000 }, selector).then(() => true, () => false);
-  await page.click(".topbar .avatar-button");
-  await clickText(".popover .menu-item", "Profile");
+  await openSettingsPage("/settings/profile");
   await page.waitForSelector('input[aria-label="Avatar picture"]', { hidden: true });
   await (await page.$('input[aria-label="Avatar picture"]')).uploadFile(photoPath);
   // "Remove" is only offered once the upload is done.
-  await page.waitForFunction(() => [...document.querySelectorAll(".dialog button")].some((button) => button.textContent === "Remove"));
-  await page.keyboard.press("Escape");
-  await page.waitForSelector(".dialog", { hidden: true });
-  // The board view loads the members once, like their names and colours: a reload shows the change.
+  await page.waitForFunction(() => [...document.querySelectorAll(".settings-page button")].some((button) => button.textContent === "Remove"));
+  // Back leads to the board; the board view loads the members once, like their names and colours: a reload shows the change.
+  await page.goBack();
   await page.reload();
   await page.waitForSelector(".card-front .card-members .avatar");
   if (!(await avatarImageLoads(".topbar .avatar"))) problems.push("avatar: the top bar does not show the uploaded picture");
@@ -727,12 +740,11 @@ try {
   await page.setViewport({ width: 1280, height: 800 });
   // Leaving the phone emulation reloads the page.
   await page.waitForSelector(".topbar .avatar-button");
-  await page.click(".topbar .avatar-button");
-  await clickText(".popover .menu-item", "Profile");
+  await openSettingsPage("/settings/profile");
   await shot("05-avatar-profile-light");
-  await clickText(".dialog button", "Remove");
-  await page.waitForFunction(() => !document.querySelector(".dialog .avatar img"));
-  await page.keyboard.press("Escape");
+  await clickText(".settings-page button", "Remove");
+  await page.waitForFunction(() => !document.querySelector(".settings-page .avatar img"));
+  await page.goBack();
   await page.reload();
   await page.waitForSelector(".card-front .card-members .avatar");
   if (await avatarImage(".topbar .avatar")) problems.push("avatar: the top bar still shows the picture after removing it");
@@ -742,10 +754,6 @@ try {
   const boardUrl = page.url();
   const topbarColor = () => page.$eval(".topbar", (bar) => getComputedStyle(bar).backgroundColor);
   const waitForTopbar = (rgb) => page.waitForFunction((rgb) => getComputedStyle(document.querySelector(".topbar")).backgroundColor === rgb, { timeout: 5000 }, rgb);
-  const openProfileDialog = async () => {
-    await page.click(".topbar .avatar-button");
-    await clickText(".popover .menu-item", "Profile");
-  };
   const patchMe = (patch) =>
     page.evaluate(
       (patch) => fetch("/api/me", { method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "lanes" }, body: JSON.stringify(patch) }).then((response) => response.status),
@@ -764,7 +772,7 @@ try {
       value,
     );
 
-  await openProfileDialog();
+  await openSettingsPage("/settings/preferences");
   await clickText(".theme-tile", "Olleet");
   await waitForTopbar("rgb(0, 121, 191)");
   if ((await colorThemeOfMe()) !== "olleet") problems.push("themes: picking a preset is not stored on the server");
@@ -776,27 +784,25 @@ try {
   if (await page.$(".theme-checks .fail")) problems.push("themes: the contrast guard let a custom theme fall below AA");
   await page.$eval(".theme-checks", (el) => el.scrollIntoView({ block: "center" }));
   await shot("07a-theme-editor-light");
-  await clickText(".dialog button", "Use custom theme");
+  await clickText(".settings-page button", "Use custom theme");
   await waitForTopbar("rgb(122, 31, 92)");
   if ((await colorThemeOfMe()) !== "#7a1f5c,#7a1f5c") problems.push("themes: the custom theme is not stored");
   await setColor("Primary", "#ffff00");
   await page.waitForFunction(() => [...document.querySelectorAll('.theme-section [role="status"]')].some((note) => note.textContent.includes("adjusted")));
-  await clickText(".dialog button", "Use custom theme");
+  await clickText(".settings-page button", "Use custom theme");
   const primaryAfterGuard = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--primary").trim());
   if (primaryAfterGuard === "#ffff00") problems.push("themes: a yellow primary was applied unguarded (white text on it would be unreadable)");
 
   // Pasting: junk is refused with a message, a theme string is used.
   await page.type('input[aria-label="Paste a theme"]', "javascript:alert(1)");
-  await clickText(".dialog button", "Use pasted theme");
+  await clickText(".settings-page button", "Use pasted theme");
   await page.waitForFunction(() => [...document.querySelectorAll('.theme-section [role="status"]')].some((note) => note.textContent.includes("not a theme")));
   await page.$eval('input[aria-label="Paste a theme"]', (input) => (input.value = ""));
   await page.type('input[aria-label="Paste a theme"]', "#0E7490,#0F3D4C");
-  await clickText(".dialog button", "Use pasted theme");
+  await clickText(".settings-page button", "Use pasted theme");
   await waitForTopbar("rgb(15, 61, 76)");
   if ((await colorThemeOfMe()) !== "#0e7490,#0f3d4c") problems.push("themes: a pasted theme string is not stored in its canonical form");
   const shareString = await page.$eval('input[aria-label="Theme string"]', (input) => input.value);
-  await page.keyboard.press("Escape");
-  await page.waitForSelector(".dialog", { hidden: true });
 
   await page.reload();
   await page.waitForSelector(".topbar");
@@ -1947,8 +1953,7 @@ try {
   }, email);
   await freshPage.goto(baseUrl);
   await freshPage.waitForSelector(".topbar .avatar-button");
-  await freshPage.click(".topbar .avatar-button");
-  await clickText(".popover .menu-item", "Profile", freshPage);
+  await openSettingsPage("/settings/applications", freshPage);
   await freshPage.waitForSelector("#api-tokens");
   await freshPage.type('#api-tokens input[aria-label="Token name"]', "needs the password");
   await freshPage.click("#api-tokens form .button");
@@ -1956,7 +1961,7 @@ try {
   await freshPage.screenshot({ path: `${shotsDir}/06d-password-prompt-light.png` });
   await freshPage.keyboard.press("Escape");
   await freshPage.waitForSelector(".confirm-dialog", { hidden: true });
-  if (!(await freshPage.$("#api-tokens"))) problems.push("password prompt: Escape also closed the profile dialog under it");
+  if (!(await freshPage.$("#api-tokens"))) problems.push("password prompt: Escape also left the settings page under it");
   await freshPage.click("#api-tokens form .button");
   await freshPage.waitForSelector(".confirm-dialog input[type=password]");
   await freshPage.type(".confirm-dialog input[type=password]", "correct horse battery");
@@ -1995,9 +2000,7 @@ try {
 
   step("API tokens: create in the profile, use with fetch, revoke, 401");
   const openProfile = async () => {
-    await page.waitForSelector(".topbar .avatar-button");
-    await page.click(".topbar .avatar-button");
-    await clickText(".popover .menu-item", "Profile");
+    await openSettingsPage("/settings/applications");
     await page.waitForSelector("#api-tokens");
   };
   const showTokens = () => page.$eval("#api-tokens", (el) => el.scrollIntoView({ block: "end" }));
@@ -2012,7 +2015,6 @@ try {
   await showTokens();
   await shot("06c-api-tokens-light");
   if ((await apiStatus(apiToken)) !== 200) problems.push("API token did not work against /api/boards");
-  await page.keyboard.press("Escape");
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await page.waitForSelector(".topbar .avatar-button");
   await openProfile();
@@ -2020,27 +2022,69 @@ try {
   await shot("06c-api-tokens-phone");
   await page.setViewport({ width: 1280, height: 800 });
   await page.waitForSelector(".topbar .avatar-button");
-  await openProfile();
-  await clickText(".dialog .segmented button", "Dark");
+  await openSettingsPage("/settings/preferences");
+  await clickText(".settings-page .segmented button", "Dark");
+  await goToSettingsPage("/settings/applications");
   await sleep(300);
   await showTokens();
   await shot("06c-api-tokens-dark");
-  await clickText(".dialog .segmented button", "Light");
+  await goToSettingsPage("/settings/preferences");
+  await clickText(".settings-page .segmented button", "Light");
+  await goToSettingsPage("/settings/applications");
   await sleep(300);
   await clickText("#api-tokens .member-row button", "Revoke");
   await answerConfirm("Revoke token");
   await page.waitForSelector("#api-tokens .member-row", { hidden: true });
   if ((await apiStatus(apiToken)) !== 401) problems.push("revoked API token still works");
-  await page.keyboard.press("Escape");
+
+  step("settings pages: the sidebar leads to every page and marks the current one, back and forward work, it is a menu on a phone");
+  const platformId = (await api("/teams")).find((team) => team.name === "Platform").id;
+  const isAdmin = (await api("/me")).is_admin;
+  const currentLink = () => page.$eval('.settings-nav [aria-current="page"]', (link) => link.getAttribute("href")).catch(() => null);
+  const headingIs = async (text) => page.waitForFunction((text) => document.querySelector(".settings-page h1")?.textContent === text, { timeout: 5000 }, text).then(() => true, () => false);
+  await openSettingsPage("/settings/profile");
+  if (!(await page.$('nav[aria-label="Settings"]'))) problems.push("settings: the sidebar is not a labelled nav landmark");
+  const pages = [
+    ["/settings/activity", "Activity"],
+    ["/settings/cards", "Cards"],
+    ["/settings/preferences", "Settings"],
+    ["/settings/applications", "Applications"],
+    [`/settings/teams/${platformId}/boards`, "Platform"],
+    [`/settings/teams/${platformId}/members`, "Platform"],
+    [`/settings/teams/${platformId}/settings`, "Platform"],
+  ];
+  for (const [path, heading] of pages) {
+    await goToSettingsPage(path);
+    if (!(await headingIs(heading)) || (await currentLink()) !== path || new URL(page.url()).pathname !== path) problems.push(`settings: ${path} did not open as the current page (${await currentLink()})`);
+  }
+  if (isAdmin !== Boolean(await page.$('.settings-nav a[href="/admin"]'))) problems.push("settings: the server settings link is not shown to exactly the instance admins");
+  await page.goBack();
+  if ((await currentLink()) !== `/settings/teams/${platformId}/members`) problems.push("settings: Back did not return to the previous page");
+  await page.goForward();
+  if ((await currentLink()) !== `/settings/teams/${platformId}/settings`) problems.push("settings: Forward did not return to the next page");
+  await page.goto(`${baseUrl}/settings/activity`);
+  await page.waitForSelector(".settings-page .archive-item");
+  await page.goto(`${baseUrl}/t/${platformId}`);
+  await page.waitForSelector(".settings-page .tile-create");
+  if (new URL(page.url()).pathname !== `/settings/teams/${platformId}/boards`) problems.push("settings: the old team address did not lead to the team's boards");
+  await shot("06e-settings-light");
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".settings-menu-toggle");
+  if (await page.$eval(".settings-nav", (nav) => getComputedStyle(nav).display !== "none")) problems.push("settings: the sidebar is open on a phone before the menu is opened");
+  await goToSettingsPage("/settings/activity");
+  if (await page.$eval(".settings-nav", (nav) => getComputedStyle(nav).display !== "none")) problems.push("settings: the menu stays open after a page is picked");
+  if ((await currentLink()) !== "/settings/activity") problems.push("settings: the phone menu did not open the page");
+  await shot("06e-settings-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.waitForSelector(".settings-nav");
 
   step("dark theme");
   await page.waitForSelector(".topbar .avatar-button");
-  await page.click(".topbar .avatar-button");
-  await clickText(".popover .menu-item", "Profile");
-  await clickText(".dialog .segmented button", "Dark");
+  await openSettingsPage("/settings/preferences");
+  await clickText(".settings-page .segmented button", "Dark");
   await sleep(300);
   await shot("06-profile-dark");
-  await page.keyboard.press("Escape");
+  await page.goBack();
   await shot("06b-home-dark");
   step("account import in dark and on a phone");
   await trelloAccountScreens("dark", { width: 1280, height: 1500 });

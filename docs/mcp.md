@@ -7,13 +7,13 @@ not exist for the agent. Admin routes and token management are not reachable wit
 
 ## 1. Create a token
 
-Open the profile dialog, "API tokens", pick a name, an expiry and a scope (a read-only token lets the agent look but not change
+Open Settings > Applications, "API tokens", pick a name, an expiry and a scope (a read-only token lets the agent look but not change
 anything) and copy the secret
 (`lanes_...`; it is shown once). Revoke it there when the agent is done. Give agents their own
 token, so that you can revoke it alone.
 
 To give an agent its own identity (its comments and cards name it, and it sees only what it was
-added to), make a bot in the profile dialog or on a team page and create the token there; see
+added to), make a bot on the Applications settings page or a team's Settings page and create the token there; see
 "Bots" in [development.md](development.md#api).
 
 ## 2. Connect an agent

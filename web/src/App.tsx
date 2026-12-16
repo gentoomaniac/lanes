@@ -11,7 +11,13 @@ import { ForcedPasswordChange } from "./pages/ForcedPasswordChange";
 import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordReset";
 import { HomePage } from "./pages/HomePage";
 import { ImportTrelloPage } from "./pages/ImportTrelloPage";
-import { TeamPage } from "./pages/TeamPage";
+import { ActivityPage } from "./pages/settings/ActivityPage";
+import { ApplicationsPage } from "./pages/settings/ApplicationsPage";
+import { MyCardsPage } from "./pages/settings/MyCardsPage";
+import { PreferencesPage } from "./pages/settings/PreferencesPage";
+import { ProfilePage } from "./pages/settings/ProfilePage";
+import { SettingsLayout } from "./pages/settings/SettingsLayout";
+import { TeamBoardsPage, TeamLayout, TeamMembersPage, TeamRedirect, TeamSettingsPage } from "./pages/settings/TeamPages";
 import { TrelloConnectPage } from "./pages/TrelloConnectPage";
 import { useSession } from "./session";
 import { ThemeBanner } from "./theme/ThemeBanner";
@@ -58,7 +64,21 @@ export function App() {
           </Route>
           <Route element={<RequireLogin />}>
             <Route path="/" element={<HomePage />} />
-            <Route path="/t/:teamId" element={<TeamPage />} />
+            <Route path="/t/:teamId" element={<TeamRedirect />} />
+            <Route path="/settings" element={<SettingsLayout />}>
+              <Route index element={<Navigate to="profile" replace />} />
+              <Route path="profile" element={<ProfilePage />} />
+              <Route path="activity" element={<ActivityPage />} />
+              <Route path="cards" element={<MyCardsPage />} />
+              <Route path="preferences" element={<PreferencesPage />} />
+              <Route path="applications" element={<ApplicationsPage />} />
+              <Route path="teams/:teamId" element={<TeamLayout />}>
+                <Route index element={<TeamRedirect />} />
+                <Route path="boards" element={<TeamBoardsPage />} />
+                <Route path="members" element={<TeamMembersPage />} />
+                <Route path="settings" element={<TeamSettingsPage />} />
+              </Route>
+            </Route>
             <Route path="/admin" element={<AdminPage />} />
             <Route path="/import/trello" element={<ImportTrelloPage />} />
             <Route path="/import/trello/connect" element={<TrelloConnectPage />} />

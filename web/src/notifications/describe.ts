@@ -1,3 +1,5 @@
+// With the .ts extension: the node test runner (policy.test.ts imports this file) needs it.
+import { teamPath } from "../pages/settings/sections.ts";
 import type { NotificationEntry } from "./types";
 
 /** An entry as a sentence: the actor, then `action`, the bold `subject` and `suffix`. */
@@ -55,6 +57,6 @@ export function entryPath(entry: NotificationEntry): string | null {
   if (entry.kind === "chat_mentioned") return null;
   if (entry.card && entry.board) return `/b/${entry.board.id}/c/${entry.card.id}`;
   if (entry.board) return `/b/${entry.board.id}`;
-  if (entry.team) return `/t/${entry.team.id}`;
+  if (entry.team) return teamPath(entry.team.id);
   return "/";
 }

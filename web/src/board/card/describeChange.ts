@@ -11,17 +11,19 @@ interface RecordedChange {
 /**
  * What a recorded change says after the name of whoever made it. `card` is how the sentence
  * refers to the card: "this card" in the card's own feed, "a card" on the board, which names
- * the card on a line of its own.
+ * the card on a line of its own. The board's lists and members name what the change mentions;
+ * without them (`null`) the sentence stays general.
  */
-export function describeChange(item: RecordedChange, view: BoardView, card = "this card"): string {
+export function describeChange(item: RecordedChange, view: Pick<BoardView, "lists" | "members"> | null, card = "this card"): string {
   const data = (item.data ?? {}) as Record<string, string | null>;
-  const listTitle = (listId: string | null) => view.lists.find((list) => list.id === listId)?.title ?? "another list";
-  const memberName = (userId: string | null) => view.members.find((member) => member.user_id === userId)?.name ?? "someone";
+  const listTitle = (listId: string | null) => view?.lists.find((list) => list.id === listId)?.title ?? "another list";
+  const memberName = (userId: string | null) => view?.members.find((member) => member.user_id === userId)?.name ?? "someone";
   switch (item.kind) {
+    // Without a board at hand (the lists across boards) the lists are not named.
     case "card_created":
-      return `added ${card} to ${listTitle(data.list_id)}`;
+      return view ? `added ${card} to ${listTitle(data.list_id)}` : `added ${card}`;
     case "card_moved":
-      return `moved ${card} from ${listTitle(data.from_list_id)} to ${listTitle(data.to_list_id)}`;
+      return view ? `moved ${card} from ${listTitle(data.from_list_id)} to ${listTitle(data.to_list_id)}` : `moved ${card}`;
     case "card_archived":
       return `archived ${card}`;
     case "card_restored":
