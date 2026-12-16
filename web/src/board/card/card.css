@@ -343,13 +343,14 @@ h4 {
 }
 
 .comment-new,
-.comment,
-.activity-entry {
+.comment {
   display: flex;
   gap: 10px;
 }
 
 .activity-entry {
+  display: flex;
+  gap: 10px;
   font-size: 13px;
   align-items: center;
 }
