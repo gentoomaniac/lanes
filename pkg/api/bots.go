@@ -328,7 +328,7 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request, me *user) err
 		ownerUserID = &me.ID
 	}
 	var created bot
-	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		hasLiveSession, err := hasSession(r, tx, me.ID)
 		if err != nil {
 			return err
@@ -381,7 +381,7 @@ func (s *Server) manageBot(r *http.Request, me *user, botID string, fn func(tx p
 	// The bot's row is taken with the lock it is changed under, so that two calls on the same bot
 	// (a double click, two team admins) take turns instead of upgrading their locks into a deadlock;
 	// FOR UPDATE also waits for transactions that are putting the bot somewhere (refuseRetiredBot).
-	return s.inTxWithLocks(r.Context(), userLocks{botID: lockUpdate}, func(tx pgx.Tx) error {
+	return s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{botID: lockUpdate}}, func(tx pgx.Tx) error {
 		hasLiveSession, err := hasSession(r, tx, me.ID)
 		if err != nil {
 			return err

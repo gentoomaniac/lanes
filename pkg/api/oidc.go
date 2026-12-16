@@ -472,11 +472,11 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 
 	// Linking and re-authenticating lock the person's row for update at once: it is what they
 	// take later, and a share lock upgraded to it deadlocks with a concurrent sudo.
-	locks := userLocks{}
+	locks := rowLocks{}
 	if pending.userID != nil {
 		locks[*pending.userID] = lockNoKeyUpdate
 	}
-	err = s.inTxWithLocks(withoutAuthentication(r.Context()), locks, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(withoutAuthentication(r.Context()), txPlan{Users: locks}, func(tx pgx.Tx) error {
 		switch pending.purpose {
 		case purposeLink:
 			return s.linkIdentity(r, tx, settings, claims, *pending.userID)
@@ -796,7 +796,7 @@ func (s *Server) listIdentities(w http.ResponseWriter, r *http.Request, me *user
 // person could then no longer log in.
 func (s *Server) unlinkIdentity(w http.ResponseWriter, r *http.Request, me *user) error {
 	provider := r.PathValue("provider")
-	err := s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	err := s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		var hasPassword bool
 		if err := tx.QueryRow(r.Context(), `SELECT password_hash <> $2 FROM users WHERE id = $1`, me.ID, noPasswordHash).Scan(&hasPassword); err != nil {
 			return err

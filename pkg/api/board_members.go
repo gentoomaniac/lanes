@@ -107,7 +107,7 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	err = s.inBoardTxWithLocks(r.Context(), boardID, userLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
+	err = s.inBoardTxWithLocks(r.Context(), boardID, rowLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
 		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
 			return err
 		}

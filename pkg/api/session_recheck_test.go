@@ -134,9 +134,9 @@ func TestSessionLockModeAndPlace(t *testing.T) {
 		_, err = tx.Exec(ctx, `SELECT 1 FROM sessions FOR `+mode+` NOWAIT`)
 		return err == nil
 	}
-	inTx := func(ctx context.Context, locks userLocks, fn func(tx pgx.Tx) error) {
+	inTx := func(ctx context.Context, locks rowLocks, fn func(tx pgx.Tx) error) {
 		t.Helper()
-		if err := s.inTxWithLocks(ctx, locks, fn); err != nil {
+		if err := s.inTxPlanned(ctx, txPlan{Users: locks}, fn); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -153,7 +153,7 @@ func TestSessionLockModeAndPlace(t *testing.T) {
 		}
 		return nil
 	})
-	inTx(requestCtx, userLocks{userID: lockNone}, func(tx pgx.Tx) error {
+	inTx(requestCtx, rowLocks{userID: lockNone}, func(tx pgx.Tx) error {
 		if !canLock("UPDATE") {
 			t.Error("with lockNone the session is not locked before the transaction asks")
 		}

@@ -110,20 +110,15 @@ func (s *Server) inBoardLibraryTx(ctx context.Context, me *user, boardID string,
 		return err
 	}
 	// The uploader is locked FOR NO KEY UPDATE for the quota check, see requireStorageFor.
-	locks := userLocks{}
+	plan := txPlan{Users: rowLocks{}, Teams: rowLocks{}, Boards: []string{boardID}}
+	plan.Users.raise(me.ID, lockNoKeyUpdate)
 	if owner.UserID != nil {
-		locks[*owner.UserID] = lockKeyShare
+		plan.Users.raise(*owner.UserID, lockKeyShare)
 	}
-	locks[me.ID] = lockNoKeyUpdate
-	return s.inTxWithLocks(ctx, locks, func(tx pgx.Tx) error {
-		if owner.TeamID != nil {
-			if err := lockTeam(ctx, tx, *owner.TeamID); err != nil {
-				return err
-			}
-		}
-		if err := lockBoard(ctx, tx, boardID); err != nil {
-			return err
-		}
+	if owner.TeamID != nil {
+		plan.Teams.raise(*owner.TeamID, lockShare)
+	}
+	return s.inTxPlanned(ctx, plan, func(tx pgx.Tx) error {
 		current, err := readBoardOwner(ctx, tx, boardID)
 		if err != nil {
 			return err

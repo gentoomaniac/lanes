@@ -297,7 +297,7 @@ func (s *Server) sendResetLink(w http.ResponseWriter, r *http.Request, me *user)
 	// Both users, in id order, with the strongest lock the steps below need: two admins sending
 	// each other a link would otherwise each hold a share lock on themselves and wait for the
 	// update lock on the other.
-	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate, targetID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate, targetID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}

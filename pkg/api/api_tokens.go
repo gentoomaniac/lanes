@@ -278,7 +278,7 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user
 	}
 	var created apiToken
 	// The lock on the user row also makes the count of active tokens exact.
-	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		// The body may have stalled while an admin reset the password or deactivated the user.
 		// Under the user row lock, the session and the account must still be in order.
 		var mustChangePassword bool
