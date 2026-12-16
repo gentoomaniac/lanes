@@ -496,6 +496,7 @@ func (j *trelloImportJob) finish(ctx context.Context, status, message string) {
 	// ctx has often outlived the server's context, so it needs a deadline of its own.
 	ctx, cancel := context.WithTimeout(ctx, importFinishTimeout)
 	defer cancel()
+	j.s.metrics.jobRan("Trello import", status)
 	j.save(ctx)
 	_, err := j.s.db.Exec(ctx,
 		`WITH ended AS (UPDATE trello_imports SET status = $2, error = $3, finished_at = now() WHERE id = $1)

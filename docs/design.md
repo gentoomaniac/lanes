@@ -874,11 +874,22 @@ Asked by the user on 2026-12-15.
 - **Disabling accounts and bots.** Instance admins can already deactivate people (Users tab);
   bots get the same switch when bot accounts are built, and deactivating a bot stops its
   tokens at once (like `user.revoked` for sessions).
-- **Server metrics.** `GET /metrics` in Prometheus format: request counts and latency by route,
-  open live connections, DB pool, logins and failed logins, notifications sent, mail sent and
-  failed, job runs, users and active users (7 and 30 days), boards and cards. Off by default;
-  enabled with a bearer token in server settings (or `LANES_METRICS_TOKEN`). An admin
-  "Overview" tab shows a few of them (users, active users, boards, storage used, mail status).
+- **Server metrics** (built). `GET /metrics` in Prometheus format, with the series listed in
+  [configuration.md](configuration.md#metrics): requests by route pattern, method and status with
+  their duration, requests in flight, open live streams, the DB pool, background job runs, users,
+  boards, cards and storage sizes, build info and the Go and process collectors. It uses
+  `prometheus/client_golang` (the one dependency of this feature; hand-writing the exposition
+  would also have meant writing the runtime and process collectors) with a registry per server,
+  because tests start many servers in one process. The token is `METRICS_TOKEN`, an environment
+  variable and not a stored setting (this changes the earlier plan of a server setting): the
+  scraper's config and the token are both operator side, next to the other deployment secrets.
+  Without it the endpoint is a 404, a wrong token a 401 (constant-time compare). The request
+  counter is in `withRequestLog`, next to the request log, so a route is counted where it is
+  logged; unmatched paths (404 from the mux) are neither, which keeps junk paths out of the
+  labels. The instance counts scan users, boards, cards and attachments, so they are cached for
+  30 seconds. Not built yet: logins and failed logins, notifications and mail sent, active users
+  over 7 and 30 days.
+  An admin "Overview" tab shows a few of them (users, active users, boards, storage used, mail status).
 - **Instance audit log.** An `audit_log` table, written in the same transaction as the action:
   - security events: logins and failed logins, password changes and resets, sessions revoked,
     tokens and bots created, disabled or revoked, registrations and invites;

@@ -21,6 +21,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `TLS_SELF_SIGNED` (`--tls-self-signed`) | `false` | Lanes serves HTTPS itself with a self-signed certificate; see [Serving HTTPS yourself](#serving-https-yourself) |
 | `TLS_CERT`, `TLS_KEY` | empty | Serve HTTPS with this certificate chain and private key (PEM files) instead |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
+| `METRICS_TOKEN` | empty | Bearer token that opens `GET /metrics` for Prometheus; without it the endpoint answers 404. See [Metrics](#metrics) |
 | `TRUSTED_PROXIES` | empty (the pod sets loopback) | Comma separated IP addresses and CIDR ranges of the reverse proxies in front of Lanes; their `X-Forwarded-For` is believed, so rate limits and logs see the real client; see [Client address](#client-address) |
 | `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
 
@@ -149,6 +150,38 @@ error; from `-vv` (info) on, every API request is logged once it is answered wit
 pattern (`GET /api/cards/{id}`, never the path with its ids), status and duration. `lanes migrate` only
 applies the database migrations. `lanes mcp` is a client of the API and needs no database. The server
 also serves MCP over HTTP at `/mcp` (bearer token); see [mcp.md](mcp.md).
+
+## Metrics
+
+`GET /metrics` serves Prometheus metrics once `METRICS_TOKEN` is set (use a long random value,
+for example `openssl rand -hex 32`); the token goes in an `Authorization: Bearer` header. It
+answers 404 without a token, so a server nobody scrapes shows nothing, and 401 for a wrong one.
+Scrape config:
+
+```yaml
+scrape_configs:
+  - job_name: lanes
+    scheme: https
+    metrics_path: /metrics
+    authorization:
+      credentials: <the METRICS_TOKEN value>   # or credentials_file: /etc/prometheus/lanes-token
+    static_configs:
+      - targets: ["lanes.example.com"]
+```
+
+The series (all `lanes_` except the Go and process ones):
+
+| Series | Meaning |
+|--------|---------|
+| `lanes_http_requests_total{route,method,status}` | Answered requests; `route` is the route pattern (`GET /api/boards/{id}`), never the path |
+| `lanes_http_request_duration_seconds{route,method}` | Histogram of the time to answer |
+| `lanes_http_requests_in_flight` | Requests being answered, live streams included |
+| `lanes_event_streams_open` | Open live event streams (Server-Sent Events) |
+| `lanes_db_pool_*` | Database pool: connections by state, maximum, takes, waits, wait time |
+| `lanes_job_runs_total{job,result}` | Runs of the notification jobs, link preview fetches and Trello imports (`ok`, `error`, or the import's final status) |
+| `lanes_users{state}`, `lanes_boards`, `lanes_cards`, `lanes_file_bytes`, `lanes_database_bytes` | Instance counts and sizes, read from the database at most every 30 seconds |
+| `lanes_build_info{version,commit}` | The running build, value 1 |
+| `go_*`, `process_*` | Go runtime and process statistics |
 
 ## Deployment
 

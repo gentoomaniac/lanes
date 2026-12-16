@@ -44,6 +44,7 @@ type Config struct {
 	// TrelloAPIKey is an initial value too; the stored setting wins.
 	TrelloAPIKey string `help:"Trello API key (a Power-Up key) for importing whole accounts from Trello." env:"TRELLO_API_KEY"`
 	PublicURL    string `help:"Address people reach Lanes at, e.g. https://lanes.example.com. Used in links in emails; an https address also makes the session cookie Secure." env:"PUBLIC_URL"`
+	MetricsToken string `help:"Bearer token that opens GET /metrics (Prometheus). Empty: the endpoint answers 404." env:"METRICS_TOKEN"`
 	// TrelloBaseURL replaces Trello's API address in tests (a fake server); it has no flag.
 	TrelloBaseURL string `kong:"-"`
 	// RegistrationOpen is the old switch: false means mode "admin". REGISTRATION_MODE wins.

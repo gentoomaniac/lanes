@@ -182,6 +182,13 @@ func (h *hub) subscribe(userID, tokenID, boardID string) (*subscriber, error) {
 	return sub, nil
 }
 
+// openStreams is the number of open streams, for the metrics.
+func (h *hub) openStreams() float64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return float64(h.count)
+}
+
 func (h *hub) unsubscribe(sub *subscriber) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

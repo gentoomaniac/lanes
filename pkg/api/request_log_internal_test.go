@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/rs/zerolog"
+
+	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 func serveLogged(t *testing.T, level zerolog.Level, path string) string {
@@ -15,10 +17,10 @@ func serveLogged(t *testing.T, level zerolog.Level, path string) string {
 	var out bytes.Buffer
 	logger := zerolog.New(&out).Level(level)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /things/{id}", withRequestLog(&logger, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /things/{id}", withRequestLog(&logger, newMetrics(config.Config{}), func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
 	}))
-	mux.HandleFunc("GET /plain", withRequestLog(&logger, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /plain", withRequestLog(&logger, newMetrics(config.Config{}), func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	}))
 	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil))

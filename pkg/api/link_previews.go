@@ -364,6 +364,7 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 	fetchCtx, cancel := context.WithTimeout(ctx, linkPreviewFetchTimeout)
 	defer cancel()
 	preview, err := s.previews.fetcher.Fetch(fetchCtx, job.URL)
+	s.metrics.jobRan("link preview fetch", resultOf(err))
 	if err != nil {
 		// A failure clears what an earlier fetch found, so that retries cannot keep old content
 		// alive; the failure entry itself stops new fetches for a day.

@@ -54,6 +54,9 @@ type Server struct {
 	// workers joins the background goroutines at shutdown.
 	workers *workers
 	hub     *hub
+	// metrics are the Prometheus series served at /metrics, see metrics.go.
+	metrics    *metrics
+	statsCache statsCache
 	// trustedProxies are the proxies whose X-Forwarded-For is believed, see client_ip.go.
 	trustedProxies config.TrustedProxies
 	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
@@ -162,7 +165,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		opts.PreviewFetchesPerBoardHour = defaultLinkPreviewFetchesPerBoardHour
 	}
 	s := &Server{
-		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(),
+		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(), metrics: newMetrics(cfg),
 		mailLimit:              newRateLimiter(mailsPerUserPerHour, rateWindow),
 		tokenLimit:             newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:            newRateLimiter(resetMailsPerUserPerHour, rateWindow),
@@ -191,12 +194,15 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
 	s.workers.start("event listener", func() { s.hub.listen(ctx, pool) })
 	if !opts.NoWorkers {
-		s.workers.start("notification jobs", func() { runNotificationJobs(ctx, pool) })
+		s.workers.start("notification jobs", func() { runNotificationJobs(ctx, pool, s.metrics) })
 		s.startTrelloImportWorkers(ctx)
 		s.startLinkPreviewWorkers(ctx)
 		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })
 	}
 	s.registerRoutes()
+	s.registerServerMetrics()
+	// Not a Server.handle route either: /metrics is no part of the JSON API and checks its own token.
+	s.mux.HandleFunc("GET /metrics", s.serveMetrics(s.metrics.handler()))
 	// Not a Server.handle route: it is no part of the JSON API (openapi.json) and does its own
 	// token check. The MCP tools call this very mux, so they pass the same auth and permissions.
 	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux, mcp.RequestTimeout))
@@ -304,7 +310,7 @@ func fixedLimit(bytes int64) bodyLimit {
 }
 
 func (s *Server) wrap(h handler, loginRequired bool, limit bodyLimit) http.HandlerFunc {
-	return withRequestLog(&log.Logger, func(w http.ResponseWriter, r *http.Request) {
+	return withRequestLog(&log.Logger, s.metrics, func(w http.ResponseWriter, r *http.Request) {
 		maxBody, err := limit(r)
 		if err == nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
