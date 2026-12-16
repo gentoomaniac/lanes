@@ -750,7 +750,8 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   tries), so it cannot deadlock with `deleteTeam`, a team change or `patchUser`.
 - **Global lock order and the lock plan.** One order for every transaction: users (in id
   order, each row with its own mode), then the session or API token of a browser or token
-  request, then teams (id order), then boards (id order), then lists and cards; written down in
+  request, then teams (id order), then boards (id order; FOR UPDATE, or FOR SHARE for one that is only read for a long time,
+  `txPlan.SharedBoards`), then lists and cards; written down in
   `position.go`. The order only holds if every transaction takes all these locks together,
   before anything else, so a transaction states them up front as a `txPlan` (`tx_plan.go`:
   `Users`, `Teams`, `Boards`) and `inTxPlanned` takes them: it merges the acting account into
