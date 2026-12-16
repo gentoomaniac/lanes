@@ -4,6 +4,7 @@ import { ApiTokensSection } from "./ApiTokensSection";
 import { BotIcon } from "./Avatar";
 import { AVATAR_TYPES, avatarFileProblem } from "./avatarFile";
 import { useConfirm } from "./Confirm";
+import { FormError } from "./FormError";
 import { InlineEdit } from "./InlineEdit";
 
 interface Bot {
@@ -131,7 +132,7 @@ export function BotsSection({ teamId }: { teamId?: string }) {
             ))}
           </ul>
         )}
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
       </div>
     </fieldset>
   );

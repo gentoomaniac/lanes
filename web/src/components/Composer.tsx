@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { errorMessage } from "../api";
+import { FormError } from "./FormError";
 
 interface ComposerProps {
   /** Text of the button that opens the composer, e.g. "Add a card". */
@@ -68,7 +69,7 @@ export function Composer({ openLabel, placeholder, submitLabel, onSubmit, classN
           }
         }}
       />
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       <div className="composer-actions">
         <button type="submit" className="button primary">
           {submitLabel}

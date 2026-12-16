@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FormError } from "../../components/FormError";
 import { NotificationSettingsSection } from "../../notifications/NotificationSettingsSection";
 import { isOfflineSavingOn, setOfflineSaving, syncWorker } from "../../offlineSaving";
 import { useSession } from "../../session";
@@ -56,7 +57,7 @@ export function PreferencesPage() {
 
       <NotificationSettingsSection />
 
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
     </div>
   );
 }

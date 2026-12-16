@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Navigate, Outlet, useNavigate, useOutletContext, useParams } from "react-router";
 import { api, errorMessage } from "../../api";
 import { BoardTiles } from "../../components/BoardTiles";
+import { FormError } from "../../components/FormError";
 import { MemberIdentity } from "../../components/MemberIdentity";
 import { BotsSection } from "../../components/BotsSection";
 import { useConfirm } from "../../components/Confirm";
@@ -12,6 +13,7 @@ import { UserSearch } from "../../components/UserSearch";
 import { useRegistrationInfo } from "../../registration";
 import { useSession } from "../../session";
 import type { Board, BoardGroups, Team, TeamMember, TeamRole } from "../../types";
+import { useAction } from "../../useAction";
 import { teamPath } from "./sections";
 import { useSettingsTeams } from "./SettingsLayout";
 import "./team.css";
@@ -27,7 +29,7 @@ function canManageMember(myRole: TeamRole, member: TeamMember): boolean {
 interface TeamContext {
   team: Team;
   /** Runs a team change; the API answers with the whole team. */
-  change: (action: Promise<Team | void>) => Promise<void>;
+  change: (action: Promise<Team | void>) => Promise<boolean>;
   setError: (message: string) => void;
 }
 
@@ -44,7 +46,7 @@ export function TeamLayout() {
   const { teamId } = useParams();
   const { reloadTeams } = useSettingsTeams();
   const [team, setTeam] = useState<Team | null>(null);
-  const [error, setError] = useState("");
+  const { run, error, setError } = useAction();
 
   useEffect(() => {
     // A fast switch to another team must not end with the answer for the old one.
@@ -58,20 +60,16 @@ export function TeamLayout() {
     return () => {
       isCurrent = false;
     };
-  }, [teamId]);
+  }, [teamId, setError]);
 
-  const change = async (action: Promise<Team | void>) => {
-    setError("");
-    try {
+  const change = (action: Promise<Team | void>) =>
+    run(async () => {
       const updated = await action;
       if (updated) {
         setTeam(updated);
         reloadTeams();
       }
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+    });
 
   if (!team) return error ? <p className="form-error">{error}</p> : <p className="hint">Loading…</p>;
   const context: TeamContext = { team, change, setError };
@@ -79,7 +77,7 @@ export function TeamLayout() {
     <div className="stack">
       <h1>{team.name}</h1>
       {team.description && <p className="team-description">{team.description}</p>}
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       <Outlet context={context} />
     </div>
   );

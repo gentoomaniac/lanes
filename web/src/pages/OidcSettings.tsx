@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "../api";
 import { CopyButton } from "../components/CopyField";
+import { FormError } from "../components/FormError";
 import { ProviderIcon } from "../components/ProviderIcon";
 import type { ServerSettings } from "../types";
 
@@ -210,7 +211,7 @@ function ClientForm({
       <div className="row">
         <button className="button primary">Save</button>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       {status && <p className="form-ok">{status}</p>}
     </form>
   );
@@ -294,7 +295,7 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
       <div className="row">
         <button className="button primary">Save</button>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       {status && <p className="form-ok">{status}</p>}
     </form>
   );

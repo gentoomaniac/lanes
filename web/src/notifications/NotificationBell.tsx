@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
+import { FormError } from "../components/FormError";
 import { Icon } from "../components/Icon";
 import { Popover } from "../components/Popover";
 import { followNotifications } from "../liveEvents";
@@ -168,7 +169,7 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
               </button>
             </div>
           )}
-          {error && <p className="form-error">{error}</p>}
+          <FormError message={error} />
           {entries?.length === 0 && <EmptyState isFiltered={onlyUnread} />}
           {entries && entries.length > 0 && (
             <ul className="notification-list">

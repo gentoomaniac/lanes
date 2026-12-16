@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import { useRegistrationInfo } from "../registration";
 import type { Invite, Team } from "../types";
 import { CopyField } from "./CopyField";
+import { FormError } from "./FormError";
 import { onSubmitShortcut } from "./submitShortcut";
 
 const EXPIRY_CHOICES = [
@@ -113,7 +114,7 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
         )}
         <button className="button primary">{emails.trim() ? "Create link and send" : "Create link"}</button>
       </form>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
 
       {newLink && (
         <div className="invite-new">

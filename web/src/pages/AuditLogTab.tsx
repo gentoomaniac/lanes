@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FormError } from "../components/FormError";
 import type { AdminUser, AuditPage } from "../types";
 import { useCursorListing } from "./useCursorListing";
 import { UserFilter } from "./UserFilter";
@@ -104,7 +105,7 @@ export function AuditLogTab() {
           <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
         </label>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
 
       <table className="admin-boards admin-audit">
         <thead>

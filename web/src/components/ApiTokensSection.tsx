@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import { formatDateTime } from "../board/dates";
 import { CopyField } from "./CopyField";
 import { useConfirm } from "./Confirm";
+import { FormError } from "./FormError";
 
 interface ApiToken {
   id: string;
@@ -121,7 +122,7 @@ export function ApiTokensSection({ basePath = "/me/tokens", bot = false }: { bas
             ))}
           </ul>
         )}
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
       </div>
     </fieldset>
   );

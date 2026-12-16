@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import type { LinkType } from "../types";
+import { FormError } from "./FormError";
 import { InlineEdit } from "./InlineEdit";
 import "./link-type-editor.css";
 import { useConfirm } from "./Confirm";
@@ -39,7 +40,7 @@ export function LinkTypeEditor({ boardId }: LinkTypeEditorProps) {
 
   return (
     <div className="link-type-editor">
-      {error && <p className="form-error" role="alert">{error}</p>}
+      <FormError message={error} role="alert" />
       {types.length === 0 && <p className="hint">No link types here yet.</p>}
       <ul className="link-type-list">
         {types.map((type) => (

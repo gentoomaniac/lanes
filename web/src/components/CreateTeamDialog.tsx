@@ -4,6 +4,7 @@ import { api, errorMessage } from "../api";
 import { teamPath } from "../pages/settings/sections";
 import type { Team } from "../types";
 import { Dialog, DialogHeader } from "./Dialog";
+import { FormError } from "./FormError";
 import { onSubmitShortcut } from "./submitShortcut";
 
 export function CreateTeamDialog({ onClose }: { onClose: () => void }) {
@@ -35,7 +36,7 @@ export function CreateTeamDialog({ onClose }: { onClose: () => void }) {
           Description (optional)
           <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} onKeyDown={onSubmitShortcut((event) => event.currentTarget.form?.requestSubmit())} />
         </label>
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <div className="dialog-footer">
           <button type="button" className="button" onClick={onClose}>
             Cancel

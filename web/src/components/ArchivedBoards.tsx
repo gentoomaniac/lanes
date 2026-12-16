@@ -2,26 +2,19 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api, errorMessage } from "../api";
 import type { ArchivedBoard } from "../types";
+import { useAction } from "../useAction";
 import { useConfirm } from "./Confirm";
+import { FormError } from "./FormError";
 
 /** The closed boards of the user, to open, restore or (for the owner) delete for good. */
 export function ArchivedBoards({ onRestored }: { onRestored: () => void }) {
   const [boards, setBoards] = useState<ArchivedBoard[] | null>(null);
-  const [error, setError] = useState("");
+  const { run: attempt, error, setError } = useAction();
   const confirm = useConfirm();
 
   useEffect(() => {
     api.get<ArchivedBoard[]>("/boards/archived").then(setBoards, (e) => setError(errorMessage(e)));
-  }, []);
-
-  const attempt = async (action: () => Promise<unknown>) => {
-    try {
-      await action();
-      setError("");
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+  }, [setError]);
 
   const restore = (board: ArchivedBoard) =>
     attempt(async () => {
@@ -46,7 +39,7 @@ export function ArchivedBoards({ onRestored }: { onRestored: () => void }) {
 
   return (
     <>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       {!boards ? (
         <p className="hint">Loading…</p>
       ) : boards.length === 0 ? (

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
 import { formatDay, isSameDay } from "../chat/time";
+import { FormError } from "../components/FormError";
 import { followNotifications } from "../liveEvents";
 import { newestRequestGuard } from "../newestRequest";
 import { PREFERENCES_PATH } from "../pages/settings/sections";
@@ -159,7 +160,7 @@ function Notifications() {
           Mark all as read
         </button>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       {entries === null && !error && <p className="hint">Loading…</p>}
       {entries?.length === 0 && (
         <p className="hint">{onlyUnread ? "Nothing unread here." : "Nothing here yet."} Notifications are kept for 90 days.</p>

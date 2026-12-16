@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, errorMessage } from "../api";
 import { Avatar, botLabel } from "../components/Avatar";
+import { FormError } from "../components/FormError";
 import { Icon } from "../components/Icon";
 import { useSession } from "../session";
 import { ChatComposer } from "./ChatComposer";
@@ -76,7 +77,7 @@ export function MessageItem({ message, members, canWrite, onOpenThread, onChange
         {!message.deleted && (
           <ReactionBar path={`/chat/messages/${message.id}`} reactions={message.reactions ?? []} canReact={canWrite} onChange={(reactions) => onChanged({ ...message, reactions })} />
         )}
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         {onOpenThread && message.reply_count > 0 && (
           <button type="button" className="chat-thread-link" onClick={() => onOpenThread(message)}>
             {message.reply_count} {message.reply_count === 1 ? "reply" : "replies"}

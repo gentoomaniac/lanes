@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { api, errorMessage } from "../../api";
 import { ApiTokensSection } from "../../components/ApiTokensSection";
 import { BotsSection } from "../../components/BotsSection";
+import { FormError } from "../../components/FormError";
 import type { TrelloAccount } from "../../types";
 import { OnlineOnly } from "./OnlineOnly";
 
@@ -41,7 +42,7 @@ function TrelloConnectionSection() {
         <p className="hint">Not connected. A connection is made on the import page and only lasts for an import.</p>
       )}
       <Link to="/import/trello">Import from Trello</Link>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
     </fieldset>
   );
 }
