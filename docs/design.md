@@ -2364,7 +2364,7 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   `trello_download_budget` with one atomic statement, so imports running at the same time cannot
   overspend it; reading stops at the reserved size, unused bytes are refunded, and every byte
   read counts towards the import's budget, also of failed or cut downloads. An import ends
-  after 2 hours. Lanes runs as one instance (one pod): the queue and the per-user rate limit
+  after 2 hours. Lanes runs as one server instance: the queue and the per-user rate limit
   live in that process's memory (a restart empties the queue, see "Crashes and restarts"
   below), while the daily budget and the single active import per user are in the database.
 - **Cancel, disconnect, expiry.** `POST .../imports/{id}/cancel` stops a queued import at once

@@ -296,6 +296,12 @@ The series (all `lanes_` except the Go and process ones):
   (added to the web container's fixed address, `10.254.77.10` in the subnet `10.254.77.0/24`,
   which `docker-compose.yml` pins so that the server trusts nginx). Set a real `POSTGRES_PASSWORD` before the first start and
   `COOKIE_SECURE=true` behind HTTPS. Data lives in the named volume `pgdata`.
+- **Kubernetes** (no manifests yet): run the two images as two Deployments with a Service each
+  (the web one is the entry point; `LANES_SERVER_ADDR` points nginx at the server's Service), plus
+  PostgreSQL. The server keeps one replica (it runs as one process, see "Scale target" in
+  [design.md](design.md#scale-target)), listens on its default `LISTEN_ADDR` `:8000` (not the
+  pod's `127.0.0.1:8000`), and its file store needs a persistent volume. `TRUSTED_PROXIES` must
+  name the addresses nginx connects from.
 - **Version**: instance admins see the running version and commit at the bottom of the
   General tab of the server settings (`version` and `commit` in `GET /api/admin/settings`; not
   in the public health check). The release images and goreleaser binaries carry the tag; `make

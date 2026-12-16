@@ -17,7 +17,8 @@
 <p align="center">
   <b>Kanban boards on your own hardware.</b><br>
   Lists of cards you drag around, live for everyone on the board, with teams, chat, an API and an
-  MCP server for agents. One podman pod: Go, PostgreSQL and React.
+  MCP server for agents. Two containers (a Go server and nginx with the React app) next to
+  PostgreSQL.
 </p>
 
 <p align="center">
@@ -96,9 +97,9 @@ cd lanes
 make up
 ```
 
-This builds the images and starts the pod. Open `http://<this host>:8080`; the first account you
-register becomes the instance admin. `make down` stops the pod and keeps the data (podman volume
-`lanes-pgdata`); `make logs` follows the logs.
+This builds the images and starts them, with PostgreSQL, in one podman pod. Open
+`http://<this host>:8080`; the first account you register becomes the instance admin. `make down`
+stops the pod and keeps the data (podman volume `lanes-pgdata`); `make logs` follows the logs.
 
 With Docker or another compose tool instead:
 
