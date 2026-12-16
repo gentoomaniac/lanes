@@ -6,10 +6,6 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 1. **Login via Google and GitHub** (user, 2026-12-15). Generic OIDC is built; add Google
    (OIDC with its fixed issuer), then GitHub (OAuth2 adapter: no ID token, verified emails from
    the API), as further providers in `login_providers`.
-2. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
-   activity"). Security and admin events plus every setting change (server, board,
-   team, account; old and new value), admin tab, retention setting. After the admin boards
-   panel (its admin_* activity rows move here).
 ## Later
 
 - **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way
