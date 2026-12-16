@@ -365,3 +365,9 @@
    request ids are parsed into the database's spelling in one place; comment paging works when the
    anchor comment is deleted (`before` now needs `before_at`); archived cards show whether you
    watch them. Reviewed by Sonnet and Claude Opus (two rounds, standing in for Sol).
+73. **Server-side duplication fixes** (2026-12-16, GPT 6.1 Sol's duplication review). Chat
+   excerpts replace references in one pass from one grammar (a name that looked like a card
+   reference was rewritten), the board member list and the admin member count share one list of
+   membership sources, the OIDC, Google and GitHub settings share one client credential field, and
+   the MCP test helper fails on answers that aren't JSON. Shared API/MCP test fixtures were left
+   out as not worth the indirection. Reviewed by Sonnet.
