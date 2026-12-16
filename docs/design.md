@@ -1203,6 +1203,33 @@ log should also contain setting changes, not only board activity".
   - `invite.created` (`team_id`, `expires_in_hours`, `max_uses`, `emails` the count), `invite.claimed`
     (anonymous: the sign-up that follows is its own `account.registered` row, which names the
     invite), `invite.revoked`.
+  - `setting.changed` (target type `setting`, the id is the key; details `old` and `new`, null
+    old for a setting that was never stored, so the default applied; secrets, `smtp_password` and
+    `oidc_client_secret`, only `{"changed": true}`). `setSetting` writes it, so every server
+    setting that goes through it is covered: registration, uploads, storage limit, link previews,
+    colour theme, Trello key, audit retention, mail (the public URL too) and OIDC. A value equal
+    to the stored one records nothing. Metrics have no setting (the token is `METRICS_TOKEN`, an
+    environment variable);
+  - `user.created` (admin), `user.updated` (admin: `is_admin`, `deactivated`, `storage_limit_mb`
+    as old and new, `password_set`, and `sessions_revoked`/`tokens_revoked` when the change ended
+    them), `user.avatar_removed` (admin);
+  - `board.visibility_changed`, `board.activity_visibility_changed` (old and new
+    `{editors, viewers, readers}`), `board.archived`, `board.restored`, `board.transferred`
+    (`from`, `to`: `{user_id, team_id}`), `board.deleted` (the title, since the board is gone),
+    `board.admin_joined`, `board.member_added`, `board.member_role_changed`,
+    `board.member_removed`, `board.team_added`, `board.team_role_changed`, `board.team_removed`;
+    the target is the board, and `as_admin` says the change came through the admin boards panel.
+    Title, background, lists and cards are not audited, they are content, not settings (the
+    board's own activity records what happens on it). The `admin_joined`, `admin_transferred` and
+    `admin_visibility` rows of the board's activity stay for the board's members; the audit log
+    is the admin's record of the same changes. Board settings are compared before and after the
+    update (`recordBoardSettingChanges`), so a new column of the audited kind is one more field of
+    `boardSettings`;
+  - `team.created`, `team.updated` (name, description as old and new), `team.deleted` (name and
+    the number of boards deleted with it), `team.member_added`, `team.member_role_changed`,
+    `team.member_removed` (the person's bots that went with them are counted).
+  A user's own name, theme and avatar are not audited, and no endpoint changes an email address,
+  so there is no row for it.
   Sessions revoked are not a row of their own: no action ends a single session, so the
   rows that end all of them (`password.changed`, `password.reset`, the admin's user changes) say so.
 - **Personal data.** Nothing derived from what somebody types into the login form is stored,
@@ -1766,8 +1793,8 @@ Built. Members upload a picture; everywhere a person is shown, the picture repla
   future per-user quota: they are small and replaced, not accumulated.
 - **Remove.** `DELETE /api/me/avatar`, and for instance admins `DELETE
   /api/admin/users/{id}/avatar` (abuse; the Users tab has a "Remove avatar" button). Both answer
-  the updated user. There is no audit log yet; the admin removal is recorded there once it
-  exists (see "Metrics, audit log and board activity").
+  the updated user. The admin removal is recorded in the audit log (`user.avatar_removed`, see "Instance
+  audit log").
 - **Serving.** `GET /api/users/{id}/avatar?v=<avatar_updated_at in microseconds since the epoch>`: any logged-in user may
   fetch any avatar. A logged-out visitor gets it only for the people with a role on a `world` board (owner, members, team people),
   otherwise `404`, and the page shows initials. Headers: `Content-Type: image/png`,

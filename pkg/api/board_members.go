@@ -119,6 +119,13 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 		if err != nil {
 			return err
 		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBoardMemberAdded, TargetType: auditTargetBoard, TargetID: boardID,
+			Details: map[string]any{"user_id": userID, "role": body.Role},
+		})
+		if err != nil {
+			return err
+		}
 		return notifyMembersChanged(r, tx, boardID, userID)
 	})
 	if err != nil {
@@ -157,13 +164,21 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r.Context(), `UPDATE board_members SET role = $3 WHERE board_id = $1 AND user_id = $2`,
-			boardID, targetID, body.Role)
+		var wasRole string
+		err := tx.QueryRow(r.Context(), `SELECT role FROM board_members WHERE board_id = $1 AND user_id = $2`, boardID, targetID).Scan(&wasRole)
 		if err != nil {
+			return err // no row is a 404
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE board_members SET role = $3 WHERE board_id = $1 AND user_id = $2`,
+			boardID, targetID, body.Role); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBoardMemberRole, TargetType: auditTargetBoard, TargetID: boardID,
+			Details: map[string]any{"user_id": targetID, "role": auditChange(wasRole, body.Role)},
+		})
+		if err != nil {
+			return err
 		}
 		return notifyMembersChanged(r, tx, boardID, targetID)
 	})
@@ -197,12 +212,17 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r.Context(), `DELETE FROM board_members WHERE board_id = $1 AND user_id = $2`, boardID, targetID)
+		var wasRole string
+		err := tx.QueryRow(r.Context(), `DELETE FROM board_members WHERE board_id = $1 AND user_id = $2 RETURNING role`, boardID, targetID).Scan(&wasRole)
+		if err != nil {
+			return err // no row is a 404
+		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBoardMemberRemoved, TargetType: auditTargetBoard, TargetID: boardID,
+			Details: map[string]any{"user_id": targetID, "role": wasRole},
+		})
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
 		}
 		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID); err != nil {
 			return err
@@ -272,6 +292,13 @@ func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) 
 		if err != nil {
 			return err
 		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBoardTeamAdded, TargetType: auditTargetBoard, TargetID: boardID,
+			Details: map[string]any{"team_id": teamID, "role": body.Role},
+		})
+		if err != nil {
+			return err
+		}
 		return notifyMembersChanged(r, tx, boardID, "")
 	})
 	if err != nil {
@@ -303,12 +330,20 @@ func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r.Context(), `UPDATE board_member_teams SET role = $3 WHERE board_id = $1 AND team_id = $2`, boardID, teamID, body.Role)
+		var wasRole string
+		err := tx.QueryRow(r.Context(), `SELECT role FROM board_member_teams WHERE board_id = $1 AND team_id = $2`, boardID, teamID).Scan(&wasRole)
 		if err != nil {
+			return err // no row is a 404
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE board_member_teams SET role = $3 WHERE board_id = $1 AND team_id = $2`, boardID, teamID, body.Role); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBoardTeamRole, TargetType: auditTargetBoard, TargetID: boardID,
+			Details: map[string]any{"team_id": teamID, "role": auditChange(wasRole, body.Role)},
+		})
+		if err != nil {
+			return err
 		}
 		return notifyMembersChanged(r, tx, boardID, "")
 	})
@@ -336,12 +371,17 @@ func (s *Server) deleteBoardTeam(w http.ResponseWriter, r *http.Request, me *use
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r.Context(), `DELETE FROM board_member_teams WHERE board_id = $1 AND team_id = $2`, boardID, teamID)
+		var wasRole string
+		err := tx.QueryRow(r.Context(), `DELETE FROM board_member_teams WHERE board_id = $1 AND team_id = $2 RETURNING role`, boardID, teamID).Scan(&wasRole)
+		if err != nil {
+			return err // no row is a 404
+		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBoardTeamRemoved, TargetType: auditTargetBoard, TargetID: boardID,
+			Details: map[string]any{"team_id": teamID, "role": wasRole},
+		})
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
 		}
 		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID); err != nil {
 			return err

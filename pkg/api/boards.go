@@ -503,7 +503,11 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 			photoBackground := photoPrefix + canonicalID
 			background = &photoBackground
 		}
-		_, err := tx.Exec(r.Context(),
+		before, err := readBoardSettings(r.Context(), tx, boardID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(),
 			`UPDATE boards SET title = coalesce($2, title), visibility = coalesce($3, visibility),
 			        background = coalesce($4, background), archived = coalesce($5, archived),
 			        show_archive_lane = coalesce($6, show_archive_lane),
@@ -513,6 +517,9 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 			boardID, body.Title, body.Visibility, background, body.Archived, body.ShowArchiveLane,
 			activity.Editors, activity.Viewers, activity.Readers)
 		if err != nil {
+			return err
+		}
+		if err := recordBoardSettingChanges(r.Context(), tx, boardID, before, false); err != nil {
 			return err
 		}
 		if err := notify(r, tx, event{BoardID: boardID, Type: "board.updated"}); err != nil {
@@ -549,7 +556,8 @@ func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) e
 }
 
 // deleteBoardAfter deletes the board with its attachments and tells its viewers. recheck, when
-// given, runs first inside the transaction (the admin panel re-checks its admin there).
+// given, runs first inside the transaction (the admin panel re-checks its admin there, which is
+// also how the audit log tells the admin's delete from the owner's).
 func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(tx pgx.Tx) error) error {
 	var keys []string
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
@@ -561,11 +569,23 @@ func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
+		var title string
+		if err := tx.QueryRow(r.Context(), `SELECT title FROM boards WHERE id = $1`, boardID).Scan(&title); err != nil {
+			return err
+		}
 		var err error
 		if keys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1`, boardID); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID); err != nil {
+			return err
+		}
+		// The title is kept, since the board is gone.
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBoardDeleted, TargetType: auditTargetBoard, TargetID: boardID,
+			Details: map[string]any{"title": title, "as_admin": recheck != nil},
+		})
+		if err != nil {
 			return err
 		}
 		if err := notify(r, tx, event{BoardID: boardID, Type: "board.deleted"}); err != nil {

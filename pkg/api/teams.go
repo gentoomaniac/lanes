@@ -153,6 +153,13 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditTeamCreated, TargetType: auditTargetTeam, TargetID: created.ID,
+			Details: map[string]any{"name": created.Name},
+		})
+		if err != nil {
+			return err
+		}
 		return notifyChannelsChanged(r, tx, me.ID)
 	})
 	if err != nil {
@@ -227,11 +234,29 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 		if role, err = lockTeamAsRole(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
 			return err
 		}
+		var wasName, wasDescription string
+		err = tx.QueryRow(r.Context(), `SELECT name, description FROM teams WHERE id = $1`, teamID).Scan(&wasName, &wasDescription)
+		if err != nil {
+			return err
+		}
 		_, err = tx.Exec(r.Context(),
 			`UPDATE teams SET name = coalesce($2, name), description = coalesce($3, description) WHERE id = $1`,
 			teamID, body.Name, body.Description)
 		if err != nil {
 			return err
+		}
+		changes := map[string]any{}
+		if body.Name != nil && *body.Name != wasName {
+			changes["name"] = auditChange(wasName, *body.Name)
+		}
+		if body.Description != nil && *body.Description != wasDescription {
+			changes["description"] = auditChange(wasDescription, *body.Description)
+		}
+		if len(changes) > 0 {
+			err = recordAudit(r.Context(), tx, auditEntry{Kind: auditTeamUpdated, TargetType: auditTargetTeam, TargetID: teamID, Details: changes})
+			if err != nil {
+				return err
+			}
 		}
 		return notifyChannelsChanged(r, tx, "") // channel names follow the team name
 	})
@@ -317,7 +342,18 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if retired, err = retireBots(r.Context(), tx, `bot_owner_team_id = $1`, teamID); err != nil {
 			return err
 		}
+		var teamName string
+		if err = tx.QueryRow(r.Context(), `SELECT name FROM teams WHERE id = $1`, teamID).Scan(&teamName); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
+			return err
+		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditTeamDeleted, TargetType: auditTargetTeam, TargetID: teamID,
+			Details: map[string]any{"name": teamName, "boards_deleted": len(boardIDs)},
+		})
+		if err != nil {
 			return err
 		}
 		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = ANY($1::uuid[])`, memberBoardIDs); err != nil {
@@ -396,6 +432,13 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditTeamMemberAdded, TargetType: auditTargetTeam, TargetID: teamID,
+			Details: map[string]any{"user_id": userID, "role": body.Role},
+		})
+		if err != nil {
+			return err
+		}
 		return notifyTeamMembersChanged(r, tx, teamID, userID)
 	})
 	if err != nil {
@@ -425,7 +468,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 		return badRequest("role must be owner, admin or member")
 	}
 
-	var actorRole string
+	var actorRole, targetRole string
 	err = s.inTxLockingUsers(r.Context(), []string{me.ID, targetID}, func(tx pgx.Tx) error {
 		// Admin and owner rights are handed out only with a recently confirmed password.
 		if body.Role != teamRoleMember {
@@ -436,7 +479,6 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 				return err
 			}
 		}
-		var targetRole string
 		actorRole, targetRole, err = lockTeamRoles(r.Context(), tx, teamID, me.ID, targetID)
 		if err != nil {
 			return err
@@ -460,6 +502,13 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 		}
 		_, err := tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
 			teamID, targetID, body.Role)
+		if err != nil {
+			return err
+		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditTeamMemberRole, TargetType: auditTargetTeam, TargetID: teamID,
+			Details: map[string]any{"user_id": targetID, "role": auditChange(targetRole, body.Role)},
+		})
 		if err != nil {
 			return err
 		}
@@ -507,6 +556,13 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 			return err
 		}
 		if removedIDs, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditTeamMemberRemoved, TargetType: auditTargetTeam, TargetID: teamID,
+			Details: map[string]any{"user_id": targetID, "role": targetRole, "removed_with": len(removedIDs) - 1},
+		})
+		if err != nil {
 			return err
 		}
 		if err := dropWatchesWithoutMembership(r.Context(), tx, boardsOfTeamSQL, teamID); err != nil {
