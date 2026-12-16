@@ -435,6 +435,9 @@ try {
   await page.waitForSelector('input[type="email"]');
   await page.waitForSelector("html[data-offline]", { timeout: 10000 });
   await shot("00a-offline-shell");
+  // Every page of the app gets the shell, not only the login page (the workspace cards page once did not).
+  await page.goto(`${baseUrl}/cards`);
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
   await setOffline(false);
   // Coming back online reloads the page.
   await page.waitForFunction(() => !document.documentElement.hasAttribute("data-offline"), { timeout: 20000 });
