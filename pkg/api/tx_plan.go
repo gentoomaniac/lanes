@@ -50,7 +50,12 @@ type rowLocks map[string]string
 type txPlan struct {
 	Users  rowLocks // user id -> row lock
 	Teams  rowLocks // team id -> lockShare (the team is used) or lockUpdate (the team or its members change)
-	Boards []string // board ids, all FOR UPDATE
+	Boards []string // board ids, FOR UPDATE
+	// SharedBoards are boards that are only read for a long time (the template of a board copy):
+	// FOR SHARE, so that readers of the same board do not wait for each other, while its editors,
+	// who lock it FOR UPDATE, wait until the transaction ends and the copy is consistent. A board
+	// in both lists is locked FOR UPDATE.
+	SharedBoards []string
 
 	// boardsMayVanish says the boards were read without a lock (see readBoards): one that is gone
 	// when it is locked is a stale plan, not a 404 for the request.
@@ -69,7 +74,7 @@ func (p txPlan) readBoards(boardIDs ...string) txPlan {
 // which would be an upgrade of that lock and deadlock with a second request of the same user,
 // names the actor in Users with FOR NO KEY UPDATE.
 func (p txPlan) withActor(actor *user) txPlan {
-	merged := txPlan{Users: make(rowLocks, len(p.Users)+1), Teams: make(rowLocks, len(p.Teams)), Boards: p.Boards, boardsMayVanish: p.boardsMayVanish}
+	merged := txPlan{Users: make(rowLocks, len(p.Users)+1), Teams: make(rowLocks, len(p.Teams)), Boards: p.Boards, SharedBoards: p.SharedBoards, boardsMayVanish: p.boardsMayVanish}
 	for id, mode := range p.Users {
 		merged.Users.raise(id, mode)
 	}
@@ -186,8 +191,15 @@ func acquirePlan(ctx context.Context, tx pgx.Tx, plan txPlan) error {
 			return err
 		}
 	}
-	for _, boardID := range sortedUnique(plan.Boards...) {
-		err := lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID)
+	boardLocks := rowLocks{}
+	for _, boardID := range plan.SharedBoards {
+		boardLocks.raise(boardID, lockShare)
+	}
+	for _, boardID := range plan.Boards {
+		boardLocks.raise(boardID, lockUpdate)
+	}
+	for _, boardID := range sortedKeys(boardLocks) {
+		err := lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 `+boardLocks[boardID], boardID)
 		if errors.Is(err, errNotFound) && plan.boardsMayVanish {
 			return errPlanStale
 		}

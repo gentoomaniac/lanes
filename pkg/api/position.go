@@ -21,7 +21,8 @@ type positionedRow struct {
 
 // The lock order of every transaction, so that none can wait for another that waits for it:
 //
-//	users (in id order, each with its own mode) -> teams (id order) -> boards (id order)
+//	users (in id order, each with its own mode) -> teams (id order) -> boards (id order, each FOR
+//	UPDATE, or FOR SHARE when only read for a long time: txPlan.SharedBoards)
 //	-> lists and cards -> background photo rows -> the owner's photo library (advisory) -> the files
 //	of photos (advisory, in key order; see lockLibrary and lockFiles). A photo row may be
 //	share-locked after the library lock but never after a file lock: a deleter holds the row and
