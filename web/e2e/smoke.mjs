@@ -419,6 +419,24 @@ try {
   // Coming back online reloads the page.
   await page.waitForFunction(() => !document.documentElement.hasAttribute("data-offline"), { timeout: 20000 });
 
+  step("login page with the configured providers");
+  await page.goto(`${baseUrl}/login`);
+  await page.waitForSelector(".provider-row");
+  const providerLabels = await page.$$eval(".provider-row a", (links) => links.map((link) => link.getAttribute("aria-label")));
+  const wantedLabels = ["Sign in with Corporate SSO", "Sign in with Google", "Sign in with GitHub"];
+  if (JSON.stringify(providerLabels) !== JSON.stringify(wantedLabels)) problems.push(`login page buttons: ${JSON.stringify(providerLabels)}`);
+  if (!(await page.$(".auth-divider"))) problems.push("login page: no divider between the provider buttons and the form");
+  await shot("00b-login-providers-light");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await shot("00b-login-providers-dark");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(300);
+  await shot("00b-login-providers-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.waitForSelector(".provider-row");
+
   step("register");
   await page.goto(`${baseUrl}/register`);
   await typeInto('input[autocomplete="name"]', "Erin E2E");
@@ -1825,30 +1843,20 @@ try {
   await forgotPage.screenshot({ path: `${shotsDir}/05o-reset-password-invalid.png` });
   await forgotPage.close();
 
-  step("admin single sign-on settings show the login button");
-  // The button needs a public address; it is stored through the API and reset below.
-  await apiSend("PATCH", "/admin/settings", { public_url: "http://lanes.example.test" });
+  step("admin single sign-on settings: providers fixed by the environment, the secret is write-only");
+  // The stack sets the providers in the environment (see run.sh), so their fields are fixed; only
+  // the generic provider's secret is stored here.
   await clickText(".admin-tabs button", "Single sign-on");
-  await typeInto('input[placeholder="https://id.example.com/realms/main"]', "https://id.example.test");
-  const oidcFields = await page.$$(".admin-section input:not([type=password]):not([type=url]):not([type=checkbox])");
-  await oidcFields[0].type("lanes-e2e");
-  await oidcFields[1].evaluate((el) => el.select());
-  await oidcFields[1].type("Test ID");
+  await page.waitForSelector(".admin-section");
+  if (!(await page.$eval('input[placeholder="https://id.example.com/realms/main"]', (el) => el.disabled))) problems.push("single sign-on tab: the issuer from the environment can be edited");
   await page.type('.admin-section input[type="password"]', "e2e-secret");
   await clickText(".admin-section button", "Save");
   await page.waitForSelector(".form-ok");
   const oidcSettings = await api("/admin/settings");
-  if (!oidcSettings.oidc_enabled || !oidcSettings.oidc_client_secret_set || JSON.stringify(oidcSettings).includes("e2e-secret")) problems.push("admin: the single sign-on settings were not saved, or the secret is shown");
+  if (!oidcSettings.oidc_enabled || !oidcSettings.google_enabled || !oidcSettings.github_enabled) problems.push("admin: a configured login provider is not enabled");
+  if (!oidcSettings.oidc_client_secret_set || JSON.stringify(oidcSettings).includes("e2e-secret")) problems.push("admin: the single sign-on secret was not saved, or is shown");
   await shot("05s-admin-sso-light");
-  const visitor = await browser.createBrowserContext();
-  const visitorPage = await visitor.newPage();
-  await visitorPage.goto(`${baseUrl}/login`);
-  const oidcButton = await visitorPage.waitForSelector("a.button.wide");
-  if ((await oidcButton.evaluate((el) => el.textContent)) !== "Sign in with Test ID" || !(await oidcButton.evaluate((el) => el.getAttribute("href"))).startsWith("/api/auth/oidc/start?provider=oidc")) {
-    problems.push(`login page: the single sign-on button is wrong: ${await oidcButton.evaluate((el) => el.outerHTML)}`);
-  }
-  await visitor.close();
-  await apiSend("PATCH", "/admin/settings", { public_url: "", oidc_issuer: "", oidc_client_id: "", oidc_client_secret: "", oidc_name: "" });
+  await apiSend("PATCH", "/admin/settings", { oidc_client_secret: "" });
 
   step("admin audit log tab lists the setting changes, without secrets");
   await page.goto(`${baseUrl}/admin`);

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { Logo } from "../components/Logo";
+import { ProviderIcon } from "../components/ProviderIcon";
 import { syncWorker } from "../offlineSaving";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
@@ -90,6 +91,7 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
     );
   }
 
+  const providers = registration?.login_providers ?? [];
   const canRegister = registration === null || registration.is_first_account || registration.mode !== "admin";
 
   return (
@@ -99,6 +101,25 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
         <h1>{isRegister ? "Create your account" : "Log in to Lanes"}</h1>
         {isRegister && invite?.valid && invite.team_name && <p className="invite-banner">You are invited to join the team {invite.team_name}.</p>}
         {isRegister && inviteToken && !isInviteValid && <p className="form-error">This invite link is invalid, expired or used up.</p>}
+        {providers.length > 0 && (
+          <>
+            <div className="provider-row">
+              {providers.map((provider) => {
+                const label = `${isRegister ? "Sign up" : "Sign in"} with ${provider.name}`;
+                const query = new URLSearchParams({ provider: provider.id, next: returnPath, ...(isInviteValid ? { invite: inviteToken } : {}) });
+                return (
+                  <a key={provider.id} className="button provider-button" href={`/api/auth/oidc/start?${query}`} aria-label={label} title={label}>
+                    <ProviderIcon id={provider.id} />
+                    {providers.length === 1 && <span>{label}</span>}
+                  </a>
+                );
+              })}
+            </div>
+            <div className="auth-divider" aria-hidden="true">
+              or
+            </div>
+          </>
+        )}
         {isRegister && (
           <label>
             Name
@@ -131,15 +152,6 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
         <button className="button primary wide" disabled={isBusy}>
           {isRegister ? "Sign up" : "Log in"}
         </button>
-        {registration?.login_providers.map((provider) => (
-          <a
-            key={provider.id}
-            className="button wide"
-            href={`/api/auth/oidc/start?${new URLSearchParams({ provider: provider.id, next: returnPath, ...(isInviteValid ? { invite: inviteToken } : {}) })}`}
-          >
-            {isRegister ? "Sign up" : "Sign in"} with {provider.name}
-          </a>
-        ))}
         <p className="auth-switch">
           {isRegister ? (
             <>
