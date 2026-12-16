@@ -1,9 +1,14 @@
 import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
 import { errorMessage } from "../api";
 import type { BoardViewKind } from "../cardviews/viewKind";
-import type { BoardView, CardSummary } from "../types";
+import type { ActivityVisibility, Board, BoardView, CardSummary } from "../types";
 import type { CardFilter } from "./filter";
 import type { BoardEvent } from "./liveUpdates";
+
+/** The board fields a member may change, as the PATCH /boards/{id} body takes them. */
+export type BoardPatch = Partial<Pick<Board, "title" | "background" | "visibility" | "is_template" | "show_archive_lane">> & {
+  activity_visibility?: Partial<ActivityVisibility>;
+};
 
 export interface BoardContextValue {
   view: BoardView;
@@ -14,6 +19,8 @@ export interface BoardContextValue {
   /** Only members of the board (not mere readers) can watch it, its lists and cards. */
   canWatch: boolean;
   setView: Dispatch<SetStateAction<BoardView>>;
+  /** Changes the board and merges the answer into the view. Throws when the server refuses. */
+  patchBoard: (patch: BoardPatch) => Promise<void>;
   /** Refetches the board, e.g. after the server renumbered positions or a change failed. */
   reload: () => Promise<void>;
   showError: (message: string) => void;

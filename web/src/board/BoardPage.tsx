@@ -9,8 +9,8 @@ import { Composer } from "../components/Composer";
 import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
 import { useSession } from "../session";
-import type { BoardView, CardSummary, List, MoveResult } from "../types";
-import { BoardContext, type BoardContextValue } from "./BoardContext";
+import type { Board, BoardView, CardSummary, List, MoveResult } from "../types";
+import { BoardContext, type BoardContextValue, type BoardPatch } from "./BoardContext";
 import { BoardCardViews } from "./BoardCardViews";
 import { BoardHeader } from "./BoardHeader";
 import { ArchiveLane } from "./ArchiveLane";
@@ -87,6 +87,14 @@ export function BoardPage() {
   // The initial load, reloads and event refetches share one guard: an older answer, or one for
   // the board we left, must not replace newer state.
   const beginBoardRequest = useMemo(newestRequestGuard, []);
+
+  const patchBoard = useCallback(
+    async (patch: BoardPatch) => {
+      const updated = await api.patch<Board>(`/boards/${boardId}`, patch);
+      setView((current) => current && { ...current, board: { ...current.board, ...updated } });
+    },
+    [boardId],
+  );
 
   const reload = useCallback(async () => {
     const isNewest = beginBoardRequest();
@@ -173,6 +181,7 @@ export function BoardPage() {
       canWatch: !isOffline && view.my_role !== "reader",
       // Everything below BoardPage renders only while the view is loaded, so it never sees null.
       setView: setView as BoardContextValue["setView"],
+      patchBoard,
       reload,
       showError: setToast,
       subscribe,
@@ -197,7 +206,7 @@ export function BoardPage() {
       isFiltering,
       isCardShown: (card: CardSummary) => !isFiltering || matchesFilter(card, filter, filterContext),
     };
-  }, [view, reload, subscribe, settings, archiveOrigin, isActivityOpen, archiveVersion, archiveChanged, viewKind, setViewKind, filter, setFilter, now, user?.id, isOffline]);
+  }, [view, patchBoard, reload, subscribe, settings, archiveOrigin, isActivityOpen, archiveVersion, archiveChanged, viewKind, setViewKind, filter, setFilter, now, user?.id, isOffline]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;
