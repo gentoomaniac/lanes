@@ -643,6 +643,14 @@ Later on 2026-12-15:
   (`api_tokens.go`); the callers add the password change or the audit details of their own.
   Nothing for admins in this change.
 
+- **Frontend lint** (user, 2026-12-16: "default is ok. I don't care much as long as we have
+  linting. once ESLint supports it we can reconsider"): oxlint stays while typescript-eslint
+  cannot parse TypeScript 7; switching to ESLint is an option once it can.
+- **Chat files, typing indicators and templates** (user, 2026-12-16: "sounds good"): the
+  defaults described in their sections stand (chat files like comment files, at most 10 per
+  message; typing events at most every ~3 s, shown ~6 s; board and card templates copy what
+  "Board and card templates" lists).
+
 ## Board ownership and access
 
 Decided by the user on 2026-12-15; replaces the visibility private|team|public and the board
