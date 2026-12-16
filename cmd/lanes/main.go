@@ -128,7 +128,13 @@ func serve(stopped context.Context, pool *pgxpool.Pool, store storage.Store, lis
 
 	log.Info().Str("addr", args.ListenAddr).Bool("tls", args.ServesTLS()).Msg("listening")
 	return lifecycle{
-		server:      &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second},
+		server: &http.Server{
+			Handler:           app,
+			ReadHeaderTimeout: 10 * time.Second,
+			ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
+				return api.WithConnection(ctx, conn)
+			},
+		},
 		stopped:     stopped,
 		cancelJobs:  cancelJobs,
 		waitForJobs: app.Wait,

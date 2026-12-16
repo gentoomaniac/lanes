@@ -292,7 +292,18 @@ covers loading, encoding and sending the view: the answer is buffered, and the b
 the send ends, so releasing the slot earlier would let readers that stop reading pile up buffers
 beyond the slot count (the server has no general write timeout). The send has an absolute write
 deadline (`AnonymousBoardSendTimeout`, 30 s), after which a stalled client loses its connection
-and frees slot and buffer. Logged-in readers are not gated, and the
+and frees slot and buffer. On HTTP/2 that deadline is a stream reset, which a client that stops
+reading its socket can keep from being written, so the server also closes a connection
+that accepted no byte for 30 s (`stallBoundConn`, `writeStallTimeout`: the TCP connections are
+wrapped beneath TLS, because a timed-out `tls.Conn` write fails for good even when the kernel made
+progress, and any progress restarts the clock, so a slow reader that keeps reading is served). A
+slow reader that keeps accepting bytes would still stretch a send on HTTP/2, where the deadline is
+a stream reset queued behind the data being written, so the send is also bounded by closing the
+connection at `AnonymousBoardSendTimeout` (`closeConnectionAfter`; `http.Server.ConnContext` puts
+the connection into the request context); a send that fails or writes short closes it too, before
+the slot is freed, because a reset stream can leave the frame holding the buffer queued. The other streams on that connection end with it: the
+client is an anonymous one that did not take its answer in time. Ordinary downloads and event
+streams are not touched. Logged-in readers are not gated, and the
 card detail is bounded by the content limits, so it is not. Every other endpoint answers `401`
 without a login. A board that is `members` or
 `instance` answers `401` as well, so a visitor cannot tell it from one that does not exist.

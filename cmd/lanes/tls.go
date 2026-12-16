@@ -16,9 +16,13 @@ import (
 // listen opens the TCP listener, with the TLS handshake in front when Lanes serves HTTPS. The
 // http.Server needs nothing else: it speaks HTTP/2 on the TLS connections that negotiated h2.
 func listen(cfg config.Config, now time.Time) (net.Listener, error) {
-	listener, err := net.Listen("tcp", cfg.ListenAddr)
-	if err != nil || !cfg.ServesTLS() {
-		return listener, err
+	tcp, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		return nil, err
+	}
+	listener := newStallBoundListener(tcp, writeStallTimeout)
+	if !cfg.ServesTLS() {
+		return listener, nil
 	}
 	tlsConfig, err := serverTLSConfig(cfg, now)
 	if err != nil {
