@@ -238,3 +238,11 @@
    accounts can create keys) and made-up emails to the capped one; both answer the same 429.
    Password change and sudo checks are uncapped too. The residual enumeration once 50,000
    made-up emails were sent is documented. Reviewed by Sonnet and GPT 6.1 Sol.
+54. **Offline copies drop boards that lost access** (2026-12-16, the user's answer on offline
+   reading: "Important is that there's no more updates"). `GET /api/me/board-access` tells the
+   app which saved boards it may still open; the service worker checks when the app starts or
+   comes back online and forgets the others (board, cards, links, activity, covers, background
+   and attachment pictures), guarded against account switches. An open board's stream sends
+   `access.revoked` and ends; every event is checked after its commit, so nothing written after
+   the revocation reaches the device. Titles in other saved cards' links may stay. Reviewed by
+   Sonnet and GPT 6.1 Sol (two rounds).
