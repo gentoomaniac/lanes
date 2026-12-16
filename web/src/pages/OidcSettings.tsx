@@ -30,6 +30,13 @@ export function OidcSettings() {
               Set up the OAuth consent screen (<a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noreferrer">consent screen</a>): app name and your email; the
               scopes are <code>openid</code>, <code>email</code> and <code>profile</code>.
             </li>
+            <li>
+              Under Audience, choose who may sign in: <b>Internal</b> lets only the accounts of your Google Workspace organization in;{" "}
+              <b>External</b> lets any Google account in. An External app starts in Testing, where only the test users you list can
+              sign in (up to 100); publish it (Publish app, In production) to open it to everyone. With only these three scopes
+              publishing needs no app verification; Google shows the app name and logo to everyone only after brand verification
+              (Branding page), until then the consent screen names your domain.
+            </li>
             <li>Create credentials, OAuth client ID, application type Web application.</li>
             <li>
               Add this as an authorized redirect URI: <RedirectAddress url={settings.oidc_redirect_url} />
