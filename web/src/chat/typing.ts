@@ -4,8 +4,12 @@
 
 /** A typing event is only a sign of life: the person is shown until this long after the last one. */
 export const TYPING_EXPIRY_MS = 6000;
-/** The composer announces typing at most this often; the server drops what comes faster. */
-export const TYPING_SEND_INTERVAL_MS = 3000;
+/**
+ * The composer announces typing at most this often. The server drops what comes within 3 seconds,
+ * so this is longer to keep network jitter from losing an announcement, and shorter than the
+ * expiry, so that a notice never runs out while the person goes on typing.
+ */
+export const TYPING_SEND_INTERVAL_MS = 4000;
 
 /** The people typing in one channel or thread: user id -> when the notice expires. */
 export type Typers = Record<string, number>;
