@@ -42,6 +42,10 @@ const (
 
 	// maxStoredPreviewImage is the limit for the file store; the fetcher already limits images.
 	maxStoredPreviewImage = 5 << 20
+	// The setting link_preview_image_max_kb is the size above which a picture is not stored. Its
+	// default is the largest the store takes, so nothing changes until an admin lowers it.
+	defaultLinkPreviewImageMaxKB = maxStoredPreviewImage >> 10
+	minLinkPreviewImageMaxKB     = 16
 
 	defaultLinkPreviewCacheMB = 1024
 	// minLinkPreviewCacheMB and maxLinkPreviewCacheMB bound the cache size setting.

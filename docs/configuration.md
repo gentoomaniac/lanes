@@ -51,7 +51,9 @@ linked sites. Instance admins can turn the feature off on the General tab of the
 (`link_previews_enabled`, on by default). Previews are cached per board for 7 days (failures for
 1 day). The pictures use the attachment directory; the cache may grow to `link_preview_cache_mb`
 (1024 MB by default, also on the General tab), after which the least recently used pictures are
-deleted. One board gets at most 100 new fetches per hour.
+deleted. A picture or icon over `link_preview_image_max_kb` (5120 KiB by default, 16 to 5120, same
+tab) is not stored; the preview then shows without it. The pictures belong to nobody's storage
+quota. One board gets at most 100 new fetches per hour.
 
 The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the
 "Email" tab of the server settings (with a "Send test mail" button), and the stored values win.

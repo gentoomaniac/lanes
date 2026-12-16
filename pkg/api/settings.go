@@ -20,7 +20,8 @@ const (
 	settingLinkPreviews     = "link_previews_enabled"
 	settingColorTheme       = "default_color_theme"
 
-	settingLinkPreviewCacheMB = "link_preview_cache_mb"
+	settingLinkPreviewCacheMB    = "link_preview_cache_mb"
+	settingLinkPreviewImageMaxKB = "link_preview_image_max_kb"
 )
 
 // serverSettings is what GET/PATCH /api/admin/settings answer. A new setting is a field here and
@@ -39,6 +40,9 @@ type serverSettings struct {
 	// LinkPreviewCacheMB is the size the cache of preview pictures may reach before the least
 	// recently used entries are deleted.
 	LinkPreviewCacheMB int `json:"link_preview_cache_mb"`
+	// LinkPreviewImageMaxKB is the largest picture or icon of a preview that is stored, in KiB;
+	// larger ones are left out of the preview.
+	LinkPreviewImageMaxKB int `json:"link_preview_image_max_kb"`
 	// DefaultColorTheme is the colour theme of everybody who picked none; empty is Lanes.
 	DefaultColorTheme string `json:"default_color_theme"`
 	// AuditRetentionDays is how long the audit log keeps its rows; 0 keeps them for ever.
@@ -148,14 +152,15 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, me *user) e
 
 // settingsPatch is the body of PATCH /api/admin/settings; nil fields stay as they are.
 type settingsPatch struct {
-	RegistrationMode    *string `json:"registration_mode"`
-	MaxUploadMB         *int    `json:"max_upload_mb"`
-	StorageLimitMB      *int    `json:"storage_limit_mb"`
-	TrelloAPIKey        *string `json:"trello_api_key"`
-	LinkPreviewsEnabled *bool   `json:"link_previews_enabled"`
-	LinkPreviewCacheMB  *int    `json:"link_preview_cache_mb"`
-	DefaultColorTheme   *string `json:"default_color_theme"`
-	AuditRetentionDays  *int    `json:"audit_retention_days"`
+	RegistrationMode      *string `json:"registration_mode"`
+	MaxUploadMB           *int    `json:"max_upload_mb"`
+	StorageLimitMB        *int    `json:"storage_limit_mb"`
+	TrelloAPIKey          *string `json:"trello_api_key"`
+	LinkPreviewsEnabled   *bool   `json:"link_previews_enabled"`
+	LinkPreviewCacheMB    *int    `json:"link_preview_cache_mb"`
+	LinkPreviewImageMaxKB *int    `json:"link_preview_image_max_kb"`
+	DefaultColorTheme     *string `json:"default_color_theme"`
+	AuditRetentionDays    *int    `json:"audit_retention_days"`
 	mailPatch
 	oidcPatch
 	googlePatch

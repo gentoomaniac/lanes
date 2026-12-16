@@ -233,7 +233,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, default_color_theme, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, default_color_theme, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot`, the `bot_owner`'s name, `storage_used_bytes` and the own `storage_limit_mb`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password, storage_limit_mb}` (a bot takes only `deactivated` and `storage_limit_mb`: 400 for the others; `storage_limit_mb` is a number of MiB, 0 for unlimited, `null` for the server setting); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
@@ -2542,7 +2542,10 @@ fetches the pages, so the browser never contacts the third-party site.
   downloads at most 8 MB, and the cache is limited by the server setting
   `link_preview_cache_mb` (default 1024, General tab): after each stored entry the least recently
   used entries with pictures (`last_used_at`, set when a picture is served, at most hourly) are
-  deleted, files included, until it fits. A sweep runs at start and every 10 minutes: it fills
+  deleted, files included, until it fits. The setting `link_preview_image_max_kb` (default and
+  maximum 5120, minimum 16) is the largest picture or icon that is stored: a larger one is left
+  out of the entry, not shrunk (the fetcher already re-encodes to its own size). Preview pictures
+  belong to no user and never count towards a storage quota. A sweep runs at start and every 10 minutes: it fills
   `link_urls`, queues addresses without an entry and, through the index on `expires_at`, expired
   ones (archived cards and boards are skipped), and deletes entries (and their files) that no
   card of the board links to for a day. When an entry is stored, one `board.updated` event goes

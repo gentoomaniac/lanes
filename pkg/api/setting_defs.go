@@ -45,6 +45,7 @@ var settingDefs = []settingDef{
 	{settingTrelloAPIKey, settingPlain}, // part of the address of Trello's authorize page
 	{settingLinkPreviews, settingPlain},
 	{settingLinkPreviewCacheMB, settingPlain},
+	{settingLinkPreviewImageMaxKB, settingPlain},
 	{settingColorTheme, settingPlain},
 	{settingAuditRetentionDays, settingPlain},
 
@@ -233,5 +234,12 @@ var scalarSettings = []settingField{
 		check:    intBetween(settingLinkPreviewCacheMB, minLinkPreviewCacheMB, maxLinkPreviewCacheMB),
 		shown:    func(r *serverSettings) *int { return &r.LinkPreviewCacheMB },
 		patched:  func(p *settingsPatch) **int { return &p.LinkPreviewCacheMB },
+	},
+	scalarSetting[int]{
+		key:      settingLinkPreviewImageMaxKB,
+		fallback: func(*Server) int { return defaultLinkPreviewImageMaxKB },
+		check:    intBetween(settingLinkPreviewImageMaxKB, minLinkPreviewImageMaxKB, defaultLinkPreviewImageMaxKB),
+		shown:    func(r *serverSettings) *int { return &r.LinkPreviewImageMaxKB },
+		patched:  func(p *settingsPatch) **int { return &p.LinkPreviewImageMaxKB },
 	},
 }

@@ -69,6 +69,15 @@ export function GeneralTab() {
         megabytes={settings.link_preview_cache_mb}
         onSave={(megabytes) => save({ link_preview_cache_mb: megabytes })}
       />
+      <MegabytesForm
+        label="Largest stored preview picture (KiB)"
+        min={16}
+        max={5120}
+        key={settings.link_preview_image_max_kb}
+        megabytes={settings.link_preview_image_max_kb}
+        onSave={(kibibytes) => save({ link_preview_image_max_kb: kibibytes })}
+      />
+      <p className="hint">Pictures and icons over this size are left out of the previews. Preview pictures do not count towards anybody's storage.</p>
       <h2>Audit log</h2>
       <MegabytesForm
         label="Keep entries for (days, 0 is for ever)"
