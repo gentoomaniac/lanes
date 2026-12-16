@@ -19,6 +19,12 @@ import (
 // putAvatar uploads file as the multipart field "file" of PUT /api/me/avatar.
 func (c *client) putAvatar(file []byte, headers ...string) (int, obj) {
 	c.t.Helper()
+	return c.putAvatarTo("/api/me/avatar", file, headers...)
+}
+
+// putAvatarTo uploads file as the multipart field "file" of PUT path.
+func (c *client) putAvatarTo(path string, file []byte, headers ...string) (int, obj) {
+	c.t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	part, err := form.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="file"; filename="me"`}})
@@ -27,7 +33,7 @@ func (c *client) putAvatar(file []byte, headers ...string) (int, obj) {
 	}
 	part.Write(file)
 	form.Close()
-	req, err := http.NewRequest("PUT", c.url+"/api/me/avatar", &body)
+	req, err := http.NewRequest("PUT", c.url+path, &body)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -392,5 +398,59 @@ func TestDisabledAccountsAndRevokedTokensCannotSetAnAvatar(t *testing.T) {
 	admin.expect(http.StatusOK, "PATCH", "/api/admin/users/"+bob.id, obj{"deactivated": true})
 	if status, _ := bob.putAvatar(small); status != http.StatusUnauthorized {
 		t.Errorf("disabled account: %d, want 401", status)
+	}
+}
+
+func TestBotIconIsSetByItsManagersAndServedLikeAnAvatar(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	_ = e.register("root")
+	ada := e.register("ada")
+	bob := e.register("bob")
+	carol := e.register("carol")
+	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
+	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": bob.id, "role": "admin"})
+	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": carol.id, "role": "member"})
+	personal, _ := newBot(t, e, ada, "Triage", "")
+	shared, _ := newBot(t, e, ada, "Deploy", team)
+	icon := encodePNG(t, solid(300, 200))
+
+	// The owner sets it; the bot lists with it and the picture is served at the same URL as a person's.
+	status, set := ada.putAvatarTo("/api/bots/"+personal+"/avatar", icon)
+	url, _ := set["avatar_url"].(string)
+	if status != http.StatusOK || !strings.HasPrefix(url, "/api/users/"+personal+"/avatar?v=") {
+		t.Fatalf("set bot icon: %d %v", status, set)
+	}
+	if resp, _ := bob.fetch(url); resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("serve bot icon: %d", resp.StatusCode)
+	}
+	if list := ada.expectList(http.StatusOK, "GET", "/api/bots", nil); list[0]["avatar_url"] != url {
+		t.Fatalf("list of bots: %v", list)
+	}
+
+	// Another person cannot touch it, nor can a plain member of the team, but the team's admin can.
+	for _, other := range []*client{bob, carol} {
+		if status, _ := other.putAvatarTo("/api/bots/"+personal+"/avatar", icon); status != http.StatusNotFound {
+			t.Fatalf("a stranger setting the icon: %d", status)
+		}
+		other.expectStatus(http.StatusNotFound, "DELETE", "/api/bots/"+personal+"/avatar", nil)
+	}
+	if status, _ := carol.putAvatarTo("/api/bots/"+shared+"/avatar", icon); status != http.StatusForbidden {
+		t.Fatalf("a team member setting the icon: %d", status)
+	}
+	if status, _ := bob.putAvatarTo("/api/bots/"+shared+"/avatar", icon); status != http.StatusOK {
+		t.Fatalf("a team admin setting the icon: %d", status)
+	}
+
+	// The upload takes the rules of avatars: only pictures, and no file is left behind.
+	if status, _ := ada.putAvatarTo("/api/bots/"+personal+"/avatar", []byte("not a picture")); status != http.StatusBadRequest {
+		t.Fatalf("a text file as icon: %d", status)
+	}
+	removed := ada.expect(http.StatusOK, "DELETE", "/api/bots/"+personal+"/avatar", nil)
+	if removed["avatar_url"] != nil {
+		t.Fatalf("removed icon: %v", removed)
+	}
+	if got := storedFiles(e); got != 1 {
+		t.Errorf("%d files stored, want the one of the team bot", got)
 	}
 }

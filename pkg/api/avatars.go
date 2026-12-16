@@ -81,35 +81,46 @@ func (s *Server) acquireAvatarSlot(ctx context.Context) (release func(), err err
 }
 
 func (s *Server) uploadAvatar(w http.ResponseWriter, r *http.Request, me *user) error {
+	key, err := s.storeUploadedAvatar(w, r, me)
+	if err != nil {
+		return err
+	}
+	return s.replaceAvatar(w, r, me, me.ID, &key)
+}
+
+// storeUploadedAvatar reads the picture of the request, which counts against the upload limit of
+// me, and stores it as a 256 px PNG. It returns the storage key; whoever asked for the upload
+// owns the file from then on and removes it again when the change it was for fails.
+func (s *Server) storeUploadedAvatar(w http.ResponseWriter, r *http.Request, me *user) (string, error) {
 	if !s.avatarLimit.allow(me.ID, 1) {
-		return errTooManyAvatars
+		return "", errTooManyAvatars
 	}
 	// A sender that stalls must not hold a decoding slot, so the body is read first, under a
 	// deadline for the whole request.
 	err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(avatarUploadTimeout))
 	if err != nil && !errors.Is(err, http.ErrNotSupported) {
-		return err
+		return "", err
 	}
 	part, err := filePart(r)
 	if err != nil {
-		return err
+		return "", err
 	}
 	upload, err := io.ReadAll(io.LimitReader(part, maxAvatarUploadBytes+1))
 	if err != nil {
-		return uploadError(err, maxAvatarUploadBytes)
+		return "", uploadError(err, maxAvatarUploadBytes)
 	}
 	if len(upload) > maxAvatarUploadBytes {
-		return newError(http.StatusRequestEntityTooLarge, "the picture is larger than the limit of "+formatMB(maxAvatarUploadBytes))
+		return "", newError(http.StatusRequestEntityTooLarge, "the picture is larger than the limit of "+formatMB(maxAvatarUploadBytes))
 	}
 	encoded, err := s.reencodeAvatar(r.Context(), upload)
 	if err != nil {
-		return err
+		return "", err
 	}
 	stored, err := s.store.Put(r.Context(), encoded, int64(encoded.Len()), "image/png")
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.replaceAvatar(w, r, me, me.ID, &stored.Key)
+	return stored.Key, nil
 }
 
 // reencodeAvatar decodes and scales the upload and encodes the PNG to store, holding a decoding
