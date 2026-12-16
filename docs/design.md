@@ -1813,9 +1813,17 @@ taken by the coordinator).
   only the new id and sends no files. A message may have no text when it has files; its
   notification excerpt is then "(file)".
 - **Frontend.** The composer has an attach button, takes pasted images and dropped files and
-  uploads them as drafts (shown as chips with a remove button) before sending. A message shows
-  images as thumbnails that open the full image in a new tab and other files as chips with the
-  name and size.
+  uploads them as drafts (shown as chips with a remove button and the upload percentage) before
+  sending. Drafts the composer still holds when it goes away (a cancelled edit, another channel or
+  thread, the panel closed, a failed send that was abandoned) are deleted best-effort, and an
+  upload that finishes after that deletes its draft; a successful send keeps them. Pasting
+  text and files together pastes the text and uploads the files. The limit of 10 is checked
+  against a ref, so two quick drops cannot exceed it, and Remove is off while a send is in flight; a message can be
+  sent with files and no text. A message shows images as thumbnails that open the full image in a
+  new tab and other files as chips with the name and size. A thumbnail is the full file scaled by
+  CSS (160 px high, lazy), as with board photos: no server-side thumbnails. Editing a message
+  shows its files with a remove button (the file is deleted at once and Cancel does not bring it
+  back) and takes more.
 
 ### Typing indicators
 

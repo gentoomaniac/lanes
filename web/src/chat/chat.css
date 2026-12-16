@@ -398,3 +398,73 @@
     display: flex;
   }
 }
+
+/* Files of a message and of the message being composed */
+.chat-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-files li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chat-thumbnail {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  object-fit: contain;
+  background: var(--surface-sunken);
+}
+
+.chat-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  color: inherit;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+a.chat-file-chip:hover {
+  background: var(--surface-hover);
+}
+
+.chat-file-chip.is-uploading {
+  color: var(--text-muted);
+}
+
+.chat-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-file-size {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.chat-file-preview {
+  width: 24px;
+  height: 24px;
+  border-radius: 2px;
+  object-fit: cover;
+}
+
+.chat-composer-files {
+  margin: 6px 0 0;
+}

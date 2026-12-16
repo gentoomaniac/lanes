@@ -64,10 +64,11 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
       />
       {channel.can_write ? (
         <ChatComposer
+          channelId={channel.id}
           members={members}
           placeholder={`Message ${channel.name}`}
-          onSubmit={async (body) => {
-            const sent = await api.post<ChatMessage>(`/chat/channels/${channel.id}/messages`, { body });
+          onSubmit={async (body, fileIds) => {
+            const sent = await api.post<ChatMessage>(`/chat/channels/${channel.id}/messages`, { body, file_ids: fileIds });
             update((current) => upsert(current, sent, true));
           }}
         />

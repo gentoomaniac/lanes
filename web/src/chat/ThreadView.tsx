@@ -68,12 +68,13 @@ export function ThreadView({ channel, parentId }: { channel: ChatChannel; parent
       />
       {channel.can_write && !parent.deleted ? (
         <ChatComposer
+          channelId={channel.id}
           members={members}
           placeholder="Reply"
           autoFocus
-          onSubmit={async (body) => {
-            await api.post(`/chat/channels/${channel.id}/messages`, { body, parent_id: parentId });
-            await reload();
+          onSubmit={async (body, fileIds) => {
+            await api.post(`/chat/channels/${channel.id}/messages`, { body, parent_id: parentId, file_ids: fileIds });
+            void reload();
           }}
         />
       ) : (

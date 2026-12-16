@@ -29,6 +29,15 @@ export interface MessagePage {
   has_more: boolean;
 }
 
+/** A file of a message, or an unsent one (a draft of the sender). Downloaded from /api/chat/files/<id>. */
+export interface ChatFile {
+  id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  created_at: string;
+}
+
 export interface ChatMessage {
   id: string;
   channel_id: string;
@@ -47,6 +56,7 @@ export interface ChatMessage {
   last_reply_at: string | null;
   refs: ChatRefs;
   reactions: Reaction[];
+  files: ChatFile[];
 }
 
 export interface ChatMember {
