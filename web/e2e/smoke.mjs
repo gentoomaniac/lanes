@@ -115,6 +115,22 @@ async function clickText(selector, text, target = page) {
 }
 
 /**
+ * Sets a viewport that switches between phone and desktop emulation and waits until the page has
+ * reloaded, which puppeteer does some time after setViewport returns. Without the wait, a
+ * selector can match the old page and the click that follows is lost in the reload. The marker
+ * lives on the old window, so it is gone once the new page is there.
+ */
+async function switchViewport(viewport, target = page) {
+  await target.evaluate(() => (window.__beforeViewportSwitch = true));
+  await target.setViewport(viewport);
+  await target
+    .waitForFunction(() => !window.__beforeViewportSwitch, { timeout: 10000 })
+    .catch((error) => {
+      throw new Error(`viewport switch did not reload the page (${error.message})`);
+    });
+}
+
+/**
  * Opens the board settings from the board menu. A viewport change reloads the page some time
  * after setViewport returns, which takes the button or the opened dialog away again; so it
  * clicks until the dialog is there.
@@ -1204,14 +1220,14 @@ try {
   await shot("05g-archive-panel-dark");
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
   // Phones get the panel at full width. The touch viewport reloads the page, so the panel is opened again.
-  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await page.waitForSelector('.archive-lane [aria-label="Open the archive panel"]');
   await page.click('.archive-lane [aria-label="Open the archive panel"]');
   await page.waitForSelector(".side-panel .archive-item");
   if ((await page.$eval(".side-panel", (panel) => panel.offsetWidth)) < 380) problems.push("archive panel: not full width on a phone");
   await sleep(300); // the panel slides in
   await shot("09c-archive-panel-phone");
-  await page.setViewport({ width: 1280, height: 800 });
+  await switchViewport({ width: 1280, height: 800 });
   await page.waitForSelector('.archive-lane [aria-label="Open the archive panel"]');
   await page.click('.archive-lane [aria-label="Open the archive panel"]');
   await page.waitForSelector(".side-panel");
