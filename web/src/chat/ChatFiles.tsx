@@ -1,6 +1,8 @@
 import { deletedFileLabel } from "../deletedFiles";
 import { formatBytes } from "../formatBytes";
 import { Icon } from "../components/Icon";
+import { useLightbox } from "../components/Lightbox";
+import { isPlainClick } from "../components/lightboxNav";
 import type { ChatFile } from "./types";
 
 /** The types the server may show inline, which is also what can be a thumbnail. */
@@ -19,7 +21,9 @@ export const chatFileUrl = (file: ChatFile) => `/api/chat/files/${file.id}`;
 
 /** The files of a message: images as thumbnails that open the full image, others as chips. */
 export function MessageFiles({ files }: { files: ChatFile[] }) {
+  const openImages = useLightbox();
   if (files.length === 0) return null;
+  const images = files.filter((file) => !file.is_deleted && IMAGE_TYPES.has(file.content_type));
   return (
     <ul className="chat-files">
       {files.map((file) => (
@@ -27,7 +31,20 @@ export function MessageFiles({ files }: { files: ChatFile[] }) {
           {file.is_deleted ? (
             <span className="deleted-file">{deletedFileLabel(file.content_type, file.filename)}</span>
           ) : IMAGE_TYPES.has(file.content_type) ? (
-            <a href={chatFileUrl(file)} target="_blank" rel="noopener noreferrer" title={file.filename}>
+            <a
+              href={chatFileUrl(file)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={file.filename}
+              onClick={(event) => {
+                if (!isPlainClick(event)) return;
+                event.preventDefault();
+                openImages(
+                  images.map((image) => ({ url: chatFileUrl(image), name: image.filename })),
+                  images.indexOf(file),
+                );
+              }}
+            >
               <img className="chat-thumbnail" src={chatFileUrl(file)} alt={file.filename} loading="lazy" />
             </a>
           ) : (

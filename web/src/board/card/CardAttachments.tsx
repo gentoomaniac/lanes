@@ -5,6 +5,8 @@ import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
 import { useConfirm } from "../../components/Confirm";
 import { deletedFileLabel } from "../../deletedFiles";
+import { useLightbox } from "../../components/Lightbox";
+import { isPlainClick, type LightboxImage } from "../../components/lightboxNav";
 
 type SetCard = (update: (card: CardDetail) => CardDetail) => void;
 
@@ -16,6 +18,13 @@ interface Upload {
 }
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/** The images among the files, for the overlay; the files are the ones that can be shown inline. */
+export function imageFiles(attachments: Attachment[]): Attachment[] {
+  return attachments.filter((attachment) => !attachment.is_deleted && IMAGE_TYPES.includes(attachment.content_type));
+}
+
+export const lightboxImagesOf = (images: Attachment[]): LightboxImage[] => images.map((image) => ({ url: `/api/attachments/${image.id}`, name: image.filename }));
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -70,6 +79,8 @@ export function CardAttachments({ card, setCard, uploads, onChooseFiles, onSetCo
   const { canEdit } = useBoard();
   const attempt = useAttempt();
   const confirm = useConfirm();
+  const openImages = useLightbox();
+  const images = imageFiles(card.attachments);
 
   const remove = (attachment: Attachment) =>
     attempt(async () => {
@@ -124,7 +135,17 @@ export function CardAttachments({ card, setCard, uploads, onChooseFiles, onSetCo
           }
           return (
             <li key={attachment.id} className="attachment-row">
-              <a className="attachment-thumb" href={url} download={attachment.filename} aria-label={`Download ${attachment.filename}`}>
+              <a
+                className="attachment-thumb"
+                href={url}
+                download={attachment.filename}
+                aria-label={isImage ? `Open ${attachment.filename}` : `Download ${attachment.filename}`}
+                onClick={(event) => {
+                  if (!isImage || !isPlainClick(event)) return;
+                  event.preventDefault();
+                  openImages(lightboxImagesOf(images), images.indexOf(attachment));
+                }}
+              >
                 {isImage ? <img src={url} alt="" loading="lazy" /> : <span>{attachment.filename.split(".").pop()?.slice(0, 4)}</span>}
               </a>
               <div className="attachment-info">
