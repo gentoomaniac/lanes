@@ -7,7 +7,7 @@ import { useBoard } from "./BoardContext";
 import { LabelList } from "./LabelList";
 import { ActivitySection } from "./settings/ActivitySection";
 import { ArchiveSection } from "./settings/ArchiveSection";
-import { BackgroundSection } from "./settings/BackgroundSection";
+import { AppearanceSection } from "./settings/AppearanceSection";
 import { DangerSection } from "./settings/DangerSection";
 import { OwnerSection } from "./settings/OwnerSection";
 import { PeopleSection, TeamsSection } from "./settings/PeopleSection";
@@ -23,7 +23,7 @@ export function BoardSettingsPage() {
   if (view.my_role === "reader") return <Navigate to={boardPath(boardId)} replace />;
 
   const pages: { slug: string; label: string; content: ReactNode }[] = [
-    ...(canEdit ? [{ slug: "background", label: "Background", content: <BackgroundSection /> }] : []),
+    ...(canEdit ? [{ slug: "background", label: "Appearance", content: <AppearanceSection /> }] : []),
     { slug: "owner", label: "Owner and visibility", content: <OwnerSection /> },
     {
       slug: "people",

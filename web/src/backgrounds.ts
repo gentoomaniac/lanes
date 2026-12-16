@@ -16,6 +16,11 @@ export const GRADIENT_BACKGROUNDS: Record<string, string> = {
 
 export const DEFAULT_BACKGROUND = `color:${COLOR_BACKGROUNDS[0]}`;
 
+/** What a board shows behind it: its background, or nothing (the page's own) for people who hid backgrounds. */
+export function boardBackgroundStyle(background: string, isShown: boolean): CSSProperties | undefined {
+  return isShown ? backgroundStyle(background) : undefined;
+}
+
 export function backgroundStyle(background: string): CSSProperties {
   const separator = background.indexOf(":");
   const kind = background.slice(0, separator);

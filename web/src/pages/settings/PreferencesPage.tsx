@@ -4,7 +4,7 @@ import { NotificationSettingsSection } from "../../notifications/NotificationSet
 import { isOfflineSavingOn, setOfflineSaving, syncWorker } from "../../offlineSaving";
 import { useSession } from "../../session";
 import { parseTheme, DEFAULT_THEME } from "../../theme/engine";
-import { ThemeSection } from "../../theme/ThemeSection";
+import { ThemeSection, themeName } from "../../theme/ThemeSection";
 import type { Theme } from "../../types";
 import { useProfilePatch } from "./useProfilePatch";
 
@@ -20,6 +20,8 @@ export function PreferencesPage() {
   const { patchProfile, error, setError } = useProfilePatch();
   const [isSavingOffline, setIsSavingOffline] = useState(isOfflineSavingOn);
   if (!user) return null;
+  const own = parseTheme(user.color_theme);
+  const instanceTheme = parseTheme(instanceColorTheme) ?? DEFAULT_THEME;
 
   const chooseOfflineSaving = (isOn: boolean) => {
     setError(setOfflineSaving(isOn) ? "" : "This device would not store the choice; it holds until the page is closed.");
@@ -41,7 +43,29 @@ export function PreferencesPage() {
         </div>
       </fieldset>
 
-      <ThemeSection user={user} instanceTheme={parseTheme(instanceColorTheme) ?? DEFAULT_THEME} save={(colorTheme) => patchProfile({ color_theme: colorTheme })} />
+      <ThemeSection
+        user={user}
+        legend="Colour theme"
+        summary={own ? `Your theme: ${themeName(own)}.` : `You use the instance's theme: ${themeName(instanceTheme)}.`}
+        value={user.color_theme}
+        fallback={instanceTheme}
+        resetLabel="Reset to the instance theme"
+        save={(colorTheme) => patchProfile({ color_theme: colorTheme })}
+      />
+
+      <fieldset>
+        <legend>Boards</legend>
+        <label className="picker-row">
+          <input type="checkbox" checked={user.use_board_themes} onChange={(e) => void patchProfile({ use_board_themes: e.target.checked })} />
+          Use board themes
+        </label>
+        <p className="hint">A board can have a colour theme of its own. Turn this off to keep your own theme on every board.</p>
+        <label className="picker-row">
+          <input type="checkbox" checked={user.show_board_backgrounds} onChange={(e) => void patchProfile({ show_board_backgrounds: e.target.checked })} />
+          Show board backgrounds
+        </label>
+        <p className="hint">Turn this off to see the plain page colour instead of the colours and photos of boards.</p>
+      </fieldset>
 
       <fieldset>
         <legend>Offline reading</legend>

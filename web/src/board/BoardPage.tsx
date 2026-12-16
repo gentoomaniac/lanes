@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useMatch, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { ApiError } from "../httpResult";
-import { backgroundStyle } from "../backgrounds";
+import { boardBackgroundStyle } from "../backgrounds";
 import { parseViewKind, rememberedViewKind, rememberViewKind, type BoardViewKind } from "../cardviews/viewKind";
 import { Composer } from "../components/Composer";
 import { newestRequestGuard } from "../newestRequest";
@@ -163,6 +163,15 @@ export function BoardPage() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // The board's theme is worn while its page (settings and cards included) is open.
+  const { setBoardColorTheme } = useSession();
+  const boardColorTheme = view?.board.color_theme;
+  useEffect(() => {
+    if (boardColorTheme === undefined) return;
+    setBoardColorTheme(boardColorTheme);
+    return () => setBoardColorTheme("");
+  }, [boardColorTheme, setBoardColorTheme]);
+
   const boardTitle = view?.board.title;
   useEffect(() => {
     if (boardTitle !== undefined) document.title = `${boardTitle} | Lanes`;
@@ -255,7 +264,7 @@ export function BoardPage() {
     <BoardContext.Provider value={context}>
       <BoardDisplayContext.Provider value={display}>
         <BoardPanelsProvider>
-          <div className="board-page" style={isSettingsOpen ? undefined : backgroundStyle(view.board.background)}>
+          <div className="board-page" style={isSettingsOpen ? undefined : boardBackgroundStyle(view.board.background, user?.show_board_backgrounds ?? true)}>
             {isSettingsOpen ? (
               <Outlet />
             ) : (

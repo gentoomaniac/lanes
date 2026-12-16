@@ -9,7 +9,7 @@ export function useProfilePatch() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const patchProfile = async (patch: Record<string, string>) => {
+  const patchProfile = async (patch: Record<string, string | boolean>) => {
     setError("");
     setMessage("");
     try {

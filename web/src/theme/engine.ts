@@ -319,8 +319,12 @@ function updateThemeColor(variables: Record<string, string>, isDark: boolean) {
   for (const meta of themeColorDefaults.keys()) meta.content = variables["--topbar-bg"] ?? defaultOfMode ?? meta.content;
 }
 
-/** Sets the theme's variables on <html> for the mode in use, replacing the previous theme's. */
-export function applyResolvedTheme(resolved: ResolvedTheme, isDark: boolean, mode: string) {
+/**
+ * Sets the theme's variables on <html> for the mode in use, replacing the previous theme's.
+ * `remembered` is the theme the next first paint wears: the user's own, which differs from the
+ * shown one while a board's theme is on.
+ */
+export function applyResolvedTheme(resolved: ResolvedTheme, isDark: boolean, mode: string, remembered: ResolvedTheme = resolved) {
   const style = document.documentElement.style;
   const variables = isDark ? resolved.dark : resolved.light;
   for (const name of MANAGED_VARIABLES) style.removeProperty(name);
@@ -328,7 +332,7 @@ export function applyResolvedTheme(resolved: ResolvedTheme, isDark: boolean, mod
   updateThemeColor(variables, isDark);
   document.documentElement.dataset.theme = isDark ? "dark" : "light";
   try {
-    localStorage.setItem(PAINT_KEY, JSON.stringify({ mode, light: resolved.light, dark: resolved.dark }));
+    localStorage.setItem(PAINT_KEY, JSON.stringify({ mode, light: remembered.light, dark: remembered.dark }));
   } catch {
     // The copy only prevents a flash on the next first paint; the server has the theme.
   }
