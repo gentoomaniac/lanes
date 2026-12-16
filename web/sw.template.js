@@ -126,13 +126,16 @@ function route(event, url, path) {
 
 // While a logout waits to reach the server the session cookie is still valid, so the worker
 // itself refuses everything that could carry a user's data: only the files of the app shell, the
-// health probe (it carries nothing of a user) and the logout itself get through, and a navigation
-// gets the shell, which shows the login page.
+// health probe and the registration info of the login page (both carry nothing of a user) and the
+// logout itself get through, and a navigation gets the shell, which shows the login page.
 async function answerWhileLoggingOut(event, path) {
   const { request } = event;
   if (request.mode === "navigate") return (await caches.match(APP_PAGE, SHELL_MATCH)) ?? (await caches.match(OFFLINE_PAGE, SHELL_MATCH));
   const isShellFile = path.startsWith("/assets/") || (path !== "/" && SHELL_FILES.includes(path));
   if (request.method === "GET" && isShellFile) return answerFromCache(request);
+  // The registration info is fetched by the worker itself, from its canonical address and without
+  // credentials: a request of the page may carry the session cookie, a query or other headers.
+  if (request.method === "GET" && path === "/api/auth/registration") return fetch(new Request("/api/auth/registration", { credentials: "omit", redirect: "error" }));
   if (path === "/api/healthz" || (request.method === "POST" && path === "/api/auth/logout")) return fetch(request);
   return Response.json({ error: "Logging out" }, { status: 401 });
 }

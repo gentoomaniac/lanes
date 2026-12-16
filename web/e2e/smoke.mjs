@@ -466,6 +466,61 @@ try {
   await page.click("button.primary");
   await page.waitForSelector(".topbar .avatar");
 
+  step("login page after a logout is the same as a fresh one: provider buttons, links, text");
+  const loggedOut = await browser.createBrowserContext();
+  const loggedOutPage = await loggedOut.newPage();
+  await loggedOutPage.goto(`${baseUrl}/login`);
+  await loggedOutPage.type('input[type="email"]', email);
+  await loggedOutPage.type('input[type="password"]', "correct horse battery");
+  await loggedOutPage.click("button.primary");
+  await loggedOutPage.waitForSelector(".topbar .avatar-button");
+  await loggedOutPage.evaluate(() => navigator.serviceWorker.ready);
+  // The logout request is held until the login page has shown, so that the page reads the registration info while the logout is pending
+  // (the page's fetch is wrapped: the service worker's own requests are out of reach of the request interception). The wrapper also
+  // records what the registration reads ask of the cookie, which the browser adds only after any interception.
+  await loggedOutPage.evaluate(() => {
+    const originalFetch = window.fetch;
+    window.registrationCredentials = [];
+    window.isLogoutHeld = false;
+    window.releaseLogout = () => {};
+    window.fetch = (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/auth/registration")) window.registrationCredentials.push(init?.credentials);
+      if (!url.endsWith("/api/auth/logout")) return originalFetch(input, init);
+      window.isLogoutHeld = true;
+      return new Promise((resolve) => (window.releaseLogout = () => resolve(originalFetch(input, init))));
+    };
+  });
+  await loggedOutPage.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Log out", loggedOutPage);
+  await loggedOutPage.waitForSelector('input[type="email"]');
+  await loggedOutPage.waitForFunction(() => window.isLogoutHeld);
+  const loginPageOf = (target) => target.$eval(".auth-card", (card) => ({ text: card.innerText, links: [...card.querySelectorAll("a")].map((link) => `${link.textContent}|${link.getAttribute("href")}`) }));
+  // The provider buttons arrive after the page shows, so wait for them (a fresh visit gets them too).
+  await loggedOutPage.waitForSelector(".provider-row", { timeout: 5000 }).catch(() => problems.push("login page while the logout is pending: no provider buttons"));
+  // The read is public: it must not carry the session of the user who is logging out (the server would count it as activity).
+  const registrationCredentials = await loggedOutPage.evaluate(() => window.registrationCredentials);
+  if (registrationCredentials.length === 0 || registrationCredentials.some((mode) => mode !== "omit")) problems.push(`registration read while the logout is pending: credentials ${JSON.stringify(registrationCredentials)}`);
+  // Not through the app: a request that asks for the cookie and a query is answered by the worker's own canonical read, while anything authenticated is refused.
+  const rawAnswers = await loggedOutPage.evaluate(async () => {
+    const registration = await fetch("/api/auth/registration?raw=1", { credentials: "same-origin" });
+    const me = await fetch("/api/me", { credentials: "same-origin" });
+    return { registration: registration.status, providers: (await registration.json()).login_providers?.length, me: me.status };
+  });
+  if (rawAnswers.registration !== 200 || rawAnswers.providers !== 3 || rawAnswers.me !== 401) problems.push(`raw reads while the logout is pending: ${JSON.stringify(rawAnswers)}`);
+  await loggedOutPage.evaluate(() => window.releaseLogout());
+  await loggedOutPage.waitForFunction(() => localStorage.getItem("lanes-pending-logout") === null, { timeout: 10000 });
+  const afterLogout = await loginPageOf(loggedOutPage);
+  await loggedOutPage.screenshot({ path: `${shotsDir}/00c-login-after-logout.png` });
+  const freshVisit = await (await browser.createBrowserContext()).newPage();
+  await freshVisit.goto(`${baseUrl}/login`);
+  await freshVisit.waitForSelector(".provider-row");
+  const freshLogin = await loginPageOf(freshVisit);
+  await freshVisit.screenshot({ path: `${shotsDir}/00c-login-fresh.png` });
+  if (JSON.stringify(afterLogout) !== JSON.stringify(freshLogin)) problems.push(`login page after logout differs from a fresh one: ${JSON.stringify(afterLogout)} vs ${JSON.stringify(freshLogin)}`);
+  await loggedOut.close();
+  await freshVisit.browserContext().close();
+
   step("create team");
   await clickText(".topbar button", "Create");
   await clickText(".popover .menu-item", "Create team");
