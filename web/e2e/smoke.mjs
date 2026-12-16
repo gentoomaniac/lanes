@@ -1438,11 +1438,17 @@ try {
   await otherPage.waitForSelector(".topbar .avatar");
   await openBoardSettings("people");
   await page.type('.settings-page input[aria-label="Search people"]', `obs-${unique}`);
-  await page.waitForSelector(".user-results .menu-item");
-  await page.click(".user-results .menu-item");
-  await sleep(600);
-  await page.select('.settings-page select[aria-label="Role of Olive Observer"]', "viewer");
-  await sleep(600);
+  // Keyboard only: the person comes first, then the role (viewer unless changed), then Add. The matches float over the page.
+  await page.waitForSelector('.user-results [role="option"][aria-selected="true"]');
+  if (!(await page.$eval(".user-results", (list) => getComputedStyle(list).position === "absolute"))) problems.push("add person: the matches do not float");
+  await page.keyboard.press("ArrowDown"); // the only match: the highlight wraps around
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Role to add as");
+  if ((await page.$eval('select[aria-label="Role to add as"]', (select) => select.value)) !== "viewer") problems.push("add person: the role does not default to viewer");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector('.settings-page select[aria-label="Role of Olive Observer"]');
+  if ((await page.$eval('select[aria-label="Role of Olive Observer"]', (select) => select.value)) !== "viewer") problems.push("add person: the new member is not a viewer");
   await closeBoardSettings();
   await otherPage.goto(`${baseUrl}/b/${boardId}`);
   await otherPage.waitForSelector(".board-page");
