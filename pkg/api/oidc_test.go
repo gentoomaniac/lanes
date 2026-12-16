@@ -909,7 +909,7 @@ func TestReauthenticationAndSettingsChangeOfOneSessionDoNotDeadlock(t *testing.T
 		t.Fatal(err)
 	}
 	location := callbackAsync(admin, callback)
-	waitForLockWait(t, e.env)
+	waitForLockWaits(t, e.env, 1)
 	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if _, err := change.Exec(lockCtx, `SELECT pg_advisory_xact_lock(hashtextextended('provider_settings:oidc', 0))`); err != nil {
@@ -920,29 +920,6 @@ func TestReauthenticationAndSettingsChangeOfOneSessionDoNotDeadlock(t *testing.T
 	}
 	if got := <-location; got != "/b/1" {
 		t.Errorf("re-authentication redirected to %q", got)
-	}
-}
-
-// waitForLockWaits returns once n transactions of the test database wait for a lock.
-func waitForLockWaits(t *testing.T, e *env, n int) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	for {
-		var waiting int
-		err := e.pool.QueryRow(ctx,
-			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if waiting >= n {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("fewer than %d transactions wait for a lock", n)
-		case <-time.After(5 * time.Millisecond):
-		}
 	}
 }
 

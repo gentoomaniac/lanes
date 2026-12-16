@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
@@ -78,17 +77,12 @@ func serveBoard(t *testing.T, fake *fakeTrello, board obj, elsewhere string) {
 // waitForImport polls the latest import until it is not running any more.
 func waitForImport(t *testing.T, c *client) obj {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		view := c.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)
-		if view["status"] != "running" && view["status"] != "queued" {
-			return view
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the import did not finish: %v", view)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	var view obj
+	waitForState(t, "the import to finish", func() (bool, any) {
+		view = c.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)
+		return view["status"] != "running" && view["status"] != "queued", view
+	})
+	return view
 }
 
 func TestAccountImportOfSeveralBoardsWithMappingAndFiles(t *testing.T) {
