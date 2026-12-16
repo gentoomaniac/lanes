@@ -435,3 +435,5 @@
 86. **Stall test margin** (2026-12-16). The slow-but-progressing reader test failed once on a PR run under the race detector; its stall bound is 1.5 s instead of 300 ms now. Reviewed by Haiku.
 
 87. **Migration round trip** (2026-12-16, code-quality review, safety nets). A test applies every migration, rolls each back and applies it again, and requires the exact schema of the version below and above after each step. It found three broken Downs (00002 left pg_trgm, 00010 failed and left indexes and a nullable column, 00022 re-added a default); fixed in the Down sections only. Lossy Downs say so ("Lossy:"). Reviewed by Sonnet.
+
+88. **Frontend lint** (2026-12-16, code-quality review, safety nets). oxlint with the correctness and React hooks rules runs in `make check` and CI (ESLint can't parse TypeScript 7 yet; question in QUESTIONS.md). Its findings are fixed: five missing effect dependencies, one hook-like name, one unused variable; one intended omission is disabled with its reason. Reviewed by Sonnet.
