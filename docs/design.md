@@ -233,6 +233,8 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
+| `GET /api/admin/link-previews/cache` | instance admins: `{entries, image_files, size_bytes}` of the link preview cache |
+| `POST /api/admin/link-previews/cache/cleanup` | `{action: unused\|images\|all}` (instance admins, password confirmed, audited as `link_previews.cleaned`): one batch of at most 500 entries, answers `{handled, is_done}`; the client repeats it until `is_done` and then reads the cache numbers again; see "Link previews" |
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, default_color_theme, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot`, the `bot_owner`'s name, `storage_used_bytes` and the own `storage_limit_mb`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
@@ -1547,6 +1549,8 @@ log should also contain setting changes, not only board activity".
   - `invite.created` (`team_id`, `expires_in_hours`, `max_uses`, `emails` the count), `invite.claimed`
     (anonymous: the sign-up that follows is its own `account.registered` row, which names the
     invite), `invite.revoked`.
+  - `link_previews.cleaned` (target type `setting`, id `link_previews_enabled`; details `action`
+    (`unused`, `images`, `all`), `handled` entries and `files` deleted by that batch);
   - `setting.changed` (target type `setting`, the id is the key; details `old` and `new`, null
     old for a setting that was never stored, so the default applied; secrets, `smtp_password` and
     `oidc_client_secret`, only `{"changed": true}`). `setSetting` writes it, so every server
@@ -2579,6 +2583,17 @@ fetches the pages, so the browser never contacts the third-party site.
   detail carries `dismissed_link_previews` (the addresses) and `pending_link_previews` (the
   addresses of `link_urls` without a fresh entry, which the queue or the sweep is about to fetch;
   empty while the server switch is off), so a client can draw placeholders.
+- **Admin cleanups** (user, 2026-12-16). The link previews area of the server settings shows the
+  cache (entries, stored pictures, size: `GET /api/admin/link-previews/cache`) and three buttons
+  (`POST .../cache/cleanup`, instance admins, the password confirmed like other risky actions,
+  one audit entry per batch): "Delete unused previews" (entries no card of their board links to,
+  what the sweep deletes after a day), "Delete all preview pictures" (pictures and icons go, the
+  texts stay shown, pictures return when an entry is fetched again after its expiry) and "Clear
+  the whole cache" (the sweep and card saves fetch what is needed again, within the rate
+  limits). A request handles at most 500 entries (`linkPreviewCleanupBatch`) in one short
+  transaction and the page repeats it until `is_done`, so a big cache cannot run into a request
+  timeout; files are removed after each batch's commit. Live viewers are not told: a preview
+  that was deleted disappears from an open board when it is next loaded.
 - **Switch.** The server setting `link_previews_enabled` (default on; General tab of the server
   settings) stops fetching and hides every preview and picture; cached rows stay and show again
   when it is turned back on. A host deny list was left out for now.
