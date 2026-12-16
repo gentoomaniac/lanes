@@ -457,3 +457,5 @@
 97. **Board themes and the board options** (2026-12-16, user ask). Board editors give a board its own colour theme (board settings → Appearance), worn while the board is open; Settings has two independent options, "Use board themes" and "Show board backgrounds". Migration 00042, activity entry board_theme_changed, live through board.updated. Reviewed by Sonnet.
 
 98. **Archive button on the board** (2026-12-16, user ask). A round button in the board's lower right corner opens the archive panel, hidden while a side panel is open. Reviewed by Haiku.
+
+99. **Split long handlers and mixed files** (2026-12-17, code-quality review area 5). patchUser, deleteTeam, createBoard, patchCard and login split into steps; oidc.go, link_previews.go, events.go and auth.go split by concern (profile endpoints in profile.go); behaviour, messages and lock plans unchanged. Reviewed by Sonnet and Sol.
