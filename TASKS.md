@@ -10,12 +10,6 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    activity"). Security and admin events plus every setting change (server, board,
    team, account; old and new value), admin tab, retention setting. After the admin boards
    panel (its admin_* activity rows move here).
-3. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
-   "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
-   Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
-   Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
-   connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
-   replacing the team page layout. Sections for unbuilt features appear when they are built.
 ## Later
 
 - **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way
