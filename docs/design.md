@@ -408,6 +408,10 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   delivers a notification when its transaction commits, so a rolled-back change never notifies
   and a committed one always does. Chat events (`notifyChat`) and `channels.changed`
   (`notifyChannelsChanged`) are sent the same way; a failing notify fails the change.
+  `notify` is a thin adapter over `emitBoardEvent(ctx, tx, clientID, event)`, which workers
+  without a request use too (the link preview worker stores or clears a preview and sends
+  `board.updated` in one transaction, and removes files after the commit).
+  `TestPgNotifyOnlyInTheEmittersAndInTransactions` fails on a `pg_notify` outside the listed emitters or not on a `tx`.
 - **Payload** (JSON, ids only): `{board_id, type, card_id?, list_id?, client_id?}`. Types:
   `board.updated` (board settings, labels), `board.deleted` (also sent for each board of a deleted
   team), `members.changed` (board members, and the members of the team for every board of that
