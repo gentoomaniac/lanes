@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import DOMPurify from "dompurify";
 import { JSDOM } from "jsdom";
-import { marked } from "marked";
 import { markdownSanitizer } from "./markdownSanitizer.ts";
+import { renderMarkdown } from "./renderMarkdown.ts";
 
 const window = new JSDOM("").window as unknown as Window & typeof globalThis;
 const sanitizeToDom = markdownSanitizer(DOMPurify(window));
@@ -12,7 +12,7 @@ const sanitize = (html: string) => {
   root.append(sanitizeToDom(html));
   return root.innerHTML;
 };
-const render = (source: string) => sanitize(marked.parse(source, { async: false, breaks: true, gfm: true }));
+const render = (source: string) => sanitize(renderMarkdown(source));
 
 test("a phishing form loses its form and its controls, the text stays", () => {
   const html = sanitize(
@@ -79,4 +79,27 @@ test("task list checkboxes stay, always disabled; other inputs go", () => {
   assert.equal(html.match(/disabled/g)?.length, 2);
   assert.ok(!sanitize('<input type="checkbox" name="x">').includes("name="));
   assert.ok(!sanitize('<input type="text" value="x">').includes("<input"));
+});
+
+test("raw HTML in Markdown is shown as text, what Markdown produces still renders", () => {
+  for (const raw of ["<h1>big</h1>", "<table><tr><td>x</td></tr></table>", '<img src="/api/attachments/abc">', "<details><summary>s</summary>hidden</details>"]) {
+    for (const source of [raw, `text ${raw} text`]) {
+      const html = render(source);
+      assert.ok(!/<(h1|table|img|details)[ >]/.test(html), `raw tag rendered: ${html}`);
+      assert.ok(html.includes("&lt;"), `not shown as text: ${html}`);
+    }
+  }
+  for (const source of [
+    'prefix <code><img/src="/api/attachments/abc"></code>',
+    'prefix <code><img/src="/api/attachments/abc" onerror="x"></code>',
+    'prefix <pre><img/src="/api/attachments/abc"></pre>',
+    'prefix <script><img/src="/api/attachments/abc"></script>',
+    'prefix <code><h1/x>big</h1></code> and *em*',
+  ]) {
+    const html = render(source);
+    assert.ok(!/<(img|h1)[ >/]/.test(html), `raw tag rendered: ${html}`);
+  }
+  assert.ok(render("![shot](/api/attachments/abc)").includes("<img"));
+  assert.ok(render("| a |\n|---|\n| 1 |").includes("<table>"));
+  assert.ok(render("<https://example.com>").includes('href="https://example.com"'));
 });

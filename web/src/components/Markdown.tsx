@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
-import { marked } from "marked";
 import { markdownSanitizer } from "./markdownSanitizer";
+import { renderMarkdown } from "./renderMarkdown";
 
 const sanitize = markdownSanitizer(DOMPurify);
 
@@ -12,7 +12,7 @@ interface MarkdownProps {
 
 export function Markdown({ source, decorate }: MarkdownProps) {
   const root = document.createElement("div");
-  root.append(sanitize(marked.parse(source, { async: false, breaks: true, gfm: true })));
+  root.append(sanitize(renderMarkdown(source)));
   decorate?.(root);
   return <div className="markdown" dangerouslySetInnerHTML={{ __html: root.innerHTML }} />;
 }
