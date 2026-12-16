@@ -29,12 +29,10 @@ const (
 // at read time, and the reader can read the board (see canReadSQL). Card, Board, Team and
 // Actor are null when they are gone or never applied (a due-soon notification has no actor).
 type notification struct {
-	ID int64 `json:"id"`
-	// Kind is the activity kind, such as comment_added.
-	Kind string `json:"kind"`
-	// Reason is why the reader got it: mention, added, due, chat (a chat message they asked to
-	// get) or watching.
-	Reason    string              `json:"reason" enum:"mention,added,due,chat,watching"`
+	ID   int64        `json:"id"`
+	Kind activityKind `json:"kind"`
+	// Reason is why the reader got it, one of the notificationReasons (the enum tag repeats them).
+	Reason    notificationReason  `json:"reason" enum:"mention,added,due,chat,watching"`
 	IsRead    bool                `json:"is_read"`
 	CreatedAt time.Time           `json:"created_at"`
 	Actor     *notificationActor  `json:"actor"`
@@ -61,13 +59,30 @@ type notificationTarget struct {
 	Title string `json:"title"`
 }
 
+// notificationReason is why a user got a notification. The strings are sent to the clients, so
+// they never change.
+type notificationReason string
+
+const (
+	reasonMention  notificationReason = "mention"  // named in a comment or chat message
+	reasonAdded    notificationReason = "added"    // added to a card, board or team
+	reasonDue      notificationReason = "due"      // a card is due soon
+	reasonChat     notificationReason = "chat"     // a chat message they asked to get
+	reasonWatching notificationReason = "watching" // anything else on what they watch
+)
+
+// notificationReasons are the values of the reason filter besides the empty one.
+var notificationReasons = []notificationReason{reasonMention, reasonAdded, reasonDue, reasonChat, reasonWatching}
+
+func (r notificationReason) sql() string { return "'" + string(r) + "'" }
+
 // notificationReasonSQL is the reason of a notification, from its activity row a and its
 // recipient n.
-var notificationReasonSQL = `CASE WHEN a.kind IN (` + activityCardMemberAdded.sql() + `, ` + activityBoardMemberAdded.sql() + `, ` + activityTeamMemberAdded.sql() + `) THEN 'added'
-	       WHEN a.kind = ` + activityCardDueSoon.sql() + ` THEN 'due'
-	       WHEN a.kind = ` + activityChatMentioned.sql() + ` OR a.data->'mentioned' @> to_jsonb(n.user_id::text) THEN 'mention'
-	       WHEN a.kind = ` + activityChatMessage.sql() + ` THEN 'chat'
-	       ELSE 'watching' END`
+var notificationReasonSQL = `CASE WHEN a.kind IN (` + activityCardMemberAdded.sql() + `, ` + activityBoardMemberAdded.sql() + `, ` + activityTeamMemberAdded.sql() + `) THEN ` + reasonAdded.sql() + `
+	       WHEN a.kind = ` + activityCardDueSoon.sql() + ` THEN ` + reasonDue.sql() + `
+	       WHEN a.kind = ` + activityChatMentioned.sql() + ` OR a.data->'mentioned' @> to_jsonb(n.user_id::text) THEN ` + reasonMention.sql() + `
+	       WHEN a.kind = ` + activityChatMessage.sql() + ` THEN ` + reasonChat.sql() + `
+	       ELSE ` + reasonWatching.sql() + ` END`
 
 // notificationQuery selects the notifications of the user in $1. It ends in "AND " for the
 // caller to append canReadSQL("n.user_id"), further conditions on n and a, and an ORDER BY.
@@ -188,15 +203,15 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *u
 			return badRequest("before must be a notification id")
 		}
 	}
-	reason := query.Get("reason")
-	if !slices.Contains([]string{"", "mention", "added", "due", "chat", "watching"}, reason) {
+	reason := notificationReason(query.Get("reason"))
+	if reason != "" && !slices.Contains(notificationReasons, reason) {
 		return badRequest("reason must be mention, added, due, chat or watching")
 	}
 	rows, err := s.db.Query(r.Context(),
 		notificationQuery+canReadSQL("n.user_id")+`
 		   AND ($2::bigint = 0 OR n.id < $2) AND (NOT $3 OR n.read_at IS NULL)
 		   AND ($4 = '' OR `+notificationReasonSQL+` = $4)
-		 ORDER BY n.id DESC LIMIT $5`, me.ID, before, query.Get("unread") == "1", reason, limit+1)
+		 ORDER BY n.id DESC LIMIT $5`, me.ID, before, query.Get("unread") == "1", string(reason), limit+1)
 	if err != nil {
 		return err
 	}
