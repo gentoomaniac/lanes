@@ -49,6 +49,7 @@
   your browser never contacts the linked site
 - Card links (blocks, relates to, parent of) with your own link types
 - Card search, a filter by label, member and due date, and an archive to restore from
+- Board and card templates: mark a board or card as a template and start new ones from it
 
 **People and access**
 - Personal and team boards: every board has an owner, an account or a team

@@ -1133,7 +1133,7 @@ try {
   if (await page.$(".archive-lane")) problems.push("archive lane: shown before it was switched on");
   await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
-  await page.click(".settings-dialog .switch-row input");
+  await clickText(".settings-dialog .switch-row", "Show archive lane");
   await page.waitForSelector(".archive-lane");
   await page.keyboard.press("Escape");
   const openLists = async () => (await page.$$(".list:not(.archive)")).length;
@@ -1265,7 +1265,7 @@ try {
   // Back to a board without the lane for the steps that follow.
   await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
-  await page.click(".settings-dialog .switch-row input");
+  await clickText(".settings-dialog .switch-row", "Show archive lane");
   await page.waitForSelector(".archive-lane", { hidden: true });
   await page.keyboard.press("Escape");
 
@@ -2228,6 +2228,36 @@ try {
   const redirectShown = await page.$$eval(".setup-guide code", (codes) => codes.some((code) => code.textContent?.endsWith("/api/auth/oidc/callback")));
   if (!redirectShown) problems.push("single sign-on tab: the guides do not show the redirect address");
   await shot("05j-sso-guides-light");
+
+  step("templates: mark a board, create a board from it, add a card from a template card");
+  const kit = await apiSend("POST", "/boards", { title: "Retro kit" });
+  const kitList = await apiSend("POST", `/boards/${kit.id}/lists`, { title: "Ideas" });
+  const kitCard = await apiSend("POST", `/lists/${kitList.id}/cards`, { title: "Retro notes" });
+  await apiSend("PATCH", `/cards/${kitCard.id}`, { description: "What went well?", is_template: true });
+  await page.goto(`${baseUrl}/b/${kit.id}`);
+  await page.waitForSelector(".board-page");
+  await openBoardMenu();
+  await clickText(".settings-dialog .switch-row", "Use as a template");
+  await page.waitForFunction(() => document.querySelector(".board-template-badge"));
+  await page.keyboard.press("Escape");
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".home-section .tile");
+  const templateTiles = await page.$$eval(".home-section", (sections) =>
+    sections.filter((section) => section.querySelector("h2")?.textContent === "Templates").flatMap((section) => [...section.querySelectorAll(".tile-title")].map((tile) => tile.textContent)),
+  );
+  if (templateTiles.length !== 1 || !templateTiles[0].includes("Retro kit")) problems.push(`templates: the Templates section lists ${JSON.stringify(templateTiles)}`);
+  await clickText(".tile-create", "Create new board");
+  await page.waitForSelector(`.dialog option[value="${kit.id}"]`);
+  await page.select(".dialog select", kit.id);
+  await shot("05k-template-picker");
+  await page.click(".dialog button.primary");
+  await page.waitForFunction((kitId) => location.pathname.startsWith("/b/") && !location.pathname.includes(kitId), {}, kit.id);
+  await page.waitForSelector(".card-front");
+  const copiedCards = await page.$$eval(".card-front .card-title", (titles) => titles.map((title) => title.textContent));
+  if (copiedCards.length !== 1 || copiedCards[0] !== "Retro notes") problems.push(`templates: the copy has the cards ${JSON.stringify(copiedCards)}`);
+  await clickText(".list-footer button", "From template…");
+  await clickText(".popover .menu-item", "Retro notes");
+  await page.waitForFunction(() => document.querySelectorAll(".card-front").length === 2);
 
   step("home page");
   await page.goto(`${baseUrl}/`);
