@@ -95,13 +95,23 @@ func (s *Server) requireInviteManager(ctx context.Context, me *user, teamID *str
 	}
 }
 
+// inviteManagerPlan locks the team of an invite for a manager who is not an instance admin, which
+// requireInviteManagerTx needs for the role check.
+func inviteManagerPlan(me *user, teamID *string) txPlan {
+	if teamID == nil || me.IsAdmin {
+		return txPlan{}
+	}
+	return txPlan{Teams: rowLocks{*teamID: lockUpdate}}
+}
+
 // requireInviteManagerTx repeats the check of requireInviteManager inside the write's
-// transaction: the instance admin rights, or the role of team admin under the team lock.
+// transaction: the instance admin rights, or the role of team admin under the team lock of
+// inviteManagerPlan.
 func requireInviteManagerTx(r *http.Request, tx pgx.Tx, me *user, teamID *string) error {
 	if teamID == nil || me.IsAdmin {
 		return requireActiveAdminTx(r, tx, me)
 	}
-	_, err := lockTeamAsRole(r.Context(), tx, me, *teamID, teamRoleAdmin)
+	_, err := requireTeamRoleIn(r.Context(), tx, me, *teamID, teamRoleAdmin)
 	return err
 }
 
@@ -160,7 +170,7 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 	var id string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), inviteManagerPlan(me, body.TeamID), func(tx pgx.Tx) error {
 		if err := requireInviteManagerTx(r, tx, me, body.TeamID); err != nil {
 			return err
 		}
@@ -296,7 +306,7 @@ func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request, me *user) 
 	if err := s.requireInviteManager(r.Context(), me, teamID); err != nil {
 		return err
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), inviteManagerPlan(me, teamID), func(tx pgx.Tx) error {
 		if err := requireInviteManagerTx(r, tx, me, teamID); err != nil {
 			return err
 		}
@@ -345,6 +355,25 @@ func inviteHash(token string) []byte {
 	return hashToken(token)
 }
 
+// signupPlan is the lock plan of a sign-up that may bring an invite: the team of the invite is
+// locked first, before the new account is added to it (lock order team, then invite, like
+// revoking an invite). The invite is read here without a lock only to find its team and is
+// checked again under the lock by claimInvite.
+func (s *Server) signupPlan(ctx context.Context, tokenHash []byte) (txPlan, error) {
+	if tokenHash == nil {
+		return txPlan{}, nil
+	}
+	var teamID *string
+	err := s.db.QueryRow(ctx, `SELECT team_id FROM invites WHERE token_hash = $1`, tokenHash).Scan(&teamID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return txPlan{}, err
+	}
+	if teamID == nil {
+		return txPlan{}, nil
+	}
+	return txPlan{Teams: rowLocks{*teamID: lockShare}}, nil
+}
+
 // claimInvite decides whether a sign-up is allowed in the registration mode and takes one use of
 // the invite the visitor brings, if any, and records it in the audit log. It returns the
 // invite, whose ID is empty for none. Callers run it in the sign-up transaction, so a failed
@@ -358,23 +387,9 @@ func claimInvite(ctx context.Context, tx pgx.Tx, mode string, tokenHash []byte) 
 	case tokenHash == nil:
 		return claimedInvite{}, nil
 	}
-	// Lock order is team, then invite, like revoking an invite (the membership row written
-	// after this needs the team too). The invite is read first only to find its team and checked
-	// again by the update below, under the locks.
+	// The team of the invite is locked by the plan of the transaction (see signupPlan), and the
+	// invite checked by the update below, under that lock.
 	errInvalid := newError(http.StatusForbidden, "this invite link is invalid, expired or used up")
-	var teamID *string
-	err = tx.QueryRow(ctx, `SELECT team_id FROM invites WHERE token_hash = $1`, tokenHash).Scan(&teamID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return claimedInvite{}, errInvalid
-	}
-	if err != nil {
-		return claimedInvite{}, err
-	}
-	if teamID != nil {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, *teamID); err != nil {
-			return claimedInvite{}, err
-		}
-	}
 	err = tx.QueryRow(ctx,
 		`UPDATE invites SET uses = uses + 1
 		 WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses

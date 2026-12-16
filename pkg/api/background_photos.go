@@ -105,26 +105,30 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 // the owner of the board, the board and the owner's library, whose size it may then count and
 // extend. The owner is read first to know what to lock, and checked again under the board lock.
 func (s *Server) inBoardLibraryTx(ctx context.Context, me *user, boardID string, fn func(tx pgx.Tx, owner boardOwner) error) error {
-	owner, err := readBoardOwner(ctx, s.db, boardID)
-	if err != nil {
-		return err
+	var owner boardOwner
+	plan := func() (txPlan, error) {
+		var err error
+		if owner, err = readBoardOwner(ctx, s.db, boardID); err != nil {
+			return txPlan{}, err
+		}
+		// The uploader is locked FOR NO KEY UPDATE for the quota check, see requireStorageFor.
+		plan := txPlan{Users: rowLocks{}, Teams: rowLocks{}}.readBoards(boardID)
+		plan.Users.raise(me.ID, lockNoKeyUpdate)
+		if owner.UserID != nil {
+			plan.Users.raise(*owner.UserID, lockKeyShare)
+		}
+		if owner.TeamID != nil {
+			plan.Teams.raise(*owner.TeamID, lockShare)
+		}
+		return plan, nil
 	}
-	// The uploader is locked FOR NO KEY UPDATE for the quota check, see requireStorageFor.
-	plan := txPlan{Users: rowLocks{}, Teams: rowLocks{}, Boards: []string{boardID}}
-	plan.Users.raise(me.ID, lockNoKeyUpdate)
-	if owner.UserID != nil {
-		plan.Users.raise(*owner.UserID, lockKeyShare)
-	}
-	if owner.TeamID != nil {
-		plan.Teams.raise(*owner.TeamID, lockShare)
-	}
-	return s.inTxPlanned(ctx, plan, func(tx pgx.Tx) error {
+	return s.inTxReplanned(ctx, plan, func(tx pgx.Tx) error {
 		current, err := readBoardOwner(ctx, tx, boardID)
 		if err != nil {
 			return err
 		}
 		if !current.equals(owner) {
-			return errOwnerChanged
+			return errPlanStale
 		}
 		if err := lockLibrary(ctx, tx, owner); err != nil {
 			return err
@@ -261,13 +265,12 @@ func (s *Server) deleteBackgroundPhoto(w http.ResponseWriter, r *http.Request, m
 		return err
 	}
 	var keys []string
-	err = s.inTxLockingUsers(r.Context(), []string{me.ID}, func(tx pgx.Tx) error {
+	plan := txPlan{Users: rowLocks{me.ID: lockKeyShare}, Teams: rowLocks{}}
+	if ownerTeamID != nil {
+		plan.Teams.raise(*ownerTeamID, lockShare)
+	}
+	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
 		keys = nil // set only below, and only for the last run
-		if ownerTeamID != nil {
-			if err := lockTeam(r.Context(), tx, *ownerTeamID); err != nil {
-				return err
-			}
-		}
 		if err := lockRow(r.Context(), tx, `SELECT 1 FROM background_photos WHERE id = $1 FOR UPDATE`, photoID); err != nil {
 			return err
 		}

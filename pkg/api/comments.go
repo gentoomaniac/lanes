@@ -156,7 +156,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 	var commentID string
 	var saved comment
 	mentioned := mentionedUserIDs(body)
-	err = s.inBoardTxWithUsers(r.Context(), boardID, append([]string{me.ID}, mentioned...), func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: keyShared(append([]string{me.ID}, mentioned...)), Boards: []string{boardID}}, func(tx pgx.Tx) error {
 		err := tx.QueryRow(r.Context(), `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, $3) RETURNING id`,
 			cardID, me.ID, body).Scan(&commentID)
 		if err != nil {

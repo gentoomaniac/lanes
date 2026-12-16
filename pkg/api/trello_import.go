@@ -287,7 +287,7 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 }
 
 // requireActiveImporter runs in every transaction that writes an imported board, after the
-// importer's row was locked (inTxLockingUsers): the deactivation locks it exclusively, so an
+// importer's row was locked (importPlan): the deactivation locks it exclusively, so an
 // import cannot write as an account that was deactivated while the import waited or ran.
 func requireActiveImporter(ctx context.Context, tx pgx.Tx, importerID string) error {
 	var isDeactivated bool
@@ -581,7 +581,7 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		return err
 	}
 	var plan *trelloimport.Plan
-	err = j.s.inTxLockingUsers(ctx, append([]string{j.userID}, slices.Collect(maps.Values(j.mapping))...), func(tx pgx.Tx) error {
+	err = j.s.inTxPlanned(ctx, importPlan(j.userID, slices.Collect(maps.Values(j.mapping)), board.TeamID), func(tx pgx.Tx) error {
 		if err := requireActiveImporter(ctx, tx, j.userID); err != nil {
 			return err
 		}
@@ -653,7 +653,7 @@ func (j *trelloImportJob) dropStaged(ctx context.Context, files map[string]trell
 
 // restrictMapping returns the part of the mapping that can be applied to a board of the given
 // team (nil: personal) and how many mapped users were left out. It runs in the import
-// transaction: for a team it share-locks the team row, like the file import, and requires the
+// transaction: for a team the team row is share-locked by importPlan, like in the file import, and it requires the
 // importer to be a member. Users who do not exist (any more), or are not in the team, are left
 // out instead of failing the board.
 func restrictMapping(ctx context.Context, tx pgx.Tx, importerID string, teamID *string, mapping map[string]string) (map[string]string, int, error) {
@@ -666,10 +666,6 @@ func restrictMapping(ctx context.Context, tx pgx.Tx, importerID string, teamID *
 	query := `SELECT id FROM users WHERE id = ANY($1::uuid[]) AND NOT is_bot`
 	args := []any{userIDs}
 	if teamID != nil {
-		var locked int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, *teamID).Scan(&locked); err != nil {
-			return nil, 0, newError(http.StatusNotFound, "the team does not exist")
-		}
 		var isMember bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)`, *teamID, importerID).Scan(&isMember); err != nil {
 			return nil, 0, err

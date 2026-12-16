@@ -281,11 +281,12 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	}
 
 	var boardID string
-	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+	plan := txPlan{Teams: rowLocks{}}
+	if body.OwnerTeamID != nil {
+		plan.Teams.raise(*body.OwnerTeamID, lockShare)
+	}
+	err := s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
 		if body.OwnerTeamID != nil {
-			if err := lockTeam(r.Context(), tx, *body.OwnerTeamID); err != nil {
-				return err
-			}
 			if _, err := requireTeamRoleIn(r.Context(), tx, me, *body.OwnerTeamID, teamRoleMember); err != nil {
 				return err
 			}
@@ -484,14 +485,11 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		}
 	}
 
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if isPublishing {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
-		}
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
 		}
 		if photoID != "" {
 			// The share lock keeps the photo from being deleted before the board uses it.
@@ -568,14 +566,11 @@ func (s *Server) deleteBoard(w http.ResponseWriter, r *http.Request, me *user) e
 // also how the audit log tells the admin's delete from the owner's).
 func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(tx pgx.Tx) error) error {
 	var keys []string
-	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err := s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if recheck != nil {
 			if err := recheck(tx); err != nil {
 				return err
 			}
-		}
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
 		}
 		var title string
 		if err := tx.QueryRow(r.Context(), `SELECT title FROM boards WHERE id = $1`, boardID).Scan(&title); err != nil {

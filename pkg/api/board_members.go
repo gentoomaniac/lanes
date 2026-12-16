@@ -107,7 +107,7 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	err = s.inBoardTxWithLocks(r.Context(), boardID, rowLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockKeyShare, userID: lockShare}, Boards: []string{boardID}}, func(tx pgx.Tx) error {
 		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
 			return err
 		}
@@ -163,10 +163,7 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 	if parseMemberRole(body.Role) == roleNone {
 		return badRequest("role must be editor or viewer")
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
 			return err
 		}
@@ -211,10 +208,7 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, minRole); err != nil {
 		return err
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
 			return err
 		}
@@ -276,14 +270,8 @@ func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) 
 	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember); err != nil {
 		return err
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockTeam(r.Context(), tx, teamID); err != nil {
-			return err
-		}
+	err = s.inTxPlanned(r.Context(), txPlan{Teams: rowLocks{teamID: lockShare}, Boards: []string{boardID}}, func(tx pgx.Tx) error {
 		if _, err := requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleMember); err != nil {
-			return err
-		}
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
 		var ownsBoard bool
@@ -332,10 +320,7 @@ func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user
 	if parseMemberRole(body.Role) == roleNone {
 		return badRequest("role must be editor or viewer")
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var wasRole string
 		err := tx.QueryRow(r.Context(), `SELECT role FROM board_member_teams WHERE board_id = $1 AND team_id = $2`, boardID, teamID).Scan(&wasRole)
 		if err != nil {
@@ -373,10 +358,7 @@ func (s *Server) deleteBoardTeam(w http.ResponseWriter, r *http.Request, me *use
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
 	}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var wasRole string
 		err := tx.QueryRow(r.Context(), `DELETE FROM board_member_teams WHERE board_id = $1 AND team_id = $2 RETURNING role`, boardID, teamID).Scan(&wasRole)
 		if err != nil {
@@ -419,7 +401,7 @@ func (s *Server) writeBoardTeam(w http.ResponseWriter, status int, r *http.Reque
 // changed in or removed from the member list: only a transfer replaces the owner.
 var errIsOwner = newError(http.StatusConflict, "the owner of the board cannot be changed here")
 
-// requireNotOwner fails when userID owns the board as an account. Call it after lockBoard.
+// requireNotOwner fails when userID owns the board as an account. Call it in a transaction that locks the board.
 func requireNotOwner(ctx context.Context, tx pgx.Tx, boardID, userID string) error {
 	var isOwner bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM boards WHERE id = $1 AND owner_user_id = $2)`, boardID, userID).Scan(&isOwner)

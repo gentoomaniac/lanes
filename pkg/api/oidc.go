@@ -470,13 +470,16 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		return nil
 	}
 
+	plan, err := s.signupPlan(r.Context(), pending.inviteHash)
+	if err != nil {
+		return err
+	}
 	// Linking and re-authenticating lock the person's row for update at once: it is what they
 	// take later, and a share lock upgraded to it deadlocks with a concurrent sudo.
-	locks := rowLocks{}
 	if pending.userID != nil {
-		locks[*pending.userID] = lockNoKeyUpdate
+		plan.Users = rowLocks{*pending.userID: lockNoKeyUpdate}
 	}
-	err = s.inTxPlanned(withoutAuthentication(r.Context()), txPlan{Users: locks}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(withoutAuthentication(r.Context()), plan, func(tx pgx.Tx) error {
 		switch pending.purpose {
 		case purposeLink:
 			return s.linkIdentity(r, tx, settings, claims, *pending.userID)

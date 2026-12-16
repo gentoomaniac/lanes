@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	mathrand "math/rand/v2"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -48,6 +49,17 @@ type txPlan struct {
 	Users  rowLocks // user id -> row lock
 	Teams  rowLocks // team id -> lockShare (the team is used) or lockUpdate (the team or its members change)
 	Boards []string // board ids, all FOR UPDATE
+
+	// boardsMayVanish says the boards were read without a lock (see readBoards): one that is gone
+	// when it is locked is a stale plan, not a 404 for the request.
+	boardsMayVanish bool
+}
+
+// readBoards puts boards that were read without a lock into the plan.
+func (p txPlan) readBoards(boardIDs ...string) txPlan {
+	p.Boards = boardIDs
+	p.boardsMayVanish = true
+	return p
 }
 
 // withActor returns the plan with the acting account added. The actor is always locked, at least
@@ -55,7 +67,7 @@ type txPlan struct {
 // which would be an upgrade of that lock and deadlock with a second request of the same user,
 // names the actor in Users with FOR NO KEY UPDATE.
 func (p txPlan) withActor(actor *user) txPlan {
-	merged := txPlan{Users: make(rowLocks, len(p.Users)+1), Teams: make(rowLocks, len(p.Teams)), Boards: p.Boards}
+	merged := txPlan{Users: make(rowLocks, len(p.Users)+1), Teams: make(rowLocks, len(p.Teams)), Boards: p.Boards, boardsMayVanish: p.boardsMayVanish}
 	for id, mode := range p.Users {
 		merged.Users.raise(id, mode)
 	}
@@ -84,11 +96,16 @@ func (s *Server) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 // would otherwise take their foreign key locks one at a time, in the order of its inserts, and
 // deadlock with patchUser, which locks users in id order.
 func (s *Server) inTxLockingUsers(ctx context.Context, userIDs []string, fn func(tx pgx.Tx) error) error {
+	return s.inTxPlanned(ctx, txPlan{Users: keyShared(userIDs)}, fn)
+}
+
+// keyShared asks for the users FOR KEY SHARE.
+func keyShared(userIDs []string) rowLocks {
 	users := make(rowLocks, len(userIDs))
 	for _, id := range userIDs {
-		users[id] = lockKeyShare
+		users.raise(id, lockKeyShare)
 	}
-	return s.inTxPlanned(ctx, txPlan{Users: users}, fn)
+	return users
 }
 
 // inTxPlanned runs fn in a transaction that is rolled back if fn fails, after it took the locks
@@ -168,7 +185,11 @@ func acquirePlan(ctx context.Context, tx pgx.Tx, plan txPlan) error {
 		}
 	}
 	for _, boardID := range sortedUnique(lowerAll(plan.Boards)...) {
-		if err := lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID); err != nil {
+		err := lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID)
+		if errors.Is(err, errNotFound) && plan.boardsMayVanish {
+			return errPlanStale
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -222,4 +243,54 @@ func (l rowLocks) raise(id, mode string) {
 	if current, isAsked := l[id]; !isAsked || lockRank[mode] > lockRank[current] {
 		l[id] = mode
 	}
+}
+
+// errPlanStale is what a transaction returns when the rows its plan was made from changed before
+// its locks were taken. inTxReplanned plans again; the request gets it as 409 only when the rows
+// keep changing.
+var errPlanStale = newError(http.StatusConflict, "something changed while the request waited, try again")
+
+// inTxReplanned is inTxPlanned for a handler that reads the rows to lock without a lock: plan
+// reads them and makes the plan (marking boards as read, see txPlan.readBoards), fn checks under the locks (requireSameIDs) that they are still
+// the same and returns errPlanStale if not, which plans and runs the transaction again.
+func (s *Server) inTxReplanned(ctx context.Context, plan func() (txPlan, error), fn func(tx pgx.Tx) error) error {
+	for attempt := 1; ; attempt++ {
+		planned, err := plan()
+		if err != nil {
+			return err
+		}
+		err = s.inTxPlanned(ctx, planned, fn)
+		if !errors.Is(err, errPlanStale) || attempt == maxTxAttempts {
+			return err
+		}
+	}
+}
+
+// idQuerier is a pool or a transaction.
+type idQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// queryIDs runs a query that selects ids, in id order.
+func queryIDs(ctx context.Context, q idQuerier, query string, args ...any) ([]string, error) {
+	rows, err := q.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	slices.Sort(ids)
+	return ids, err
+}
+
+// requireSameIDs is the check of a plan made from a read without locks (queryIDs): under the
+// locks the query still selects the ids that were locked for.
+func requireSameIDs(ctx context.Context, tx pgx.Tx, planned []string, query string, args ...any) error {
+	now, err := queryIDs(ctx, tx, query, args...)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(planned, now) {
+		return errPlanStale
+	}
+	return nil
 }

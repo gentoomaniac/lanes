@@ -662,9 +662,13 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   with may be outdated when its body arrives or its transaction gets the lock: the actor may
   have been demoted or removed meanwhile. Every team mutation (rename, delete, add a member,
   change a role, remove a member, and creating or revoking a team's invites) locks the team
-  row `FOR UPDATE` inside its transaction and then checks the actor's current role
-  (`lockTeamAsRole`, or `lockTeamRoles` for the member changes), after the user locks and before
-  the boards: the lock order stays users, teams, boards.
+  row `FOR UPDATE` through its plan (`teamChangePlan`) and then checks the actor's current role
+  inside the transaction (`requireTeamRoleIn`, or `teamRolesOf` for the member changes), after
+  the user locks and before the boards: the lock order stays users, teams, boards. The boards a
+  team change locks (the team's owned and shared boards in `deleteTeam` and the member changes)
+  and the bots that `deleteTeam` retires are read without a lock, planned, and compared with a
+  second read under the locks (`requireSameIDs`); if they changed, `inTxReplanned` plans and
+  runs again (`409` after three tries).
 - **Board settings for everyone** (user, 2026-12-15: "board settings should allow visibility;
   members can see owner only options but not change them"): the board settings panel shows
   visibility, owner, transfer and delete to every member, and the activity visibility switches
@@ -722,8 +726,8 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   needs the actor in that team; the admin panel is not bound by that. A new account owner must be
   active. A transfer reads the owner without a lock and plans its locks from that
   (`transferPlan`: the actor, the previous owner and the target account, the owning and target
-  team, the board); it fails with `409` if the owner changed once it holds them (so it cannot
-  deadlock with `deleteTeam`, a team change or `patchUser`).
+  team, the board) and plans again if the owner changed once it holds them (`409` after three
+  tries), so it cannot deadlock with `deleteTeam`, a team change or `patchUser`.
 - **Global lock order and the lock plan.** One order for every transaction: users (in id
   order, each row with its own mode), then the session or API token of a browser or token
   request, then teams (id order), then boards (id order), then lists and cards; written down in
@@ -736,9 +740,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   two requests never upgrade a lock), then the teams, then the boards, then repeats the board
   access the request was granted (`recheckAccess`). Each row is locked once, in the strongest
   mode asked for. A lock taken later in the callback could sort before one already held (the
-  other user of a transfer), which is how transfers deadlocked with `patchUser`. Handlers that
-  still lock teams and boards in their callback (`lockTeam`, `lockTeamAsRole`, `lockBoard`) do so
-  in this order, after the plan.
+  other user of a transfer, a team), which is how transfers deadlocked with `patchUser`.
   - **Every write transaction holds the acting account's row FOR SHARE** (`txPlan.withActor`),
     which makes a disabling or a deactivation wait for the writes that were already authenticated
     (a lock on a hot row under parallel calls of one account, a bot with many requests). A
@@ -747,8 +749,8 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     target, `patchMe`, token and bot creation and notification settings lock the actor's own row
     FOR NO KEY UPDATE, `manageBot` the bot FOR UPDATE (which also waits for a transaction that is
     putting the bot somewhere, see `refuseRetiredBot`; whoever is added to a team, board or card
-    is locked FOR SHARE for that, and `retireBots` takes `FOR UPDATE` on the bots itself before
-    it changes them). A change that writes rows for the actor and another user (adding a member
+    is locked FOR SHARE for that; the plans of the callers of `retireBots`, `manageBot` and
+    `deleteTeam`, take the bots FOR UPDATE before it changes them). A change that writes rows for the actor and another user (adding a member
     or a card member, a comment or chat message with mentions, an import) plans both FOR KEY
     SHARE (`inTxLockingUsers`). Creates (lists, comments, cards, labels, checklists and items,
     attachments, links, chat messages), stars and chat read markers run in a transaction that
@@ -761,12 +763,18 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     neither locked nor refused. Login and the password reset lock their user inside the
     transaction (found by the address or the token; nothing else is held). The provider callback
     locks the person who started a link or re-authentication FOR NO KEY UPDATE up front: it is
-    what they take later. Password reset and logout take user, then session. The cleanup of
+    what they take later; the team of the invite a sign-up brings is planned too (`signupPlan`). Password reset and logout take user, then session. The cleanup of
     expired sessions at login skips locked rows and deletes a bounded batch.
   - **Reading first, then locking.** A handler that learns its rows only by reading them (the
-    owner of a board) reads without a lock, plans, and checks under the locks that what it read
-    still holds (`409` if not, see Transfer). `inTx`, `inTxLockingUsers` and `inBoardTx` and its
-    variants are shortcuts for common plans.
+    owner of a board, a team's bots and boards, a bot's team) reads without a lock, plans, and
+    checks under the locks that what it read still holds. If it does not, the transaction
+    returns `errPlanStale` and `inTxReplanned` reads and plans again, up to three times (then
+    `409`); a board that was read and is gone when it is locked is stale too, while a request for
+    a missing board is a `404`. Transfers, board library transactions, team changes and bot
+    management work this way. `inTx`, `inTxLockingUsers` and `inBoardTx` are shortcuts for common
+    plans. Error precedence changed a little by planning: `manageBot` answers 404 for an unknown
+    bot before its other checks, and the admin board changes lock their board before
+    `requireActiveAdminTx` runs.
   - Notification fan-out to watchers is not locked in advance. As a safety net `inTxPlanned`
     runs a transaction again, up to three times with a short random pause, when Postgres aborts
     it as a deadlock (40P01) or serialization failure (40001); that is safe because the callers
@@ -793,13 +801,14 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   inherits all of it; its `create_board` still takes `team_id` and sends `owner_team_id`.
 - **Access is checked again where the change happens.** `requireBoardRole` grants write access
   before the body or an upload is read, and remembers the grant in the request. Every
-  transaction repeats it before it changes anything: `lockBoard` (so `inBoardTx`) does it under
-  the board lock, `inTx` at its start, the chat helper `inChannelTx` under the team or board lock.
+  transaction repeats it before it changes anything: `inTxPlanned` does it after taking the locks
+  of the plan, so under the board lock for `inBoardTx` and under the team or board lock for the
+  chat helper `inChannelTx`.
   An editor who was demoted or removed meanwhile gets `403` or `404` and changes nothing; every
   access `requireBoardRole` grants is remembered, so a read access to a link's other board is
   checked again under that board's lock too. There is one mechanism, no separate rechecks. Team
   membership of a target team (board creation, member team, transfer) is checked in the
-  transaction after `lockTeam`, so a concurrent removal cannot be outrun. Deleting a team locks
+  transaction, with the team locked by the plan, so a concurrent removal cannot be outrun. Deleting a team locks
   the boards it owns or is a member of, in id order, before its rows go.
 
 ### Frontend
@@ -1868,8 +1877,8 @@ API (all need a login except the card's links, which follow the card's read acce
   5 s (503 "busy, try again" when hit). Link creation, type PATCH and type DELETE all take that
   lock and read the type and its link count after taking it, so a flag change cannot race a new
   link. Changes of global types first re-check `requireActiveAdminTx` in the same transaction.
-  **Lock order:** that admin check, then `lockBoard` (team, board, list/card, see
-  `position.go`) of every board involved, then the card-links lock. Link creation locks the
+  **Lock order:** that admin check, then the boards involved (`txPlan.Boards`: team, board, list/card, see
+  `position.go`), then the card-links lock. Link creation locks the
   boards of both cards in id order first, because its INSERT takes foreign-key locks on both
   cards and could otherwise deadlock with a list or board delete that cascades over them. A type
   delete that moves links locks no board and can still meet such a delete on `card_links` rows;
@@ -2455,9 +2464,9 @@ cards you create. Built as part of the activity log task. Defaults taken:
 - **Auto-watch.** Creating a board or a card, and being added to a card, add a watch in the same
   transaction if the user's setting is on and they are a member of the board.
 - **Watch locks.** Every path that adds a watch (the watch endpoints, `autoWatch`) holds
-  `lockBoard` on the board, and `dropWatchesWithoutMembership` locks the affected boards `FOR
-  UPDATE` (id order, after any team lock) before deleting, so a watch cannot appear after the
-  cleanup of a removal. Unwatching needs membership too (`403` for those who only read a public
+  the board lock (its plan's `Boards`), and the transactions that call
+  `dropWatchesWithoutMembership` hold the affected boards `FOR UPDATE` too (planned, id order,
+  after any team lock), so a watch cannot appear after the cleanup of a removal. Unwatching needs membership too (`403` for those who only read a public
   board).
 - **Access loss.** Removing a board member or a member team, removing a person from the owning or a
   member team, and deleting a team delete the watches of users who are no longer members of that

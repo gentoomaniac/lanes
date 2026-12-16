@@ -70,7 +70,7 @@ func (s *Server) requireTeamRole(ctx context.Context, me *user, teamID, minRole 
 }
 
 // requireTeamRoleIn is requireTeamRole on the pool or inside a transaction. Inside a transaction
-// that holds the team lock (lockTeam), it is the check a concurrent removal cannot get around.
+// that holds the team lock (txPlan.Teams), it is the check a concurrent removal cannot get around.
 func requireTeamRoleIn(ctx context.Context, q rowQuerier, me *user, teamID, minRole string) (string, error) {
 	var role string
 	err := q.QueryRow(ctx, `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
@@ -87,17 +87,21 @@ func requireTeamRoleIn(ctx context.Context, q rowQuerier, me *user, teamID, minR
 	return role, nil
 }
 
-// lockTeamAsRole locks the team row and then checks the actor's current role in it, inside the
-// write's transaction: the check made before the body was read may be outdated, because the
-// actor may have been demoted or removed while the request waited. It is the last step of the
-// lock order users, teams, boards; the team's changes take turns on the lock.
-func lockTeamAsRole(ctx context.Context, tx pgx.Tx, me *user, teamID, minRole string) (string, error) {
-	var lockedID string
-	if err := tx.QueryRow(ctx, `SELECT id FROM teams WHERE id = $1 FOR UPDATE`, teamID).Scan(&lockedID); err != nil {
-		return "", err
-	}
-	return requireTeamRoleIn(ctx, tx, me, teamID, minRole)
+// teamChangePlan is the lock plan of a change of the team or its members: the team row
+// FOR UPDATE, so that the team's changes take turns. The actor's role is checked under it with
+// requireTeamRoleIn, because the check made before the body was read may be outdated: the
+// actor may have been demoted or removed while the request waited.
+func teamChangePlan(teamID string) txPlan {
+	return txPlan{Teams: rowLocks{teamID: lockUpdate}}
 }
+
+// The sets of rows that a change of a team locks besides the team. They are read first, without
+// a lock, to plan the locks, and checked with requireSameIDs under them.
+const (
+	teamBoardsQuery      = `SELECT b.id FROM boards b WHERE ` + boardsOfTeamSQL // owned or shared
+	teamOwnedBoardsQuery = `SELECT id FROM boards WHERE owner_team_id = $1`
+	teamBotsQuery        = `SELECT id FROM users WHERE bot_owner_team_id = $1`
+)
 
 func (s *Server) listTeams(w http.ResponseWriter, r *http.Request, me *user) error {
 	teams, err := s.listTeamsOf(r.Context(), me)
@@ -249,9 +253,9 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 		return err
 	}
 	var role string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), teamChangePlan(teamID), func(tx pgx.Tx) error {
 		var err error
-		if role, err = lockTeamAsRole(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
+		if role, err = requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
 			return err
 		}
 		var wasName, wasDescription string
@@ -319,20 +323,36 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	}
 	var boardIDs, keys []string
 	var retired retiredBots
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		// The team's bots are locked first, in user order and before the team, like manageBot
-		// locks its bot before the team. Nothing adds a bot once the team is locked below.
-		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM users WHERE bot_owner_team_id = $1 ORDER BY id FOR UPDATE`, teamID); err != nil {
+	// The team's bots are locked in user order and before the team, like manageBot locks its bot
+	// before the team. Nothing adds a bot or a board once the team is locked, so the sets read
+	// here are the ones to lock, if they are still the same under the locks. The team's boards,
+	// owned and shared, are locked (in id order, like everything that locks several boards) so
+	// that no upload lands after the keys are collected and no change of a member team waits for
+	// a lock the deletion takes in the opposite order.
+	var botIDs, lockedBoardIDs []string
+	plan := func() (txPlan, error) {
+		var err error
+		if botIDs, err = queryIDs(r.Context(), s.db, teamBotsQuery, teamID); err != nil {
+			return txPlan{}, err
+		}
+		if lockedBoardIDs, err = queryIDs(r.Context(), s.db, teamBoardsQuery, teamID); err != nil {
+			return txPlan{}, err
+		}
+		plan := teamChangePlan(teamID)
+		plan.Users = rowLocks{}
+		for _, botID := range botIDs {
+			plan.Users.raise(botID, lockUpdate)
+		}
+		return plan.readBoards(lockedBoardIDs...), nil
+	}
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
+		if _, err := requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleOwner); err != nil {
 			return err
 		}
-		// Lock the team first so that no board is created in or moved into it from here on, then
-		// its boards, owned and shared (in id order, like everything that locks several boards),
-		// so that no upload lands after the keys are collected and no change of a member team
-		// waits for a lock the deletion takes in the opposite order.
-		if _, err := lockTeamAsRole(r.Context(), tx, me, teamID, teamRoleOwner); err != nil {
+		if err := requireSameIDs(r.Context(), tx, botIDs, teamBotsQuery, teamID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards b WHERE `+boardsOfTeamSQL+` ORDER BY b.id FOR UPDATE`, teamID); err != nil {
+		if err := requireSameIDs(r.Context(), tx, lockedBoardIDs, teamBoardsQuery, teamID); err != nil {
 			return err
 		}
 		keys, err = deleteAttachmentRows(r.Context(), tx, `board_id IN (SELECT id FROM boards WHERE owner_team_id = $1)`, teamID)
@@ -422,7 +442,9 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	var actorRole string
-	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockKeyShare, userID: lockShare}}, func(tx pgx.Tx) error {
+	plan := teamChangePlan(teamID)
+	plan.Users = rowLocks{me.ID: lockKeyShare, userID: lockShare}
+	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
 		if body.Role != teamRoleMember {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
@@ -432,7 +454,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 			}
 		}
 		var err error
-		if actorRole, err = lockTeamAsRole(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
+		if actorRole, err = requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
 			return err
 		}
 		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
@@ -487,9 +509,25 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 	if teamRank(body.Role) == 0 {
 		return badRequest("role must be owner, admin or member")
 	}
+	// Outsiders are turned away before they can lock the team and its boards.
+	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember); err != nil {
+		return err
+	}
 
+	// The role decides who owns the team's boards: they are locked before it changes, like for
+	// every change of a board's access.
+	var ownedBoardIDs []string
+	plan := func() (txPlan, error) {
+		var err error
+		if ownedBoardIDs, err = queryIDs(r.Context(), s.db, teamOwnedBoardsQuery, teamID); err != nil {
+			return txPlan{}, err
+		}
+		plan := teamChangePlan(teamID)
+		plan.Users = rowLocks{me.ID: lockKeyShare, targetID: lockKeyShare}
+		return plan.readBoards(ownedBoardIDs...), nil
+	}
 	var actorRole, targetRole string
-	err = s.inTxLockingUsers(r.Context(), []string{me.ID, targetID}, func(tx pgx.Tx) error {
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
 		// Admin and owner rights are handed out only with a recently confirmed password.
 		if body.Role != teamRoleMember {
 			if err := requireSudoTx(r, tx, me); err != nil {
@@ -499,8 +537,11 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 				return err
 			}
 		}
-		actorRole, targetRole, err = lockTeamRoles(r.Context(), tx, teamID, me.ID, targetID)
+		actorRole, targetRole, err = teamRolesOf(r.Context(), tx, teamID, me.ID, targetID)
 		if err != nil {
+			return err
+		}
+		if err := requireSameIDs(r.Context(), tx, ownedBoardIDs, teamOwnedBoardsQuery, teamID); err != nil {
 			return err
 		}
 		if teamRank(actorRole) < teamRank(teamRoleAdmin) {
@@ -514,11 +555,6 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 			if err := requireAnotherOwner(r.Context(), tx, teamID, targetID); err != nil {
 				return err
 			}
-		}
-		// The role decides who owns the team's boards: lock them (id order, after the team)
-		// before it changes, like every change of a board's access.
-		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM boards WHERE owner_team_id = $1 ORDER BY id FOR UPDATE`, teamID); err != nil {
-			return err
 		}
 		_, err := tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
 			teamID, targetID, body.Role)
@@ -550,10 +586,27 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
+	// Outsiders are turned away before they can lock the team and all its boards.
+	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember); err != nil {
+		return err
+	}
 	var removedIDs []string // the member and the bots that went with them
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		actorRole, targetRole, err := lockTeamRoles(r.Context(), tx, teamID, me.ID, targetID)
+	// Watches on the team's boards are dropped below, which locks those boards.
+	var teamBoards []string
+	plan := func() (txPlan, error) {
+		var err error
+		if teamBoards, err = queryIDs(r.Context(), s.db, teamBoardsQuery, teamID); err != nil {
+			return txPlan{}, err
+		}
+		plan := teamChangePlan(teamID)
+		return plan.readBoards(teamBoards...), nil
+	}
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
+		actorRole, targetRole, err := teamRolesOf(r.Context(), tx, teamID, me.ID, targetID)
 		if err != nil {
+			return err
+		}
+		if err := requireSameIDs(r.Context(), tx, teamBoards, teamBoardsQuery, teamID); err != nil {
 			return err
 		}
 		if targetID != me.ID {
@@ -608,14 +661,10 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 	return nil
 }
 
-// lockTeamRoles locks the team row, so that concurrent membership changes of one team run one
-// after the other, and then reads the roles of the acting and the affected member. The roles
-// are read after the lock because the decision to allow the change depends on them.
+// teamRolesOf reads the roles of the acting and the affected member, under the lock of
+// teamChangePlan: the decision to allow the change depends on them.
 // A missing actor is a 404 like in requireTeamRole, a missing target a pgx.ErrNoRows (404).
-func lockTeamRoles(ctx context.Context, tx pgx.Tx, teamID, actorID, targetID string) (actorRole, targetRole string, err error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR UPDATE`, teamID); err != nil {
-		return "", "", err
-	}
+func teamRolesOf(ctx context.Context, tx pgx.Tx, teamID, actorID, targetID string) (actorRole, targetRole string, err error) {
 	err = tx.QueryRow(ctx, `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
 		teamID, actorID).Scan(&actorRole)
 	if errors.Is(err, pgx.ErrNoRows) {

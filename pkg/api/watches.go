@@ -23,7 +23,7 @@ func (s *Server) registerWatchRoutes() {
 
 // setWatch watches or unwatches the card, list or board of the path. Both need the board
 // membership that chat needs, so someone who only reads a public board gets 403. The check and
-// the change run under the board lock, which dropWatchesWithoutMembership takes as well (see
+// the change run under the board lock, which dropWatchesWithoutMembership needs held as well (see
 // there), so a watch cannot be added after the cleanup that follows a removal has run.
 func (s *Server) setWatch(object string, watching bool) handler {
 	return func(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -41,10 +41,7 @@ func (s *Server) setWatch(object string, watching bool) handler {
 		if err != nil {
 			return err
 		}
-		err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-			if err := lockBoard(r.Context(), tx, boardID); err != nil {
-				return err
-			}
+		err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 			var isMember bool
 			err := tx.QueryRow(r.Context(),
 				`SELECT EXISTS (SELECT 1 FROM boards b WHERE b.id = $2 AND `+isMemberOfBoard+`)`,
@@ -75,7 +72,7 @@ func (s *Server) setWatch(object string, watching bool) handler {
 
 // autoWatch makes the user watch an object they just created or were added to, if their
 // setting (a boolean column of users) says so and they are a member of the board. The caller
-// must hold lockBoard on the board (see dropWatchesWithoutMembership), or the board is new and
+// must hold the board locked (txPlan.Boards, see dropWatchesWithoutMembership), or the board is new and
 // nobody else can reach it yet.
 func autoWatch(ctx context.Context, tx pgx.Tx, setting, userID, objectKind, objectID, boardID string) error {
 	_, err := tx.Exec(ctx,
@@ -89,14 +86,11 @@ func autoWatch(ctx context.Context, tx pgx.Tx, setting, userID, objectKind, obje
 
 // dropWatchesWithoutMembership deletes the watches on the boards selected by boardWhere (a
 // constant condition on boards b, with its arguments from $1) whose users are not members of
-// the board any more. Call it in the transaction that removed the membership, after any team
-// lock. It locks those boards (id order) FOR UPDATE first: everything that adds a watch (the
-// watch endpoints and autoWatch) holds that lock on its board, so it either commits before this
-// delete runs, and the delete sees its watch, or waits and then sees the membership gone.
+// the board any more. Call it in the transaction that removed the membership. Contract: the caller's plan must hold the
+// selected boards FOR UPDATE (txPlan.Boards); nothing here checks that. Everything that adds a watch (the watch endpoints and autoWatch)
+// holds that lock on its board, so it either commits before this delete runs, and the delete
+// sees its watch, or waits and then sees the membership gone.
 func dropWatchesWithoutMembership(ctx context.Context, tx pgx.Tx, boardWhere string, args ...any) error {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM boards b WHERE `+boardWhere+` ORDER BY b.id FOR UPDATE`, args...); err != nil {
-		return err
-	}
 	_, err := tx.Exec(ctx,
 		`DELETE FROM watches w USING boards b
 		 WHERE (`+boardWhere+`)

@@ -89,7 +89,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	if role < roleViewer {
 		return badRequest("user is not a member of this board")
 	}
-	err = s.inBoardTxWithLocks(r.Context(), boardID, rowLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockKeyShare, userID: lockShare}, Boards: []string{boardID}}, func(tx pgx.Tx) error {
 		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
 			return err
 		}

@@ -305,15 +305,16 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 
 	var updated adminBoard
 	// A transfer reads the owner first to know what to lock, see transferBoardByOwner.
-	plan := txPlan{Boards: []string{boardID}}
 	var lockedFor boardOwner
-	if target != nil {
-		if lockedFor, err = readBoardOwner(r.Context(), s.db, boardID); err != nil {
-			return err
+	plan := func() (txPlan, error) {
+		if target == nil {
+			return txPlan{Boards: []string{boardID}}, nil
 		}
-		plan = transferPlan(boardID, me.ID, lockedFor, *target)
+		var err error
+		lockedFor, err = readBoardOwner(r.Context(), s.db, boardID)
+		return transferPlan(boardID, me.ID, lockedFor, *target), err
 	}
-	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
@@ -417,11 +418,8 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 	}
 	var joined adminBoard
 	var hasJoined bool
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
-			return err
-		}
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
 		role, err := boardRoleOf(r.Context(), tx, me.ID, boardID)

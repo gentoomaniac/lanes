@@ -148,7 +148,7 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 		return attachment{}, err
 	}
 	var created attachment
-	err = s.inBoardTxWithLocks(r.Context(), boardID, rowLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}, Boards: []string{boardID}}, func(tx pgx.Tx) error {
 		if err := requireStorageFor(r.Context(), tx, me.ID, upload.Size); err != nil {
 			return err
 		}
@@ -340,7 +340,7 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 }
 
 // deleteAttachmentRows deletes the attachments matching the constant SQL condition (arguments
-// as $1...) and returns their storage keys. Callers hold the board's row lock (lockBoard). Pass the keys to removeFiles once the transaction
+// as $1...) and returns their storage keys. Callers hold the board's row lock (inBoardTx). Pass the keys to removeFiles once the transaction
 // has committed: a file is never removed for a change that was rolled back.
 func deleteAttachmentRows(ctx context.Context, tx pgx.Tx, where string, args ...any) ([]string, error) {
 	rows, err := tx.Query(ctx, `DELETE FROM attachments WHERE `+where+` RETURNING storage_key`, args...)

@@ -148,10 +148,7 @@ func (s *Server) deleteList(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	var keys []string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		keys, err = deleteAttachmentRows(r.Context(), tx, `card_id IN (SELECT id FROM cards WHERE list_id = $1)`, listID)
 		if err != nil {
 			return err
@@ -192,10 +189,7 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 	}
 
 	result := moveResult{ID: listID}
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var err error
 		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "lists", "board_id", boardID, listID, body.Index)
 		if err != nil {
