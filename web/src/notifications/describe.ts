@@ -44,7 +44,9 @@ export function describe(entry: NotificationEntry): Description {
     case "team_member_added":
       return say("added you to the team", entry.team?.title ?? "a team");
     case "chat_mentioned":
-      return say("mentioned you in the chat of", entry.board?.title ?? entry.team?.title ?? "a channel");
+      return say("mentioned you in the chat of", entry.board?.title ?? entry.team?.title ?? "a channel", quoted(entry.data.excerpt));
+    case "chat_message":
+      return say("wrote in the chat of", entry.board?.title ?? entry.team?.title ?? "a channel", quoted(entry.data.excerpt));
     case "card_due_soon":
       return say("", card, "is due soon");
     default:
@@ -52,9 +54,9 @@ export function describe(entry: NotificationEntry): Description {
   }
 }
 
-/** Where clicking an entry leads, or null for a chat mention, which opens the chat. */
+/** Where clicking an entry leads, or null for a chat entry, which opens the chat. */
 export function entryPath(entry: NotificationEntry): string | null {
-  if (entry.kind === "chat_mentioned") return null;
+  if (entry.kind === "chat_mentioned" || entry.kind === "chat_message") return null;
   if (entry.card && entry.board) return `/b/${entry.board.id}/c/${entry.card.id}`;
   if (entry.board) return `/b/${entry.board.id}`;
   if (entry.team) return teamPath(entry.team.id);

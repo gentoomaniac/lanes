@@ -1,23 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api";
-import type { ChatChannel, ChatEvent, ChatMessage } from "../chat/types";
 import { keepOpenWhenHidden, observeFrames } from "../liveEvents";
 import { OPEN_CHAT_EVENT } from "../notifications/NotificationBell";
 import type { NotificationSettings } from "../notifications/types";
-import { useSession } from "../session";
 import { electLeader } from "./leader";
-import { isMentioned, isWanted, kindOfEntry, plainChatBody, textOfEntry, type NotificationText } from "./policy";
+import { isWanted, kindOfEntry, textOfEntry, type NotificationText } from "./policy";
 import { canShowNotifications, SETTINGS_CHANNEL } from "./support";
 
 const isTabHidden = () => document.visibilityState === "hidden";
 
 /**
- * Shows the notification and chat frames of the stream as desktop notifications, in the one tab
+ * Shows the notification frames of the stream as desktop notifications, in the one tab
  * that leads (see leader.ts). Renders nothing. See "Browser notifications" in docs/design.md.
  */
 export function BrowserNotifier() {
-  const { user } = useSession();
   const navigate = useNavigate();
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
   const [isLeader, setIsLeader] = useState(false);
@@ -38,9 +35,9 @@ export function BrowserNotifier() {
   }, [isLeader]);
 
   // The listener below outlives renders, so it reads the latest of these.
-  const latest = useRef({ settings, navigate, userId: user?.id });
+  const latest = useRef({ settings, navigate });
   useEffect(() => {
-    latest.current = { settings, navigate, userId: user?.id };
+    latest.current = { settings, navigate };
   });
 
   useEffect(() => {
@@ -57,38 +54,10 @@ export function BrowserNotifier() {
       };
     };
 
-    const showChatMessage = async (event: ChatEvent) => {
-      const { settings, userId } = latest.current;
-      if (event.type !== "message.created" || !event.message_id || !settings || !userId) return;
-      if (!isWanted(settings, "chat_message", isTabHidden())) return;
-      try {
-        const message = await api.get<ChatMessage>(`/chat/messages/${event.message_id}`);
-        // A message that mentions the user also comes as a notification frame, which shows it.
-        if (message.user_id === userId || isMentioned(message.body, userId)) return;
-        const channels = await api.get<ChatChannel[]>("/chat/channels");
-        const channelName = channels.find((channel) => channel.id === message.channel_id)?.name;
-        show(
-          {
-            title: channelName ? `${message.user_name} in ${channelName}` : message.user_name,
-            body: plainChatBody(message.body, message.refs.users, message.refs.cards),
-            path: null,
-            channelId: message.channel_id,
-          },
-          `chat-${message.id}`,
-        );
-      } catch {
-        // The message is gone or unreadable; nothing to announce.
-      }
-    };
-
     return observeFrames((frame) => {
       const { settings } = latest.current;
       if (!settings) return;
-      if (frame.kind === "chat") {
-        void showChatMessage(frame.event);
-        return;
-      }
-      const entry = frame.frame.notification;
+      const entry = frame.notification;
       if (isWanted(settings, kindOfEntry(entry), isTabHidden(), entry.kind === "chat_mentioned")) {
         show(textOfEntry(entry), `notification-${entry.id}`);
       }

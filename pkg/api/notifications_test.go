@@ -242,19 +242,22 @@ func TestBrowserNotificationSettings(t *testing.T) {
 	if settings["browser_notifications"] != false {
 		t.Fatalf("desktop notifications must be off until the user turns them on: %v", settings)
 	}
-	for _, key := range []string{"browser_chat_messages", "browser_mentions", "browser_card_updates", "browser_added", "browser_due_soon", "browser_only_hidden"} {
+	if settings["browser_chat_messages"] != false {
+		t.Fatalf("listing every chat message is opt-in: %v", settings)
+	}
+	for _, key := range []string{"browser_mentions", "browser_card_updates", "browser_added", "browser_due_soon", "browser_only_hidden"} {
 		if settings[key] != true {
 			t.Fatalf("%s default: %v", key, settings)
 		}
 	}
 
 	settings = ada.expect(http.StatusOK, "PATCH", "/api/me/notification-settings",
-		obj{"browser_notifications": true, "browser_chat_messages": false, "browser_only_hidden": false})
-	if settings["browser_notifications"] != true || settings["browser_chat_messages"] != false || settings["browser_only_hidden"] != false ||
+		obj{"browser_notifications": true, "browser_chat_messages": true, "browser_only_hidden": false})
+	if settings["browser_notifications"] != true || settings["browser_chat_messages"] != true || settings["browser_only_hidden"] != false ||
 		settings["browser_mentions"] != true || settings["watch_created_boards"] != true {
 		t.Fatalf("patched, the other fields unchanged: %v", settings)
 	}
-	if got := ada.expect(http.StatusOK, "GET", "/api/me/notification-settings", nil); got["browser_chat_messages"] != false {
+	if got := ada.expect(http.StatusOK, "GET", "/api/me/notification-settings", nil); got["browser_chat_messages"] != true {
 		t.Fatalf("saved: %v", got)
 	}
 	if got := bob.expect(http.StatusOK, "GET", "/api/me/notification-settings", nil); got["browser_notifications"] != false {

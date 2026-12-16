@@ -214,7 +214,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET/DELETE /api/background-photos/{id}` | download / delete (library managers; 409 while a board uses it) |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
 | `GET /api/boards/{id}/archived?kind=&q=&limit=&before=` | archived lists and cards, or one page of a kind, see below |
-| `GET /api/notifications?unread=1&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, see "Notifications" |
+| `GET /api/notifications?unread=1&reason=&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, `reason` keeps one of mention, added, due, chat, watching; see "Notifications" and "Personal notifications" |
 | `GET /api/notifications/unread-count` | `{unread}`, the badge |
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
 | `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden}`, see "Browser notifications" |
@@ -2260,31 +2260,69 @@ cards you create. Built as part of the activity log task. Defaults taken:
 - **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
   tokens; the comment composer has no picker for them yet.
 
+### Personal notifications
+
+Asked for by the user on 2026-12-16 (card "Personal notifications"): a place that lists
+everything that concerns me, so that whatever could be a desktop (or later push) notification can
+be read up on. The gap before: a chat message that raised a desktop notification was never a
+`notifications` row (the browser read it from the chat frames), so it was in no list.
+
+- **One source.** Every desktop notification comes from a `notifications` row, and the bell, its
+  badge and the page read the same rows (`GET /api/notifications`, `unread-count`, the
+  `notification` frames). The chat frames no longer raise desktop notifications.
+- **Chat messages.** A message is recorded twice at most, in the transaction that sends it
+  (`createChatMessage`): `chat_mentioned` for the people it mentions (always, as before) and
+  `chat_message` (reason `chat`) for every other reader of the channel who turned on the switch
+  "chat messages in my channels" (`users.browser_chat_messages`), never the author. Thread
+  replies count as messages. Decided: **off by default** (migration 00033 flips the default and
+  clears it for users who had not turned desktop notifications on), because a row per message
+  and reader would flood the list and the badge; mentions are in the list regardless. The
+  switch is both "list them" and "show them as desktop notifications", so what fires a popup is
+  always in the list. The excerpt (first 140 characters, Markdown kept, `@user:` as the name,
+  card references as "a card" because titles follow card access) is stored in
+  `activity.data.excerpt` when the message is sent and is **not updated when the message is
+  edited**. The `chat_message` activity row is only written when some other user has the switch
+  on, is not read by any feed (`chat_message_id` set) and is deleted with its notifications after
+  90 days (partial indexes on `activity (created_at)` for that and on the users who opted in
+  keep both queries cheap). **Reading a channel** in the chat (`PUT /api/chat/channels/{id}/read`)
+  marks the reader's own notifications about that channel's messages read, in the same
+  transaction as the read marker, so the badge does not count what the chat already showed; the
+  bell and an open notifications page are told by the chat's read call (`announceRead("changed")`,
+  see `readMarks.ts`): the bell reloads its count and the page reloads its list. The fan-out checks `canReadSQL` for every recipient, and listing, counting and the
+  live frame check it again, so a user who left the team or board no longer sees them; a deleted
+  message (`deleted_at`) is hidden too, mentions included.
+- **API.** `reason` of an entry can be `chat`; `GET /api/notifications?reason=` keeps one
+  reason (`400` for any other value), next to `unread=1`, `before` and `limit`. The page's filter
+  groups are reasons: mentions, assigned/added, due, card updates on watched things (`watching`),
+  chat. Reading marks stay own-only (`404` for another user's id).
+- **Retention.** 90 days, as before; the page says so at its end.
+
 ### Browser notifications
 
 Asked for by the user on 2026-12-15: desktop notifications for chat and card updates while Lanes
 is open, with the kinds chosen in the user settings. Built on the browser's Notification API.
 
-- **Source.** The `notification` and `chat` frames of the tab's one stream (`GET /api/me/events`).
-  `observeFrames` in `liveEvents.ts` hands them to `BrowserNotifier` (`web/src/browserNotifications/`)
-  without opening a second stream or taking a follower's place. A `notification` frame becomes a
-  desktop notification worded like the panel entry (`describe.ts`); a `message.created` chat frame
-  loads the message (`GET /api/chat/messages/{id}`, so the access check is the server's) and shows
-  the sender, the channel and the text with mentions and card links as plain text.
+- **Source.** The `notification` frames of the tab's one stream (`GET /api/me/events`), so each
+  desktop notification is a row of the personal notifications list (see there; chat frames used
+  to raise them directly until 2026-12-16). `observeFrames` in `liveEvents.ts` hands them to
+  `BrowserNotifier` (`web/src/browserNotifications/`) without opening a second stream or taking
+  a follower's place. A frame becomes a desktop notification worded like the list entry
+  (`describe.ts`); a chat message shows the author, the board or team and the excerpt.
 - **Settings** (`GET/PATCH /api/me/notification-settings`, columns of `users`): the master switch
   `browser_notifications` is **off** until the user turns it on, which asks the browser for
-  permission (needs the click). Then one switch per kind (chat messages in my channels, mentions,
-  updates on watched cards, being added to a card, board or team, due soon, all on) and "only when
+  permission (needs the click). Then one switch per kind (every chat message in my channels, which is
+  **off** and also lists them, see "Personal notifications"; mentions, updates on watched cards,
+  being added to a card, board or team, due soon, all on) and "only when
   the Lanes tab is hidden" (on). They live on the server, so they follow the user to every browser;
   the permission is per browser. The section sits in the Notifications fieldset of the Settings
   page (`BrowserNotificationSettings`); it saves at once and tells the other tabs through a
   `BroadcastChannel`, so the tab that shows the notifications uses them without a reload.
 - **Kinds** (`policy.ts`, pure and unit tested): by `reason` of the entry: mention, added, due,
-  else a card update. A chat mention reaches the user as a `notification` frame (`chat_mentioned`)
-  and as a chat frame; the chat frame of a message that mentions the user is skipped and the
-  notification is shown if either "mentions" or "chat messages" is on, so there is one popup.
+  chat (a `chat_message`), else a card update. A chat mention is one `chat_mentioned`
+  notification, shown if either "mentions" or "chat messages" is on; the message itself is not
+  recorded a second time for the mentioned user.
 - **Own actions.** Notification frames are never about the user's own actions (the fan-out
-  excludes the actor); chat messages by the user are skipped.
+  excludes the actor), nor are chat messages by the user.
 - **One tab shows them** (`leader.ts`): every tab with the feature on queues for a Web Lock
   (`lanes-browser-notifications`); the holder shows the notifications. When it closes or crashes
   the browser grants the lock to the next tab, so no tab needs to talk to another. The leader

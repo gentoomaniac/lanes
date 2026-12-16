@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NotificationEntry, NotificationSettings } from "../notifications/types.ts";
-import { isMentioned, isWanted, kindOfEntry, plainChatBody, textOfEntry } from "./policy.ts";
+import { isWanted, kindOfEntry, textOfEntry } from "./policy.ts";
 
 const allOn: NotificationSettings = {
   watch_created_boards: true,
@@ -38,6 +38,7 @@ test("classifies entries by why the user got them", () => {
   assert.equal(kindOfEntry(entry({ reason: "mention" })), "mention");
   assert.equal(kindOfEntry(entry({ reason: "added", kind: "card_member_added" })), "added");
   assert.equal(kindOfEntry(entry({ reason: "due", kind: "card_due_soon", actor: null })), "due_soon");
+  assert.equal(kindOfEntry(entry({ reason: "chat", kind: "chat_message" })), "chat_message");
   assert.equal(kindOfEntry(entry({ reason: "watching" })), "card_update");
 });
 
@@ -65,25 +66,13 @@ test("a chat mention also counts for someone who wants all chat messages", () =>
   assert.equal(isWanted({ ...chatOnly, browser_chat_messages: false }, "mention", true, true), false);
 });
 
-test("finds a mention of the user in a chat body", () => {
-  const me = "11111111-1111-1111-1111-111111111111";
-  assert.equal(isMentioned(`hi @user:${me}!`, me), true);
-  assert.equal(isMentioned("hi @user:22222222-2222-2222-2222-222222222222", me), false);
-});
-
-test("turns references of a chat body into text", () => {
-  const user = "11111111-1111-1111-1111-111111111111";
-  const card = "33333333-3333-3333-3333-333333333333";
-  const hidden = "44444444-4444-4444-4444-444444444444";
-  const text = plainChatBody(`@user:${user} see #card:${card} and #card:${hidden}`, { [user]: { name: "Bob" } }, { [card]: { title: "Fix it" }, [hidden]: null });
-  assert.equal(text, "@Bob see #Fix it and #hidden card");
-});
-
 test("words an entry and says where it leads", () => {
   const text = textOfEntry(entry({ kind: "card_moved", to_list: { id: "l", title: "Done" } }));
   assert.deepEqual(text, { title: "Ada", body: "moved Fix it to Done (Work)", path: "/b/b1/c/c1", channelId: null });
   const chat = textOfEntry(entry({ kind: "chat_mentioned", reason: "mention", card: null, channel_id: "ch1" }));
   assert.equal(chat.path, null);
   assert.equal(chat.channelId, "ch1");
+  const message = textOfEntry(entry({ kind: "chat_message", reason: "chat", card: null, board: { id: "b1", title: "Work" }, channel_id: "ch1", data: { excerpt: "see you" } }));
+  assert.deepEqual(message, { title: "Ada", body: "wrote in the chat of Work “see you”", path: null, channelId: "ch1" });
   assert.equal(textOfEntry(entry({ kind: "card_due_soon", actor: null })).title, "Lanes");
 });

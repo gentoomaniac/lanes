@@ -5,7 +5,7 @@ import { canShowNotifications } from "./support";
 const HTTPS_DOCS = "https://github.com/gentoomaniac/lanes/blob/main/docs/configuration.md#public-url-and-https";
 
 const KINDS: { key: keyof NotificationSettings; label: string }[] = [
-  { key: "browser_chat_messages", label: "Chat messages in my channels" },
+  { key: "browser_chat_messages", label: "Every chat message in my channels (also listed under Notifications)" },
   { key: "browser_mentions", label: "Mentions of me" },
   { key: "browser_card_updates", label: "Updates on cards I watch" },
   { key: "browser_added", label: "Being added to a card, board or team" },

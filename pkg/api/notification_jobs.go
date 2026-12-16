@@ -70,6 +70,12 @@ var (
 	  DELETE FROM notifications WHERE id IN (
 	    SELECT id FROM notifications WHERE created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
 	  RETURNING 1) SELECT count(*) FROM gone`
+	// Chat messages are recorded as activity for the notifications only (nothing else reads them),
+	// so they go with their notifications; deleting the activity cascades to the notifications.
+	cleanupChatActivitySQL = `WITH gone AS (
+	  DELETE FROM activity WHERE id IN (
+	    SELECT id FROM activity WHERE kind = 'chat_message' AND created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
+	  RETURNING 1) SELECT count(*) FROM gone`
 	cleanupRemindersSQL = `WITH gone AS (
 	  DELETE FROM due_reminders WHERE (card_id, due_at) IN (
 	    SELECT card_id, due_at FROM due_reminders WHERE due_at < now() - interval '1 day' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
@@ -87,6 +93,7 @@ func RunNotificationJobs(ctx context.Context, pool *pgxpool.Pool) error {
 	}{
 		{notifyDueSoonBatch, dueSoonBatchCards},
 		{countingBatch(cleanupNotificationsSQL), cleanupBatchRows},
+		{countingBatch(cleanupChatActivitySQL), cleanupBatchRows},
 		{countingBatch(cleanupRemindersSQL), cleanupBatchRows},
 	}
 	for _, job := range jobs {

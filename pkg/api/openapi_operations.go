@@ -168,7 +168,7 @@ var operationDocs = map[string]operationDoc{
 	"DELETE /api/chat/messages/{id}":        {ID: "deleteChatMessage", Desc: "Delete a chat message."},
 
 	// Notifications
-	"GET /api/notifications":              {ID: "listNotifications", Desc: "List the user's notifications, newest first.", Query: []queryParam{{"limit", "integer", "Page size."}, {"before", "integer", "Only notifications older than this id."}, {"unread", "boolean", "Only unread ones."}}, Response: notificationPage{}},
+	"GET /api/notifications":              {ID: "listNotifications", Desc: "List the user's notifications, newest first: everything that concerns them and can raise a desktop notification. Chat messages appear when the user turned on \"chat messages in my channels\"; notifications older than 90 days are deleted.", Query: []queryParam{{"limit", "integer", "Page size."}, {"before", "integer", "Only notifications older than this id."}, {"unread", "boolean", "Only unread ones."}, {"reason", "string", "Only this reason: mention, added, due, chat or watching."}}, Response: notificationPage{}},
 	"GET /api/notifications/unread-count": {ID: "getUnreadNotificationCount", Desc: "Count the unread notifications.", Response: unreadCountResponse{}},
 	"POST /api/notifications/{id}/read":   {ID: "markNotificationRead", Desc: "Mark one notification as read."},
 	"POST /api/notifications/read-all":    {ID: "markAllNotificationsRead", Desc: "Mark all notifications as read."},

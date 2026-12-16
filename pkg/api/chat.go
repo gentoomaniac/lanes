@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"regexp"
@@ -516,16 +517,39 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		if err != nil {
 			return err
 		}
-		if mentioned := mentionedUserIDs(req.Body); len(mentioned) > 0 {
-			var boardID, teamID *string
-			err = tx.QueryRow(r.Context(), `SELECT board_id, team_id FROM chat_channels WHERE id = $1`, channelID).
-				Scan(&boardID, &teamID)
+		var boardID, teamID *string
+		err = tx.QueryRow(r.Context(), `SELECT board_id, team_id FROM chat_channels WHERE id = $1`, channelID).
+			Scan(&boardID, &teamID)
+		if err != nil {
+			return err
+		}
+		excerpt, err := chatExcerpt(r.Context(), tx, req.Body)
+		if err != nil {
+			return err
+		}
+		data := map[string]any{"channel_id": channelID, "excerpt": excerpt}
+		mentioned := mentionedUserIDs(req.Body)
+		if len(mentioned) > 0 {
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: "chat_mentioned",
+				Data: data, Direct: mentioned,
+			})
 			if err != nil {
 				return err
 			}
+		}
+		// Whoever was mentioned has the mention already; the others get the message if they asked
+		// for all of them. Without anyone who did, there is nothing to record.
+		var anyoneAsked bool
+		err = tx.QueryRow(r.Context(),
+			`SELECT EXISTS (SELECT 1 FROM users WHERE browser_chat_messages AND id <> $1)`, me.ID).Scan(&anyoneAsked)
+		if err != nil {
+			return err
+		}
+		if anyoneAsked {
 			err = recordActivity(r.Context(), tx, activityEntry{
-				BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: "chat_mentioned",
-				Data: map[string]any{"channel_id": channelID}, Direct: mentioned,
+				BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: "chat_message",
+				Data: data, AllChatReaders: true, ExceptUsers: mentioned,
 			})
 			if err != nil {
 				return err
@@ -537,6 +561,41 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		return err
 	}
 	return s.writeChatMessage(w, r, http.StatusCreated, me, messageID)
+}
+
+// chatExcerptRunes is how much of a message a notification keeps.
+const chatExcerptRunes = 140
+
+// chatExcerpt is the start of a message for a notification: @user:<id> becomes the user's name
+// and the rest stays as written, Markdown included. A card reference becomes "a card" and not
+// its title, because the title belongs to whoever can read the card, and the excerpt is stored
+// once for every recipient.
+func chatExcerpt(ctx context.Context, tx pgx.Tx, body string) (string, error) {
+	names := map[string]string{}
+	if ids := refIDs(userRefPattern, body); len(ids) > 0 {
+		rows, err := tx.Query(ctx, `SELECT id, name FROM users WHERE id = ANY($1::uuid[])`, ids)
+		if err != nil {
+			return "", err
+		}
+		for rows.Next() {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				return "", err
+			}
+			names[id] = name
+		}
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+	}
+	text := userRefPattern.ReplaceAllStringFunc(body, func(ref string) string {
+		return "@" + cmp.Or(names[strings.TrimPrefix(ref, "@user:")], "unknown user")
+	})
+	text = cardRefPattern.ReplaceAllString(text, "a card")
+	if runes := []rune(text); len(runes) > chatExcerptRunes {
+		text = string(runes[:chatExcerptRunes]) + "…"
+	}
+	return text, nil
 }
 
 func (s *Server) writeChatMessage(w http.ResponseWriter, r *http.Request, status int, me *user, messageID string) error {
@@ -551,7 +610,7 @@ func (s *Server) writeChatMessage(w http.ResponseWriter, r *http.Request, status
 	return nil
 }
 
-// markChatRead marks everything in the channel as read.
+// markChatRead marks everything in the channel as read, and the user's notifications about its messages.
 func (s *Server) markChatRead(w http.ResponseWriter, r *http.Request, me *user) error {
 	channelID, err := pathID(r, "id")
 	if err != nil {
@@ -564,6 +623,14 @@ func (s *Server) markChatRead(w http.ResponseWriter, r *http.Request, me *user) 
 		_, err := tx.Exec(r.Context(),
 			`INSERT INTO chat_reads (channel_id, user_id, last_read_at) VALUES ($1, $2, now())
 			 ON CONFLICT (channel_id, user_id) DO UPDATE SET last_read_at = excluded.last_read_at`, channelID, me.ID)
+		if err != nil {
+			return err
+		}
+		// What the channel's messages put in the notification list is read with the channel.
+		_, err = tx.Exec(r.Context(),
+			`UPDATE notifications n SET read_at = now()
+			 FROM activity a JOIN chat_messages m ON m.id = a.chat_message_id
+			 WHERE a.id = n.activity_id AND m.channel_id = $1 AND n.user_id = $2 AND n.read_at IS NULL`, channelID, me.ID)
 		return err
 	})
 	if err != nil {

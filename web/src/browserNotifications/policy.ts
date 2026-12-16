@@ -15,35 +15,20 @@ const KIND_SWITCHES: Record<BrowserKind, keyof NotificationSettings> = {
   due_soon: "browser_due_soon",
 };
 
-/** The kind of a notification of the panel (chat messages arrive as `chat` frames instead). */
+/** The kind of a notification of the list. */
 export function kindOfEntry(entry: NotificationEntry): BrowserKind {
   if (entry.reason === "mention") return "mention";
+  if (entry.reason === "chat") return "chat_message";
   if (entry.reason === "due") return "due_soon";
   if (entry.reason === "added") return "added";
   return "card_update";
 }
 
-/**
- * Whether to show a desktop notification of this kind now. A chat mention is also shown to
- * someone who asked for all chat messages: the chat frame of that message is skipped (see
- * isMentioned), so this notification is the only one for it.
- */
+/** Whether to show a desktop notification of this kind now. A chat mention is also shown to someone who asked for all chat messages. */
 export function isWanted(settings: NotificationSettings, kind: BrowserKind, isTabHidden: boolean, isChatMention = false): boolean {
   if (!settings.browser_notifications) return false;
   if (settings.browser_only_hidden && !isTabHidden) return false;
   return settings[KIND_SWITCHES[kind]] || (isChatMention && settings.browser_chat_messages);
-}
-
-/** Whether the body of a chat message mentions the user, which the notification frame covers. */
-export function isMentioned(body: string, userId: string): boolean {
-  return body.includes(`@user:${userId}`);
-}
-
-/** The message body as plain text: references become what a reader sees. */
-export function plainChatBody(body: string, users: Record<string, { name: string }>, cards: Record<string, { title: string } | null>): string {
-  return body
-    .replace(/@user:([0-9a-f-]{36})/g, (_, id: string) => `@${users[id]?.name ?? "unknown user"}`)
-    .replace(/#card:([0-9a-f-]{36})/g, (_, id: string) => (cards[id] ? `#${cards[id].title}` : "#hidden card"));
 }
 
 export interface NotificationText {
