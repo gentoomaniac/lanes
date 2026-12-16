@@ -8,14 +8,17 @@ import { Popover } from "../components/Popover";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_ICONS, VISIBILITY_LABELS, VISIBILITY_NAMES } from "../components/visibility";
 import { useSession } from "../session";
 import type { Visibility } from "../types";
-import { useAttempt, useBoard } from "./BoardContext";
+import { useAttempt, useBoard, useBoardDisplay } from "./BoardContext";
+import { useBoardPanels } from "./BoardPanels";
 import { setWatching } from "./watching";
 import { BoardFilter } from "./BoardFilter";
 import { BoardMembers } from "./BoardMembers";
 import { BoardSettings } from "./BoardSettings";
 
 export function BoardHeader() {
-  const { view, canEdit, isOwner, canWatch, setView, patchBoard, showError, settings, setSettings, viewKind, setViewKind } = useBoard();
+  const { view, canEdit, isOwner, canWatch, setView, patchBoard, showError } = useBoard();
+  const { settings, setSettings } = useBoardPanels();
+  const { viewKind, setViewKind } = useBoardDisplay();
   const { user } = useSession();
   const attempt = useAttempt();
   const { board } = view;

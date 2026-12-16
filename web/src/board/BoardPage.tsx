@@ -10,16 +10,16 @@ import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
 import { useSession } from "../session";
 import type { Board, BoardView, CardSummary, List, MoveResult } from "../types";
-import { BoardContext, type BoardContextValue, type BoardPatch } from "./BoardContext";
+import { BoardContext, BoardDisplayContext, type BoardContextValue, type BoardDisplayContextValue, type BoardPatch } from "./BoardContext";
+import { BoardPanelsProvider } from "./BoardPanels";
 import { BoardCardViews } from "./BoardCardViews";
 import { BoardHeader } from "./BoardHeader";
 import { ArchiveLane } from "./ArchiveLane";
-import { ActivityPanel } from "./ActivityPanel";
-import { ArchivePanel } from "./ArchivePanel";
 import { ListColumn } from "./ListColumn";
 import { filterToParams, isFilterActive, matchesFilter, parseFilter, type CardFilter } from "./filter";
 import { useBoardEvents, type BoardEvent } from "./liveUpdates";
 import { moveCardLocally, moveListLocally, sortedLists } from "./model";
+import { OpenSidePanel } from "./OpenSidePanel";
 import "./board.css";
 
 const ERROR_TOAST_MS = 6000;
@@ -37,9 +37,6 @@ export function BoardPage() {
   const isLoaded = useRef(false);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [toast, setToast] = useState("");
-  const [settings, setSettings] = useState<BoardContextValue["settings"]>(null);
-  const [archiveOrigin, setArchiveOrigin] = useState<BoardContextValue["archiveOrigin"]>(null);
-  const [isActivityOpen, setIsActivityOpen] = useState(false);
   const [archiveVersion, setArchiveVersion] = useState(0);
   const archiveChanged = useCallback(() => setArchiveVersion((version) => version + 1), []);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -88,12 +85,18 @@ export function BoardPage() {
   // the board we left, must not replace newer state.
   const beginBoardRequest = useMemo(newestRequestGuard, []);
 
+  // The sections below render only while a board is loaded, so they never see the null.
+  const setLoadedView = useCallback<BoardContextValue["setView"]>(
+    (update) => setView((current) => current && (typeof update === "function" ? update(current) : update)),
+    [],
+  );
+
   const patchBoard = useCallback(
     async (patch: BoardPatch) => {
       const updated = await api.patch<Board>(`/boards/${boardId}`, patch);
-      setView((current) => current && { ...current, board: { ...current.board, ...updated } });
+      setLoadedView((current) => ({ ...current, board: { ...current.board, ...updated } }));
     },
-    [boardId],
+    [boardId, setLoadedView],
   );
 
   const reload = useCallback(async () => {
@@ -111,8 +114,6 @@ export function BoardPage() {
   useEffect(() => {
     setView(null);
     setLoadError(null);
-    setArchiveOrigin(null);
-    setIsActivityOpen(false);
     void reload();
   }, [reload, user?.id]);
 
@@ -171,34 +172,28 @@ export function BoardPage() {
 
   const context = useMemo<BoardContextValue | null>(() => {
     if (!view) return null;
-    const isFiltering = isFilterActive(filter);
-    const filterContext = { labels: view.labels, members: view.members, myUserId: user?.id, now };
     return {
       view,
       // Offline the board is read-only for everyone: what the user sees is a saved copy.
       canEdit: !isOffline && (view.my_role === "editor" || view.my_role === "owner"),
       isOwner: !isOffline && view.my_role === "owner",
       canWatch: !isOffline && view.my_role !== "reader",
-      // Everything below BoardPage renders only while the view is loaded, so it never sees null.
-      setView: setView as BoardContextValue["setView"],
+      setView: setLoadedView,
       patchBoard,
       reload,
       showError: setToast,
       subscribe,
-      settings,
-      setSettings,
-      archiveOrigin,
-      setArchiveOrigin: (origin) => {
-        setArchiveOrigin(origin);
-        if (origin) setIsActivityOpen(false);
-      },
-      isActivityOpen,
-      setActivityOpen: (isOpen) => {
-        setIsActivityOpen(isOpen);
-        if (isOpen) setArchiveOrigin(null);
-      },
       archiveVersion,
       archiveChanged,
+    };
+  }, [view, setLoadedView, patchBoard, reload, subscribe, archiveVersion, archiveChanged, isOffline]);
+
+  const labels = view?.labels;
+  const members = view?.members;
+  const display = useMemo<BoardDisplayContextValue>(() => {
+    const isFiltering = isFilterActive(filter);
+    const filterContext = { labels: labels ?? [], members: members ?? [], myUserId: user?.id, now };
+    return {
       viewKind,
       setViewKind,
       filter,
@@ -206,7 +201,7 @@ export function BoardPage() {
       isFiltering,
       isCardShown: (card: CardSummary) => !isFiltering || matchesFilter(card, filter, filterContext),
     };
-  }, [view, patchBoard, reload, subscribe, settings, archiveOrigin, isActivityOpen, archiveVersion, archiveChanged, viewKind, setViewKind, filter, setFilter, now, user?.id, isOffline]);
+  }, [viewKind, setViewKind, filter, setFilter, labels, members, user?.id, now]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;
@@ -257,48 +252,51 @@ export function BoardPage() {
 
   return (
     <BoardContext.Provider value={context}>
-      <div className="board-page" style={backgroundStyle(view.board.background)}>
-        <BoardHeader />
-        {view.my_role === "reader" && (
-          <p className="board-notice" role="status">
-            You can read this board but not change it.{" "}
-            {user ? "Ask a member to add you if you need to edit." : <Link to="/login" state={{ from: location.pathname }}>Log in</Link>}
-          </p>
-        )}
-        {viewKind === "board" ? (
-          <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
-            <Droppable droppableId="board" type="LIST" direction="horizontal">
-              {(provided) => (
-                <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
-                  {sortedLists(view.lists).map((list, index) => (
-                    <ListColumn key={list.id} list={list} index={index} templateCards={templateCards} />
-                  ))}
-                  {provided.placeholder}
-                  {canEdit && (
-                    <div className="list-slot">
-                      <div className="add-list">
-                        <Composer openLabel={view.lists.length ? "Add another list" : "Add a list"} placeholder="Enter list title…" submitLabel="Add list" onSubmit={addList} />
-                      </div>
+      <BoardDisplayContext.Provider value={display}>
+        <BoardPanelsProvider>
+          <div className="board-page" style={backgroundStyle(view.board.background)}>
+            <BoardHeader />
+            {view.my_role === "reader" && (
+              <p className="board-notice" role="status">
+                You can read this board but not change it.{" "}
+                {user ? "Ask a member to add you if you need to edit." : <Link to="/login" state={{ from: location.pathname }}>Log in</Link>}
+              </p>
+            )}
+            {viewKind === "board" ? (
+              <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
+                <Droppable droppableId="board" type="LIST" direction="horizontal">
+                  {(provided) => (
+                    <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
+                      {sortedLists(view.lists).map((list, index) => (
+                        <ListColumn key={list.id} list={list} index={index} templateCards={templateCards} />
+                      ))}
+                      {provided.placeholder}
+                      {canEdit && (
+                        <div className="list-slot">
+                          <div className="add-list">
+                            <Composer openLabel={view.lists.length ? "Add another list" : "Add a list"} placeholder="Enter list title…" submitLabel="Add list" onSubmit={addList} />
+                          </div>
+                        </div>
+                      )}
+                      {view.board.show_archive_lane && <ArchiveLane />}
                     </div>
                   )}
-                  {view.board.show_archive_lane && <ArchiveLane />}
-                </div>
-              )}
-            </Droppable>
-          </DragDropContext>
-        ) : (
-          <BoardCardViews kind={viewKind} />
-        )}
-        {archiveOrigin && <ArchivePanel />}
-        {isActivityOpen && view.can_see_activity && <ActivityPanel />}
-        {!isLive && !isOffline && <div className="live-status">Reconnecting…</div>}
-        {toast && (
-          <div className="toast" role="alert">
-            {toast}
+                </Droppable>
+              </DragDropContext>
+            ) : (
+              <BoardCardViews kind={viewKind} />
+            )}
+            <OpenSidePanel />
+            {!isLive && !isOffline && <div className="live-status">Reconnecting…</div>}
+            {toast && (
+              <div className="toast" role="alert">
+                {toast}
+              </div>
+            )}
           </div>
-        )}
-      </div>
-      <Outlet />
+          <Outlet />
+        </BoardPanelsProvider>
+      </BoardDisplayContext.Provider>
     </BoardContext.Provider>
   );
 }

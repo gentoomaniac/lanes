@@ -1,6 +1,6 @@
 import { Icon } from "../components/Icon";
 import { ArchiveActions, cardCountLabel, useArchived, useOpenCard } from "./archive";
-import { useBoard } from "./BoardContext";
+import { useBoardPanels } from "./BoardPanels";
 import { formatDate } from "./dates";
 import "./archive.css";
 
@@ -10,7 +10,7 @@ import "./archive.css";
  * added; a card opens read-only in the card dialog.
  */
 export function ArchiveLane() {
-  const { setArchiveOrigin } = useBoard();
+  const { setArchiveOrigin } = useBoardPanels();
   const openCard = useOpenCard();
   const cards = useArchived("cards", "");
   const lists = useArchived("lists", "");

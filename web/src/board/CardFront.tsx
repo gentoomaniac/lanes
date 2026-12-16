@@ -4,14 +4,15 @@ import { AvatarStack } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { ReactionBar } from "../reactions/ReactionBar";
 import type { CardSummary, Reaction } from "../types";
-import { useBoard } from "./BoardContext";
+import { useBoard, useBoardDisplay } from "./BoardContext";
 import { colorValue } from "./colors";
 import { dueState, formatDate } from "./dates";
 import { LinkPreview } from "./LinkPreview";
 import { toReactionCounts } from "./model";
 
 export function CardFront({ card, index }: { card: CardSummary; index: number }) {
-  const { view, setView, canEdit, isFiltering, showError } = useBoard();
+  const { view, setView, canEdit, showError } = useBoard();
+  const { isFiltering } = useBoardDisplay();
   const navigate = useNavigate();
   const { search } = useLocation();
   // The URL query holds the filter, which has to survive opening a card.

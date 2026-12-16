@@ -5,6 +5,7 @@ import { useOnline } from "../online";
 import type { BoardActivityItem } from "../types";
 import { useOpenCard } from "./archive";
 import { useBoard } from "./BoardContext";
+import { useBoardPanels } from "./BoardPanels";
 import { useActivityFeed } from "./card/useActivityFeed";
 import { describeChange } from "./card/describeChange";
 import { formatDateTime } from "./dates";
@@ -13,7 +14,8 @@ import "./archive.css";
 
 /** The board's recorded changes, newest first, as a side panel that follows the live events. */
 export function ActivityPanel() {
-  const { view, setActivityOpen } = useBoard();
+  const { view } = useBoard();
+  const { setActivityOpen } = useBoardPanels();
   const { isOffline } = useOnline();
   const openCard = useOpenCard();
   const [cardId, setCardId] = useState("");

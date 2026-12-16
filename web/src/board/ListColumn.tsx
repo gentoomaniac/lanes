@@ -5,14 +5,15 @@ import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
 import { Popover } from "../components/Popover";
 import type { CardDetail, CardSummary, List } from "../types";
-import { useBoard } from "./BoardContext";
+import { useBoard, useBoardDisplay } from "./BoardContext";
 import { CardFront } from "./CardFront";
 import { cardsOfList, toSummary, upsertCard } from "./model";
 import { TemplateCardPicker } from "./TemplateCardPicker";
 import { setWatching } from "./watching";
 
 export function ListColumn({ list, index, templateCards }: { list: List; index: number; templateCards: CardSummary[] }) {
-  const { view, canEdit, canWatch, setView, reload, showError, isCardShown, isFiltering, archiveChanged } = useBoard();
+  const { view, canEdit, canWatch, setView, reload, showError, archiveChanged } = useBoard();
+  const { isCardShown, isFiltering } = useBoardDisplay();
   const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
 
   const rename = async (title: string) => {

@@ -4,13 +4,14 @@ import { Icon } from "../components/Icon";
 import { Popover } from "../components/Popover";
 import { useShortcut } from "../components/useShortcut";
 import { useSession } from "../session";
-import { useBoard } from "./BoardContext";
+import { useBoard, useBoardDisplay } from "./BoardContext";
 import { colorValue } from "./colors";
 import { DUE_FILTER_LABELS, EMPTY_FILTER, LINK_FILTER_LABELS, ME, NONE, toggled, type DueFilter, type LinkFilter } from "./filter";
 
 /** The header's Filter button (shortcut `f`) with its panel, and the "N cards match" status. */
 export function BoardFilter() {
-  const { view, filter, setFilter, isFiltering, isCardShown } = useBoard();
+  const { view } = useBoard();
+  const { filter, setFilter, isFiltering, isCardShown } = useBoardDisplay();
   const { user } = useSession();
   const [isOpen, setIsOpen] = useState(false);
   useShortcut("f", () => setIsOpen(true));
