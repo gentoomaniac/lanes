@@ -358,3 +358,10 @@
    get a read deadline that really reaches the connection, and two e2e races are gone (the
    archive panel after a viewport switch, the workspace calendar's cards). Reviewed by Sonnet
    (two rounds) and Haiku.
+72. **History follow-ups** (2026-12-16, GPT 6.1 Sol's history review). Every change answers with
+   what it read inside its checked transaction (cards, teams, comments, checklists, links, board
+   members and teams), and a test refuses answer loaders on the pool in change handlers; the web
+   app applies only the newest answer per card and per chat message and clears old load errors;
+   request ids are parsed into the database's spelling in one place; comment paging works when the
+   anchor comment is deleted (`before` now needs `before_at`); archived cards show whether you
+   watch them. Reviewed by Sonnet and Claude Opus (two rounds, standing in for Sol).
