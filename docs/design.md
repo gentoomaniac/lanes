@@ -262,6 +262,18 @@ the mapped user ids and team ids of the Trello imports, and the `@user:<id>` men
 text, not a mention). The lock plan (`txPlan`, `rowLocks.raise`) therefore takes ids as they are
 and does not change their case.
 
+**Paged lists.** `pkg/api/paging.go` holds what the lists share: `pageLimit` reads `limit`
+(`400` outside 1 to the maximum), a list fetches `limit+1` rows and `trimPage` cuts the extra one
+and says whether a next page exists, and `formatTimeCursor`/`parseTimeCursor` write and read the
+opaque `<microseconds>.<key>` cursor. The wire formats differ by list and stay as they are:
+
+| Scheme | Endpoints |
+|---|---|
+| `before` (an id) and `has_more` | chat messages and replies (`pageParams`), notifications (a number) |
+| `before` + `before_at` and `has_more` | card comments, card activity, board activity, my activity |
+| `before` = `<archived_at>,<id>` and `next` | the board archive (`getArchived`) |
+| `cursor` = `<microseconds>.<key>` and `next_cursor` | admin audit log (key a row number), admin boards (key a board id; fixed page size, no `limit`) |
+
 **Request log.** Every API route is registered through `wrap`, which logs each answered request at
 Info level (`withRequestLog`, `pkg/api/request_log.go`): `route` (the pattern, such as
 `GET /api/cards/{id}`, not the path), `status` and `duration`. The default level is error, so it is
@@ -1188,7 +1200,8 @@ Decisions:
 
 Built 2026-12-16 (asked by the user on 2026-12-15: generic OIDC first, then Google, then GitHub).
 Local email and password accounts stay as the fallback and the only way to make the first account.
-Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries are
+Code: pkg/api/oidc.go (start and callback), oidc_linking.go (linking, re-authentication, user
+matching), oidc_identities.go (identities API), oidc_settings.go (settings); the libraries are
 `github.com/coreos/go-oidc/v3` (discovery, JWKS, ID token checks) and `golang.org/x/oauth2`.
 
 - **Providers.** `oidc` (generic), `google` and `github`.
