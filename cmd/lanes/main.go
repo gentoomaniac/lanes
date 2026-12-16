@@ -82,6 +82,9 @@ func main() {
 		ctx.FatalIfErrorf(templates.WritePreviews(args.MailPreview.Dir, templates.Site{URL: args.MailPreview.URL}))
 		return
 	}
+	if args.MinFreeDiskMB < 0 {
+		ctx.Fatalf("--min-free-disk-mb must not be negative")
+	}
 	if args.DatabaseURL == "" {
 		ctx.Fatalf("--database-url is required")
 	}
