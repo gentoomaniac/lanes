@@ -439,3 +439,5 @@
 88. **Frontend lint** (2026-12-16, code-quality review, safety nets). oxlint with the correctness and React hooks rules runs in `make check` and CI (ESLint can't parse TypeScript 7 yet; question in QUESTIONS.md). Its findings are fixed: five missing effect dependencies, one hook-like name, one unused variable; one intended omission is disabled with its reason. Reviewed by Sonnet.
 
 89. **Named activity kinds, event types and notification reasons** (2026-12-16, code-quality review, safety nets). Activity kinds, live event types and notification reasons are typed constants in pkg/api instead of bare strings (same strings on the wire and in the database); tests refuse a bare spelling in pkg/api and compare the strings the web app checks with the Go constants. No mismatch was found. Reviewed by Sonnet.
+
+90. **Plan: card numbers and board slugs** (2026-12-16, user idea). Planned in docs/design.md and queued after the refactorings; the plan was reviewed by Sonnet and Opus (two rounds each) against the code: slugs only resolve for members, references only through the completion, stored excerpts keep "a card", numbering of copies and imports.
