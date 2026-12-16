@@ -1847,6 +1847,16 @@ try {
   await visitor.close();
   await apiSend("PATCH", "/admin/settings", { public_url: "", oidc_issuer: "", oidc_client_id: "", oidc_client_secret: "", oidc_name: "" });
 
+  step("admin audit log tab lists the setting changes, without secrets");
+  await page.goto(`${baseUrl}/admin`);
+  await page.waitForSelector(".admin-tabs");
+  await clickText(".admin-tabs button", "Audit log");
+  await page.waitForSelector(".admin-audit tbody tr");
+  const auditText = await page.$eval(".admin-audit tbody", (el) => el.textContent);
+  if (!auditText.includes("setting.changed") || !auditText.includes("oidc_client_secret")) problems.push("audit log: the tab does not list the recent setting changes");
+  if (auditText.includes("e2e-secret")) problems.push("audit log: a secret is shown");
+  await shot("05t-admin-audit-light");
+
   step("admin boards tab: find a board, archive and restore it, join it");
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".admin-tabs");
