@@ -391,3 +391,9 @@
    reactions as emoji and counts (no names, which stay in the card), editors toggle them and add
    one with a small "+" without opening the card; viewers see them read-only. Reviewed by Opus
    and Sonnet.
+
+78. **Board and card templates** (2026-12-16, Lanes card). Owners mark a board as a template and
+   new boards start from it (labels, open lists and cards with unchecked checklists; due dates
+   on request); editors mark cards as templates and add copies from a list. Copies are gated
+   per user, budgeted and hold the template only FOR SHARE (new shared board locks in the lock
+   plan). Reviewed by Sonnet and Opus (security, standing in for Sol).
