@@ -2,13 +2,99 @@
 
 Running, upgrading and backing up an instance. Settings are in [configuration.md](configuration.md).
 
-## Upgrading
+A Lanes instance keeps its data in two places that belong together: the PostgreSQL database
+and the file store (`ATTACHMENTS_DIR`: attachments, board photos, avatars, link preview
+pictures). The database refers to files by key, so a backup has to hold both from about the same
+time, and a restore has to put both back.
 
-### compose
+## Backup and restore (podman pod)
+
+```sh
+make backup                                  # one dated directory under ~/.local/share/lanes-backups
+make restore BACKUP=~/.local/share/lanes-backups/lanes-20261216-064402
+make restore BACKUP=... FORCE=1              # replace data that is already there
+```
+
+A backup is a directory `lanes-YYYYMMDD-HHMMSS` with
+
+- `db.dump`: `pg_dump --format=custom`, run inside the Postgres container so that the client
+  matches the server version,
+- `files.tar`: the file store (read through `podman unshare`, because the files belong to the
+  sub-uid of the image's user 65532),
+- `manifest.txt` (date, Postgres version, migration version, file count) and `SHA256SUMS`.
+
+The scripts are `deploy/backup.sh` and `deploy/restore.sh`; `make` only passes the file store
+path. They read these environment variables:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `LANES_POD` | `lanes` | Pod name; its containers are `<pod>-postgres` and `<pod>-server` |
+| `PG_CONTAINER`, `SERVER_CONTAINER` | `<pod>-postgres`, `<pod>-server` | Container names, when they differ |
+| `POSTGRES_USER`, `POSTGRES_DB` | `lanes` | Database login and name (`deploy/pod.yaml`) |
+| `FILES_DIR` | `~/.local/share/lanes/files` | Host directory of the file store |
+| `BACKUP_DIR` | `~/.local/share/lanes-backups` | Where backups go |
+
+The backup runs while the server does: the dump is taken first and the files after it, so every
+file the dump refers to is in the backup unless someone deleted it in between (then `lanes
+files` reports the row). For an exactly consistent backup run `podman stop lanes-server` first and
+`podman start lanes-server` afterwards. Backups are never deleted by Lanes; remove old
+directories yourself, and copy them off the machine: they sit next to the data they protect.
+
+**Restore** verifies the backup before it changes anything: all parts present, checksums,
+`pg_restore --list` on the dump and a read through the file archive. It refuses to run when the
+Postgres container is not running, and when the target holds data (any user in the database or
+any file in the file store) unless `FORCE=1` says it may be replaced. Then it stops the server
+container, drops and recreates the database, loads the dump, empties the file store and unpacks
+the archive, and starts the server again. A database that the server has migrated but that holds
+no users yet counts as empty, so a restore into a fresh installation needs no `FORCE`:
+
+```sh
+SKIP_BACKUP=1 make up                        # fresh pod, empty database
+make restore BACKUP=/path/to/lanes-20261216-064402
+```
+
+Restore into the same or a newer Lanes version than the one that made the backup; the server
+migrates an older database when it starts, but an older server cannot read a newer schema. The
+file store must come from the same backup as the database: files from another time show up as
+orphans or missing files in `lanes files`.
+
+`make backup-test` tests all of this: it starts two throwaway pods (it builds the server image
+from the checkout under a temporary tag), backs one up and restores it into the other, and checks
+that the database rows and an attachment came back, that restores into a non-empty instance and
+from a damaged backup are refused, and that `lanes files` works. It touches nothing of the
+`lanes` pod, needs podman and `jq`, takes about half a minute and is not part of `make check`.
+
+## Backup and restore (compose)
+
+The same two parts, by hand (the compose project name is the directory name; `docker volume ls`
+shows the volume as `<project>_files`). Back up:
+
+```sh
+docker compose exec -T postgres pg_dump -U lanes -d lanes --format=custom > lanes-db.dump
+docker run --rm -v <project>_files:/files:ro -v "$PWD:/backup" docker.io/library/alpine \
+    tar -C /files -cf /backup/lanes-files.tar .
+```
+
+Restore into a running stack (the first line keeps people from writing while you restore):
+
+```sh
+docker compose stop server web
+docker compose exec -T postgres psql -U lanes -d postgres \
+    -c 'DROP DATABASE IF EXISTS lanes WITH (FORCE)' -c 'CREATE DATABASE lanes OWNER lanes'
+docker compose exec -T postgres pg_restore -U lanes -d lanes --no-owner --exit-on-error < lanes-db.dump
+docker run --rm -v <project>_files:/files -v "$PWD:/backup:ro" docker.io/library/alpine \
+    sh -c 'find /files -mindepth 1 -delete && tar -C /files -xpf /backup/lanes-files.tar'
+docker compose start server web
+```
+
+Use your `POSTGRES_USER` and `POSTGRES_DB` when they are not `lanes`. Check the dump
+(`pg_restore --list`) and the archive (`tar -tf`) before you delete anything.
+
+## Upgrading (compose)
 
 `docker-compose.yml` pins both images to one release with `LANES_VERSION` (the default in the
-file is the release you checked out). To upgrade, change that one value, in the shell or in the
-`.env` file next to the compose file, and recreate the containers:
+file is the release you checked out). To upgrade, take a backup (above), change that one value,
+in the shell or in the `.env` file next to the compose file, and recreate the containers:
 
 ```sh
 echo LANES_VERSION=0.3.0 >> .env     # or edit the existing line
@@ -18,6 +104,14 @@ docker compose up -d
 
 The server and the web container must run the same release, which is why one variable sets both.
 The server applies the database migrations when it starts.
+
+## Disk space
+
+Uploads, avatars, link preview pictures and Trello imports leave `MIN_FREE_DISK_MB` (512 by
+default) of the file store's filesystem free. When a file would take that space, the server
+answers `507 Insufficient Storage` ("the server is low on disk space ...") and stores nothing;
+reading and everything else keeps working. Free space or move the store, or lower the setting
+(`0` turns the check off); see [configuration.md](configuration.md).
 
 ## Orphan files
 
@@ -35,14 +129,24 @@ It needs `DATABASE_URL` and `ATTACHMENTS_DIR` like the server (the same flags or
 does not migrate the database. The list holds files in the store that no attachment, board
 photo, avatar, link preview or staged import file refers to (including leftover uploads in
 `tmp/`), and database rows that refer to a file that is not in the store. Rows are only
-reported, never changed; a missing file usually means the file store and the database come
+reported, never changed; a missing file usually means that the file store and the database come
 from different backups.
 
-In the pod or in compose, run the command in a one-off server container on the same network and
-volumes; for compose:
+In the pod the command runs in a one-off container next to the stopped server, with the same
+file store:
+
+```sh
+podman stop lanes-server
+podman run --rm --pod lanes -v ~/.local/share/lanes/files:/var/lib/lanes/files \
+    -e DATABASE_URL='postgres://lanes:lanes@127.0.0.1:5432/lanes?sslmode=disable' \
+    localhost/lanes-server:latest files          # add --delete to remove
+podman start lanes-server
+```
+
+For compose:
 
 ```sh
 docker compose stop server
-docker compose run --rm server files        # add --delete to remove
+docker compose run --rm server files             # add --delete to remove
 docker compose start server
 ```

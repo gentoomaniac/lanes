@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test test-ci web-check icons e2e readme-shots mail-preview fmt fmt-check check images up down logs
+.PHONY: build test test-ci web-check icons e2e readme-shots mail-preview fmt fmt-check check images up down logs backup restore backup-test
 
 build:
 	mkdir -p bin
@@ -99,3 +99,16 @@ down:
 
 logs:
 	podman pod logs --follow --names lanes
+
+# Backup and restore of the pod's database and file store together (docs/operations.md).
+backup:
+	FILES_DIR="$(FILES_DIR)" deploy/backup.sh
+
+# make restore BACKUP=<directory made by make backup> [FORCE=1 to replace existing data]
+restore:
+	@[ -n "$(BACKUP)" ] || { echo "usage: make restore BACKUP=<backup directory> [FORCE=1]" >&2; exit 2; }
+	FILES_DIR="$(FILES_DIR)" deploy/restore.sh $(if $(FORCE),--force) "$(BACKUP)"
+
+# Backs up and restores between throwaway pods; needs podman and jq, not part of check.
+backup-test:
+	deploy/backup-test.sh
