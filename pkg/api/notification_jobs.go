@@ -30,6 +30,7 @@ var dueCandidatesSQL = `
 	FROM cards c JOIN lists l ON l.id = c.list_id JOIN boards b ON b.id = c.board_id
 	WHERE c.due_at BETWEEN now() AND now() + interval '24 hours'
 	  AND NOT c.due_complete AND NOT c.archived AND NOT l.archived AND NOT b.archived
+	  AND NOT c.is_template AND NOT b.is_template
 	  AND NOT EXISTS (SELECT 1 FROM due_reminders r WHERE r.card_id = c.id AND r.due_at = c.due_at)
 	ORDER BY c.due_at, c.id
 	LIMIT ` + strconv.Itoa(dueSoonBatchCards)
@@ -45,6 +46,7 @@ var dueSoonSQL = `
 	  FROM cards c JOIN lists l ON l.id = c.list_id JOIN boards b ON b.id = c.board_id
 	  WHERE c.id = ANY($1::uuid[]) AND c.due_at BETWEEN now() AND now() + interval '24 hours'
 	    AND NOT c.due_complete AND NOT c.archived AND NOT l.archived AND NOT b.archived
+	  AND NOT c.is_template AND NOT b.is_template
 	), due AS (
 	  INSERT INTO due_reminders (card_id, due_at) SELECT id, due_at FROM candidates
 	  ON CONFLICT DO NOTHING
