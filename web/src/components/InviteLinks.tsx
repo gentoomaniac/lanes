@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { useRegistrationInfo } from "../registration";
 import type { Invite, Team } from "../types";
+import { CopyField } from "./CopyField";
 import { onSubmitShortcut } from "./submitShortcut";
 
 const EXPIRY_CHOICES = [
@@ -30,7 +31,6 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
   const [mailResult, setMailResult] = useState("");
   const canMail = useRegistrationInfo()?.mail_enabled ?? false;
   const [error, setError] = useState("");
-  const linkInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
     api.get<Invite[]>(teamId ? `/invites?team_id=${teamId}` : "/invites").then(setInvites, (e) => setError(errorMessage(e)));
@@ -67,12 +67,6 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
     } catch (e) {
       setError(errorMessage(e));
     }
-  };
-
-  // execCommand because navigator.clipboard only exists on HTTPS, and Lanes often runs on a LAN over HTTP.
-  const copy = () => {
-    linkInput.current?.select();
-    document.execCommand("copy");
   };
 
   return (
@@ -125,12 +119,7 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
         <div className="invite-new">
           {mailResult && <p className="hint">{mailResult}</p>}
           <p className="hint">Copy the link now, it is not shown again.</p>
-          <div className="row">
-            <input ref={linkInput} readOnly aria-label="Invite link" value={newLink} onFocus={(e) => e.target.select()} />
-            <button className="button" onClick={copy}>
-              Copy link
-            </button>
-          </div>
+          <CopyField value={newLink} ariaLabel="Invite link" buttonLabel="Copy link" />
         </div>
       )}
 

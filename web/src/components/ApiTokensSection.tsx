@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { formatDateTime } from "../board/dates";
+import { CopyField } from "./CopyField";
 import { useConfirm } from "./Confirm";
 
 interface ApiToken {
@@ -32,7 +33,6 @@ export function ApiTokensSection({ basePath = "/me/tokens", bot = false }: { bas
   const [scope, setScope] = useState<ApiToken["scope"]>("write");
   const [newSecret, setNewSecret] = useState("");
   const [error, setError] = useState("");
-  const secretInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
     api.get<ApiToken[]>(basePath).then(setTokens, (e) => setError(errorMessage(e)));
@@ -69,12 +69,6 @@ export function ApiTokensSection({ basePath = "/me/tokens", bot = false }: { bas
     }
   };
 
-  // execCommand because navigator.clipboard only exists on HTTPS, and Lanes often runs on a LAN over HTTP.
-  const copy = () => {
-    secretInput.current?.select();
-    document.execCommand("copy");
-  };
-
   return (
     <fieldset id={bot ? undefined : "api-tokens"} className="api-tokens">
       <legend>API tokens</legend>
@@ -103,12 +97,7 @@ export function ApiTokensSection({ basePath = "/me/tokens", bot = false }: { bas
         {newSecret && (
           <div className="api-token-new stack">
             <p className="warning-note">Copy this token now. It is not shown again.</p>
-            <div className="row">
-              <input ref={secretInput} readOnly aria-label="New API token" value={newSecret} onFocus={(e) => e.target.select()} />
-              <button className="button" onClick={copy}>
-                Copy token
-              </button>
-            </div>
+            <CopyField value={newSecret} ariaLabel="New API token" buttonLabel="Copy token" />
           </div>
         )}
 
