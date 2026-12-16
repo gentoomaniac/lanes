@@ -304,7 +304,7 @@ func fixedLimit(bytes int64) bodyLimit {
 }
 
 func (s *Server) wrap(h handler, loginRequired bool, limit bodyLimit) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	return withRequestLog(&log.Logger, func(w http.ResponseWriter, r *http.Request) {
 		maxBody, err := limit(r)
 		if err == nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
@@ -313,7 +313,7 @@ func (s *Server) wrap(h handler, loginRequired bool, limit bodyLimit) http.Handl
 		if err != nil {
 			writeError(w, r, err)
 		}
-	}
+	})
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginRequired bool) error {
@@ -416,7 +416,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &pgErr) && isBusyCode(pgErr.Code):
 		apiErr = newError(http.StatusServiceUnavailable, "busy, try again")
 	default:
-		log.Error().Err(err).Str("method", r.Method).Str("path", r.URL.Path).Msg("request failed")
+		// The route pattern, not the path: paths can hold secrets (invite tokens).
+		log.Error().Err(err).Str("route", r.Pattern).Msg("request failed")
 		apiErr = newError(http.StatusInternalServerError, "internal error")
 	}
 	body := map[string]string{"error": apiErr.message}
