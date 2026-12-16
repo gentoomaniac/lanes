@@ -371,3 +371,10 @@
    membership sources, the OIDC, Google and GitHub settings share one client credential field, and
    the MCP test helper fails on answers that aren't JSON. Shared API/MCP test fixtures were left
    out as not worth the indirection. Reviewed by Sonnet.
+74. **Web duplication fixes** (2026-12-16, GPT 6.1 Sol's duplication review). Channels and
+   threads share one message history (a resync after missed events reloads the newest page;
+   older pages no longer repeat), every member row and picker shows bots the same way, card and
+   user search share one debounced search that drops stale answers, card, board and my activity
+   share one feed controller (each failure is reported), one copy button works over plain HTTP,
+   and the admin boards and audit log share one filtered cursor list. Reviewed by Sonnet (two
+   rounds).
