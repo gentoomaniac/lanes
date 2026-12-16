@@ -34,12 +34,14 @@ func (s *Server) addCardLabel(w http.ResponseWriter, r *http.Request, me *user) 
 		}
 		_, err = tx.Exec(r.Context(),
 			`INSERT INTO card_labels (card_id, label_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, labelID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -55,12 +57,14 @@ func (s *Server) removeCardLabel(w http.ResponseWriter, r *http.Request, me *use
 	}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `DELETE FROM card_labels WHERE card_id = $1 AND label_id = $2`, cardID, labelID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -90,15 +94,18 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 		if err := autoWatch(r.Context(), tx, settingWatchCardsAddedTo, userID, "card", cardID, boardID); err != nil {
 			return err
 		}
-		return recordActivity(r.Context(), tx, activityEntry{
+		err = recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_member_added",
 			Data: map[string]any{"user_id": userID}, Direct: []string{userID},
 		})
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -114,12 +121,14 @@ func (s *Server) removeCardMember(w http.ResponseWriter, r *http.Request, me *us
 	}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `DELETE FROM card_members WHERE card_id = $1 AND user_id = $2`, cardID, userID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

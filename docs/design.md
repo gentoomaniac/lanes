@@ -368,10 +368,11 @@ knows nothing about it.
 
 Changes reach everybody who has the board open through Server-Sent Events, without reloading.
 
-- **Sending.** After a change is committed, the handler calls `s.notify(r, event{...})`
-  (`pkg/api/events.go`), which runs `pg_notify('board_events', payload)`. The notify is a separate
-  statement right after the change, not part of its transaction (the handlers mostly run single
-  autocommit statements); if it fails it is logged and clients catch up on their next reconnect.
+- **Sending.** The handler calls `notify(r, tx, event{...})` (`pkg/api/events.go`) inside the
+  transaction of the change, which runs `pg_notify('board_events', payload)` there. Postgres
+  delivers a notification when its transaction commits, so a rolled-back change never notifies
+  and a committed one always does. Chat events (`notifyChat`) and `channels.changed`
+  (`notifyChannelsChanged`) are sent the same way; a failing notify fails the change.
 - **Payload** (JSON, ids only): `{board_id, type, card_id?, list_id?, client_id?}`. Types:
   `board.updated` (board settings, labels), `board.deleted` (also sent for each board of a deleted
   team), `members.changed` (board members, and the members of the team for every board of that

@@ -73,6 +73,15 @@ func (s *Server) boardTeams(ctx context.Context, boardID string) ([]boardTeam, e
 	return teams, err
 }
 
+// notifyMembersChanged tells the viewers of the board that its members changed, and the chat
+// streams of userID (everybody's, when empty) that their channels may have.
+func notifyMembersChanged(r *http.Request, tx pgx.Tx, boardID, userID string) error {
+	if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+		return err
+	}
+	return notifyChannelsChanged(r, tx, userID)
+}
+
 func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user) error {
 	boardID, err := pathID(r, "id")
 	if err != nil {
@@ -100,16 +109,18 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 			boardID, userID, body.Role); err != nil {
 			return err
 		}
-		return recordActivity(r.Context(), tx, activityEntry{
+		err := recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, ActorID: me.ID, Kind: "board_member_added",
 			Data: map[string]any{"user_id": userID, "role": body.Role}, Direct: []string{userID},
 		})
+		if err != nil {
+			return err
+		}
+		return notifyMembersChanged(r, tx, boardID, userID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-	s.notifyChannelsChanged(r, userID)
 	return s.writeBoardMember(w, http.StatusCreated, r, boardID, userID)
 }
 
@@ -151,13 +162,11 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 		if tag.RowsAffected() == 0 {
 			return errNotFound
 		}
-		return nil
+		return notifyMembersChanged(r, tx, boardID, targetID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-	s.notifyChannelsChanged(r, targetID)
 	return s.writeBoardMember(w, http.StatusOK, r, boardID, targetID)
 }
 
@@ -192,13 +201,14 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 		if tag.RowsAffected() == 0 {
 			return errNotFound
 		}
-		return dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID)
+		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID); err != nil {
+			return err
+		}
+		return notifyMembersChanged(r, tx, boardID, targetID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-	s.notifyChannelsChanged(r, targetID)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -256,13 +266,14 @@ func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) 
 			return newError(http.StatusConflict, "the team owns the board")
 		}
 		_, err = tx.Exec(r.Context(), `INSERT INTO board_member_teams (board_id, team_id, role) VALUES ($1, $2, $3)`, boardID, teamID, body.Role)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyMembersChanged(r, tx, boardID, "")
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-	s.notifyChannelsChanged(r, "")
 	return s.writeBoardTeam(w, http.StatusCreated, r, boardID, teamID)
 }
 
@@ -290,16 +301,17 @@ func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user
 			return err
 		}
 		tag, err := tx.Exec(r.Context(), `UPDATE board_member_teams SET role = $3 WHERE board_id = $1 AND team_id = $2`, boardID, teamID, body.Role)
-		if err == nil && tag.RowsAffected() == 0 {
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
 			return errNotFound
 		}
-		return err
+		return notifyMembersChanged(r, tx, boardID, "")
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-	s.notifyChannelsChanged(r, "")
 	return s.writeBoardTeam(w, http.StatusOK, r, boardID, teamID)
 }
 
@@ -328,13 +340,14 @@ func (s *Server) deleteBoardTeam(w http.ResponseWriter, r *http.Request, me *use
 		if tag.RowsAffected() == 0 {
 			return errNotFound
 		}
-		return dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID)
+		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID); err != nil {
+			return err
+		}
+		return notifyMembersChanged(r, tx, boardID, "")
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-	s.notifyChannelsChanged(r, "")
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

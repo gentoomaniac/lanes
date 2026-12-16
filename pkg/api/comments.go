@@ -63,15 +63,18 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		return recordActivity(r.Context(), tx, activityEntry{
+		err = recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "comment_added",
 			Data: map[string]any{"comment_id": commentID, "mentioned": mentioned}, Direct: mentioned,
 		})
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	return s.writeComment(w, r, http.StatusCreated, commentID)
 }
 
@@ -90,12 +93,14 @@ func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) 
 	}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1`, commentID, body)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	return s.writeComment(w, r, http.StatusOK, commentID)
 }
 
@@ -110,12 +115,14 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `DELETE FROM comments WHERE id = $1`, commentID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

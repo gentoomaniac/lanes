@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 )
@@ -52,18 +53,17 @@ type event struct {
 	ClientID string `json:"client_id,omitempty"`
 }
 
-// notify sends the event to every server process (including this one) through Postgres.
-// Call it after the change is committed. A failure is only logged: the change is done and
-// clients catch up when they reconnect.
-func (s *Server) notify(r *http.Request, e event) {
+// notify sends the event to every server process (including this one) through Postgres. It
+// runs in the transaction of the change, so that Postgres delivers it exactly when the change
+// commits: a rolled-back change never notifies and a committed one always does.
+func notify(r *http.Request, tx pgx.Tx, e event) error {
 	e.ClientID = clientID(r)
 	payload, err := json.Marshal(e)
-	if err == nil {
-		_, err = s.db.Exec(r.Context(), `SELECT pg_notify($1, $2)`, notifyChannel, string(payload))
-	}
 	if err != nil {
-		log.Error().Err(err).Str("type", e.Type).Str("board", e.BoardID).Msg("send board event")
+		return err
 	}
+	_, err = tx.Exec(r.Context(), `SELECT pg_notify($1, $2)`, notifyChannel, string(payload))
+	return err
 }
 
 // clientID is the tab id the frontend sends so that it can skip its own events. Longer values
@@ -77,14 +77,12 @@ func clientID(r *http.Request) string {
 }
 
 // notifyTeamBoards sends an event of the given type for every board of the team.
-func (s *Server) notifyTeamBoards(r *http.Request, teamID, eventType string) {
-	_, err := s.db.Exec(r.Context(),
+func notifyTeamBoards(r *http.Request, tx pgx.Tx, teamID, eventType string) error {
+	_, err := tx.Exec(r.Context(),
 		`SELECT pg_notify($2, json_build_object('board_id', b.id, 'type', $3::text, 'client_id', $4::text)::text)
 		 FROM boards b WHERE `+boardsOfTeamSQL,
 		teamID, notifyChannel, eventType, clientID(r))
-	if err != nil {
-		log.Error().Err(err).Str("type", eventType).Str("team", teamID).Msg("send team board events")
-	}
+	return err
 }
 
 // subscriber is one open event stream (GET /api/me/events).

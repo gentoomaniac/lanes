@@ -205,18 +205,19 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		if err := checkImportAccess(r.Context(), tx, me.ID, options.OwnerTeamID, mappedUserIDs); err != nil {
 			return err
 		}
-		return trelloimport.Import(r.Context(), tx, plan, target)
+		if err := trelloimport.Import(r.Context(), tx, plan, target); err != nil {
+			return err
+		}
+		if options.OwnerTeamID != nil || len(plan.BoardMemberIDs) > 0 {
+			return notifyChannelsChanged(r, tx, "")
+		}
+		return notifyChannelsChanged(r, tx, me.ID)
 	})
 	if err != nil {
 		s.removeFiles(context.WithoutCancel(r.Context()), fileKeys(files))
 		return err
 	}
 
-	if options.OwnerTeamID != nil || len(plan.BoardMemberIDs) > 0 {
-		s.notifyChannelsChanged(r, "")
-	} else {
-		s.notifyChannelsChanged(r, me.ID)
-	}
 	imported, err := s.loadBoard(r.Context(), me.ID, plan.BoardID)
 	if err != nil {
 		return err

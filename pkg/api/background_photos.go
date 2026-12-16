@@ -81,7 +81,10 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 			return err
 		}
 		_, err = tx.Exec(r.Context(), `UPDATE boards SET background = $2 WHERE id = $1`, boardID, photoPrefix+photoID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "board.updated"})
 	})
 	if err != nil {
 		s.removeFiles(r.Context(), []string{upload.Key})
@@ -91,7 +94,6 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
 	writeJSON(w, http.StatusCreated, updated)
 	return nil
 }

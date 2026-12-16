@@ -478,6 +478,10 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 			return badRequest("parent_id is not a message of this channel")
 		}
 	}
+	parentID := ""
+	if req.ParentID != nil {
+		parentID = *req.ParentID
+	}
 	var messageID string
 	err = s.inChannelTxMentioning(r.Context(), me, channelID, true, mentionedUserIDs(req.Body), func(tx pgx.Tx) error {
 		err := tx.QueryRow(r.Context(),
@@ -486,29 +490,26 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		if err != nil {
 			return err
 		}
-		mentioned := mentionedUserIDs(req.Body)
-		if len(mentioned) == 0 {
-			return nil
+		if mentioned := mentionedUserIDs(req.Body); len(mentioned) > 0 {
+			var boardID, teamID *string
+			err = tx.QueryRow(r.Context(), `SELECT board_id, team_id FROM chat_channels WHERE id = $1`, channelID).
+				Scan(&boardID, &teamID)
+			if err != nil {
+				return err
+			}
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: "chat_mentioned",
+				Data: map[string]any{"channel_id": channelID}, Direct: mentioned,
+			})
+			if err != nil {
+				return err
+			}
 		}
-		var boardID, teamID *string
-		err = tx.QueryRow(r.Context(), `SELECT board_id, team_id FROM chat_channels WHERE id = $1`, channelID).
-			Scan(&boardID, &teamID)
-		if err != nil {
-			return err
-		}
-		return recordActivity(r.Context(), tx, activityEntry{
-			BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: "chat_mentioned",
-			Data: map[string]any{"channel_id": channelID}, Direct: mentioned,
-		})
+		return notifyChat(r, tx, chatEvent{Type: "message.created", ChannelID: channelID, MessageID: messageID, ParentID: parentID})
 	})
 	if err != nil {
 		return err
 	}
-	parentID := ""
-	if req.ParentID != nil {
-		parentID = *req.ParentID
-	}
-	s.notifyChat(r, chatEvent{Type: "message.created", ChannelID: channelID, MessageID: messageID, ParentID: parentID})
 	return s.writeChatMessage(w, r, http.StatusCreated, me, messageID)
 }
 
@@ -636,12 +637,14 @@ func (s *Server) patchChatMessage(w http.ResponseWriter, r *http.Request, me *us
 	}
 	err = s.inChannelTx(r.Context(), me, row.channelID, true, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = $2, edited_at = now() WHERE id = $1`, messageID, req.Body)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyChat(r, tx, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyChat(r, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
 	return s.writeChatMessage(w, r, http.StatusOK, me, messageID)
 }
 
@@ -658,12 +661,14 @@ func (s *Server) deleteChatMessage(w http.ResponseWriter, r *http.Request, me *u
 	}
 	err = s.inChannelTx(r.Context(), me, row.channelID, true, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = '', deleted_at = now() WHERE id = $1`, messageID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyChat(r, tx, chatEvent{Type: "message.deleted", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyChat(r, chatEvent{Type: "message.deleted", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
