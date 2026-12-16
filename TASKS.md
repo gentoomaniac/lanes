@@ -3,9 +3,8 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-1. **Login via Google and GitHub** (user, 2026-12-15). Generic OIDC is built; add Google
-   (OIDC with its fixed issuer), then GitHub (OAuth2 adapter: no ID token, verified emails from
-   the API), as further providers in `login_providers`.
+The queue is empty; the next tasks come from the user or the "Later" ideas.
+
 ## Later
 
 - **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way

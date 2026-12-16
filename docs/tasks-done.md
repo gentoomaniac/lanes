@@ -274,3 +274,11 @@
    client address, never typed text. Admin "Audit log" tab with filters and paging; retention
    365 days by default (changing it needs sudo), cleaned hourly in batches. Reviewed by Sonnet
    and GPT 6.1 Sol (four rounds).
+59. **Login via Google and GitHub** (2026-12-16, the user's request of 2026-12-15, plus "quick
+   guides on how to setup SSO with Google or GitHub" and a provider button row like a sign-up
+   page). Google is OIDC with its fixed issuer; GitHub an OAuth2 adapter (state and PKCE, the
+   numeric user id as subject, only a verified primary email links or creates an account; a
+   GitHub login never opens sudo). One button per configured provider on the login and register
+   pages; per-provider forms with setup guides in the Single sign-on tab. Provider errors are
+   logged only as fixed reasons and allowlisted OAuth codes. Reviewed by Sonnet and GPT 6.1 Sol
+   (two rounds).
