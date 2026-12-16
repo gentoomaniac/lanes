@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -28,12 +29,41 @@ type lifecycle struct {
 	timeout   time.Duration
 }
 
+// unusedConns tracks the connections that have not sent a request yet, such as the spare one a
+// browser or an HTTP client opens ahead of need. http.Server.Shutdown keeps those open for 5
+// seconds before it counts them as idle, which is as long as a short deadline.
+type unusedConns struct {
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
+}
+
+func (u *unusedConns) track(conn net.Conn, state http.ConnState) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if state == http.StateNew {
+		u.conns[conn] = struct{}{}
+	} else {
+		delete(u.conns, conn)
+	}
+}
+
+func (u *unusedConns) closeAll() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for conn := range u.conns {
+		conn.Close()
+	}
+}
+
 // runUntilStopped serves on listener until l.stopped ends or serving fails, then stops in order:
 // no new connections, the streams and jobs cancelled, the HTTP drain and the jobs awaited within
 // one deadline, the pool closed. It returns errShutdownDeadline when something was still running
 // at the deadline; the pool is then left open for the process exit to drop, as a stuck job may
 // hold a connection.
 func (l lifecycle) runUntilStopped(listener net.Listener) error {
+	unused := &unusedConns{conns: map[net.Conn]struct{}{}}
+	l.server.ConnState = unused.track
+	l.server.RegisterOnShutdown(unused.closeAll)
 	served := make(chan error, 1)
 	go func() { served <- l.server.Serve(listener) }()
 

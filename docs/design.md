@@ -18,7 +18,9 @@ simplicity and easy operation win over throughput beyond it.
 
 On SIGINT or SIGTERM the server stops in one sequence (`cmd/lanes/lifecycle.go`):
 
-1. `http.Server.Shutdown` closes the listener, so no new connections arrive.
+1. `http.Server.Shutdown` closes the listener, so no new connections arrive. Connections that
+   never sent a request (a browser's spare connection) are closed at once, because `Shutdown`
+   alone would wait 5 seconds for them.
 2. The one jobs context, which `api.New` was given, is cancelled. It ends the live event streams
    and every background job: event listener, notification jobs, link preview fetch and sweep,
    Trello import workers and cleanup, and the mails of password resets.
