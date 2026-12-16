@@ -389,6 +389,9 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err := checkOptionalText("description", body.Description); err != nil {
 		return err
 	}
+	if err := checkOptionalColor("cover_color", body.CoverColor.Value); err != nil {
+		return err
+	}
 	var saved cardDetail
 	// Under the board lock like attachment deletion, which would otherwise lock attachment and
 	// card in the opposite order.

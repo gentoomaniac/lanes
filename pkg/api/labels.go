@@ -21,6 +21,9 @@ func (s *Server) createLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	if body.Color == "" {
 		return badRequest("color is required")
 	}
+	if err := checkColor("color", body.Color); err != nil {
+		return err
+	}
 	if err := checkTitle("name", body.Name); err != nil {
 		return err
 	}
@@ -63,6 +66,9 @@ func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) er
 	}
 	if body.Color != nil && *body.Color == "" {
 		return badRequest("color must not be empty")
+	}
+	if err := checkOptionalColor("color", body.Color); err != nil {
+		return err
 	}
 	if err := checkOptionalTitle("name", body.Name); err != nil {
 		return err

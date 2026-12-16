@@ -272,6 +272,12 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 	if strings.HasPrefix(body.Background, photoPrefix) {
 		return badRequest("a photo background is set by uploading the photo")
 	}
+	// An empty background takes the template's or the default one further down.
+	if body.Background != "" {
+		if err := checkBackground(body.Background); err != nil {
+			return err
+		}
+	}
 	if err := checkVisibility(body.Visibility); err != nil {
 		return err
 	}
@@ -551,6 +557,10 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 	if body.Background != nil && strings.HasPrefix(*body.Background, photoPrefix) {
 		if photoID, err = parseID(strings.TrimPrefix(*body.Background, photoPrefix)); err != nil {
 			return badRequest("the photo is not one of the board's photos")
+		}
+	} else if body.Background != nil {
+		if err := checkBackground(*body.Background); err != nil {
+			return err
 		}
 	}
 

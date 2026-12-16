@@ -407,6 +407,9 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	if body.Theme != nil && *body.Theme != "system" && *body.Theme != "light" && *body.Theme != "dark" {
 		return badRequest("theme must be system, light or dark")
 	}
+	if err := checkOptionalColor("avatar_color", body.AvatarColor); err != nil {
+		return err
+	}
 	if body.ColorTheme != nil {
 		colorTheme, err := normalizeColorTheme(*body.ColorTheme)
 		if err != nil {

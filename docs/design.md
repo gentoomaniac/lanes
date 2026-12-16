@@ -314,7 +314,7 @@ Archived boards are not listed there; `GET /api/boards/archived` lists them (the
 them under "Archived boards", with restore for editors and delete for the owner). Boards I only
 read (`instance` and `world`) are part of neither list. Ownership changes only through
 `POST /api/boards/{id}/transfer` (or the admin panel). Label `color` and card `cover_color` are
-palette names or CSS colours chosen by the frontend; new boards get `green yellow orange red purple
+palette names or CSS colour names (or `#rrggbb`) chosen by the frontend, see "Content limits"; new boards get `green yellow orange red purple
 blue` labels with empty names.
 
 **`GET /api/boards/{id}`** (also for logged-out visitors of `world` boards):
@@ -3455,6 +3455,13 @@ kill). The values live in pkg/budgets; they are not settings. A request over a l
   of JSON (plus 4.5 MB of card reactions: 20 name-less groups of about 45 bytes on each of the 5,000 cards) (Go escapes `<`, `>` and `&` as six bytes) and 60-80 MB of heap (5,000 cards with maximal titles and id lists); the other
   collections it reads (members, labels, lists) are bounded by the counts or by the number of
   accounts.
+- **Colours** are short names or `#rrggbb`, never free text (security audit, 2026-12-16): label
+  `color`, card `cover_color` and `avatar_color` are a lower-case name of up to 24 letters (a
+  palette name of the web app or a CSS colour name) or `#rrggbb`; a board `background` is
+  `color:#rrggbb`, `gradient:<name>` or `image:<id>` (photos only through the library checks);
+  `color_theme` keeps its 40-byte validation. Anything else is `400` (`pkg/api/colors.go`).
+  Migration 00039 replaces stored values that do not fit (label gray, no cover, the default avatar
+  colour and board background) and adds CHECKs. Link types and teams have no colours.
 - **Email addresses** are limited to 254 bytes: sign-up and admin-created accounts get `400`; an
   address in the claims of a login provider (OIDC or GitHub, `providerClaims`) that is longer is
   dropped (no email, not verified) instead of refused, so a linked account can still sign in.
