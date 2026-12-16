@@ -64,7 +64,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 | Frontend | React 18 + TypeScript + Vite, `react-router`, `@hello-pangea/dnd` for drag and drop | Mature drag and drop with the exact list/card feel, touch support |
 | Styling | Plain CSS with CSS custom properties for themes | Theming = swapping variables, no build-time CSS framework |
 | Dialogs | In-app only (`web/src/components/Confirm.tsx`): `const confirm = useConfirm(); if (!(await confirm({title, message, confirmLabel, danger}))) return;`, `requireText` makes the user type a title first | No native `confirm`/`alert`/`prompt`: they look foreign and cannot be styled or tested |
-| Markdown | `marked` + `DOMPurify` | Card descriptions and comments |
+| Markdown | `marked` + `DOMPurify` with an allowlist (`web/src/components/markdownSanitizer.ts`) | Card descriptions and comments; only what Markdown produces (no forms, controls, `style`, `class`), so stored text cannot draw a fake login form |
 | Live updates | One Server-Sent Events stream per browser tab (chat plus the open board), fed by Postgres `LISTEN/NOTIFY` | One-way push is enough; works with several backend instances; one stream keeps tabs within the browser's six HTTP/1.1 connections per host |
 | Ordering | `position` as `double precision`; server computes the new position from the target index (midpoint), renumbers the list when gaps get too small | Clients only send "move to index N" |
 | IDs | UUID v4 (`gen_random_uuid()`) | Safe in URLs, no enumeration |
@@ -3085,6 +3085,17 @@ Design notes behind them:
   as a template): in the pod everything shares localhost, in compose the server is its own host.
   nginx resolves the name once at start, so `web` needs a restart after `server` is recreated.
   The SSE location (`/api/me/events`) has buffering off and a one hour read timeout.
+- The SPA's pages (`location /`) carry a content security policy: `default-src 'self'`,
+  `script-src 'self'` (no inline script: the theme paint script is a file), `style-src 'self'
+  'unsafe-inline'` (`@hello-pangea/dnd` writes `<style>` elements and `offline.html` has one, so
+  a stricter policy needs nonces, which a static nginx cannot give), `img-src 'self' blob: https:`
+  (Markdown may embed https images; the avatar preview is a blob), `connect-src`/`worker-src` `'self'`, and `object-src 'none'`,
+  `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`. The `make e2e` preview
+  server sends the same line (`web/vite.config.ts` reads it from `deploy/nginx.conf`), and the
+  browser test fails on console errors, so a blocked resource fails the test. The sanitizer
+  drops `data:` image sources, which this policy would block anyway. The service worker keeps
+  the policy and `Referrer-Policy` headers of the page it stores as the offline shell
+  (`keepShell` in `web/sw.template.js`), so the page it serves offline has them too.
 
 ## Abuse limits
 

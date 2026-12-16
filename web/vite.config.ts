@@ -28,8 +28,17 @@ function serviceWorker(): Plugin {
   };
 }
 
-export default defineConfig({
+/** The policy of deploy/nginx.conf, so that the preview server of `make e2e` sends what ships and the test fails on anything the browser blocks. */
+function nginxContentSecurityPolicy(): string {
+  const nginxConf = readFileSync(new URL("../deploy/nginx.conf", import.meta.url), "utf8");
+  const policy = /add_header Content-Security-Policy "([^"]+)"/.exec(nginxConf)?.[1];
+  if (!policy) throw new Error("no Content-Security-Policy in deploy/nginx.conf");
+  return policy;
+}
+
+// Only the preview reads it: the image build has no deploy/ folder in its context.
+export default defineConfig(({ isPreview }) => ({
   plugins: [react(), serviceWorker()],
   server: { proxy: apiProxy },
-  preview: { proxy: apiProxy },
-});
+  preview: { proxy: apiProxy, headers: isPreview ? { "Content-Security-Policy": nginxContentSecurityPolicy() } : {} },
+}));

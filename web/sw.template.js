@@ -152,7 +152,12 @@ async function answerNavigation(event) {
 async function keepShell(response) {
   const html = await response.text();
   if (!html.includes(APP_MARKER)) return;
-  await (await caches.open(SHELL_CACHE)).put(APP_PAGE, new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
+  // The kept page is what the worker serves offline, so it keeps the security headers of the answer.
+  const headers = { "Content-Type": "text/html; charset=utf-8" };
+  for (const name of ["Content-Security-Policy", "Referrer-Policy"]) {
+    if (response.headers.has(name)) headers[name] = response.headers.get(name);
+  }
+  await (await caches.open(SHELL_CACHE)).put(APP_PAGE, new Response(html, { headers }));
 }
 
 // Files under /assets/ have the hash of their content in the name, so a cached copy never goes
