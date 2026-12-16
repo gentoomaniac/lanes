@@ -155,6 +155,14 @@ export interface List {
   watching: boolean;
 }
 
+/** Answer of GET /api/admin/link-previews/cache. */
+export interface LinkPreviewCacheStats {
+  entries: number;
+  /** Stored pictures and icons. */
+  image_files: number;
+  size_bytes: number;
+}
+
 /** A linked page of a card; its pictures are at /api/cards/{id}/link-preview-image. */
 export interface LinkPreview {
   url: string;

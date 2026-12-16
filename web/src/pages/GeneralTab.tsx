@@ -6,6 +6,7 @@ import { DEFAULT_PRESET_ID, PRESETS, findPreset } from "../theme/presets";
 import { useSession } from "../session";
 import type { RegistrationMode, ServerSettings } from "../types";
 import { useLoad } from "../useLoad";
+import { LinkPreviewCache } from "./LinkPreviewCache";
 import "./admin.css";
 
 const MODES: { value: RegistrationMode; label: string; help: string }[] = [
@@ -78,6 +79,7 @@ export function GeneralTab() {
         onSave={(kibibytes) => save({ link_preview_image_max_kb: kibibytes })}
       />
       <p className="hint">Pictures and icons over this size are left out of the previews. Preview pictures do not count towards anybody's storage.</p>
+      <LinkPreviewCache />
       <h2>Audit log</h2>
       <MegabytesForm
         label="Keep entries for (days, 0 is for ever)"
