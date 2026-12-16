@@ -397,3 +397,10 @@
    on request); editors mark cards as templates and add copies from a list. Copies are gated
    per user, budgeted and hold the template only FOR SHARE (new shared board locks in the lock
    plan). Reviewed by Sonnet and Opus (security, standing in for Sol).
+
+79. **Sol catch-up: colours, deactivation locks, raw HTML** (2026-12-16, GPT 6.1 Sol's combined
+   catch-up review). Colour fields accept only a name or #rrggbb (board backgrounds a colour,
+   gradient or photo), in the API and as CHECKs (migration 00039 rewrites invalid stored values,
+   e.g. odd label colours become gray); deactivating a person locks their personal bots with the
+   admins in id order; raw HTML in Markdown shows as text, also after inline code tags. Reviewed
+   by Sonnet and Sol.
