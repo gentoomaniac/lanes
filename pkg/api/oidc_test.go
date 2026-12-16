@@ -319,14 +319,14 @@ func TestOIDCLoginCreatesAnAccountOnce(t *testing.T) {
 	if location := e.callback(t, b, e.authorize(t, b, authURL, loginOptions{claims: staleAuth})); location != "/b/1?oidc_error=failed" {
 		t.Fatalf("a stale sign-in redirected to %q", location)
 	}
-	// A session that ended while the person was at the provider cannot be confirmed.
+	// A session that ended while the person was at the provider cannot be confirmed: the pending re-authentication ended with it.
 	// The session is restored by logging in again, so the rest of the test goes on.
 	authURL, _ = e.startBound(t, b, "/api/me/sudo/oidc")
 	authorized := e.authorize(t, b, authURL, loginOptions{})
 	if _, err := e.pool.Exec(t.Context(), `DELETE FROM sessions`); err != nil {
 		t.Fatal(err)
 	}
-	if location := e.callback(t, b, authorized); location != "/b/1?oidc_error=failed" {
+	if location := e.callback(t, b, authorized); location != "/login?oidc_error=failed" {
 		t.Fatalf("re-authentication after the session ended redirected to %q", location)
 	}
 	b = e.browser()
@@ -479,13 +479,13 @@ func TestOIDCLinkFromTheProfile(t *testing.T) {
 		t.Fatalf("linking a taken subject redirected to %q", got)
 	}
 
-	// A link whose session ended meanwhile does nothing.
+	// A link whose session ended meanwhile does nothing: the pending link ended with the session.
 	carol := e.register("carol")
 	carol.noRedirects()
 	authURL, _ = e.startBound(t, carol, "/api/me/identities/oidc/link")
 	callback = e.authorize(t, carol, authURL, loginOptions{claims: map[string]any{"sub": "subject-carol"}})
 	carol.expectStatus(http.StatusNoContent, "POST", "/api/auth/logout", nil)
-	if got := e.callback(t, carol, callback); got != "/b/1?oidc_error=failed" {
+	if got := e.callback(t, carol, callback); got != "/login?oidc_error=failed" {
 		t.Fatalf("link after logout redirected to %q", got)
 	}
 	var linked int

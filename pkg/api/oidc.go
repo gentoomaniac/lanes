@@ -285,14 +285,22 @@ func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, providerID, p
 	if _, err = s.db.Exec(r.Context(), `DELETE FROM oidc_logins WHERE expires_at < now()`); err != nil {
 		return "", err
 	}
-	var boundUser *string
+	// A link or re-authentication belongs to the session that started it, not only to its user:
+	// the callback must find that same session alive. The foreign key makes the insert fail when
+	// the session ended after it was read (a 404), so nothing can be started once a sign-out has run.
+	var boundUser, boundSession *string
 	if userID != "" {
 		boundUser = &userID
+		sessionID, err := currentSessionID(r, s.db, userID)
+		if err != nil {
+			return "", err
+		}
+		boundSession = &sessionID
 	}
 	_, err = s.db.Exec(r.Context(),
-		`INSERT INTO oidc_logins (cookie_hash, provider, issuer, client_id, purpose, user_id, state, nonce, verifier, next_path, invite_hash, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => $12))`,
-		hashToken(cookieValue), providerID, settings.Issuer, settings.ClientID, purpose, boundUser, state, nonce, verifier, safeNextPath(next), invite, oidcLoginTTL.Seconds())
+		`INSERT INTO oidc_logins (cookie_hash, provider, issuer, client_id, purpose, user_id, session_id, state, nonce, verifier, next_path, invite_hash, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(secs => $13))`,
+		hashToken(cookieValue), providerID, settings.Issuer, settings.ClientID, purpose, boundUser, boundSession, state, nonce, verifier, safeNextPath(next), invite, oidcLoginTTL.Seconds())
 	if err != nil {
 		return "", err
 	}
@@ -326,7 +334,9 @@ func (s *Server) setOIDCCookie(w http.ResponseWriter, value string, maxAge int) 
 type pendingOIDCLogin struct {
 	provider, issuer, clientID, purpose, state, nonce, verifier, nextPath string
 	// userID is the logged-in user a link or re-authentication belongs to.
-	userID     *string
+	userID *string
+	// sessionID is the session that started it, which the callback needs alive (see beginOIDC).
+	sessionID  *string
 	inviteHash []byte
 	expiresAt  time.Time
 }
@@ -341,8 +351,8 @@ func (s *Server) takePendingOIDCLogin(r *http.Request) (pendingOIDCLogin, bool, 
 	var p pendingOIDCLogin
 	err = s.db.QueryRow(r.Context(),
 		`DELETE FROM oidc_logins WHERE cookie_hash = $1
-		 RETURNING provider, issuer, client_id, purpose, user_id, state, nonce, verifier, next_path, invite_hash, expires_at`, hashToken(cookie.Value)).
-		Scan(&p.provider, &p.issuer, &p.clientID, &p.purpose, &p.userID, &p.state, &p.nonce, &p.verifier, &p.nextPath, &p.inviteHash, &p.expiresAt)
+		 RETURNING provider, issuer, client_id, purpose, user_id, session_id, state, nonce, verifier, next_path, invite_hash, expires_at`, hashToken(cookie.Value)).
+		Scan(&p.provider, &p.issuer, &p.clientID, &p.purpose, &p.userID, &p.sessionID, &p.state, &p.nonce, &p.verifier, &p.nextPath, &p.inviteHash, &p.expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pendingOIDCLogin{}, false, nil
 	}
@@ -489,12 +499,12 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 	err = s.inTxReplanned(withoutAuthentication(r.Context()), plan, func(tx pgx.Tx) error {
 		switch pending.purpose {
 		case purposeLink:
-			if err := s.linkIdentity(r, tx, settings, claims, *pending.userID); err != nil {
+			if err := s.linkIdentity(r, tx, settings, claims, *pending.userID, *pending.sessionID); err != nil {
 				return err
 			}
 			return s.requireSettingsInForce(r.Context(), tx, settings)
 		case purposeReauth:
-			return s.reauthenticate(w, r, tx, settings, claims, *pending.userID)
+			return s.reauthenticate(w, r, tx, settings, claims, *pending.userID, *pending.sessionID)
 		}
 		userID, err := s.userOfIdentity(r.Context(), tx, settings, claims, pending.inviteHash, plannedUserID)
 		if err != nil {
@@ -589,7 +599,7 @@ func (s *Server) oidcUserToLock(ctx context.Context, pending pendingOIDCLogin, p
 
 // linkIdentity adds the provider's account to the user whose session started the link. The email
 // plays no part: the person proved the account by being logged in and signing in at the provider.
-func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID string) error {
+func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID, sessionID string) error {
 	var isActive bool
 	err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1`, userID).Scan(&isActive)
 	if err != nil {
@@ -597,7 +607,7 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSetti
 	}
 	// The session is locked after the user, like everywhere, and stays locked through the commit:
 	// a logout that deleted it in between would otherwise leave an identity that nobody confirmed.
-	hasLiveSession, err := lockSession(r, tx, userID)
+	hasLiveSession, err := lockSession(r, tx, userID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -618,17 +628,34 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSetti
 	})
 }
 
-// lockSession is hasSession that also locks the session row FOR SHARE, which makes a logout of
-// it wait for the end of the transaction.
-func lockSession(r *http.Request, tx pgx.Tx, userID string) (bool, error) {
+// currentSessionID is the stable id of the live session of the user that the request's cookie
+// belongs to; errUnauthorized when there is none.
+func currentSessionID(r *http.Request, q querier, userID string) (string, error) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return "", errUnauthorized
+	}
+	var id string
+	err = q.QueryRow(r.Context(),
+		`SELECT id FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now()`,
+		hashToken(cookie.Value), userID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errUnauthorized
+	}
+	return id, err
+}
+
+// lockSession tells whether the request's cookie is the live session sessionID of the user, and
+// locks its row FOR SHARE, which makes a logout of it wait for the end of the transaction.
+func lockSession(r *http.Request, tx pgx.Tx, userID, sessionID string) (bool, error) {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return false, nil
 	}
 	var found int
 	err = tx.QueryRow(r.Context(),
-		`SELECT 1 FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now() FOR SHARE`,
-		hashToken(cookie.Value), userID).Scan(&found)
+		`SELECT 1 FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND id = $3 AND expires_at > now() FOR SHARE`,
+		hashToken(cookie.Value), userID, sessionID).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -637,7 +664,7 @@ func lockSession(r *http.Request, tx pgx.Tx, userID string) (bool, error) {
 
 // reauthenticate opens the sudo window of the session that started the re-authentication, if the
 // person signed in as the account's own identity.
-func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID string) error {
+func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID, sessionID string) error {
 	var owner string
 	err := tx.QueryRow(r.Context(),
 		`SELECT user_id FROM external_identities WHERE provider = $1 AND issuer = $2 AND subject = $3`,
@@ -652,7 +679,7 @@ func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.T
 	if err != nil {
 		return oidcFailed
 	}
-	secret, _, expires, err := openSudoWindow(r.Context(), tx, userID, cookie.Value)
+	secret, _, expires, err := openSudoWindow(r.Context(), tx, userID, sessionID, cookie.Value)
 	if errors.Is(err, errUnauthorized) {
 		return oidcFailed
 	}
