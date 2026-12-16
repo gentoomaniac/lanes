@@ -238,6 +238,17 @@ func TestHiddenCardPlaceholderNeverLeaksTheCard(t *testing.T) {
 	}
 }
 
+func TestLinkWithoutDirectionIsOutward(t *testing.T) {
+	t.Parallel()
+	f := newLinkFixture(newEnv(t))
+	a, b := f.addCard(f.todo, "A"), f.addCard(f.todo, "B")
+
+	got := f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+a+"/links", obj{"link_type_id": f.types["blocks"], "other_card_id": b})
+	if got["direction"] != "outward" {
+		t.Fatalf("direction %v, want outward", got["direction"])
+	}
+}
+
 func TestLinkPermissions(t *testing.T) {
 	t.Parallel()
 	f := newLinkFixture(newEnv(t))
