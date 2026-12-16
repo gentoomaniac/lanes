@@ -430,7 +430,9 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   and not during a drag). The open card dialog refetches its card on events for that card (or
   without a card id) and closes with a toast if the card was deleted or archived.
   `board.deleted` or a lost stream with `401`/`404` on refetch sends the user home with a toast.
-  After a resync the board is refetched once.
+  After a resync the board is refetched once. Board, card, thread and channel-list fetches each
+  share a request guard (`newestRequestGuard`, `web/src/newestRequest.ts`): only the answer to
+  the newest request is applied, so a slow older one cannot overwrite newer state.
 - **Limit.** Each open, visible tab still holds one connection; a sixth tab of the same browser
   that is open at the same time waits until one is free (hidden tabs give theirs back after 5
   minutes). HTTP/2, which comes with TLS at the reverse proxy, lifts the limit.

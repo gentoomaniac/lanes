@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError, errorMessage } from "../../api";
+import { newestRequestGuard } from "../../newestRequest";
 import { Avatar, AvatarStack } from "../../components/Avatar";
 import { Dialog } from "../../components/Dialog";
 import { Icon, type IconName } from "../../components/Icon";
@@ -57,6 +58,8 @@ export function CardModal() {
   const confirm = useConfirm();
   const [card, setCard] = useState<CardDetail | null>(null);
   const [loadError, setLoadError] = useState("");
+  // The first load and every event refetch share one guard, like the board's in BoardPage.
+  const beginCardRequest = useMemo(newestRequestGuard, []);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const { uploads, uploadFiles } = useAttachmentUploads(card, (update) => setCard((current) => current && update(current)));
 
@@ -66,13 +69,19 @@ export function CardModal() {
 
   useEffect(() => {
     setCard(null);
-    api.get<CardDetail>(`/cards/${cardId}`).then(setCard, (e) => setLoadError(errorMessage(e)));
-  }, [cardId]);
+    const isNewest = beginCardRequest();
+    api.get<CardDetail>(`/cards/${cardId}`).then(
+      (loaded) => isNewest() && setCard(loaded),
+      (e) => isNewest() && setLoadError(errorMessage(e)),
+    );
+  }, [cardId, beginCardRequest]);
 
   // Live updates: refetch when another tab changed this card (or something whose card is
   // unknown), and close the dialog when the card is gone or was archived meanwhile.
   const isArchived = useRef(false);
   isArchived.current = card?.archived ?? false;
+  const isLoaded = useRef(false);
+  isLoaded.current = card !== null;
   useEffect(
     () =>
       subscribe((event) => {
@@ -82,12 +91,22 @@ export function CardModal() {
           close();
         };
         if (event.type === "card.deleted") return closeWithNotice("This card was deleted.");
+        const isNewest = beginCardRequest();
         api.get<CardDetail>(`/cards/${cardId}`).then(
-          (fresh) => (fresh.archived && !isArchived.current ? closeWithNotice("This card was archived.") : setCard(fresh)),
-          (e) => e instanceof ApiError && e.status === 404 && closeWithNotice("This card is no longer available."),
+          (fresh) => {
+            if (!isNewest()) return;
+            if (fresh.archived && !isArchived.current) closeWithNotice("This card was archived.");
+            else setCard(fresh);
+          },
+          (e) => {
+            if (!isNewest()) return;
+            if (e instanceof ApiError && e.status === 404) closeWithNotice("This card is no longer available.");
+            // The refetch outdated the first load, so nothing else would show this.
+            else if (!isLoaded.current) setLoadError(errorMessage(e));
+          },
         );
       }),
-    [subscribe, cardId, close, showError],
+    [subscribe, cardId, close, showError, beginCardRequest],
   );
 
   // Keeps the card front on the board in step with every change made in the dialog.
