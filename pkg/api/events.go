@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -102,6 +103,10 @@ type subscriber struct {
 	boardID string
 	// events carries event, chatEvent and notificationEvent values.
 	events chan any
+	// readableChannels is the set of chat channels the stream's user could read when the stream
+	// last looked, which lets the hub leave the events of other channels (typing) out of the queue.
+	readableChannels map[string]bool
+	readableMu       sync.Mutex
 	// done is closed when the hub drops the stream: it fell behind, its user was revoked or the
 	// connection to Postgres was lost. Events still queued must not be sent after that.
 	done chan struct{}
@@ -213,6 +218,32 @@ func (h *hub) remove(sub *subscriber) {
 		h.byBoard.remove(sub.boardID, sub)
 	}
 	close(sub.done)
+}
+
+// setReadableChannels tells the hub which channels the stream's user can read.
+func (s *subscriber) setReadableChannels(channels map[string]bool) {
+	s.readableMu.Lock()
+	defer s.readableMu.Unlock()
+	s.readableChannels = maps.Clone(channels)
+}
+
+func (s *subscriber) canRead(channelID string) bool {
+	s.readableMu.Lock()
+	defer s.readableMu.Unlock()
+	return s.readableChannels[channelID]
+}
+
+// sendTyping queues a typing event for a stream of a reader of the channel. It is only a hint,
+// so it never costs a stream its connection: it is dropped when the queue is half full, which
+// leaves the rest of the buffer to the events that matter. Callers hold h.mu.
+func (h *hub) sendTyping(sub *subscriber, e chatEvent) {
+	if !sub.canRead(e.ChannelID) || len(sub.events) >= subscriberBuffer/2 {
+		return
+	}
+	select {
+	case sub.events <- e:
+	default:
+	}
 }
 
 // send never blocks: a subscriber whose buffer is full is dropped instead of slowing the others
@@ -418,6 +449,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
+	sub.setReadableChannels(readableChannels)
 	write := s.startStream(w, r)
 	if write == nil {
 		return nil
@@ -487,10 +519,12 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 					if readableChannels, err = s.readableChannelIDs(r, me.ID); err != nil {
 						return nil
 					}
+					sub.setReadableChannels(readableChannels)
 				} else if !readableChannels[e.ChannelID] {
 					continue
 				} else if access, err := s.channelAccessOf(r.Context(), me.ID, e.ChannelID); err != nil || !access.read {
 					delete(readableChannels, e.ChannelID)
+					sub.setReadableChannels(readableChannels)
 					continue
 				}
 				if !writeEvent("chat", e) {

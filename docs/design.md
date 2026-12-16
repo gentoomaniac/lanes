@@ -1680,7 +1680,7 @@ in "Chat files" below and typing indicators in "Typing indicators".
 - **Unread.** Per user and channel the last read time is stored; the rail badge sums unread
   counts.
 - **Live.** Chat events go through the same listener on a second NOTIFY channel,
-  `chat_events`, payload `{channel_id, type: message.created|message.updated|message.deleted,
+  `chat_events`, payload `{channel_id, type: message.created|message.updated|message.deleted|typing,
   message_id, parent_id?, client_id?}`. They reach the browser on the tab's one stream,
   `GET /api/me/events` (see Live updates): on connect the server loads the channel ids the user
   can read and forwards matching events, rechecking access per event like for boards;
@@ -1740,6 +1740,7 @@ API (all under `/api/chat`, all need a login):
 | `POST /channels/{id}/messages` | `{body, parent_id?, file_ids?}` creates a message or a reply; `201` with the message. `body` may be empty when there are files |
 | `GET /channels/{id}/members` | `[{id, name, avatar_color, avatar_url}]`, the people the `@` picker offers (team members, or the people with a role on the board) |
 | `PUT /channels/{id}/read` | marks everything as read; `204` |
+| `POST /channels/{id}/typing` | `{parent_id?}` (body optional) announces that the caller is typing; `204`, see "Typing indicators" |
 | `GET /messages/{id}` | one message (the client fetches it when an event arrives, so that refs are resolved for it) |
 | `GET /messages/{id}/replies?before=&limit=` | the newest replies of a message, like the messages of a channel: `{messages, has_more}`, oldest first, at most 50; `before` pages back |
 | `PATCH /messages/{id}` / `DELETE /messages/{id}` | `{body, file_ids?}` / soft delete, own messages only |
@@ -1755,7 +1756,7 @@ Live: the second NOTIFY channel is `chat_events` with `{type, channel_id, messag
 parent_id?, user_id?, client_id?}`; the one listener connection `LISTEN`s on both. The chat
 events are part of the tab's stream `GET /api/me/events` (frames named `chat`, see Live
 updates), for logged-in users only. The stream loads the ids of the
-channels the user can read when it opens, forwards `message.created|updated|deleted` for those
+channels the user can read when it opens, forwards `message.created|updated|deleted` and `typing` for those
 only and checks access again before every event (a user who lost access stops getting events at
 once, even if no `channels.changed` reached the stream). `channels.changed` reloads that set and
 is forwarded so the client reloads its channel list; it is sent when team or board members
@@ -1767,7 +1768,7 @@ deleted (to everyone). `client_id` works like for boards.
 Files and pasted images in messages and thread replies (user, 2026-12-16; the defaults below were
 taken by the coordinator).
 
-- **Own table.** `chat_files` (migration 00039), not `attachments` with a message id:
+- **Own table.** `chat_files` (migration 00040), not `attachments` with a message id:
   attachments belong to a board and a card (both `NOT NULL`, with their covers, counts, activity
   and the board-wide download rule), and a team channel has neither. A table of its own leaves all
   card queries and the cover/count rules untouched; what it reuses is the code that matters:
@@ -1802,7 +1803,9 @@ taken by the coordinator).
 - **Deleting.** Deleting a message (soft) deletes its file rows in the transaction and the
   stored files after the commit; deleting a team or board does the same for the channels that go
   with it (`deleteChatFileRows` before the cascade). Editing a message keeps its files.
-  `DELETE /api/chat/files/{id}` removes an own draft, or a file of an own message
+  `DELETE /api/chat/files/{id}` removes an own draft, or a file of an own message (anybody else's file answers `404`, like an unknown id, also for a viewer; with `?draft=true` only an unsent file is
+  deleted and a taken one is left alone, `204` either way, which is what a composer cleaning up
+  uses, since after a lost response it cannot know whether its message exists)
   (`message.updated` is sent); a message without text keeps at least one file (`400`, delete the
   message instead).
 - **Payloads.** Every message (REST, so also what the client fetches when a live event arrives;
@@ -1813,6 +1816,38 @@ taken by the coordinator).
   uploads them as drafts (shown as chips with a remove button) before sending. A message shows
   images as thumbnails that open the full image in a new tab and other files as chips with the
   name and size.
+
+### Typing indicators
+
+Ephemeral and without a table (user, 2026-12-16; defaults taken by the coordinator).
+
+- **Sending.** `POST /api/chat/channels/{id}/typing`, optional `{parent_id}` for a thread (a
+  top-level message of the channel, else `400`). It needs write access like posting (`404` for
+  non-members, `403` for viewers), so bots with a token may send it too. The server lets one
+  event per user and place (the channel itself, or one thread by its `parent_id`) through per 3 seconds (`limits.TypingInterval`, an in-memory
+  `rateLimiter`, reset by a restart); the requests in between are answered `204` like the others
+  and dropped, so a client cannot flood the stream. On top of that one user may send at most 2 typing events per second over all places
+  (`typingByUser`, checked first, so many threads do not add up to a flood or allocate keys).
+  In the hub a typing event is queued only for streams whose user can read the channel (each stream
+  tells the hub its readable channels), and only while the queue is less than half full (the stream still asks the database for the
+  access before it forwards one, like for a message: access that went away without a
+  `channels.changed` must not leak who is typing where; at 2 events per second and user the query
+  is affordable); it is
+  dropped otherwise and never costs a stream its connection. The rate check comes before the thread lookup,
+  so a flood does not cost queries either.
+- **Event.** `{type: "typing", channel_id, parent_id?, user_id, client_id?}` on the `chat_events`
+  stream (`user_id` is the typer; in the other chat events it limits delivery to one user). It
+  is sent in a short transaction of its own (the guard that keeps `pg_notify` inside transactions
+  stays valid, and the request proves once more that its session or token is alive). The hub sends it to every
+  logged-in stream except the typer's own (all their tabs, so it is never echoed), and each stream
+  forwards it only if its user can read the channel, rechecked per event like every chat event;
+  the event carries no text, only who and where.
+- **Frontend.** The composer sends the announcement while the text changes, at most once per 3
+  seconds per channel or thread (it sends nothing for an empty composer). The panel keeps, per
+  channel or thread, who typed and when (`typing.ts`, a pure state with the clock passed in): an
+  entry expires 6 seconds after its last event and is removed when a message of that user arrives
+  in that channel or thread. Under the messages it shows "Name is typing…", "A and B are typing…"
+  or "Several people are typing…" (three or more); names come from the channel's members.
 
 Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for logged-in users):
 

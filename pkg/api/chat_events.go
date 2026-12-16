@@ -11,14 +11,15 @@ import (
 // chatEvent tells chat clients that a message or their list of channels changed. Like event
 // it carries ids only and is the payload of pg_notify.
 type chatEvent struct {
-	// Type is message.created|updated|deleted or channels.changed.
+	// Type is message.created|updated|deleted, typing or channels.changed.
 	Type      string `json:"type"`
 	ChannelID string `json:"channel_id,omitempty"`
 	MessageID string `json:"message_id,omitempty"`
 	// ParentID is set for replies, so that clients know which thread changed.
 	ParentID string `json:"parent_id,omitempty"`
 	// UserID limits a channels.changed event to the one user whose access changed; without it
-	// every chat stream gets the event.
+	// every chat stream gets the event. In a typing event it is the person typing, who is the
+	// only one not to get it.
 	UserID   string `json:"user_id,omitempty"`
 	ClientID string `json:"client_id,omitempty"`
 }
@@ -28,7 +29,7 @@ type chatEvent struct {
 func (h *hub) publishChat(e chatEvent) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if e.UserID != "" {
+	if e.UserID != "" && e.Type != typingEvent {
 		for sub := range h.byOwner[e.UserID] {
 			h.send(sub, e)
 		}
@@ -36,12 +37,20 @@ func (h *hub) publishChat(e chatEvent) {
 	}
 	for _, subs := range h.byOwner {
 		for sub := range subs {
-			if sub.userID != "" {
+			// Nobody is told that they themselves are typing.
+			switch {
+			case sub.userID == "":
+			case e.Type != typingEvent:
 				h.send(sub, e)
+			case sub.userID != e.UserID:
+				h.sendTyping(sub, e)
 			}
 		}
 	}
 }
+
+// typingEvent is the type of the event that says somebody is typing in a channel or thread.
+const typingEvent = "typing"
 
 // notifyChat sends the event to every server process through Postgres, like notify.
 func notifyChat(r *http.Request, tx pgx.Tx, e chatEvent) error {

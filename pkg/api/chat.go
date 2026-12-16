@@ -115,6 +115,7 @@ func (s *Server) registerChatRoutes() {
 	s.routeAuthed("GET /api/chat/messages/{id}/replies", s.listChatReplies)
 	s.routeAuthed("PATCH /api/chat/messages/{id}", s.patchChatMessage)
 	s.routeAuthed("DELETE /api/chat/messages/{id}", s.deleteChatMessage)
+	s.routeAuthed("POST /api/chat/channels/{id}/typing", s.announceTyping)
 	s.registerChatFileRoutes()
 }
 
