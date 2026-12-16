@@ -7,3 +7,5 @@ ALTER TABLE trello_imports DROP COLUMN owner, DROP COLUMN heartbeat_at;
 ALTER TABLE trello_imports
     ADD COLUMN owner text NOT NULL DEFAULT '',
     ADD COLUMN heartbeat_at timestamptz NOT NULL DEFAULT now();
+-- The empty default only fills the existing rows; the original column has none.
+ALTER TABLE trello_imports ALTER COLUMN owner DROP DEFAULT;
