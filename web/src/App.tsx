@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { BrowserNotifier } from "./browserNotifications/BrowserNotifier";
 import { ChatDock } from "./chat/ChatDock";
@@ -17,6 +18,7 @@ import { MyCardsPage } from "./pages/settings/MyCardsPage";
 import { PreferencesPage } from "./pages/settings/PreferencesPage";
 import { ProfilePage } from "./pages/settings/ProfilePage";
 import { SettingsLayout } from "./pages/settings/SettingsLayout";
+import { rememberSettingsReturn } from "./pages/settings/returnPath";
 import { TeamBoardsPage, TeamLayout, TeamMembersPage, TeamRedirect, TeamSettingsPage } from "./pages/settings/TeamPages";
 import { TrelloConnectPage } from "./pages/TrelloConnectPage";
 import { useSession } from "./session";
@@ -34,6 +36,12 @@ function RequireLogin() {
 /** The top bar and page, with the chat beside them for logged-in users. */
 function AppShell() {
   const { user } = useSession();
+  const location = useLocation();
+  // The settings pages' close button goes back to the last page outside them; an effect, because a
+  // render may run twice or be thrown away.
+  useEffect(() => {
+    rememberSettingsReturn(location.pathname);
+  }, [location.pathname]);
   return (
     <div className="app-layout">
       <div className="app-main">

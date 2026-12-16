@@ -2571,7 +2571,12 @@ Built; sections of features that do not exist are not offered.
   `settingsSections` (`sections.ts`, unit-tested): "Personal settings", one group per team the user
   is in (named like the team), and for instance admins "Administration" with a link to the server
   settings (`/admin`, which keeps its own tabs). Every page has its own address, so back and
-  forward work.
+  forward work. A close button (top right, "Close settings") leads back to the last page outside
+  `/settings` (user, 2026-12-16: "a close button to get back to where you were"), however many
+  settings pages were opened in between. `returnPath.ts` remembers only the path of pages worth
+  reopening (home, a board or card, admin, the Trello import), never a query or hash: the Trello
+  connect page carries its token in the hash, and `/t/<id>` only redirects back into settings. It
+  lives in sessionStorage, so a reload keeps it; without one it is the board list.
 - **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password, storage;
   the OIDC link returns here), `/settings/activity` (the changes I made, `GET /api/me/activity`,
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
