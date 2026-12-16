@@ -288,8 +288,11 @@ changes. These are registered with `routePublicRead`, which accepts GET patterns
 minute (`429`, `limits.AnonymousReadsPerAddressPerMinute`). The board view of a visitor (a
 worst-case world board is tens of MB of JSON, plus about 4.5 MB of card reactions) also takes one of `limits.AnonymousBoardReadSlots`
 (4) global slots, waiting `AnonymousBoardReadWait` (2 s) before a `503` "busy, try again". The slot
-covers loading and encoding the view, not sending it: the answer is buffered and written after the
-slot is released, so a slow client cannot hold a slot. Logged-in readers are not gated, and the
+covers loading, encoding and sending the view: the answer is buffered, and the buffer lives until
+the send ends, so releasing the slot earlier would let readers that stop reading pile up buffers
+beyond the slot count (the server has no general write timeout). The send has an absolute write
+deadline (`AnonymousBoardSendTimeout`, 30 s), after which a stalled client loses its connection
+and frees slot and buffer. Logged-in readers are not gated, and the
 card detail is bounded by the content limits, so it is not. Every other endpoint answers `401`
 without a login. A board that is `members` or
 `instance` answers `401` as well, so a visitor cannot tell it from one that does not exist.
