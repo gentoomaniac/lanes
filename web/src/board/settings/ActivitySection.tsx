@@ -1,6 +1,7 @@
 import { OWNER_ONLY_NOTE } from "../../components/visibility";
 import type { ActivityVisibility } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
+import { useBoardPanels } from "../BoardPanels";
 import { SettingsSection } from "./SettingsSection";
 
 const ACTIVITY_VISIBILITY_SWITCHES: { key: keyof ActivityVisibility; label: string }[] = [
@@ -11,7 +12,8 @@ const ACTIVITY_VISIBILITY_SWITCHES: { key: keyof ActivityVisibility; label: stri
 
 /** Who sees the board's activity, and the way into the activity panel. */
 export function ActivitySection({ onClose }: { onClose: () => void }) {
-  const { view, isOwner, patchBoard, setActivityOpen } = useBoard();
+  const { view, isOwner, patchBoard } = useBoard();
+  const { setActivityOpen } = useBoardPanels();
   const attempt = useAttempt();
 
   const changeActivityVisibility = (change: Partial<ActivityVisibility>) => attempt(() => patchBoard({ activity_visibility: change }));

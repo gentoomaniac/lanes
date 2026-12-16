@@ -5,7 +5,7 @@ import { CardCalendar } from "../cardviews/CardCalendar";
 import { CardTable } from "../cardviews/CardTable";
 import type { BoardView, CardSummary } from "../types";
 import type { ViewCard } from "../cardviews/viewCard";
-import { useBoard } from "./BoardContext";
+import { useBoard, useBoardDisplay } from "./BoardContext";
 
 function toViewCard(card: CardSummary, view: BoardView, canEdit: boolean): ViewCard {
   return {
@@ -28,7 +28,8 @@ function toViewCard(card: CardSummary, view: BoardView, canEdit: boolean): ViewC
 
 /** The board's cards as a table or a calendar instead of lanes; the board filter applies. */
 export function BoardCardViews({ kind }: { kind: "table" | "calendar" }) {
-  const { view, canEdit, isCardShown, setView, reload, showError } = useBoard();
+  const { view, canEdit, setView, reload, showError } = useBoard();
+  const { isCardShown } = useBoardDisplay();
   const navigate = useNavigate();
   const { search } = useLocation();
   const cards = useMemo(() => view.cards.filter(isCardShown).map((card) => toViewCard(card, view, canEdit)), [view, isCardShown, canEdit]);

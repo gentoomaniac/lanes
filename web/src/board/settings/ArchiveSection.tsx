@@ -1,9 +1,11 @@
 import { useAttempt, useBoard } from "../BoardContext";
+import { useBoardPanels } from "../BoardPanels";
 import { SettingsSection } from "./SettingsSection";
 
 /** The archive lane switch and the way into the archive panel. */
 export function ArchiveSection({ onClose }: { onClose: () => void }) {
-  const { view, canEdit, patchBoard, setArchiveOrigin } = useBoard();
+  const { view, canEdit, patchBoard } = useBoard();
+  const { setArchiveOrigin } = useBoardPanels();
   const attempt = useAttempt();
 
   const changeArchiveLane = (showArchiveLane: boolean) => attempt(() => patchBoard({ show_archive_lane: showArchiveLane }));

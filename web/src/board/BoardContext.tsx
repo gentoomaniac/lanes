@@ -18,13 +18,25 @@ export interface BoardContextValue {
   isOwner: boolean;
   /** Only members of the board (not mere readers) can watch it, its lists and cards. */
   canWatch: boolean;
+  /** Changes the loaded view; like the board page, it ignores updates that arrive while no board is loaded. */
   setView: Dispatch<SetStateAction<BoardView>>;
   /** Changes the board and merges the answer into the view. Throws when the server refuses. */
   patchBoard: (patch: BoardPatch) => Promise<void>;
   /** Refetches the board, e.g. after the server renumbered positions or a change failed. */
   reload: () => Promise<void>;
   showError: (message: string) => void;
-  /** How the board's cards are shown: as lanes, a table or a calendar (`?view=`, else the last one used on this board). */
+  /** Bumps when archived cards or lists came or went in this tab (not told by the live stream); the archive lane and panel refetch. */
+  archiveVersion: number;
+  archiveChanged: () => void;
+  /** Calls listener with every live event (and resyncs) until the returned function is called. */
+  subscribe: (listener: (event: BoardEvent) => void) => () => void;
+}
+
+export const BoardContext = createContext<BoardContextValue | null>(null);
+
+/** How the board shows its cards; both parts live in the URL, so they change without the board data changing. */
+export interface BoardDisplayContextValue {
+  /** As lanes, a table or a calendar (`?view=`, else the last one used on this board). */
   viewKind: BoardViewKind;
   setViewKind: (kind: BoardViewKind) => void;
   /** The card filter from the URL; cards it does not match are hidden. */
@@ -32,23 +44,15 @@ export interface BoardContextValue {
   setFilter: (filter: CardFilter) => void;
   isFiltering: boolean;
   isCardShown: (card: CardSummary) => boolean;
-  /** The board settings dialog: null while closed; `section` scrolls it to the members. */
-  settings: { section?: "people" } | null;
-  setSettings: (settings: { section?: "people" } | null) => void;
-  /** Where the open archive panel was opened from, null while it is closed. The panel from the settings can go back there. */
-  archiveOrigin: "settings" | "lane" | null;
-  setArchiveOrigin: (origin: "settings" | "lane" | null) => void;
-  /** Bumps when archived cards or lists came or went in this tab (not told by the live stream); the archive lane and panel refetch. */
-  archiveVersion: number;
-  archiveChanged: () => void;
-  /** Whether the activity side panel is open; it and the archive panel take the same place, so opening one closes the other. */
-  isActivityOpen: boolean;
-  setActivityOpen: (isOpen: boolean) => void;
-  /** Calls listener with every live event (and resyncs) until the returned function is called. */
-  subscribe: (listener: (event: BoardEvent) => void) => () => void;
 }
 
-export const BoardContext = createContext<BoardContextValue | null>(null);
+export const BoardDisplayContext = createContext<BoardDisplayContextValue | null>(null);
+
+export function useBoardDisplay(): BoardDisplayContextValue {
+  const display = useContext(BoardDisplayContext);
+  if (!display) throw new Error("useBoardDisplay outside BoardPage");
+  return display;
+}
 
 export function useBoard(): BoardContextValue {
   const board = useContext(BoardContext);
