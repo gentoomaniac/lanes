@@ -129,6 +129,8 @@ export interface BoardGroups {
   teams: { team: Team; boards: Board[] }[];
   shared: Board[];
   starred: Board[];
+  /** The boards the user opened last, newest first. */
+  recent: Board[];
   /** Boards marked as templates; they are not repeated in the other groups. */
   templates: Board[];
 }

@@ -74,6 +74,7 @@ export const steps = [
   admin.ssoGuides,
   boardSettings.templates,
   appearance.homePage,
+  appearance.recentBoards,
   admin.serverInvite,
   admin.adminCreatesUser,
   admin.adminEmail,

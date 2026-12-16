@@ -9,6 +9,26 @@ export const homePage = defineStep("home-page", "home page", ["register"], async
   await shot("05f-home-light");
 });
 
+export const recentBoards = defineStep("recent-boards", "home page: recently viewed boards under the starred ones, newest first", ["home-page"], async (ctx) => {
+  const { apiSend, page, problems, shot } = ctx;
+  const [firstSeen, lastSeen] = [await apiSend("POST", "/boards", { title: "Seen first" }), await apiSend("POST", "/boards", { title: "Seen last" })];
+  for (const board of [firstSeen, lastSeen]) {
+    await page.goto(`${baseUrl}/b/${board.id}`);
+    await page.waitForSelector(".board-page");
+  }
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".home-section .tile");
+  const sections = await page.$$eval(".home-section", (all) =>
+    all.map((section) => ({ heading: section.querySelector("h2").textContent.trim(), titles: [...section.querySelectorAll(".tile-title")].map((tile) => tile.textContent) })),
+  );
+  const recentIndex = sections.findIndex((section) => section.heading === "Recently viewed");
+  const starredIndex = sections.findIndex((section) => section.heading.includes("Starred boards"));
+  if (recentIndex < 0 || recentIndex !== starredIndex + 1 || sections[recentIndex].titles.slice(0, 2).join() !== "Seen last,Seen first") {
+    problems.push(`recently viewed: ${JSON.stringify(sections.map((section) => [section.heading, section.titles.slice(0, 3)]))}`);
+  }
+  await shot("05f-home-recent-light");
+});
+
 export const settingsShell = defineStep("settings-shell", "settings shell: personal, server and board settings look alike, light and dark, desktop and phone", ["admin-overview", "card-links"], async (ctx) => {
   const { boardId, page, shot, switchViewport } = ctx;
   const shellPages = [
