@@ -76,7 +76,7 @@ users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avat
       theme, color_theme, is_admin, created_at, must_change_password, deactivated, last_login_at,
       last_active_at, is_bot, bot_owner_user_id NULL, bot_owner_team_id NULL,
       bot_admin_disabled)   -- bots: see "Bot accounts"
-sessions(token_hash pk, user_id, created_at, expires_at, sudo_until NULL)
+sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_until NULL)
 api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, created_at, expires_at NULL,
            last_used_at NULL, revoked_at NULL)
 teams(id, name, description, created_at)
@@ -113,7 +113,7 @@ invites(id, token_hash unique, team_id NULL, created_by, created_at, expires_at,
         revoked_at)
 external_identities(provider, issuer, subject, user_id, email, created_at, last_login_at)  -- pk (provider, issuer,
         subject), unique (user_id, provider, issuer); see "Login with OIDC"
-oidc_logins(cookie_hash pk, provider, purpose, user_id, state, nonce, verifier, next_path, invite_hash, expires_at)
+oidc_logins(cookie_hash pk, provider, purpose, user_id, session_id NULL, state, nonce, verifier, next_path, invite_hash, expires_at)
 ```
 
 For notifications (see "Notifications"): `watches(user_id, object_kind: card|list|board,
@@ -1231,8 +1231,12 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   provider's account; needs sudo mode) and `reauth` (`POST /api/me/sudo/oidc`: opens the sudo window
   by signing in again). The re-authentication takes `provider` in its body (default `oidc`;
   a provider that cannot confirm an identity is refused with 409). Both POSTs return `{url}`, the provider's sign-in address, and bind the
-  row to the user of the session; the callback only acts if that session still exists, and the
-  cookie binds it to the browser. A re-authentication asks the provider for `prompt=login` and
+  row to the user and to the session that started it, by `sessions.id` (stable, unlike the
+  secret, which rotates when sudo mode opens; `oidc_logins.session_id` cascades, so the row goes
+  when the session does, and the insert fails if the session ended just before). The callback
+  only acts if that same session is alive (`lockSession` and `openSudoWindow` take its id): a
+  person who logs in again after a logout cannot finish an old link or
+  re-authentication in the new session. The cookie binds the row to the browser. A re-authentication asks the provider for `prompt=login` and
   `max_age=0`, and the callback needs an `auth_time` that is fresh (at most 5 minutes old and at
   most a minute in the future, `isFreshSignIn`) and an identity of that same user. Signing in
   through `login` opens the sudo window of the new session only when the `auth_time` is fresh

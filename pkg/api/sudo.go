@@ -74,7 +74,7 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Password)) != nil {
 			return errWrongPassword
 		}
-		newSecret, until, expires, err = openSudoWindow(r.Context(), tx, me.ID, cookie.Value)
+		newSecret, until, expires, err = openSudoWindow(r.Context(), tx, me.ID, "", cookie.Value)
 		if err != nil {
 			return err
 		}
@@ -97,15 +97,17 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 // openSudoWindow opens the sudo window of the session the cookie value belongs to and replaces
 // the session's secret, which the caller sets as the new cookie. Only the current secret opens
 // the window. The row lock makes a logout that races this either come first (nothing is found
-// and no cookie is set) or wait and delete the session under its previous secret.
-func openSudoWindow(ctx context.Context, tx pgx.Tx, userID, cookieValue string) (newSecret string, until, expires time.Time, err error) {
+// and no cookie is set) or wait and delete the session under its previous secret. A sessionID
+// ("" for any) names the one session that may be opened: a re-authentication started in a
+// session that has ended must not open the window of a later one.
+func openSudoWindow(ctx context.Context, tx pgx.Tx, userID, sessionID, cookieValue string) (newSecret string, until, expires time.Time, err error) {
 	if newSecret, err = newToken(); err != nil {
 		return "", time.Time{}, time.Time{}, err
 	}
 	var sessionKey []byte
 	err = tx.QueryRow(ctx,
-		`SELECT token_hash FROM sessions WHERE token_hash = $1 AND user_id = $2 AND expires_at > now() FOR UPDATE`,
-		hashToken(cookieValue), userID).Scan(&sessionKey)
+		`SELECT token_hash FROM sessions WHERE token_hash = $1 AND user_id = $2 AND ($3 = '' OR id::text = $3) AND expires_at > now() FOR UPDATE`,
+		hashToken(cookieValue), userID, sessionID).Scan(&sessionKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", time.Time{}, time.Time{}, errUnauthorized
 	}
