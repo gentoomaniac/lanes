@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -14,21 +16,38 @@ import (
 const (
 	eventWait = 5 * time.Second
 	quietWait = 300 * time.Millisecond
+
+	// settleClientPrefix starts the client_id of every settle event; no stream shows such an
+	// event to a test.
+	settleClientPrefix = "settle-"
 )
+
+var settleCounter atomic.Int64
 
 // eventStream is an open GET /api/me/events.
 type eventStream struct {
 	t      *testing.T
 	events chan obj
 	closed chan struct{} // closed when the server ends the stream
+	// settled is closed when the stream has dropped everything sent before it was opened, see
+	// mustOpenStream. Nil for a stream that is not settled.
+	settled chan struct{}
+	// settleToken is the client_id of the settle event that ends the settling.
+	settleToken string
 	// disconnect closes the stream from the client side, like a browser leaving the page.
 	disconnect context.CancelFunc
 }
 
 // openStream subscribes to the client's events, and to those of the board unless boardID is
 // empty, and returns once the server reports the stream as open. It returns the response
-// status instead when the server refuses the subscription.
+// status instead when the server refuses the subscription. The stream is not settled: that is
+// for mustOpenStream.
 func (c *client) openStream(boardID string) (*eventStream, int) {
+	c.t.Helper()
+	return c.subscribe(boardID, false)
+}
+
+func (c *client) subscribe(boardID string, settle bool) (*eventStream, int) {
 	c.t.Helper()
 	path := "/api/me/events"
 	if boardID != "" {
@@ -52,6 +71,11 @@ func (c *client) openStream(boardID string) (*eventStream, int) {
 		c.t.Fatalf("content type %q", got)
 	}
 	stream := &eventStream{t: c.t, events: make(chan obj, 64), closed: make(chan struct{}), disconnect: cancel}
+	settling := settle
+	if settle {
+		stream.settled = make(chan struct{})
+		stream.settleToken = settleClientPrefix + strconv.FormatInt(settleCounter.Add(1), 10)
+	}
 	go func() {
 		defer resp.Body.Close()
 		defer close(stream.closed)
@@ -84,19 +108,69 @@ func (c *client) openStream(boardID string) (*eventStream, int) {
 			if name != wantName {
 				c.t.Errorf("event %v sent as %q, want %q", e, name, wantName)
 			}
+			if id, _ := e["client_id"].(string); strings.HasPrefix(id, settleClientPrefix) {
+				// Settle events of other streams reach this one too.
+				if id == stream.settleToken && settling {
+					settling = false
+					close(stream.settled)
+				}
+				continue
+			}
+			if settling {
+				if e["type"] != "access.revoked" {
+					continue // sent before the stream was opened
+				}
+				// The stream ends right after this frame: nothing more to wait for.
+				settling = false
+				close(stream.settled)
+			}
 			stream.events <- e
 		}
 	}()
 	return stream, http.StatusOK
 }
 
-// mustOpenStream is openStream for subscriptions that must be accepted. The server sends the
-// response headers only once it listens for events, so no event can be missed afterwards.
+// mustOpenStream is openStream for subscriptions that must be accepted. It returns a settled
+// stream: it shows only events sent after the call.
+//
+// The server sends the response headers only once it listens for events, so no event can be
+// missed after that, but one sent just before (the test's own setup writes) may still be on its
+// way from Postgres and arrive on the new stream. So the stream settles first: the helper sends
+// an event of its own through the real NOTIFY path and drops every frame up to it. Postgres
+// delivers notifications in commit order on the server's one listening connection, so by then
+// everything written before the call has been delivered. A stream that is revoked meanwhile
+// still shows its access.revoked frame, and one that is closed settles too.
+//
+// Settle events carry a unique client_id and are never shown to any stream, so they do not
+// disturb other streams of the test. Do not use sleeps for this.
 func (c *client) mustOpenStream(boardID string) *eventStream {
 	c.t.Helper()
-	stream, status := c.openStream(boardID)
+	stream, status := c.subscribe(boardID, true)
 	if stream == nil {
 		c.t.Fatalf("subscribe to %s: status %d", boardID, status)
+	}
+	var channel string
+	var payload obj
+	if boardID != "" {
+		// A board event, so that revoked access ends the stream here, as for any other event.
+		channel = "board_events"
+		payload = obj{"board_id": boardID, "type": "settled", "client_id": stream.settleToken}
+	} else {
+		channel = "chat_events"
+		payload = obj{"type": "channels.changed", "user_id": c.id, "client_id": stream.settleToken}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if _, err := c.pool.Exec(c.t.Context(), `SELECT pg_notify($1, $2)`, channel, string(body)); err != nil {
+		c.t.Fatal(err)
+	}
+	select {
+	case <-stream.settled:
+	case <-stream.closed:
+	case <-time.After(eventWait):
+		c.t.Fatal("stream did not settle")
 	}
 	return stream
 }
