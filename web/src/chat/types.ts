@@ -1,5 +1,7 @@
 // Shapes of the chat API, see "Chat" in docs/design.md.
 
+import type { BotInfo } from "../components/Avatar";
+
 export interface ChatChannel {
   id: string;
   kind: "team" | "board";
@@ -17,7 +19,7 @@ export interface ChatChannel {
 /** What the reader may know about the ids in a message body; a card they cannot read is null. */
 export interface ChatRefs {
   cards: Record<string, { title: string; board_id: string } | null>;
-  users: Record<string, { name: string; avatar_color: string; avatar_url: string | null }>;
+  users: Record<string, { name: string; avatar_color: string; avatar_url: string | null; bot?: BotInfo | null }>;
 }
 
 /** A page of messages or replies, oldest first; `has_more` says that older ones exist. */
@@ -34,6 +36,8 @@ export interface ChatMessage {
   user_name: string;
   avatar_color: string;
   avatar_url: string | null;
+  /** Set for a bot: whose it is, shown as the owner's avatar with the bot's icon. */
+  bot?: BotInfo | null;
   body: string;
   created_at: string;
   edited_at: string | null;
@@ -48,6 +52,8 @@ export interface ChatMember {
   name: string;
   avatar_color: string;
   avatar_url: string | null;
+  /** Set for a bot: whose it is, shown as the owner's avatar with the bot's icon. */
+  bot?: BotInfo | null;
 }
 
 export interface ChatEvent {

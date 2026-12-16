@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { ApiTokensSection } from "./ApiTokensSection";
+import { BotIcon } from "./Avatar";
+import { AVATAR_TYPES, avatarFileProblem } from "./avatarFile";
 import { useConfirm } from "./Confirm";
 import { InlineEdit } from "./InlineEdit";
 
 interface Bot {
   id: string;
   name: string;
+  avatar_color: string;
+  avatar_url: string | null;
   disabled: boolean;
   disabled_by_admin: boolean;
 }
@@ -43,6 +47,15 @@ export function BotsSection({ teamId }: { teamId?: string }) {
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (await run(() => api.post("/bots", { name: name.trim(), team_id: teamId }))) setName("");
+  };
+
+  const chooseIcon = async (bot: Bot, event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const problem = avatarFileProblem(file);
+    if (problem) return setError(problem);
+    void run(() => api.upload(`/bots/${bot.id}/avatar`, file, () => {}, "PUT"));
   };
 
   const toggleDisabled = async (bot: Bot) => {
@@ -86,6 +99,7 @@ export function BotsSection({ teamId }: { teamId?: string }) {
             {bots.map((bot) => (
               <li key={bot.id} className="user-row">
                 <div className="row">
+                  <BotIcon color={bot.avatar_color} url={bot.avatar_url} />
                   <span className="member-name">
                     <InlineEdit value={bot.name} label="bot name" onSave={(value) => void run(() => api.patch(`/bots/${bot.id}`, { name: value }))} />
                   </span>
@@ -93,6 +107,15 @@ export function BotsSection({ teamId }: { teamId?: string }) {
                   {bot.disabled && <span className="role-badge status-revoked">{bot.disabled_by_admin ? "disabled by an admin" : "disabled"}</span>}
                 </div>
                 <div className="row user-actions">
+                  <label className="button">
+                    Change icon
+                    <input type="file" accept={AVATAR_TYPES.join(",")} hidden aria-label={`Icon picture of ${bot.name}`} onChange={(e) => void chooseIcon(bot, e)} />
+                  </label>
+                  {bot.avatar_url && (
+                    <button className="button" aria-label={`Remove icon of ${bot.name}`} onClick={() => void run(() => api.delete(`/bots/${bot.id}/avatar`))}>
+                      Remove icon
+                    </button>
+                  )}
                   <button className="button" onClick={() => setOpenTokensId(openTokensId === bot.id ? null : bot.id)}>
                     Tokens
                   </button>

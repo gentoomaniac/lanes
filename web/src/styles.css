@@ -467,9 +467,65 @@ label input {
   padding-left: 6px;
 }
 
-.avatar-stack .avatar {
+/* Positioned like .avatar-bot, so that later circles overlap earlier ones whichever kind they are. */
+.avatar-stack > .avatar,
+.avatar-stack > .avatar-bot {
+  position: relative;
   margin-left: -6px;
+}
+
+.avatar-stack > .avatar,
+.avatar-stack > .avatar-bot > .avatar {
   box-shadow: 0 0 0 2px var(--avatar-ring, var(--surface));
+}
+
+/* A bot: its owner's avatar with the bot's own icon as a badge at the bottom right. */
+.avatar-bot {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+/* Sized like .avatar-*, or a flex row stretches the wrapper and takes the badge with it. */
+.avatar-bot-sm {
+  width: 24px;
+  height: 24px;
+}
+
+.avatar-bot-md {
+  width: 32px;
+  height: 32px;
+}
+
+.avatar-bot-lg {
+  width: 48px;
+  height: 48px;
+}
+
+.avatar-bot-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 50%;
+  height: 50%;
+  border-radius: 50%;
+  overflow: hidden;
+  color: #fff;
+  box-shadow: 0 0 0 1.5px var(--avatar-ring, var(--surface));
+}
+
+.avatar-bot-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar-robot {
+  width: 70%;
+  height: 70%;
 }
 
 /* Auth: the card sits on a faint board, the lane motif of the brand. */

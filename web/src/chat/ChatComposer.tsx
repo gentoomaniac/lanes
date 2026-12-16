@@ -140,7 +140,7 @@ export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmi
     insertChip({ kind: "card", id: card.id, token: cardToken(card.id) }, { cards: { [card.id]: { title: card.title, board_id: card.board_id } }, users: {} });
 
   const pickMember = (member: ChatMember) =>
-    insertChip({ kind: "user", id: member.id, token: userToken(member.id) }, { cards: {}, users: { [member.id]: { name: member.name, avatar_color: member.avatar_color, avatar_url: member.avatar_url } } });
+    insertChip({ kind: "user", id: member.id, token: userToken(member.id) }, { cards: {}, users: { [member.id]: { name: member.name, avatar_color: member.avatar_color, avatar_url: member.avatar_url, bot: member.bot } } });
 
   const submit = async () => {
     const editor = editorRef.current!;

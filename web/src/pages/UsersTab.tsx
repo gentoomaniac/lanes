@@ -152,7 +152,7 @@ export function UsersTab() {
         {shownUsers.map((target) => (
           <li key={target.id} className="user-row">
             <div className="row">
-              <Avatar name={target.name} color={target.avatar_color} url={target.avatar_url} />
+              <Avatar name={target.name} color={target.avatar_color} url={target.avatar_url} bot={target.bot} />
               <span className="member-name">
                 {target.name}
                 {target.id === me?.id && " (you)"}

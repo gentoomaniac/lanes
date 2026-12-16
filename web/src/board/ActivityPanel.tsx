@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../api";
-import { Avatar } from "../components/Avatar";
+import { Avatar, botLabel } from "../components/Avatar";
 import { SidePanel } from "../components/SidePanel";
 import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
@@ -112,9 +112,9 @@ export function ActivityPanel() {
           const author = item.user_name ?? "Someone";
           return (
             <li key={item.id} className="archive-item">
-              <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} size="sm" />
+              <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} size="sm" bot={item.bot} />
               <div className="archive-item-main">
-                <strong>{author}</strong> {describeChange(item, view, "a card")}
+                <strong>{botLabel(author, item.bot)}</strong> {describeChange(item, view, "a card")}
                 {item.card_id && item.card_title && (
                   <button className="archive-item-title" onClick={() => openCard(item.card_id!)}>
                     {item.card_title}

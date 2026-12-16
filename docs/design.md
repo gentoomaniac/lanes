@@ -1930,6 +1930,19 @@ Built. Members upload a picture; everywhere a person is shown, the picture repla
   or a file over 5 MB), next to the colour swatches, which stay as the fallback.
   A changed avatar reaches open board views on the next load, like a changed name or colour (no
   live event).
+- **Bot avatars in the UI.** `Avatar` (and so `AvatarStack`) takes the `bot` badge of the user
+  summary and then draws the GitHub style: the owner's avatar with the bot's icon (the picture
+  of `avatar_url`, else a robot glyph on the bot's `avatar_color`, so no external asset) as a
+  badge of half the size at the bottom right, ringed in the surface colour. Without a visible
+  owner (a visitor, an ownerless bot) the bot's icon is the avatar and the badge a plain robot,
+  which is also how a team bot looks, since teams have no mark. The wrapper is one `role="img"`
+  whose `aria-label` and tooltip are `botLabel`: "Triage (bot of Ada)", "Deploy (bot of team
+  Platform)" for the team's members, "Deploy (team bot)" or "Triage (bot)" otherwise; the feeds
+  (activity, comments, chat, notifications) print the same label as the actor's name. The
+  settings page of a person's or a team's bots (`BotsSection`) shows the icon and has "Change
+  icon" / "Remove icon" (same file checks as the profile, `avatarFile.ts`); the admin Users
+  tab shows the composite. The e2e smoke test uploads an icon and checks a bot's comment on a
+  card.
 
 ## Link previews
 

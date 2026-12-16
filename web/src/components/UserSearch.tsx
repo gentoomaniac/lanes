@@ -45,7 +45,7 @@ export function UserSearch({ excludedUserIds, isPeopleOnly, onPick }: UserSearch
                   setQuery("");
                 }}
               >
-                <Avatar name={user.name} color={user.avatar_color} url={user.avatar_url} size="sm" />
+                <Avatar name={user.name} color={user.avatar_color} url={user.avatar_url} size="sm" bot={user.bot} />
                 <span>
                   {user.name} {user.is_bot ? <BotBadge owner={user.bot_owner} kind={user.bot_owner_kind} /> : <span className="hint">{user.email}</span>}
                 </span>

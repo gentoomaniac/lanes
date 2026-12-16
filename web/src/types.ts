@@ -1,3 +1,4 @@
+import type { BotInfo } from "./components/Avatar";
 import type { BotOwnerKind } from "./components/BotBadge";
 // Shapes of the JSON API, see docs/design.md ("API details").
 
@@ -22,6 +23,8 @@ export interface User {
   is_admin: boolean;
   /** A bot account: it only exists for API tokens and cannot log in. */
   is_bot: boolean;
+  /** Set for a bot: whose it is, shown as the owner's avatar with the bot's icon. */
+  bot?: BotInfo | null;
   /** For a bot found by the user search, the person or team that owns it. */
   bot_owner?: string;
   bot_owner_kind?: BotOwnerKind;
@@ -45,6 +48,8 @@ export interface Person {
   avatar_color: string;
   avatar_url: string | null;
   is_bot?: boolean;
+  /** Set for a bot: whose it is, shown as the owner's avatar with the bot's icon. */
+  bot?: BotInfo | null;
   /** For a bot, the person or team that owns it. */
   bot_owner?: string;
   bot_owner_kind?: BotOwnerKind;
@@ -211,6 +216,8 @@ export interface Comment {
   user_name: string;
   avatar_color: string;
   avatar_url: string | null;
+  /** Set for a bot: whose it is, shown as the owner's avatar with the bot's icon. */
+  bot?: BotInfo | null;
   body: string;
   created_at: string;
   edited_at: string | null;
@@ -224,6 +231,8 @@ export interface ActivityItem {
   user_name: string | null;
   avatar_color: string | null;
   avatar_url: string | null;
+  /** Set for a bot: whose it is, shown as the owner's avatar with the bot's icon. */
+  bot?: BotInfo | null;
   created_at: string;
   body: string | null;
   edited_at: string | null;
@@ -245,6 +254,8 @@ export interface BoardActivityItem {
   user_name: string | null;
   avatar_color: string | null;
   avatar_url: string | null;
+  /** Set for a bot: whose it is, shown as the owner's avatar with the bot's icon. */
+  bot?: BotInfo | null;
   created_at: string;
   card_id: string | null;
   card_title: string | null;
@@ -320,7 +331,7 @@ export type ArchiveKind = "cards" | "lists";
 export interface ArchivedCard extends CardSummary {
   list_title: string;
   archived_at: string;
-  archived_by: { user_id: string; name: string; avatar_color: string; avatar_url: string | null } | null;
+  archived_by: { user_id: string; name: string; avatar_color: string; avatar_url: string | null; bot?: BotInfo | null } | null;
 }
 
 /** card_count counts all cards of the list. */

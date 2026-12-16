@@ -1,5 +1,5 @@
 import { formatAgo } from "../chat/time";
-import { Avatar } from "../components/Avatar";
+import { Avatar, botLabel } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { describe } from "./describe";
 import type { NotificationEntry } from "./types";
@@ -11,7 +11,7 @@ export function NotificationEntryRow({ entry, onOpen, onMarkRead }: { entry: Not
     <li className={`notification-entry ${entry.is_read ? "" : "unread"}`}>
       <button className="notification-main" onClick={onOpen}>
         {entry.actor ? (
-          <Avatar name={entry.actor.name} color={entry.actor.avatar_color} url={entry.actor.avatar_url} />
+          <Avatar name={entry.actor.name} color={entry.actor.avatar_color} url={entry.actor.avatar_url} bot={entry.actor.bot} />
         ) : (
           <span className="avatar avatar-md notification-system">
             <Icon name="clock" size={16} />
@@ -19,7 +19,7 @@ export function NotificationEntryRow({ entry, onOpen, onMarkRead }: { entry: Not
         )}
         <span className="notification-text">
           <span>
-            {entry.actor && <strong>{entry.actor.name} </strong>}
+            {entry.actor && <strong>{botLabel(entry.actor.name, entry.actor.bot)} </strong>}
             {action && `${action} `}
             <strong>{subject}</strong>
             {suffix && ` ${suffix}`}

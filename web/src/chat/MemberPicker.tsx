@@ -35,7 +35,7 @@ export const MemberPicker = forwardRef<CardPickerHandle, MemberPickerProps>(func
               onPick(member);
             }}
           >
-            <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" />
+            <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" bot={member.bot} />
             <span className="card-picker-title">{member.name}</span>
           </button>
         </li>
