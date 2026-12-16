@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -382,8 +384,12 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	if me.MustChangePassword && body.Password == nil {
 		return newError(http.StatusForbidden, errPasswordChangeRequired)
 	}
-	if body.Name != nil && strings.TrimSpace(*body.Name) == "" {
-		return badRequest("name must not be empty")
+	if body.Name != nil {
+		name, err := validUserName(*body.Name)
+		if err != nil {
+			return err
+		}
+		body.Name = &name
 	}
 	if body.Theme != nil && *body.Theme != "system" && *body.Theme != "light" && *body.Theme != "dark" {
 		return badRequest("theme must be system, light or dark")
@@ -675,15 +681,31 @@ type account struct {
 	email, name, passwordHash string
 }
 
+// maxUserNameRunes bounds a display name: it is copied into every comment, reaction list and
+// chat message that names its author. The users table has the same limit as a CHECK.
+const maxUserNameRunes = 100
+
+// validUserName trims the name and checks that it is there and not longer than maxUserNameRunes.
+func validUserName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", badRequest("name is required")
+	}
+	if utf8.RuneCountInString(name) > maxUserNameRunes {
+		return "", badRequest("name must be at most " + strconv.Itoa(maxUserNameRunes) + " characters")
+	}
+	return name, nil
+}
+
 // newAccount validates what a new user types in and hashes the password.
 func (s *Server) newAccount(ctx context.Context, email, name, password string) (account, error) {
 	email = normalizeEmail(email)
-	name = strings.TrimSpace(name)
+	name, err := validUserName(name)
+	if err != nil {
+		return account{}, err
+	}
 	if !strings.Contains(email, "@") {
 		return account{}, badRequest("email is not valid")
-	}
-	if name == "" {
-		return account{}, badRequest("name is required")
 	}
 	if err := checkPassword(password); err != nil {
 		return account{}, err
