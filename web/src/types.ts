@@ -197,10 +197,25 @@ export interface Comment {
   edited_at: string | null;
 }
 
-/** A page of comments, oldest first; `has_more` says that older ones exist. */
-export interface CommentPage {
-  comments: Comment[];
+/** A comment (`kind` "comment", with `body`) or a recorded change (`kind` is the activity kind, `data` its details). The actor fields are null once the account is gone. */
+export interface ActivityItem {
+  id: string;
+  kind: string;
+  user_id: string | null;
+  user_name: string | null;
+  avatar_color: string | null;
+  avatar_url: string | null;
+  created_at: string;
+  body: string | null;
+  edited_at: string | null;
+  data: Record<string, unknown> | null;
+}
+
+/** A page of a card's activity, newest first; `has_more` says that older items exist, `changes_included` that recorded changes may be among them (not for comments only, and not for people who may not see them). */
+export interface ActivityPage {
+  items: ActivityItem[];
   has_more: boolean;
+  changes_included: boolean;
 }
 
 export interface Attachment {

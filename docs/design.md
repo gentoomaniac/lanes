@@ -1653,8 +1653,15 @@ features, not the look one to one:
   host directory, 25 MB per file by default, served through the API with access checks), image
   thumbnails, "make cover", delete.
 - Checklists section with "+".
-- Activity at the bottom: comments and the card's change history, with a toggle to show only
-  comments.
+- Activity at the bottom (built): `CardActivity` shows the comment composer, then the card's
+  comments and recorded changes together, newest first, from `GET /api/cards/{id}/activity`
+  (50 per page, "Show older activity"). A "Comments only" checkbox asks the server for
+  `only=comments`. Comments keep their edit and delete (own comments, editors); changes are one
+  line each ("X moved this card from A to B", due date, description, members, attachments,
+  checklist items done, archive and restore), with list and member names looked up in the board
+  view. The feed refetches its newest page on every live event for the card and keeps the older
+  pages already loaded. `card.comments` of the card JSON is no longer used by the dialog (it
+  stays for API clients) but `comment_count` is kept in step for the card front.
 - On phones the dialog is a full screen sheet with these rows; on desktop the existing two
   column layout gains the same sections.
 
