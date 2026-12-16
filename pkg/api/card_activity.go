@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -26,6 +27,8 @@ type activityItem struct {
 	Data        json.RawMessage `json:"data"`
 	// Attachments are the files of a comment, filled in after the query; empty for changes.
 	Attachments []attachment `json:"attachments" db:"-"`
+	// Reactions are those of a comment; recorded changes have none.
+	Reactions []reactionGroup `json:"reactions" db:"-"`
 }
 
 // activityPage is a page of a card's activity, newest first. HasMore tells whether there are
@@ -121,7 +124,34 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if page.HasMore {
 		page.Items = items[:limit]
 	}
+	if err := s.fillActivityReactions(r.Context(), userIDOf(me), page.Items); err != nil {
+		return err
+	}
 	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+// fillActivityReactions gives the comments of the page their reactions; the other items get none.
+func (s *Server) fillActivityReactions(ctx context.Context, readerID string, items []activityItem) error {
+	var commentIDs []string
+	for _, item := range items {
+		if item.Kind == "comment" {
+			commentIDs = append(commentIDs, item.ID)
+		}
+	}
+	byComment, err := reactionsOf(ctx, s.db, onComment, commentIDs, readerID)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if items[i].Kind != "comment" {
+			continue
+		}
+		items[i].Reactions = byComment[items[i].ID]
+		if items[i].Reactions == nil {
+			items[i].Reactions = []reactionGroup{}
+		}
+	}
 	return nil
 }
 

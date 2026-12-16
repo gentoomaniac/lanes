@@ -21,7 +21,8 @@ type comment struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	EditedAt    *time.Time `json:"edited_at"`
 	// Attachments are the files added from this comment's box, filled in after the query.
-	Attachments []attachment `json:"attachments" db:"-"`
+	Attachments []attachment    `json:"attachments" db:"-"`
+	Reactions   []reactionGroup `json:"reactions" db:"-"`
 }
 
 var commentQuery = `SELECT co.id, co.user_id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, co.body, co.created_at, co.edited_at
@@ -52,7 +53,7 @@ func (s *Server) registerCommentRoutes() {
 
 // cardComments returns up to limit comments of a card, oldest first: the newest ones, or the
 // ones before the comment with id `before`.
-func (s *Server) cardComments(ctx context.Context, cardID string, before *string, limit int) (commentPage, error) {
+func (s *Server) cardComments(ctx context.Context, cardID, readerID string, before *string, limit int) (commentPage, error) {
 	rows, err := s.db.Query(ctx, commentQuery+`
 		WHERE co.card_id = $1
 		  AND ($2::uuid IS NULL OR (co.created_at, co.id) < (SELECT b.created_at, b.id FROM comments b WHERE b.id = $2 AND b.card_id = $1))
@@ -76,7 +77,12 @@ func (s *Server) cardComments(ctx context.Context, cardID string, before *string
 	if err := s.loadCommentAttachments(ctx, comments); err != nil {
 		return commentPage{}, err
 	}
-	return page, nil
+	return page, fillCommentReactions(ctx, s.db, readerID, comments)
+}
+
+func fillCommentReactions(ctx context.Context, db querier, readerID string, comments []comment) error {
+	return fillReactions(ctx, db, onComment, readerID, comments,
+		func(c *comment) string { return c.ID }, func(c *comment, groups []reactionGroup) { c.Reactions = groups })
 }
 
 // loadCommentAttachments fills Attachments of the comments, oldest file first.
@@ -125,7 +131,7 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	page, err := s.cardComments(r.Context(), cardID, before, limit)
+	page, err := s.cardComments(r.Context(), cardID, userIDOf(me), before, limit)
 	if err != nil {
 		return err
 	}
@@ -148,6 +154,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	body := request.Body
 	var commentID string
+	var saved comment
 	mentioned := mentionedUserIDs(body)
 	err = s.inBoardTxWithUsers(r.Context(), boardID, append([]string{me.ID}, mentioned...), func(tx pgx.Tx) error {
 		err := tx.QueryRow(r.Context(), `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, $3) RETURNING id`,
@@ -165,12 +172,16 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		if err := notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID}); err != nil {
+			return err
+		}
+		saved, err = loadComment(r.Context(), tx, me.ID, commentID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeComment(w, r, http.StatusCreated, commentID)
+	return s.writeSavedComment(w, r, http.StatusCreated, saved)
 }
 
 func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -186,6 +197,7 @@ func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
+	var saved comment
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var cardID string
 		err := tx.QueryRow(r.Context(), `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1 RETURNING card_id`,
@@ -196,12 +208,16 @@ func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) 
 		if err := claimDrafts(r.Context(), tx, commentID, cardID, me.ID, request.AttachmentIDs); err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		if err := notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID}); err != nil {
+			return err
+		}
+		saved, err = loadComment(r.Context(), tx, me.ID, commentID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeComment(w, r, http.StatusOK, commentID)
+	return s.writeSavedComment(w, r, http.StatusOK, saved)
 }
 
 func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -301,15 +317,28 @@ func claimDrafts(ctx context.Context, tx pgx.Tx, commentID, cardID, authorID str
 	return nil
 }
 
-func (s *Server) writeComment(w http.ResponseWriter, r *http.Request, status int, commentID string) error {
-	rows, err := s.db.Query(r.Context(), commentQuery+` WHERE co.id = $1`, commentID)
+// loadComment reads one comment with its reactions as the reader sees them. A mutation calls it
+// in its transaction, which checked that the reader may still comment, so that nothing is read
+// after the access was lost.
+func loadComment(ctx context.Context, db querier, readerID, commentID string) (comment, error) {
+	rows, err := db.Query(ctx, commentQuery+` WHERE co.id = $1`, commentID)
 	if err != nil {
-		return err
+		return comment{}, err
 	}
 	saved, err := pgx.CollectOneRow(rows, pgx.RowToStructByPos[comment])
 	if err != nil {
-		return err
+		return comment{}, err
 	}
+	comments := []comment{saved}
+	if err := fillCommentReactions(ctx, db, readerID, comments); err != nil {
+		return comment{}, err
+	}
+	return comments[0], nil
+}
+
+// writeSavedComment adds what is not in the transaction's answer (the bot badge and the files)
+// and writes the comment; its reactions were read in the transaction that checked the access.
+func (s *Server) writeSavedComment(w http.ResponseWriter, r *http.Request, status int, saved comment) error {
 	one := []comment{saved}
 	if err := s.attachCommentBots(r.Context(), one); err != nil {
 		return err

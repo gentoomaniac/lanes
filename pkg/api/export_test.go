@@ -29,3 +29,10 @@ func LowerMaxWorkspaceCards(limit int) (restore func()) {
 	maxWorkspaceCards = limit
 	return func() { maxWorkspaceCards = previous }
 }
+
+// ReactionGroupsFor is how many groups of reactions of the card or comment (column card_id or
+// comment_id) reactionsOf shows the reader, "" for a visitor who is not logged in.
+func ReactionGroupsFor(ctx context.Context, pool *pgxpool.Pool, column, itemID, readerID string) (int, error) {
+	groups, err := reactionsOfOne(ctx, pool, column, itemID, readerID)
+	return len(groups), err
+}

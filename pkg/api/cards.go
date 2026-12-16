@@ -106,15 +106,16 @@ func markTitleLinks(cards []cardSummary) {
 // cardDetail is a card as shown in the card dialog: the summary plus everything on the card.
 type cardDetail struct {
 	cardSummary
-	BoardID     string       `json:"board_id"`
-	Description string       `json:"description" doc:"Markdown."`
-	CreatedBy   *string      `json:"created_by"`
-	CreatedAt   time.Time    `json:"created_at"`
-	Labels      []label      `json:"labels"`
-	Members     []cardMember `json:"members"`
-	Checklists  []checklist  `json:"checklists"`
-	Comments    []comment    `json:"comments"`
-	Attachments []attachment `json:"attachments"`
+	BoardID     string          `json:"board_id"`
+	Description string          `json:"description" doc:"Markdown."`
+	CreatedBy   *string         `json:"created_by"`
+	CreatedAt   time.Time       `json:"created_at"`
+	Labels      []label         `json:"labels"`
+	Members     []cardMember    `json:"members"`
+	Checklists  []checklist     `json:"checklists"`
+	Comments    []comment       `json:"comments"`
+	Reactions   []reactionGroup `json:"reactions"`
+	Attachments []attachment    `json:"attachments"`
 	// LinkPreviews are the previews of up to three addresses in the title and description.
 	LinkPreviews []linkPreview `json:"link_previews"`
 }
@@ -261,11 +262,14 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 	if card.Checklists, err = s.cardChecklists(ctx, cardID); err != nil {
 		return err
 	}
-	commentPage, err := s.cardComments(ctx, cardID, nil, commentPageSize)
+	commentPage, err := s.cardComments(ctx, cardID, userIDOf(me), nil, commentPageSize)
 	if err != nil {
 		return err
 	}
 	card.Comments = commentPage.Comments
+	if card.Reactions, err = reactionsOfOne(ctx, s.db, onCard, cardID, userIDOf(me)); err != nil {
+		return err
+	}
 	if card.Attachments, err = s.cardAttachments(ctx, cardID); err != nil {
 		return err
 	}
