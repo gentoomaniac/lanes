@@ -14,6 +14,7 @@ import { BoardContext, BoardDisplayContext, type BoardContextValue, type BoardDi
 import { BoardPanelsProvider } from "./BoardPanels";
 import { BoardCardViews } from "./BoardCardViews";
 import { BoardHeader } from "./BoardHeader";
+import { ArchiveButton } from "./ArchiveButton";
 import { ArchiveLane } from "./ArchiveLane";
 import { ListColumn } from "./ListColumn";
 import { filterToParams, isFilterActive, matchesFilter, parseFilter, type CardFilter } from "./filter";
@@ -301,6 +302,7 @@ export function BoardPage() {
                   <BoardCardViews kind={viewKind} />
                 )}
                 <OpenSidePanel />
+                <ArchiveButton />
               </>
             )}
             {!isLive && !isOffline && <div className="live-status">Reconnecting…</div>}
