@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // activityItem is one line of a card's activity: a comment (Kind "comment", with Body) or a
@@ -66,11 +65,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	userID := ""
-	if me != nil {
-		userID = me.ID
-	}
-	role, err := boardRoleOf(r.Context(), s.db, userID, boardID)
+	role, err := boardRoleOf(r.Context(), s.db, userIDOf(me), boardID)
 	if err != nil {
 		return err
 	}
@@ -164,7 +159,7 @@ func activityCursor(r *http.Request) (before string, beforeAt *time.Time, err er
 		return "", nil, nil
 	}
 	if _, numberErr := strconv.ParseInt(before, 10, 64); numberErr != nil {
-		if uuidErr := (&pgtype.UUID{}).Scan(before); uuidErr != nil {
+		if before, err = parseID(before); err != nil {
 			return "", nil, badRequest("before must be an id")
 		}
 	}

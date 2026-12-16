@@ -3,8 +3,6 @@ package api
 import (
 	"net/http"
 	"strconv"
-
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // pageParams reads the limit and before query parameters of a list that is paged backwards
@@ -14,11 +12,11 @@ func pageParams(r *http.Request, defaultLimit, maxLimit int) (limit int, before 
 		return 0, nil, err
 	}
 	if raw := r.URL.Query().Get("before"); raw != "" {
-		var parsed pgtype.UUID
-		if err := parsed.Scan(raw); err != nil {
+		id, err := parseID(raw)
+		if err != nil {
 			return 0, nil, badRequest("before must be an id")
 		}
-		before = &raw
+		before = &id
 	}
 	return limit, before, nil
 }

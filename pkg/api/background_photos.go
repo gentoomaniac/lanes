@@ -230,11 +230,7 @@ func (s *Server) downloadBackgroundPhoto(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	userID := ""
-	if me != nil {
-		userID = me.ID
-	}
-	access, err := readPhotoAccess(r.Context(), s.db, userID, photoID)
+	access, err := readPhotoAccess(r.Context(), s.db, userIDOf(me), photoID)
 	if err == nil && !access.CanView {
 		err = errNotFound
 	}
