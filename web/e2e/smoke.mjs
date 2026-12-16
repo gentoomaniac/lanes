@@ -1440,8 +1440,8 @@ try {
   await page.bringToFront();
   try {
     await page.goto(`${baseUrl}/b/${boardId}`);
-    await page.waitForSelector(".card-front", { timeout: fiveTabsTimeout });
-    await page.click(".card-front");
+    // A locator retries when the board re-renders between finding the card and clicking it.
+    await page.locator(".card-front").setTimeout(fiveTabsTimeout).click();
     await page.waitForSelector(".card-dialog", { timeout: fiveTabsTimeout });
     await page.type('.card-dialog textarea[aria-label="Write a comment"]', "Written with five tabs open");
     await clickText(".card-dialog button.primary", "Save");
