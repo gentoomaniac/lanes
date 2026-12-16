@@ -6,12 +6,13 @@ import { MemberIdentity } from "../../components/MemberIdentity";
 import { UserSearch } from "../../components/UserSearch";
 import { teamPath } from "../../pages/settings/sections";
 import { useSession } from "../../session";
-import type { BoardTeam, MemberRole, Team } from "../../types";
+import type { BoardTeam, MemberRole, Team, User } from "../../types";
 import { useLoad } from "../../useLoad";
 import { useAttempt, useBoard } from "../BoardContext";
 import { SettingsSection } from "./SettingsSection";
 
 const ROLES: MemberRole[] = ["editor", "viewer"];
+const DEFAULT_ROLE: MemberRole = "viewer";
 
 /** The people on the board, with their roles. */
 export function PeopleSection() {
@@ -152,30 +153,50 @@ export function TeamsSection() {
   );
 }
 
-/** Search for a person and the role to add them with. */
+/** Search for a person first, then choose the role to add them with (viewer unless changed). */
 function AddPerson({ excludedUserIds, onAdd }: { excludedUserIds: string[]; onAdd: (userId: string, role: MemberRole) => void }) {
-  const [role, setRole] = useState<MemberRole>("editor");
+  const [picked, setPicked] = useState<User | null>(null);
+  const [role, setRole] = useState<MemberRole>(DEFAULT_ROLE);
+
+  if (!picked) {
+    return (
+      <div className="add-member">
+        <UserSearch excludedUserIds={excludedUserIds} onPick={setPicked} />
+      </div>
+    );
+  }
   return (
-    <div className="add-member">
-      <label>
-        Add as
-        <select value={role} onChange={(e) => setRole(e.target.value as MemberRole)}>
-          {ROLES.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-      </label>
-      <UserSearch excludedUserIds={excludedUserIds} onPick={(picked) => onAdd(picked.id, role)} />
-    </div>
+    <form
+      className="row add-member"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onAdd(picked.id, role);
+        setPicked(null);
+        setRole(DEFAULT_ROLE);
+      }}
+    >
+      <MemberIdentity person={picked} avatarSize="sm" />
+      <select autoFocus aria-label="Role to add as" value={role} onChange={(e) => setRole(e.target.value as MemberRole)}>
+        {ROLES.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+      <button type="submit" className="button primary">
+        Add
+      </button>
+      <button type="button" className="button" onClick={() => setPicked(null)}>
+        Cancel
+      </button>
+    </form>
   );
 }
 
 /** Picks one of the user's teams and the role its people get. */
 function AddTeam({ teams, onAdd }: { teams: Team[]; onAdd: (teamId: string, role: MemberRole) => void }) {
   const [teamId, setTeamId] = useState("");
-  const [role, setRole] = useState<MemberRole>("editor");
+  const [role, setRole] = useState<MemberRole>(DEFAULT_ROLE);
   return (
     <div className="row add-member">
       <select aria-label="Team to add" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
