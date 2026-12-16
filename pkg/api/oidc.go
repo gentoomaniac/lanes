@@ -595,7 +595,9 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSetti
 	if err != nil {
 		return err
 	}
-	hasLiveSession, err := hasSession(r, tx, userID)
+	// The session is locked after the user, like everywhere, and stays locked through the commit:
+	// a logout that deleted it in between would otherwise leave an identity that nobody confirmed.
+	hasLiveSession, err := lockSession(r, tx, userID)
 	if err != nil {
 		return err
 	}
@@ -614,6 +616,23 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSetti
 		ActorID: userID, Kind: auditIdentityLinked, TargetType: auditTargetUser, TargetID: userID,
 		Details: map[string]any{"provider": provider.ID, "issuer": provider.Issuer, "by": "link"},
 	})
+}
+
+// lockSession is hasSession that also locks the session row FOR SHARE, which makes a logout of
+// it wait for the end of the transaction.
+func lockSession(r *http.Request, tx pgx.Tx, userID string) (bool, error) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return false, nil
+	}
+	var found int
+	err = tx.QueryRow(r.Context(),
+		`SELECT 1 FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now() FOR SHARE`,
+		hashToken(cookie.Value), userID).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // reauthenticate opens the sudo window of the session that started the re-authentication, if the
