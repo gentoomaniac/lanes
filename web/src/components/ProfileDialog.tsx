@@ -1,10 +1,11 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { isOfflineSavingOn, setOfflineSaving, syncWorker } from "../offlineSaving";
+import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
 import { parseTheme, DEFAULT_THEME } from "../theme/engine";
 import { ThemeSection } from "../theme/ThemeSection";
-import type { Theme, User } from "../types";
+import type { Identities, Theme, User } from "../types";
 import { NotificationSettingsSection } from "../notifications/NotificationSettingsSection";
 import { ApiTokensSection } from "./ApiTokensSection";
 import { BotsSection } from "./BotsSection";
@@ -34,6 +35,11 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const [uploading, setUploading] = useState<{ previewUrl: string; progress: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [isSavingOffline, setIsSavingOffline] = useState(isOfflineSavingOn);
+  const [identities, setIdentities] = useState<Identities | null>(null);
+  const loginProviders = useRegistrationInfo()?.login_providers ?? [];
+  useEffect(() => {
+    api.get<Identities>("/me/identities").then(setIdentities, () => {});
+  }, []);
   if (!user) return null;
 
   const chooseOfflineSaving = (isOn: boolean) => {
@@ -95,8 +101,36 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
       setCurrentPassword("");
       setNewPassword("");
       setMessage("Password changed.");
+      setIdentities(await api.get<Identities>("/me/identities").catch(() => identities));
     }
   };
+
+  const unlink = async (provider: string) => {
+    setError("");
+    setMessage("");
+    try {
+      await api.delete(`/me/identities/${encodeURIComponent(provider)}`);
+      setIdentities(await api.get<Identities>("/me/identities"));
+      setMessage("Unlinked.");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  // Linking asks for the password first (see api.ts) and then leaves for the provider's sign-in page.
+  const link = async (provider: string) => {
+    setError("");
+    setMessage("");
+    try {
+      const { url } = await api.post<{ url: string }>(`/me/identities/${encodeURIComponent(provider)}/link`, { next: window.location.pathname });
+      window.location.assign(url);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  // An account that only signs in through a provider has no password to confirm.
+  const hasPassword = identities?.has_password ?? true;
 
   return (
     <Dialog title="Profile" onClose={onClose}>
@@ -170,11 +204,41 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
 
         <StorageSection />
 
+        {identities && loginProviders.length > 0 && (
+          <fieldset>
+            <legend>Linked accounts</legend>
+            {loginProviders
+              .filter((provider) => !identities.identities.some((identity) => identity.provider === provider.id && identity.is_current))
+              .map((provider) => (
+                <div key={provider.id} className="row">
+                  <span>{provider.name}</span>
+                  <button className="button" onClick={() => void link(provider.id)}>
+                    Link
+                  </button>
+                </div>
+              ))}
+            {identities.identities.map((identity) => (
+              <div key={identity.provider} className="row">
+                <span>
+                  {identity.name}
+                  {identity.email && <span className="hint"> {identity.email}</span>}
+                </span>
+                <button className="button" disabled={!identities.has_password} onClick={() => void unlink(identity.provider)}>
+                  Unlink
+                </button>
+              </div>
+            ))}
+            {identities.identities.length > 0 && !identities.has_password && <p className="hint">Choose a password below before you unlink, or you could not log in any more.</p>}
+          </fieldset>
+        )}
+
         <form className="stack" onSubmit={savePassword}>
-          <h3>Change password</h3>
-          <input type="password" aria-label="Current password" placeholder="Current password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
+          <h3>{hasPassword ? "Change password" : "Choose a password"}</h3>
+          {hasPassword && (
+            <input type="password" aria-label="Current password" placeholder="Current password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
+          )}
           <input type="password" aria-label="New password" placeholder="New password (8+ characters)" autoComplete="new-password" minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
-          <button className="button">Change password</button>
+          <button className="button">{hasPassword ? "Change password" : "Choose password"}</button>
         </form>
 
         {error && <p className="form-error">{error}</p>}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage, setPasswordPrompt } from "../api";
+import type { Identities } from "../types";
 import { Dialog } from "./Dialog";
 import { useCancelOnEscape } from "./useCancelOnEscape";
 
@@ -40,6 +41,20 @@ function PasswordDialog({ onConfirmed, onCancel }: { onConfirmed: () => void; on
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isSending, setIsSending] = useState(false);
+  // Accounts linked to a provider can confirm by signing in there again; those without a password must.
+  const [identities, setIdentities] = useState<Identities | null>(null);
+  useEffect(() => {
+    api.get<Identities>("/me/identities").then(setIdentities, () => {});
+  }, []);
+  const provider = identities?.identities.find((identity) => identity.is_current);
+  const confirmWithProvider = async () => {
+    try {
+      const { url } = await api.post<{ url: string }>("/me/sudo/oidc", { next: window.location.pathname + window.location.search });
+      window.location.assign(url);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
   useCancelOnEscape(onCancel);
 
   const submit = async (event: FormEvent) => {
@@ -65,6 +80,11 @@ function PasswordDialog({ onConfirmed, onCancel }: { onConfirmed: () => void; on
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus autoComplete="current-password" />
         </label>
         {error && <p className="form-error">{error}</p>}
+        {provider && (
+          <button type="button" className="button" onClick={() => void confirmWithProvider()}>
+            Confirm with {provider.name}
+          </button>
+        )}
         <div className="dialog-footer">
           <button type="button" className="button" onClick={onCancel}>
             Cancel

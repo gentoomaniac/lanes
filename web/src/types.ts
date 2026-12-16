@@ -298,6 +298,30 @@ export interface RegistrationInfo {
   mail_enabled: boolean;
   /** The instance's colour theme for people who picked none; empty is the built-in one. */
   default_color_theme: string;
+  /** The external providers the login page offers; empty while single sign-on is off. */
+  login_providers: LoginProvider[];
+}
+
+export interface LoginProvider {
+  id: string;
+  /** Name on the button. */
+  name: string;
+}
+
+/** An external account linked to the user (GET /me/identities). */
+export interface Identity {
+  provider: string;
+  name: string;
+  email: string;
+  linked_at: string;
+  /** False for an account linked at an issuer that is no longer in use; it cannot log in. */
+  is_current: boolean;
+}
+
+export interface Identities {
+  identities: Identity[];
+  /** False for an account that only signs in through a provider. */
+  has_password: boolean;
 }
 
 /** Public: what an invite link leads to (GET /invites/{token}). */
@@ -348,6 +372,17 @@ export interface ServerSettings {
   /** Base of the links in emails. */
   public_url: string;
   mail_enabled: boolean;
+  oidc_issuer: string;
+  oidc_client_id: string;
+  /** The secret itself is never sent; this says whether one is stored or set by the environment. */
+  oidc_client_secret_set: boolean;
+  oidc_name: string;
+  oidc_scopes: string;
+  /** Fields (issuer, client_id, client_secret, name, scopes) the environment fixes. */
+  oidc_env_fields: string[];
+  /** The address to register at the provider; empty while Lanes has no public address. */
+  oidc_redirect_url: string;
+  oidc_enabled: boolean;
 }
 
 export interface AdminUser extends User {

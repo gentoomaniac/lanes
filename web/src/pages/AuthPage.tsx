@@ -13,6 +13,18 @@ function useReturnPath(): string {
   return state?.from ?? "/";
 }
 
+const OIDC_ERRORS: Record<string, string> = {
+  failed: "Signing in with the provider did not work. Try again.",
+  unavailable: "Single sign-on is not available right now.",
+  limited: "Too many sign-in attempts from this address, try again later.",
+  closed: "There is no account for you here, and new accounts are not open to you. Ask an admin or use an invite link.",
+  deactivated: "This account is deactivated.",
+  link_required: "An account with this email exists. Sign in with your password, then link this provider in your profile.",
+  already_linked: "That provider account is linked to another user already.",
+  unverified: "The provider did not confirm your email address, so it cannot be matched to an account.",
+  first_account: "The first account of this server has to be created with an email and a password.",
+};
+
 export function AuthPage({ mode }: { mode: "login" | "register" }) {
   const { user, setUser, logoutNotice } = useSession();
   const navigate = useNavigate();
@@ -23,7 +35,9 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
   const [error, setError] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const registration = useRegistrationInfo();
-  const inviteToken = useSearchParams()[0].get("invite") ?? "";
+  const searchParams = useSearchParams()[0];
+  const inviteToken = searchParams.get("invite") ?? "";
+  const providerError = OIDC_ERRORS[searchParams.get("oidc_error") ?? ""] ?? "";
   const [invite, setInvite] = useState<InviteInfo | null>(null);
   useEffect(() => {
     if (inviteToken) api.get<InviteInfo>(`/invites/${encodeURIComponent(inviteToken)}`).then(setInvite, () => setInvite({ valid: false, team_name: null }));
@@ -112,11 +126,20 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
             <Link to="/forgot-password">Forgot password?</Link>
           </p>
         )}
-        {error && <p className="form-error">{error}</p>}
+        {(error || providerError) && <p className="form-error">{error || providerError}</p>}
         {logoutNotice && <p className="form-error">{logoutNotice}</p>}
         <button className="button primary wide" disabled={isBusy}>
           {isRegister ? "Sign up" : "Log in"}
         </button>
+        {registration?.login_providers.map((provider) => (
+          <a
+            key={provider.id}
+            className="button wide"
+            href={`/api/auth/oidc/start?${new URLSearchParams({ provider: provider.id, next: returnPath, ...(isInviteValid ? { invite: inviteToken } : {}) })}`}
+          >
+            {isRegister ? "Sign up" : "Sign in"} with {provider.name}
+          </a>
+        ))}
         <p className="auth-switch">
           {isRegister ? (
             <>

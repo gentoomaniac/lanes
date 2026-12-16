@@ -1,6 +1,7 @@
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { BrowserNotifier } from "./browserNotifications/BrowserNotifier";
 import { ChatDock } from "./chat/ChatDock";
+import { OidcNotice } from "./components/OidcNotice";
 import { TopBar } from "./components/TopBar";
 import { BoardPage } from "./board/BoardPage";
 import { CardModal } from "./board/card/CardModal";
@@ -31,6 +32,7 @@ function AppShell() {
     <div className="app-layout">
       <div className="app-main">
         <TopBar />
+        {user && <OidcNotice />}
         <Outlet />
       </div>
       {user && <ChatDock />}
