@@ -150,6 +150,8 @@ var operationDocs = map[string]operationDoc{
 		ID: "getLinkPreviewImage", Desc: "Get the picture (a JPEG) or the site icon (a PNG) of one of the card's link previews, as listed in link_preview and link_previews of the card. Lanes keeps its own copy of these.",
 		Query: []queryParam{{"url", "string", "The url of the preview."}, {"kind", "string", "image or favicon."}}, RawContentType: "image/jpeg",
 	},
+	"POST /api/cards/{id}/dismissed-link-previews":   {ID: "dismissLinkPreview", Desc: "Remove a link preview from a card (editors). The card no longer shows it or fetches it, and the cached copy and its picture are deleted when no other card of the board has the address. Undo with showLinkPreviewsAgain.", Body: dismissLinkPreviewRequest{}, Required: []string{"url"}, Response: cardDetail{}},
+	"DELETE /api/cards/{id}/dismissed-link-previews": {ID: "showLinkPreviewsAgain", Desc: "Let a card show link previews of all its addresses again, after some were removed with dismissLinkPreview (editors).", Response: cardDetail{}},
 
 	// Card links
 	"GET /api/link-types":         {ID: "listLinkTypes", Desc: "List the link types for cards (blocks, relates to, ...), server-wide and of a board.", Query: []queryParam{{"board_id", "string", "Also the types made for this board."}}, Response: []linkType{}},

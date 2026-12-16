@@ -149,6 +149,10 @@ type cardDetail struct {
 	Attachments []attachment    `json:"attachments"`
 	// LinkPreviews are the previews of up to three addresses in the title and description.
 	LinkPreviews []linkPreview `json:"link_previews"`
+	// PendingLinkPreviews are the addresses whose preview is still to be fetched.
+	PendingLinkPreviews []string `json:"pending_link_previews"`
+	// DismissedLinkPreviews are the addresses an editor removed the preview of.
+	DismissedLinkPreviews []string `json:"dismissed_link_previews"`
 }
 
 type cardMember struct {
@@ -342,6 +346,12 @@ func loadCardDetail(ctx context.Context, db querier, me *user, cardID string) (c
 	if card.LinkPreviews, err = cardLinkPreviews(ctx, db, cardID, card.Title); err != nil {
 		return cardDetail{}, err
 	}
+	if card.PendingLinkPreviews, err = cardPendingLinks(ctx, db, cardID); err != nil {
+		return cardDetail{}, err
+	}
+	if card.DismissedLinkPreviews, err = cardDismissedLinks(ctx, db, cardID); err != nil {
+		return cardDetail{}, err
+	}
 	role, err := boardRoleOf(ctx, db, userIDOf(me), card.BoardID)
 	if err != nil {
 		return cardDetail{}, err
@@ -365,6 +375,9 @@ type patchCardRequest struct {
 	IsTemplate  *bool               `json:"is_template"`
 	// CoverAttachmentID must name an image attachment of this card, or be null.
 	CoverAttachmentID optional[string] `json:"cover_attachment_id"`
+	// DismissLinkPreviews are addresses that get no preview, for the previews that were still
+	// placeholders in the editor when the card was saved.
+	DismissLinkPreviews []string `json:"dismiss_link_previews" doc:"Addresses (at most 3) the card gets no link preview for; they are stored with the other changes."`
 }
 
 func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -392,7 +405,12 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err := checkOptionalColor("cover_color", body.CoverColor.Value); err != nil {
 		return err
 	}
+	dismissed, err := normalizeAddresses(body.DismissLinkPreviews)
+	if err != nil {
+		return err
+	}
 	var saved cardDetail
+	var unusedPreviewKeys []string
 	// Under the board lock like attachment deletion, which would otherwise lock attachment and
 	// card in the opposite order.
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
@@ -434,10 +452,16 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		if err != nil {
 			return err
 		}
-		if body.Title != nil || body.Description != nil {
+		if err := recordDismissals(r.Context(), tx, cardID, dismissed); err != nil {
+			return err
+		}
+		if body.Title != nil || body.Description != nil || len(dismissed) > 0 {
 			if err := refreshCardLinks(r.Context(), tx, cardID); err != nil {
 				return err
 			}
+		}
+		if unusedPreviewKeys, err = deleteUnusedLinkPreviews(r.Context(), tx, boardID, dismissed); err != nil {
+			return err
 		}
 		if err := recordCardChanges(r.Context(), tx, boardID, cardID, me.ID, body, before); err != nil {
 			return err
@@ -451,6 +475,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
+	s.removeFiles(r.Context(), unusedPreviewKeys)
 	s.queueCardPreviews(r.Context(), cardID)
 	writeJSON(w, http.StatusOK, saved)
 	return nil

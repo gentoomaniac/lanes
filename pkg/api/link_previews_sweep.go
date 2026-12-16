@@ -21,15 +21,14 @@ func (s *Server) sweepLinkPreviews(ctx context.Context) {
 	if enabled, err := linkPreviewsEnabled(ctx, s.db); err != nil || !enabled {
 		return
 	}
-	const liveCard = `EXISTS (SELECT 1 FROM boards b WHERE b.id = c.board_id AND NOT b.archived) AND NOT c.archived`
 	s.queueJobs(ctx,
 		`SELECT DISTINCT c.board_id, u.url FROM cards c CROSS JOIN LATERAL unnest(c.link_urls) AS u(url)
 		 LEFT JOIN link_previews p ON p.board_id = c.board_id AND p.url = u.url
-		 WHERE p.url IS NULL AND `+liveCard+` LIMIT `+strconv.Itoa(linkPreviewSweepBatch))
+		 WHERE p.url IS NULL AND `+liveCardSQL+` LIMIT `+strconv.Itoa(linkPreviewSweepBatch))
 	// The index on expires_at finds the expired ones.
 	s.queueJobs(ctx,
 		`SELECT p.board_id, p.url FROM link_previews p WHERE p.expires_at < now()
-		   AND EXISTS (SELECT 1 FROM cards c WHERE c.board_id = p.board_id AND c.link_urls @> ARRAY[p.url] AND `+liveCard+`)
+		   AND EXISTS (SELECT 1 FROM cards c WHERE c.board_id = p.board_id AND c.link_urls @> ARRAY[p.url] AND `+liveCardSQL+`)
 		 ORDER BY p.expires_at LIMIT `+strconv.Itoa(linkPreviewSweepBatch))
 
 	rows, err := s.db.Query(ctx,
@@ -40,34 +39,42 @@ func (s *Server) sweepLinkPreviews(ctx context.Context) {
 		log.Error().Err(err).Msg("delete unused link previews")
 		return
 	}
-	var keys []string
-	for rows.Next() {
-		var imageKey, faviconKey string
-		if err := rows.Scan(&imageKey, &faviconKey); err == nil {
-			keys = append(keys, imageKey, faviconKey)
-		}
+	keys, err := collectFileKeys(rows)
+	if err != nil {
+		log.Error().Err(err).Msg("delete unused link previews")
+		return
 	}
-	rows.Close()
-	s.removeFiles(ctx, nonEmpty(keys))
+	s.removeFiles(ctx, keys)
 }
 
 // workOutCardLinks fills link_urls of the cards that have none yet. It returns false when the
-// database failed; a card deleted meanwhile is skipped.
+// database failed; a card deleted meanwhile is skipped. Each card is worked out under its board's
+// lock, from the text and dismissals as they are then: a dismissal that committed since the card
+// was found is not overwritten with stale addresses.
 func (s *Server) workOutCardLinks(ctx context.Context) bool {
 	for {
-		rows, err := s.db.Query(ctx, `SELECT id FROM cards WHERE link_urls IS NULL LIMIT $1`, linkPreviewSweepBatch)
+		rows, err := s.db.Query(ctx, `SELECT id, board_id FROM cards WHERE link_urls IS NULL LIMIT $1`, linkPreviewSweepBatch)
 		if err != nil {
 			log.Error().Err(err).Msg("find cards without link addresses")
 			return false
 		}
-		cardIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil || len(cardIDs) == 0 {
+		cards, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ID, BoardID string }])
+		if err != nil || len(cards) == 0 {
 			return err == nil
 		}
-		for _, cardID := range cardIDs {
-			err := s.inTx(ctx, func(tx pgx.Tx) error { return refreshCardLinks(ctx, tx, cardID) })
+		for _, card := range cards {
+			err := s.inBoardTx(ctx, card.BoardID, func(tx pgx.Tx) error {
+				// A card moved to another board since it was read is not under this lock; the
+				// next pass finds it with its new board.
+				var isOnBoard bool
+				err := tx.QueryRow(ctx, `SELECT board_id = $2 FROM cards WHERE id = $1`, card.ID, card.BoardID).Scan(&isOnBoard)
+				if err != nil || !isOnBoard {
+					return err
+				}
+				return refreshCardLinks(ctx, tx, card.ID)
+			})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				log.Error().Err(err).Str("card", cardID).Msg("work out link addresses")
+				log.Error().Err(err).Str("card", card.ID).Msg("work out link addresses")
 				return false
 			}
 		}

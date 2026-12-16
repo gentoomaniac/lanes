@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -39,9 +40,26 @@ func (s *Server) startLinkPreviewWorkers(ctx context.Context) {
 	})
 }
 
+// errPreviewNotWanted ends the transaction that would store a preview no live card links to
+// any more.
+var errPreviewNotWanted = errors.New("no live card of the board links to the address")
+
+// isPreviewWanted tells whether a live card of the board still has the address, so that a job
+// whose address was dismissed or removed since it was queued is dropped.
+func isPreviewWanted(ctx context.Context, db querier, job previewJob) (bool, error) {
+	var isWanted bool
+	err := db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM cards c WHERE c.board_id = $1 AND c.link_urls @> ARRAY[$2]::text[] AND `+liveCardSQL+`)`,
+		job.BoardID, job.URL).Scan(&isWanted)
+	return isWanted, err
+}
+
 // fetchLinkPreview fetches one page and caches the result, a failure as well (for a shorter time).
 func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 	if enabled, err := linkPreviewsEnabled(ctx, s.db); err != nil || !enabled {
+		return
+	}
+	if wanted, err := isPreviewWanted(ctx, s.db, job); err != nil || !wanted {
 		return
 	}
 	// Over the quota of its board the job is dropped: waiting would hold a worker, and the
@@ -63,8 +81,13 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 	var oldImageKey, oldFaviconKey *string
 	// The row and the event are one transaction: the viewers hear of the preview exactly when it
 	// is stored. The old files go after the commit, the new ones if it fails.
-	err = s.inTx(ctx, func(tx pgx.Tx) error {
+	// The shared board lock makes a dismissal that is committing finish first, so the check below
+	// sees it.
+	err = s.inTxPlanned(ctx, txPlan{SharedBoards: []string{job.BoardID}}, func(tx pgx.Tx) error {
 		oldImageKey, oldFaviconKey = nil, nil
+		if isWanted, err := isPreviewWanted(ctx, tx, job); err != nil || !isWanted {
+			return cmp.Or(err, errPreviewNotWanted)
+		}
 		err := tx.QueryRow(ctx, `SELECT image_key, favicon_key FROM link_previews WHERE board_id = $1 AND url = $2`, job.BoardID, job.URL).
 			Scan(&oldImageKey, &oldFaviconKey)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -84,7 +107,9 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 		return emitBoardEvent(ctx, tx, "", event{BoardID: job.BoardID, Type: eventBoardUpdated})
 	})
 	if err != nil {
-		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("store link preview")
+		if !errors.Is(err, errPreviewNotWanted) {
+			log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("store link preview")
+		}
 		s.removeFiles(ctx, nonEmpty([]string{deref(imageKey), deref(faviconKey)}))
 		return
 	}
@@ -98,7 +123,11 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 func (s *Server) recordFailedLinkPreview(ctx context.Context, job previewJob, fetchErr error) {
 	var imageKey, faviconKey string
 	var wasShowing bool
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	// Like a stored result, a failure is only recorded for an address a live card still has.
+	err := s.inTxPlanned(ctx, txPlan{SharedBoards: []string{job.BoardID}}, func(tx pgx.Tx) error {
+		if isWanted, err := isPreviewWanted(ctx, tx, job); err != nil || !isWanted {
+			return cmp.Or(err, errPreviewNotWanted)
+		}
 		err := tx.QueryRow(ctx,
 			`INSERT INTO link_previews AS p (board_id, url, expires_at, error) VALUES ($1, $2, $3, $4)
 			 ON CONFLICT (board_id, url) DO UPDATE SET fetched_at = now(), expires_at = $3, error = $4,
@@ -112,6 +141,9 @@ func (s *Server) recordFailedLinkPreview(ctx context.Context, job previewJob, fe
 		}
 		return emitBoardEvent(ctx, tx, "", event{BoardID: job.BoardID, Type: eventBoardUpdated})
 	})
+	if errors.Is(err, errPreviewNotWanted) {
+		return
+	}
 	if err != nil {
 		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("record failed link preview")
 		return
