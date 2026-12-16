@@ -274,6 +274,11 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	}
 	ownerUserID := &me.ID
 	if body.OwnerTeamID != nil {
+		teamID, err := parseID(*body.OwnerTeamID)
+		if err != nil {
+			return err
+		}
+		body.OwnerTeamID = &teamID
 		ownerUserID = nil
 		if _, err := s.requireTeamRole(r.Context(), me, *body.OwnerTeamID, teamRoleMember); err != nil {
 			return err

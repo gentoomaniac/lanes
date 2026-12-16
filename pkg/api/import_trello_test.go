@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -211,5 +212,25 @@ func TestTrelloImportRejectsBadRequests(t *testing.T) {
 	var boards int
 	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM boards`).Scan(&boards); err != nil || boards != 0 {
 		t.Fatalf("failed imports leave no board: %d, %v", boards, err)
+	}
+}
+
+func TestTrelloImportMapsAnUpperCaseUserID(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada := e.register("ada")
+	bob := e.register("bob")
+
+	status, board, _ := ada.importTrelloFile(trelloFixture(t, "board.json"), obj{"mapping": obj{trelloBob: strings.ToUpper(bob.id)}})
+	if status != http.StatusCreated {
+		t.Fatalf("status %d: %v", status, board)
+	}
+	view := ada.expect(http.StatusOK, "GET", "/api/boards/"+id(board), nil)
+	members := map[string]string{}
+	for _, member := range view["members"].([]any) {
+		members[member.(obj)["user_id"].(string)] = member.(obj)["role"].(string)
+	}
+	if members[bob.id] != "editor" {
+		t.Fatalf("members %v: Bob should be mapped", members)
 	}
 }

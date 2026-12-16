@@ -22,8 +22,9 @@ const (
 	uuidPattern      = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 )
 
-// Message bodies hold references as #card:<id> and @user:<id>; ids are lowercase like the
-// ones the database returns.
+// Message bodies hold references as #card:<id> and @user:<id>, with lower-case ids like the ones
+// the database returns; the web app reads the same grammar (web/src/chat/refs.ts), so an
+// upper-case token is plain text on both sides.
 var (
 	cardRefPattern = regexp.MustCompile(`#card:(` + uuidPattern + `)`)
 	userRefPattern = regexp.MustCompile(`@user:(` + uuidPattern + `)`)
@@ -404,6 +405,8 @@ func (s *Server) resolveChatRefs(ctx context.Context, db querier, readerID strin
 
 func refIDs(pattern *regexp.Regexp, body string) []string {
 	var ids []string
+	// The reference grammar only matches lower-case canonical ids, so a match is already in the
+	// database's spelling.
 	for _, match := range pattern.FindAllStringSubmatch(body, -1) {
 		ids = append(ids, match[1])
 	}
