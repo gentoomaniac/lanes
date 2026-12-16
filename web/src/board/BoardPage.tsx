@@ -153,12 +153,13 @@ export function BoardPage() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const boardTitle = view?.board.title;
   useEffect(() => {
-    if (view) document.title = `${view.board.title} | Lanes`;
+    if (boardTitle !== undefined) document.title = `${boardTitle} | Lanes`;
     return () => {
       document.title = "Lanes";
     };
-  }, [view?.board.title]);
+  }, [boardTitle]);
 
   const context = useMemo<BoardContextValue | null>(() => {
     if (!view) return null;
