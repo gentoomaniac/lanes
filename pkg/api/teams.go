@@ -727,7 +727,11 @@ func (s *Server) resolveUser(ctx context.Context, req memberRequest) (string, er
 	var err error
 	switch {
 	case req.UserID != "":
-		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE id::text = $1 AND NOT deactivated AND NOT bot_deleted`, req.UserID).Scan(&userID)
+		id, idErr := parseID(req.UserID)
+		if idErr != nil {
+			return "", badRequest("no such user")
+		}
+		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 AND NOT deactivated AND NOT bot_deleted`, id).Scan(&userID)
 	case req.Email != "":
 		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE lower(email) = $1 AND NOT deactivated AND NOT bot_deleted`, normalizeEmail(req.Email)).Scan(&userID)
 	default:

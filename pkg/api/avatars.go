@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -173,7 +172,6 @@ func (s *Server) removeUserAvatar(w http.ResponseWriter, r *http.Request, me *us
 // read may be outdated. Caller and target are locked in one statement in id order, like
 // patchUser does, so that concurrent user changes cannot deadlock.
 func (s *Server) replaceAvatar(w http.ResponseWriter, r *http.Request, caller *user, targetID string, newKey *string) error {
-	targetID = strings.ToLower(targetID)
 	var oldKey *string
 	var updated *user
 	err := s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{caller.ID: lockUpdate, targetID: lockUpdate}}, func(tx pgx.Tx) error {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -19,9 +18,9 @@ func (o boardOwner) equals(other boardOwner) bool {
 	return equalIDs(o.UserID, other.UserID) && equalIDs(o.TeamID, other.TeamID)
 }
 
-// equalIDs compares optional ids; the database spells them in lower case, clients may not.
+// equalIDs compares optional ids, which are in the database's spelling (see parseID).
 func equalIDs(a, b *string) bool {
-	return (a == nil && b == nil) || (a != nil && b != nil && strings.EqualFold(*a, *b))
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
 
 type transferBoardRequest struct {
@@ -50,13 +49,14 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 	}
 	var target boardOwner
 	if body.TeamID != "" {
-		if _, err := parseID(body.TeamID); err != nil {
+		teamID, err := parseID(body.TeamID)
+		if err != nil {
 			return badRequest("team_id is not a team id")
 		}
-		if _, err := s.requireTeamRole(r.Context(), me, body.TeamID, teamRoleMember); err != nil {
+		if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember); err != nil {
 			return err
 		}
-		target.TeamID = &body.TeamID
+		target.TeamID = &teamID
 	} else {
 		userID, err := s.resolveUser(r.Context(), memberRequest{UserID: body.UserID, Email: body.Email})
 		if err != nil {

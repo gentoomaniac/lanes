@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -119,7 +118,6 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	cardID = strings.ToLower(cardID) // ids are compared as text below
 	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err

@@ -670,7 +670,7 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider provide
 			return "", err
 		}
 	}
-	if found && !strings.EqualFold(userID, plannedUserID) {
+	if found && userID != plannedUserID {
 		return "", errPlanStale
 	}
 	if found {
@@ -699,7 +699,7 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider provide
 	if err != nil {
 		return "", err
 	}
-	if !strings.EqualFold(userID, plannedUserID) {
+	if userID != plannedUserID {
 		return "", errPlanStale
 	}
 	switch {

@@ -250,6 +250,11 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 
 The contract the frontend relies on. All field names are snake_case, ids are UUID strings.
 
+**Ids.** Every id of a request (path, query or body) is read with `pathID` or `parseID`, which
+return it the way the database spells it (lower case). Handlers compare and lock by the returned
+value, never by the text the client sent, so an upper-case id names the same row everywhere, for
+example when somebody removes themselves from a board or team.
+
 **Request log.** Every API route is registered through `wrap`, which logs each answered request at
 Info level (`withRequestLog`, `pkg/api/request_log.go`): `route` (the pattern, such as
 `GET /api/cards/{id}`, not the path), `status` and `duration`. The default level is error, so it is

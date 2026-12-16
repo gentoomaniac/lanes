@@ -397,7 +397,8 @@ func (s *Server) registerEventRoutes() {
 func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) error {
 	boardID := r.URL.Query().Get("board")
 	if boardID != "" {
-		if _, err := parseID(boardID); err != nil {
+		var err error
+		if boardID, err = parseID(boardID); err != nil {
 			return err
 		}
 		if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {

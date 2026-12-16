@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,6 +44,19 @@ func (f boardFixture) cardTitles(listID string) []string {
 		}
 	}
 	return titles
+}
+
+// The ids of a request are taken in the database's spelling, so an upper-case one names the same row.
+func TestCardMoveAcceptsAnUpperCaseListId(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	card := f.addCard(f.todo, "a")
+
+	moved := f.owner.expect(http.StatusOK, "POST", "/api/cards/"+strings.ToUpper(card)+"/move", obj{"list_id": strings.ToUpper(f.done), "index": 0})
+	if moved["list_id"] != f.done {
+		t.Fatalf("move result: %v", moved)
+	}
 }
 
 func TestCardMoveOrdersCardsAcrossLists(t *testing.T) {

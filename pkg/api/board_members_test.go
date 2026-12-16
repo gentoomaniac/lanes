@@ -2,8 +2,25 @@ package api_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
+
+// Ids of a request are read in the database's spelling, so spelling one in upper case changes
+// nothing: a viewer still leaves the board, and a team member the team.
+func TestLeavingWithAnUpperCaseOwnIdIsLeaving(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada := e.register("ada")
+	bob := e.register("bob")
+	boardID := createBoard(ada, obj{"title": "Sprint"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": bob.id, "role": "viewer"})
+	bob.expect(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/members/"+strings.ToUpper(bob.id), nil)
+
+	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": strings.ToUpper(bob.id), "role": "member"})
+	bob.expect(http.StatusNoContent, "DELETE", "/api/teams/"+teamID+"/members/"+strings.ToUpper(bob.id), nil)
+}
 
 func TestBoardMembersSayWhetherTheyComeFromTheBoardOrTheTeam(t *testing.T) {
 	t.Parallel()

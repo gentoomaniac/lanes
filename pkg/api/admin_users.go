@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -208,7 +207,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 				activeAdmins = append(activeAdmins, rowID)
 			}
 			// The id as the database spells it, so that the comparisons below do not depend on case.
-			if rowID == strings.ToLower(targetID) {
+			if rowID == targetID {
 				targetID, wasAdmin, wasDeactivated, isBot, isDeleted, isTargetFound = rowID, isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow, true
 			}
 		}
