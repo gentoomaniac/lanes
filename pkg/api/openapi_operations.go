@@ -149,6 +149,10 @@ var operationDocs = map[string]operationDoc{
 	"POST /api/cards/{id}/links":  {ID: "createCardLink", Desc: "Link a card to another card with a link type, for example \"blocks\".", Body: createCardLinkRequest{}, Required: []string{"link_type_id", "other_card_id"}, Response: cardLink{}, Status: http.StatusCreated},
 	"DELETE /api/card-links/{id}": {ID: "deleteCardLink", Desc: "Remove a link between two cards."},
 
+	// What the user did and holds
+	"GET /api/me/activity": {ID: "listMyActivity", Desc: "Read the recorded changes the user made on boards they can still read, newest first, left out where the board's activity setting hides them from the user. Page back with before.", Query: []queryParam{{"limit", "integer", "Page size, 50 by default and at most."}, {"before", "string", "Only items older than this item id; needs before_at."}, {"before_at", "string", "RFC 3339 created_at of the item before points to."}}, Response: myActivityPage{}},
+	"GET /api/me/cards":    {ID: "listMyCards", Desc: "List the open cards the user is a member of on boards they can read, those due first (at most 200).", Response: []myCard{}},
+
 	// Search
 	"GET /api/search": {ID: "searchCards", Desc: "Find open cards by title or description on the boards the user is a member of. Use to locate a card when its board is unknown.", Query: []queryParam{{"q", "string", "Text to look for."}, {"board_id", "string", "Only search this board."}, {"include_public", "boolean", "Also search the instance and world boards the user only reads."}}, Response: []searchResult{}},
 

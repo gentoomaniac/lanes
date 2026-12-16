@@ -67,6 +67,20 @@ type boardActivityItem struct {
 	Data        json.RawMessage `json:"data"`
 }
 
+// activityRowCursor reads the cursor of a list of recorded changes: the number of the oldest
+// activity row the client has and its time.
+func activityRowCursor(r *http.Request) (beforeID *int64, beforeAt *time.Time, err error) {
+	before, beforeAt, err := activityCursor(r)
+	if err != nil || before == "" {
+		return nil, nil, err
+	}
+	number, err := strconv.ParseInt(before, 10, 64)
+	if err != nil {
+		return nil, nil, badRequest("before must be the id of an activity item")
+	}
+	return &number, beforeAt, nil
+}
+
 type boardActivityPage struct {
 	Items   []boardActivityItem `json:"items"`
 	HasMore bool                `json:"has_more"`
@@ -97,17 +111,9 @@ func (s *Server) listBoardActivity(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
-	before, beforeAt, err := activityCursor(r)
+	beforeID, beforeAt, err := activityRowCursor(r)
 	if err != nil {
 		return err
-	}
-	var beforeID *int64
-	if before != "" {
-		number, err := strconv.ParseInt(before, 10, 64)
-		if err != nil {
-			return badRequest("before must be the id of an activity item")
-		}
-		beforeID = &number
 	}
 	var cardID *string
 	if raw := r.URL.Query().Get("card"); raw != "" {
