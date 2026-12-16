@@ -242,8 +242,12 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 		if !trelloIDPattern.MatchString(board.TrelloID) || slices.ContainsFunc(states[:i], func(s importBoardState) bool { return s.TrelloID == board.TrelloID }) {
 			return badRequest("a board id is not valid or appears twice")
 		}
-		if board.TeamID != nil && !isUUID(*board.TeamID) {
-			return errNotFound
+		if board.TeamID != nil {
+			teamID, err := parseID(*board.TeamID)
+			if err != nil {
+				return err
+			}
+			board.TeamID = &teamID
 		}
 		states[i] = importBoardState{TrelloID: board.TrelloID, Name: clipText(board.Name, maxBoardNameRunes), TeamID: board.TeamID, State: boardPending, Warnings: []string{}}
 	}

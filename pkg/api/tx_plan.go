@@ -186,7 +186,7 @@ func acquirePlan(ctx context.Context, tx pgx.Tx, plan txPlan) error {
 			return err
 		}
 	}
-	for _, boardID := range sortedUnique(lowerAll(plan.Boards)...) {
+	for _, boardID := range sortedUnique(plan.Boards...) {
 		err := lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID)
 		if errors.Is(err, errNotFound) && plan.boardsMayVanish {
 			return errPlanStale
@@ -231,17 +231,8 @@ func sortedKeys(locks rowLocks) []string {
 	return ids
 }
 
-func lowerAll(ids []string) []string {
-	lowered := make([]string, len(ids))
-	for i, id := range ids {
-		lowered[i] = strings.ToLower(id)
-	}
-	return lowered
-}
-
 // raise asks for the lock on the row, unless a stronger one is asked for already.
 func (l rowLocks) raise(id, mode string) {
-	id = strings.ToLower(id)
 	if current, isAsked := l[id]; !isAsked || lockRank[mode] > lockRank[current] {
 		l[id] = mode
 	}

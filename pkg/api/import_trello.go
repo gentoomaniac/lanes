@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/rs/zerolog/log"
 
 	"github.com/gentoomaniac/lanes/pkg/trello"
@@ -191,8 +190,12 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 			return badRequest("invalid options: " + err.Error())
 		}
 	}
-	if options.OwnerTeamID != nil && !isUUID(*options.OwnerTeamID) {
-		return errNotFound
+	if options.OwnerTeamID != nil {
+		teamID, err := parseID(*options.OwnerTeamID)
+		if err != nil {
+			return err
+		}
+		options.OwnerTeamID = &teamID
 	}
 	if options.Visibility == "" {
 		options.Visibility = visibilityMembers
@@ -290,11 +293,6 @@ func importTarget(createdBy string, teamID *string, visibility string) trelloimp
 	return trelloimport.Target{CreatedBy: createdBy, OwnerTeamID: teamID, Visibility: visibility}
 }
 
-func isUUID(value string) bool {
-	var parsed pgtype.UUID
-	return parsed.Scan(value) == nil
-}
-
 // parseTrelloMapping returns the Trello member id to Lanes user id mapping without the skipped
 // members, and the distinct mapped user ids.
 func parseTrelloMapping(options trelloImportOptions) (mapping map[string]string, userIDs []string, err error) {
@@ -303,12 +301,13 @@ func parseTrelloMapping(options trelloImportOptions) (mapping map[string]string,
 		if userID == nil || *userID == "" {
 			continue
 		}
-		if !isUUID(*userID) {
+		parsed, err := parseID(*userID)
+		if err != nil {
 			return nil, nil, badRequest("mapped user id is not valid: " + *userID)
 		}
-		mapping[trelloID] = *userID
-		if !slices.Contains(userIDs, *userID) {
-			userIDs = append(userIDs, *userID)
+		mapping[trelloID] = parsed
+		if !slices.Contains(userIDs, parsed) {
+			userIDs = append(userIDs, parsed)
 		}
 	}
 	return mapping, userIDs, nil

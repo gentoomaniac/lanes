@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -173,5 +174,17 @@ func TestLabelsCanBeEdited(t *testing.T) {
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/labels/"+id(created), nil)
 	if got := len(ada.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)["labels"].([]any)); got != 6 {
 		t.Fatalf("want 6 labels after delete, got %d", got)
+	}
+}
+
+func TestBoardCreatedWithAnUpperCaseTeamIDBelongsToTheTeam(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada := e.register("ada")
+	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+
+	board := ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Sprint", "owner_team_id": strings.ToUpper(teamID)})
+	if board["owner_team_id"] != teamID {
+		t.Fatalf("owner_team_id %v, want %s", board["owner_team_id"], teamID)
 	}
 }

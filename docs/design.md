@@ -254,6 +254,11 @@ The contract the frontend relies on. All field names are snake_case, ids are UUI
 return it the way the database spells it (lower case). Handlers compare and lock by the returned
 value, never by the text the client sent, so an upper-case id names the same row everywhere, for
 example when somebody removes themselves from a board or team.
+Ids that sit inside other data are parsed where they enter too: the `owner_team_id` of a board,
+the mapped user ids and team ids of the Trello imports, and the `@user:<id>` mentions of a text
+(references are a lower-case grammar shared with the web app, so an upper-case token is plain
+text, not a mention). The lock plan (`txPlan`, `rowLocks.raise`) therefore takes ids as they are
+and does not change their case.
 
 **Request log.** Every API route is registered through `wrap`, which logs each answered request at
 Info level (`withRequestLog`, `pkg/api/request_log.go`): `route` (the pattern, such as

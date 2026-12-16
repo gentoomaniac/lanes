@@ -3,6 +3,7 @@ package api_test
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -206,5 +207,19 @@ func TestArchivedCardsNameTheArchiverOnlyToThoseWhoSeeTheActivity(t *testing.T) 
 	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"activity_visibility": obj{"viewers": true}})
 	if archived(viewer, "?kind=cards")["archived_by"] == nil {
 		t.Error("viewer allowed by the setting does not see the archiver")
+	}
+}
+
+func TestMentionWithAnUpperCaseUserIDIsNotAMention(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	viewer := e.register("viewer")
+	f.addBoardMember(viewer, "viewer")
+	cardID := f.addCard(f.todo, "Busy")
+
+	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+cardID+"/comments", obj{"body": "hi @user:" + strings.ToUpper(viewer.id)})
+	if got := fmt.Sprint(notificationKinds(viewer)); strings.Contains(got, "comment_added") {
+		t.Errorf("an upper-case token is plain text, but the viewer got %s", got)
 	}
 }
