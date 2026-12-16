@@ -1646,24 +1646,36 @@ fetches the pages, so the browser never contacts the third-party site.
 Asked for by the user on 2026-12-15 with a screenshot of the Trello Android card view; take the
 features, not the look one to one:
 
-- Compact header: cover, title, "board · list" with a Move button.
-- Quick actions row (collapsible): add checklist, add attachment, members, labels, dates, link.
-- Full-width rows that open pickers: description, labels, members, start date, due date.
+- Compact header (built): cover, title (inline edit), then "board · **list**" with a Move button
+  (editors; the same move-to-list popover and logic as before, the card goes to the end of the
+  list) and the archived banner.
+- Quick actions row (built, `.card-quick-actions`): one grid of buttons under the header, two
+  per row on phones. Editors get Members, Labels, Dates, Checklist (these four open the picker as
+  a popover), Attachment (opens the file chooser; dropping files anywhere on the card works too),
+  Cover and Archive; members of the board get Watch / Watching (pressed state, tooltip says that
+  watching the list or board notifies too). An archived card shows Restore and Delete for good
+  instead of the editing buttons. Linking cards stays in the Linked cards section ("+"), which is
+  where the picker for it lives.
+- The members, labels and dates the card has show as full-width rows below the row (Members and
+  Labels as before, Dates with the done checkbox and the due badge); the description is the next
+  section.
 - Attachments section with "+": upload files (pluggable storage, first backend a bind-mounted
   host directory, 25 MB per file by default, served through the API with access checks), image
   thumbnails, "make cover", delete.
 - Checklists section with "+".
 - Activity at the bottom (built): `CardActivity` shows the comment composer, then the card's
   comments and recorded changes together, newest first, from `GET /api/cards/{id}/activity`
-  (50 per page, "Show older activity"). A "Comments only" checkbox asks the server for
+  (50 per page, "Show older activity"). The "Comments only" checkbox (hidden while the feed holds no changes, as for viewers) asks the server for
   `only=comments`. Comments keep their edit and delete (own comments, editors); changes are one
   line each ("X moved this card from A to B", due date, description, members, attachments,
   checklist items done, archive and restore), with list and member names looked up in the board
   view. The feed refetches its newest page on every live event for the card and keeps the older
   pages already loaded. `card.comments` of the card JSON is no longer used by the dialog (it
   stays for API clients) but `comment_count` is kept in step for the card front.
-- On phones the dialog is a full screen sheet with these rows; on desktop the existing two
-  column layout gains the same sections.
+- One column on every width (the sidebar is gone): up to 768 px on desktop, and on phones
+  (640 px and narrower) the dialog is a full screen sheet with no side margin, rows at full width,
+  and the quick actions two per row. Colours come from the theme tokens, so light and dark need
+  no rules of their own.
 
 ## Board layout
 
