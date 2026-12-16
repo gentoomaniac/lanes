@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"regexp"
@@ -51,28 +52,44 @@ UNION ALL
 SELECT 'extension ' || extname FROM pg_extension
 ORDER BY 1`
 
-var migrationFileName = regexp.MustCompile(`^(\d+)_.*\.sql$`)
+var migrationFileName = regexp.MustCompile(`^(\d+)_(.*)\.sql$`)
 
-// migrationVersions returns the versions of the migration files in ascending order. The numbering
-// has a gap (see docs/design.md), so the versions are read from the files.
-func migrationVersions(t *testing.T) []int64 {
-	t.Helper()
+// migrationVersion returns the version of the migration file with the name, without number and
+// extension (00014_board_ownership.sql is "board_ownership"), so that a test does not repeat
+// a number that a new migration in between could make wrong.
+func migrationVersion(name string) int64 {
+	for _, file := range migrationFiles() {
+		if file.name == name {
+			return file.version
+		}
+	}
+	panic("no migration named " + name)
+}
+
+type migrationFile struct {
+	version int64
+	name    string
+}
+
+// migrationFiles lists the migration files in ascending order of their version. The numbering
+// has a gap (see docs/design.md), so tests read the versions from the files.
+func migrationFiles() []migrationFile {
 	entries, err := os.ReadDir("migrations")
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
-	var versions []int64
+	var files []migrationFile
 	for _, entry := range entries {
 		if match := migrationFileName.FindStringSubmatch(entry.Name()); match != nil {
 			version, err := strconv.ParseInt(match[1], 10, 64)
 			if err != nil {
-				t.Fatal(err)
+				panic(err)
 			}
-			versions = append(versions, version)
+			files = append(files, migrationFile{version, match[2]})
 		}
 	}
-	slices.Sort(versions)
-	return versions
+	slices.SortFunc(files, func(a, b migrationFile) int { return cmp.Compare(a.version, b.version) })
+	return files
 }
 
 // dumpSchema returns the schema as lines, without goose's own bookkeeping table.
@@ -115,7 +132,10 @@ func requireSameSchema(t *testing.T, want, got []string, when string) {
 func TestMigrationsRollBackAndForward(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.NewUnmigrated(t)
-	versions := migrationVersions(t)
+	var versions []int64
+	for _, file := range migrationFiles() {
+		versions = append(versions, file.version)
+	}
 
 	// schemas[i] is the schema with the first i migrations applied.
 	schemas := [][]string{dumpSchema(t, pool)}

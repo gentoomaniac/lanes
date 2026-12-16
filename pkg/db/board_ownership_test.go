@@ -10,7 +10,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
 
-const boardOwnershipMigration = 14
+var boardOwnershipMigration = migrationVersion("board_ownership")
 
 func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 	t.Helper()

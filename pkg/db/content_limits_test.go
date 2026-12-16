@@ -8,7 +8,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
 
-const contentLimitsMigration = 37
+var contentLimitsMigration = migrationVersion("content_limits")
 
 // TestContentLimitsCutLongValuesAndThenRefuseThem: a board stored before the limits existed
 // keeps its other data and gets its over-long text cut; afterwards the database refuses new ones.
