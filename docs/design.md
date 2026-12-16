@@ -95,8 +95,8 @@ card_members(card_id, user_id)
 checklists(id, card_id, title, position)
 checklist_items(id, checklist_id, text, done, position)
 comments(id, card_id, user_id, body, created_at, edited_at)
-attachments(id, board_id, card_id, filename, content_type, size_bytes, storage_key,
-            uploaded_by NULL, created_at)
+attachments(id, board_id, card_id, comment_id NULL, is_draft, filename, content_type, size_bytes,
+            storage_key, uploaded_by NULL, created_at)
 link_previews(board_id, url, fetched_at, expires_at, last_used_at, error NULL, title, description,
               site_name, image_key NULL, favicon_key NULL, size_bytes)  -- pk (board_id, url); the
               cache of fetched pages, see "Link previews"
@@ -201,13 +201,13 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `PUT/DELETE /api/cards/{id}/members/{userId}` | add/remove member |
 | `POST /api/cards/{id}/checklists`, `PATCH/DELETE /api/checklists/{id}` | checklists |
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
-| `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
+| `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only); `{body, attachment_ids}` claims the author's drafts as the comment's files |
 | `GET /api/cards/{id}/comments?before=&limit=` | older comments: `{comments, has_more}`, at most 50, oldest first, those before the comment `before`; the card dialog's "Show older comments" |
 | `GET /api/boards/{id}/activity?before=&before_at=&limit=&card=` | the board's recorded changes, newest first: `{items, has_more}`, at most 50, paged with the same `before`/`before_at` cursor as the card feed (the id is the activity row's number, a non-number is `400`); `card` keeps one card's changes. An item has `id`, `kind` (the activity kind, `data` its details), the actor (`user_id`, `user_name`, `avatar_color`, `avatar_url`, null once the account is gone) and `card_id`/`card_title` (null for board-level changes and once the card is deleted). Chat mentions are not board activity and are left out; `comment_added` rows are in (the board feed has no comments of its own). Readable by those the board's activity setting lets see it, see "Board activity view"; any other reader of the board gets `403`, and who may not read the board gets what `GET /api/boards/{id}` answers (`401` logged out on a private board, `404`) |
 | `GET /api/me/activity?before=&before_at=&limit=` | the changes I made on boards, newest first: `{items, has_more}`, at most 50, paged like the board feed. An item has `id`, `kind`, `data`, `created_at`, `board_id`, `board_title` and `card_id`/`card_title` (null for board-level changes and once the card is deleted). Only boards I can still read count, and a board's recorded changes only while its activity setting lets my role see them (the rule of notifications, `canReadSQL`); chat activity is left out. For the "Activity" page of the settings, see "Settings pages" |
 | `GET /api/me/cards?scope=&assigned=&due_from=&due_to=` | the open cards of the boards I am a member of, for the workspace table and calendar: `{cards, truncated}`, due ones first (then the most recently changed), at most 500 (`truncated` says more matched). A card has `id, title, board_id, board_title, list_id, list_title, due_at, due_complete, updated_at, checklist_total, checklist_done, labels [{name, color}], members [{user_id, name, avatar_color, avatar_url}]` and `can_edit` (editor or owner of its board). `scope` is `all` (default), `personal` (boards I own) or `team:<id>` (that team's boards I am a member of, directly or through the team); `assigned=true` keeps the cards I am a member of; `due_from` (inclusive) and `due_to` (exclusive) are RFC 3339 and leave out undated cards. Bad values are `400`. Only boards where `board_access_level` makes me a member (owner, editor, viewer, also through a team) count: boards I merely read (instance, world), archived boards, lists and cards, boards I left and, for instance admins, everybody else's boards are left out. See "Calendar and table views" |
 | `GET /api/cards/{id}/activity?before=&before_at=&limit=&only=comments` | the card's activity, newest first: `{items, has_more, changes_included}` (`changes_included` is false when the changes were left out, so a client that loaded some drops them), at most 50, those before the item `before`, whose `created_at` goes in `before_at` (both required together; the time keeps paging working when that item was deleted meanwhile, and a missing or malformed pair is `400`). An item is a comment (`kind` `comment`, with `body` and `edited_at`) or a recorded change (`kind` = the activity kind, `data` its details, e.g. `card_moved` has `from_list_id` and `to_list_id`); `comment_added` rows are left out because the comment is in the feed. `user_*` fields are null once the actor's account is gone. Comments are read like the comments endpoint (anyone who can read the card). The changes are only returned to those the board's activity setting lets see them (by default editors and the owner); everyone else, readers and logged-out visitors included, gets the comments alone. `only=comments` drops the changes for everybody |
-| `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
+| `POST /api/cards/{id}/attachments[?draft=true]` | multipart upload, field `file` → attachment (`draft=true`: a file for the caller's next comment); see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
 | `GET /api/cards/{id}/link-preview-image?url=&kind=image\|favicon` | the stored picture or icon of a link preview of the card (reader of its board); see "Link previews" |
 | `POST /api/boards/{id}/background-image` | multipart upload of a photo into the owner's library (editor) → board; see "Board photos" |
@@ -327,7 +327,7 @@ respace all siblings; refetch the board then. Target list must be on the same bo
 created_by, created_at, updated_at`, `labels: [{id, name, color}]`,
 `members: [{user_id, name, email, avatar_color, avatar_url}]`,
 `checklists: [{id, title, position, items: [{id, text, done, position}]}]` and
-`comments: [{id, user_id, user_name, avatar_color, avatar_url, body, created_at, edited_at}]` (oldest first;
+`comments: [{id, user_id, user_name, avatar_color, avatar_url, body, created_at, edited_at, attachments}]` (oldest first;
 only the newest 50, `comment_count` says how many there are).
 Checklist create/PATCH return the checklist (with items), item create/PATCH the item, comment
 create/PATCH the comment. `PATCH /api/cards/{id}` accepts `null` for `due_at`, `start_at` and
@@ -1809,8 +1809,34 @@ Built. Files of cards and photos for board backgrounds.
   not only the uploader). Deleting a card, list, board or team deletes its attachment rows
   in the same transaction and the files after the commit; a failure there is logged and leaves
   an orphan file, which is harmless.
+- **Comment files.** A file added from a comment box belongs to that comment:
+  `attachments.comment_id` (nullable, `ON DELETE CASCADE`, so deleting the comment deletes its
+  files like a chat app does; `deleteComment` collects the keys and removes the stored files after
+  the commit, and deleting the card, list or board removes them with the card's rows as before).
+  A card attachment is a row with `comment_id IS NULL` and `is_draft` false; the card detail's
+  `attachments`, `attachment_count` and the covers only ever see those ("covers stay card-only"),
+  while a comment lists its own as `attachments` (card detail, `GET .../comments`, the activity
+  feed, the create/PATCH answer).
+  - **Drafts.** The comment does not exist while the file is uploaded, so the upload
+    (`POST /api/cards/{id}/attachments?draft=true`, same limits, quota, types and editor role)
+    stores a *draft*: `is_draft`, tied to the card and the uploader, listed nowhere and
+    downloadable only by its uploader (404 for everybody else, so the id tells nothing). It
+    records no activity and sends no event. `POST /api/cards/{id}/comments` and
+    `PATCH /api/comments/{id}` take `attachment_ids` (at most 20); in the comment's transaction
+    one `UPDATE ... WHERE id = ANY(ids) AND is_draft AND card_id = <the comment's card> AND
+    uploaded_by = <the author>` claims them, and the request is refused with `400` (nothing
+    saved) unless every id matched. So somebody else's upload, a draft of another card or board,
+    a card attachment, an already claimed file and an unknown id all fail the same way, and
+    two requests racing for one draft are serialised by its row lock. Drafts older than a day
+    are deleted with their files by a worker (hourly, and at start). Drafts count toward the uploader's storage quota until they are claimed, deleted or swept (at most about 25 hours).
+  - **Rules.** Uploading needs the editor role (comment rights). Reading follows the card. Deleting
+    a comment's file, like editing or deleting the comment, is for its author only (other editors
+    get `403`); a draft can be deleted by its uploader only. The comment text may still refer to
+    a deleted file (a broken link), which is harmless.
+  - **Activity and notifications.** A comment file records no `attachment_added` (the
+    comment is the record and notifies); `attachment_added` stays for card attachments.
 - **Cover.** `PATCH /api/cards/{id}` with `cover_attachment_id` (an image attachment of that
-  card, or `null`); deleting the attachment clears it (`ON DELETE SET NULL`). The card front shows the
+  card, not a comment's, or `null`); deleting the attachment clears it (`ON DELETE SET NULL`). The card front shows the
   image above the colour cover.
 - **Board photos.** Background photos are a library of the board's *owner* (an account or a
   team), table `background_photos(id, owner_user_id | owner_team_id, filename, content_type,
@@ -2238,7 +2264,7 @@ cards you create. Built as part of the activity log task. Defaults taken:
 - **Kinds.** `card_created`, `list_created`, `comment_added` (`data.mentioned` holds the
   `@user:<id>` ids of the body, who are direct recipients), `card_moved` (only between lists),
   `card_due_changed`, `card_description_changed`, `checklist_item_done` (only when an item goes
-  from open to done), `attachment_added` (cards only, not board photos), `card_archived`,
+  from open to done), `attachment_added` (card attachments only, not board photos or comment files), `card_archived`,
   `card_restored`; direct only: `card_member_added`, `board_member_added`, `team_member_added`,
   `chat_mentioned` (`chat_message_id` set, plus the channel's board or team), `card_due_soon`.
   Card, board and list creation by the actor are the only way a card or list shows up for a

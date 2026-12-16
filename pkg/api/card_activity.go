@@ -24,6 +24,8 @@ type activityItem struct {
 	Body        *string         `json:"body"`
 	EditedAt    *time.Time      `json:"edited_at"`
 	Data        json.RawMessage `json:"data"`
+	// Attachments are the files of a comment, filled in after the query; empty for changes.
+	Attachments []attachment `json:"attachments" db:"-"`
 }
 
 // activityPage is a page of a card's activity, newest first. HasMore tells whether there are
@@ -98,6 +100,22 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	})
 	if err != nil {
 		return err
+	}
+	commentIDs := []string{}
+	for _, item := range items {
+		if item.Kind == "comment" {
+			commentIDs = append(commentIDs, item.ID)
+		}
+	}
+	byComment, err := s.attachmentsOfComments(r.Context(), commentIDs)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].Attachments = byComment[items[i].ID]
+		if items[i].Attachments == nil {
+			items[i].Attachments = []attachment{}
+		}
 	}
 	page := activityPage{Items: items, HasMore: len(items) > limit, ChangesIncluded: !onlyComments}
 	if page.HasMore {

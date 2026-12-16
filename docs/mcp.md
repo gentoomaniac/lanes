@@ -68,7 +68,7 @@ is an error that asks for the id). Cards are addressed by id, which `get_board` 
 | `create_label`, `update_label` | Labels of a board: name and colour (green, yellow, orange, red, purple, blue, sky, lime, pink, gray) |
 | `search_cards` | Cards by words in title or description, optionally on one board |
 | `list_due_cards` | Open cards due in a date range (`from` inclusive, `to` exclusive) across all your boards, optionally only those assigned to you; at most 500, earliest first |
-| `get_card` | One card in full: description, checklists, latest comments (up to 50; `comments_total` is the card's `comment_count`), links, attachment metadata |
+| `get_card` | One card in full: description, checklists, latest comments (up to 50; `comments_total` is the card's `comment_count`; a comment lists the `attachments` added through its box), links, attachment metadata of the card |
 | `create_card` | Card at the bottom of a list, with description, labels, due date, members |
 | `update_card` | Title, description, due date, labels and members (add/remove), archive |
 | `move_card` | To another list of the same board, at the top, bottom or an index |

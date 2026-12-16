@@ -59,7 +59,7 @@ func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]c
 		        (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
 		          WHERE cl.card_id = c.id AND ci.done),
 		        (SELECT count(*) FROM comments WHERE card_id = c.id),
-		        (SELECT count(*) FROM attachments WHERE card_id = c.id),
+		        (SELECT count(*) FROM attachments WHERE card_id = c.id AND comment_id IS NULL AND NOT is_draft),
 		        c.cover_attachment_id,
 		        EXISTS (SELECT 1 FROM card_links k JOIN link_types t ON t.id = k.link_type_id AND t.blocks_target
 		                JOIN cards oc ON oc.id = k.from_card_id JOIN lists ol ON ol.id = oc.list_id
@@ -332,7 +332,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		if body.CoverAttachmentID.Value != nil {
 			var isCoverImage bool
 			err := tx.QueryRow(r.Context(),
-				`SELECT EXISTS (SELECT 1 FROM attachments WHERE id::text = $1 AND card_id = $2 AND content_type = ANY($3))`,
+				`SELECT EXISTS (SELECT 1 FROM attachments WHERE id::text = $1 AND card_id = $2 AND comment_id IS NULL AND NOT is_draft AND content_type = ANY($3))`,
 				*body.CoverAttachmentID.Value, cardID, inlineTypeList()).Scan(&isCoverImage)
 			if err != nil {
 				return err

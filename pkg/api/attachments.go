@@ -42,6 +42,7 @@ func inlineTypeList() []string {
 type attachment struct {
 	ID          string    `json:"id"`
 	CardID      *string   `json:"card_id"`
+	CommentID   *string   `json:"comment_id"`
 	Filename    string    `json:"filename"`
 	ContentType string    `json:"content_type"`
 	SizeBytes   int64     `json:"size_bytes"`
@@ -49,7 +50,7 @@ type attachment struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-const attachmentColumns = `id, card_id, filename, content_type, size_bytes, uploaded_by, created_at`
+const attachmentColumns = `id, card_id, comment_id, filename, content_type, size_bytes, uploaded_by, created_at`
 
 func (s *Server) registerAttachmentRoutes() {
 	s.routeUpload("POST /api/cards/{id}/attachments", s.uploadAttachment)
@@ -67,7 +68,7 @@ func (s *Server) maxUploadBytes(ctx context.Context, q rowQuerier) (int64, error
 // cardAttachments returns the files of a card, oldest first.
 func (s *Server) cardAttachments(ctx context.Context, cardID string) ([]attachment, error) {
 	rows, err := s.db.Query(ctx,
-		`SELECT `+attachmentColumns+` FROM attachments WHERE card_id = $1 ORDER BY created_at, id`, cardID)
+		`SELECT `+attachmentColumns+` FROM attachments WHERE card_id = $1 AND comment_id IS NULL AND NOT is_draft ORDER BY created_at, id`, cardID)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +88,9 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	created, err := s.receiveAttachment(r, me, boardID, cardID)
+	// A file for a comment box stays a draft until a comment claims it.
+	isDraft := r.URL.Query().Get("draft") == "true"
+	created, err := s.receiveAttachment(r, me, boardID, cardID, isDraft)
 	if err != nil {
 		return err
 	}
@@ -132,13 +135,14 @@ func (s *Server) storeUpload(r *http.Request, imageOnly bool) (uploadedFile, err
 	return uploadedFile{Filename: cleanFilename(part.FileName()), ContentType: contentType, Key: stored.Key, Size: stored.Size}, nil
 }
 
-// receiveAttachment stores the upload and records it as a file of the card.
+// receiveAttachment stores the upload and records it as a file of the card, or as a draft of the
+// uploader's next comment on it (no activity then: the comment is what gets recorded).
 //
 // The quota is checked in the same transaction, with the uploader's row locked so that their
 // parallel uploads take turns. Recording happens under the board's row lock, like every deletion of attachments, so an
 // upload cannot slip in between a deleter collecting the file keys and deleting the parent
 // (which would orphan the file).
-func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID string) (attachment, error) {
+func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID string, isDraft bool) (attachment, error) {
 	upload, err := s.storeUpload(r, false)
 	if err != nil {
 		return attachment{}, err
@@ -149,11 +153,11 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 			return err
 		}
 		err := tx.QueryRow(r.Context(),
-			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+attachmentColumns,
-			boardID, cardID, upload.Filename, upload.ContentType, upload.Size, upload.Key, me.ID).
-			Scan(&created.ID, &created.CardID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.UploadedBy, &created.CreatedAt)
-		if err != nil {
+			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by, is_draft)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+attachmentColumns,
+			boardID, cardID, upload.Filename, upload.ContentType, upload.Size, upload.Key, me.ID, isDraft).
+			Scan(&created.ID, &created.CardID, &created.CommentID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.UploadedBy, &created.CreatedAt)
+		if err != nil || isDraft {
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
@@ -229,15 +233,23 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 		return err
 	}
 	var filename, contentType, key string
-	var isWorldReadable bool
+	var uploaderID *string
+	var isDraft, isWorldReadable bool
 	err = s.db.QueryRow(r.Context(),
-		`SELECT a.filename, a.content_type, a.storage_key, b.visibility = 'world'
+		`SELECT a.filename, a.content_type, a.storage_key, a.uploaded_by, a.is_draft, b.visibility = 'world'
 		 FROM attachments a JOIN boards b ON b.id = a.board_id WHERE a.id = $1`, attachmentID).
-		Scan(&filename, &contentType, &key, &isWorldReadable)
+		Scan(&filename, &contentType, &key, &uploaderID, &isDraft, &isWorldReadable)
 	if err != nil {
 		return err
 	}
-	return s.serveStoredFile(w, r, attachmentID, filename, contentType, key, isWorldReadable)
+	// A draft is nobody's but its uploader's until a comment claims it.
+	if isDraft && (me == nil || uploaderID == nil || *uploaderID != me.ID) {
+		return errNotFound
+	}
+	if isDraft {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	return s.serveStoredFile(w, r, attachmentID, filename, contentType, key, isWorldReadable && !isDraft)
 }
 
 // serveStoredFile sends a stored file whose access the caller has checked. The file never
@@ -270,19 +282,31 @@ func (s *Server) serveStoredFile(w http.ResponseWriter, r *http.Request, id, fil
 	return nil
 }
 
-// deleteAttachment is allowed for every editor, not only the uploader.
+// deleteAttachment is allowed for every editor, not only the uploader, except for the files of
+// comments and drafts: those only their author can delete, like the comment itself.
 func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *user) error {
 	attachmentID, err := pathID(r, "id")
 	if err != nil {
 		return err
 	}
 	var boardID, cardID string
-	err = s.db.QueryRow(r.Context(), `SELECT board_id, card_id FROM attachments WHERE id = $1`, attachmentID).Scan(&boardID, &cardID)
+	var uploaderID, commentID, commentAuthorID *string
+	var isDraft bool
+	err = s.db.QueryRow(r.Context(),
+		`SELECT a.board_id, a.card_id, a.uploaded_by, a.comment_id, a.is_draft, co.user_id
+		 FROM attachments a LEFT JOIN comments co ON co.id = a.comment_id WHERE a.id = $1`, attachmentID).
+		Scan(&boardID, &cardID, &uploaderID, &commentID, &isDraft, &commentAuthorID)
 	if err != nil {
 		return err
 	}
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
+	}
+	if isDraft && (uploaderID == nil || *uploaderID != me.ID) {
+		return errNotFound
+	}
+	if commentID != nil && (commentAuthorID == nil || *commentAuthorID != me.ID) {
+		return newError(http.StatusForbidden, "only the author of a comment can delete its files")
 	}
 	var keys []string
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
@@ -319,4 +343,44 @@ func (s *Server) removeFiles(ctx context.Context, keys []string) {
 			log.Error().Err(err).Str("key", key).Msg("delete stored file")
 		}
 	}
+}
+
+const (
+	// draftLifetime is how long an upload for a comment box may wait for its comment.
+	draftLifetime = 24 * time.Hour
+	// draftCleanupInterval is how often drafts older than draftLifetime are looked for.
+	draftCleanupInterval = time.Hour
+)
+
+// cleanUpDraftAttachments deletes abandoned drafts with their files now and then, until the server stops.
+func (s *Server) cleanUpDraftAttachments(ctx context.Context) {
+	ticker := time.NewTicker(draftCleanupInterval)
+	defer ticker.Stop()
+	for {
+		if err := s.deleteExpiredDrafts(ctx); err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("delete expired draft attachments")
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// deleteExpiredDrafts removes the drafts older than draftLifetime. It does not take the board
+// lock: claiming and deleting a row serialise on the row itself, and a draft has no parent
+// deletion to race with (a card's deletion removes its rows and files by itself).
+func (s *Server) deleteExpiredDrafts(ctx context.Context) error {
+	var keys []string
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		keys, err = deleteAttachmentRows(ctx, tx, `is_draft AND created_at < now() - make_interval(secs => $1)`, draftLifetime.Seconds())
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.removeFiles(ctx, keys)
+	return nil
 }
