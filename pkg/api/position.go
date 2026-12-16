@@ -48,38 +48,23 @@ func lockBoard(ctx context.Context, tx pgx.Tx, boardID string) error {
 // inBoardTx runs fn in a transaction that holds the board lock and has re-checked the access of
 // the request.
 func (s *Server) inBoardTx(ctx context.Context, boardID string, fn func(tx pgx.Tx) error) error {
-	return s.inBoardTxWithUsers(ctx, boardID, nil, fn)
+	return s.inTxPlanned(ctx, txPlan{Boards: []string{boardID}}, fn)
 }
 
 // inBoardTxWithUsers is inBoardTx for a change that writes rows referencing several users (the
 // actor and somebody else): they are locked first, see inTxLockingUsers.
 func (s *Server) inBoardTxWithUsers(ctx context.Context, boardID string, userIDs []string, fn func(tx pgx.Tx) error) error {
-	locks := make(userLocks, len(userIDs))
+	users := make(rowLocks, len(userIDs))
 	for _, id := range userIDs {
-		locks[id] = lockKeyShare
+		users[id] = lockKeyShare
 	}
-	return s.inBoardTxWithLocks(ctx, boardID, locks, fn)
+	return s.inBoardTxWithLocks(ctx, boardID, users, fn)
 }
 
 // inBoardTxWithLocks is inBoardTxWithUsers with a lock mode per user: whoever is put somewhere
 // (a member of a board or a card) is locked FOR SHARE, which the deletion of a bot waits for.
-func (s *Server) inBoardTxWithLocks(ctx context.Context, boardID string, locks userLocks, fn func(tx pgx.Tx) error) error {
-	return s.inTxWithLocks(ctx, locks, func(tx pgx.Tx) error {
-		if err := lockBoard(ctx, tx, boardID); err != nil {
-			return err
-		}
-		return fn(tx)
-	})
-}
-
-// lockRow runs a locking query for one row; a row that is gone (deleted since the caller looked)
-// is a 404.
-func lockRow(ctx context.Context, tx pgx.Tx, query, id string) error {
-	tag, err := tx.Exec(ctx, query, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
-	}
-	return err
+func (s *Server) inBoardTxWithLocks(ctx context.Context, boardID string, users rowLocks, fn func(tx pgx.Tx) error) error {
+	return s.inTxPlanned(ctx, txPlan{Users: users, Boards: []string{boardID}}, fn)
 }
 
 // lockTeam keeps a team from being deleted while a board is created in it or moved into it;

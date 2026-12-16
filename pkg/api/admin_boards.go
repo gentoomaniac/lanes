@@ -262,58 +262,6 @@ func logAdminActivity(ctx context.Context, tx pgx.Tx, boardID, adminID, kind str
 	return err
 }
 
-// lockUsersInOrder takes shared locks on the given users together, in id order like patchUser's
-// exclusive locks, so that two transactions cannot wait for each other's user row. They come
-// before teams and boards (see lockBoard).
-func lockUsersInOrder(ctx context.Context, tx pgx.Tx, userIDs ...string) error {
-	return lockUsers(ctx, tx, lockShare, userIDs...)
-}
-
-// The row locks that lockUsers takes. A foreign key to a user takes KEY SHARE, which is what a
-// transaction that merely references users needs to hold early; patchUser takes UPDATE. The
-// acting account of a request is held FOR SHARE (see inTxWithLocks), which a handler that
-// changes the row itself takes as FOR NO KEY UPDATE from the start: asking for more later is an
-// upgrade, and two requests that both hold the weaker lock then wait for each other.
-const (
-	lockKeyShare    = "FOR KEY SHARE"
-	lockShare       = "FOR SHARE"
-	lockNoKeyUpdate = "FOR NO KEY UPDATE"
-	lockUpdate      = "FOR UPDATE"
-)
-
-// lockUsersWithModes locks the users one by one in id order, each with its own mode, which has
-// the order of lockUsers' single statement. Rows that do not exist are skipped.
-func lockUsersWithModes(ctx context.Context, tx pgx.Tx, locks userLocks) error {
-	ids := make([]string, 0, len(locks))
-	for id, mode := range locks {
-		if _, err := parseID(id); err == nil && mode != lockNone {
-			ids = append(ids, strings.ToLower(id))
-		}
-	}
-	for _, id := range sortedUnique(ids...) {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 `+locks[id], id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// lockUsers locks the users in one statement, in id order, with the given row lock. Rows that do
-// not exist are not an error here: whoever needs them finds them missing.
-func lockUsers(ctx context.Context, tx pgx.Tx, mode string, userIDs ...string) error {
-	ids := make([]string, 0, len(userIDs))
-	for _, id := range userIDs {
-		if _, err := parseID(id); err == nil {
-			ids = append(ids, strings.ToLower(id))
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = ANY($1::uuid[]) ORDER BY id `+mode, sortedUnique(ids...))
-	return err
-}
-
 // patchAdminBoard archives or restores a board, changes its visibility and transfers it to an
 // account (owner_user_id, who must be active) or to a team (owner_team_id). The previous owner
 // stays on the board as an editor.
@@ -356,34 +304,29 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 	}
 
 	var updated adminBoard
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		// Lock order: users, teams, board (see lockBoard).
-		var lockedFor boardOwner
-		if target != nil {
-			var err error
-			if lockedFor, err = readBoardOwner(r.Context(), tx, boardID); err != nil {
-				return err
-			}
-			if err := lockTransferUsers(r.Context(), tx, me.ID, lockedFor, *target); err != nil {
-				return err
-			}
+	// A transfer reads the owner first to know what to lock, see transferBoardByOwner.
+	plan := txPlan{Boards: []string{boardID}}
+	var lockedFor boardOwner
+	if target != nil {
+		if lockedFor, err = readBoardOwner(r.Context(), s.db, boardID); err != nil {
+			return err
 		}
+		plan = transferPlan(boardID, me.ID, lockedFor, *target)
+	}
+	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
+		}
+		if target != nil {
+			if err := requireActiveTransferTarget(r.Context(), tx, *target); err != nil {
+				return err
+			}
 		}
 		// Publishing a board and handing it to somebody else need a recently confirmed password.
 		if target != nil || (body.Visibility != nil && *body.Visibility == visibilityWorld) {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
-		}
-		if target != nil {
-			if err := lockTransferTeams(r.Context(), tx, lockedFor, *target); err != nil {
-				return err
-			}
-		}
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
 		}
 		before, err := readBoardSettings(r.Context(), tx, boardID)
 		if err != nil {

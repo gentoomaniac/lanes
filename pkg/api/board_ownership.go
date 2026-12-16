@@ -65,28 +65,23 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 		target.UserID = &userID
 	}
 
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		// Lock order: users, teams, board (see lockBoard); lockBoard also checks the owner's access again.
-		lockedFor, err := readBoardOwner(r.Context(), tx, boardID)
-		if err != nil {
-			return err
-		}
-		if err := lockTransferUsers(r.Context(), tx, me.ID, lockedFor, target); err != nil {
+	// The owner is read before the locks to know what to lock, and checked again under them, see
+	// transferBoardOwnership.
+	lockedFor, err := readBoardOwner(r.Context(), s.db, boardID)
+	if err != nil {
+		return err
+	}
+	err = s.inTxPlanned(r.Context(), transferPlan(boardID, me.ID, lockedFor, target), func(tx pgx.Tx) error {
+		if err := requireActiveTransferTarget(r.Context(), tx, target); err != nil {
 			return err
 		}
 		if err := requireSudoTx(r, tx, me); err != nil {
-			return err
-		}
-		if err := lockTransferTeams(r.Context(), tx, lockedFor, target); err != nil {
 			return err
 		}
 		if target.TeamID != nil {
 			if _, err := requireTeamRoleIn(r.Context(), tx, me, *target.TeamID, teamRoleMember); err != nil {
 				return err
 			}
-		}
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
 		}
 		from, err := transferBoardOwnership(r.Context(), tx, boardID, target, lockedFor)
 		if err != nil {
@@ -134,28 +129,36 @@ func recordBoardTransfer(ctx context.Context, tx pgx.Tx, boardID string, from, t
 var errOwnerChanged = newError(http.StatusConflict, "the owner of the board changed meanwhile, try again")
 
 // readBoardOwner is the owner of the board as it is now, read without a lock: the snapshot that
-// lockTransferUsers and lockTransferTeams lock for and transferBoardOwnership validates under
-// the board lock.
+// transferPlan locks for and transferBoardOwnership validates under the board lock.
 func readBoardOwner(ctx context.Context, q rowQuerier, boardID string) (boardOwner, error) {
 	var owner boardOwner
 	err := q.QueryRow(ctx, `SELECT owner_user_id, owner_team_id FROM boards WHERE id = $1`, boardID).Scan(&owner.UserID, &owner.TeamID)
 	return owner, err
 }
 
-// lockTransferUsers share-locks, together and in id order, the accounts a transfer involves: the
-// actor, the previous owner and a new owner that is an account (see the lock order at lockBoard).
-// The new owner must be active. Nothing else may lock a user row first and then wait for the
-// board: the foreign keys of the rows the transfer writes would lock them later in another order.
-func lockTransferUsers(ctx context.Context, tx pgx.Tx, actorID string, current, target boardOwner) error {
-	ids := []string{strings.ToLower(actorID)}
-	for _, id := range []*string{current.UserID, target.UserID} {
-		if id != nil {
-			ids = append(ids, strings.ToLower(*id))
+// transferPlan is the lock plan of a transfer: the actor, the previous owner and a new owner that
+// is an account (FOR SHARE), the teams of both owners (FOR SHARE) and the board. Nothing else may
+// lock a user row first and then wait for the board: the foreign keys of the rows the transfer
+// writes would lock them later in another order. Planning them all up front, in the one global
+// order, also keeps a transfer from holding the actor's row while it waits for a user that a
+// change of an admin (patchUser, which locks users in id order) holds.
+func transferPlan(boardID, actorID string, current, target boardOwner) txPlan {
+	plan := txPlan{Users: rowLocks{}, Teams: rowLocks{}, Boards: []string{boardID}}
+	plan.Users.raise(actorID, lockShare)
+	for _, owner := range []boardOwner{current, target} {
+		if owner.UserID != nil {
+			plan.Users.raise(*owner.UserID, lockShare)
+		}
+		if owner.TeamID != nil {
+			plan.Teams.raise(*owner.TeamID, lockShare)
 		}
 	}
-	if err := lockUsersInOrder(ctx, tx, sortedUnique(ids...)...); err != nil {
-		return err
-	}
+	return plan
+}
+
+// requireActiveTransferTarget refuses a new owner that is not an active person. Call it under the
+// locks of transferPlan.
+func requireActiveTransferTarget(ctx context.Context, tx pgx.Tx, target boardOwner) error {
 	if target.UserID == nil {
 		return nil
 	}
@@ -167,32 +170,10 @@ func lockTransferUsers(ctx context.Context, tx pgx.Tx, actorID string, current, 
 	return err
 }
 
-// lockTransferTeams locks FOR SHARE, in id order and after the users, the teams a transfer
-// involves: the team that owns the board now and the target team. Team deletion and team
-// membership changes take a team lock first and the boards after, so the board must be locked
-// after the teams here.
-func lockTransferTeams(ctx context.Context, tx pgx.Tx, current, target boardOwner) error {
-	var teamIDs []string
-	for _, id := range []*string{current.TeamID, target.TeamID} {
-		if id != nil {
-			teamIDs = append(teamIDs, strings.ToLower(*id))
-		}
-	}
-	teamIDs = sortedUnique(teamIDs...)
-	if len(teamIDs) == 0 {
-		return nil
-	}
-	tag, err := tx.Exec(ctx, `SELECT 1 FROM teams WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`, teamIDs)
-	if err == nil && int(tag.RowsAffected()) != len(teamIDs) {
-		return errNotFound
-	}
-	return err
-}
-
 // transferBoardOwnership makes target the owner and returns the previous one. The previous
 // owner stays as an editor, so that a transfer does not lock out the person who made the board;
-// the new owner needs no member row of their own. Call it with the teams (lockTransferTeams, which
-// returns expected) and then the board locked: if the owner is not the one the teams were locked
+// the new owner needs no member row of their own. Call it under the locks of transferPlan, which
+// was made for expected: if the owner is not the one the teams were locked
 // for, the transfer fails with 409.
 func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, target, expected boardOwner) (boardOwner, error) {
 	var from boardOwner

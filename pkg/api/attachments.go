@@ -148,7 +148,7 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 		return attachment{}, err
 	}
 	var created attachment
-	err = s.inBoardTxWithLocks(r.Context(), boardID, userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	err = s.inBoardTxWithLocks(r.Context(), boardID, rowLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
 		if err := requireStorageFor(r.Context(), tx, me.ID, upload.Size); err != nil {
 			return err
 		}

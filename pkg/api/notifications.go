@@ -348,7 +348,7 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 		assignments[i] = fmt.Sprintf("%s = coalesce($%d, %s)", column, i+2, column)
 	}
 	var settings notificationSettings
-	err := s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	err := s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		return tx.QueryRow(r.Context(),
 			`UPDATE users SET `+strings.Join(assignments, ", ")+` WHERE id = $1 RETURNING `+strings.Join(notificationSettingColumns, ", "),
 			append([]any{me.ID}, body.fields()...)...).

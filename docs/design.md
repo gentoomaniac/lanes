@@ -720,40 +720,57 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   function, `transferBoardOwnership`. The previous owner (account or team) stays on the board as
   an editor, so a transfer never locks out the person who made the board. A transfer to a team
   needs the actor in that team; the admin panel is not bound by that. A new account owner must be
-  active. A transfer reads the owner without a lock, locks the actor, the previous owner and the
-  target account together, then the owning and target team FOR SHARE, then the board, and fails
-  with `409` if the owner changed in between (so it cannot deadlock with `deleteTeam`, a team
-  change or `patchUser`).
-- **Global lock order.** Users (in id order, each row with its own mode, see below), then teams (id order), then boards
-  (id order), then lists and cards; written down at `lockBoard` in `position.go`. A team role
-  change locks the boards the team owns before it changes the role. Creates (lists, comments,
-  cards, labels, checklists and items, attachments, links, chat messages), stars and chat read
-  markers run in a transaction that rechecks the access first. A change that writes rows for the
-  actor and another user (adding a member or a card member, a comment or chat message with
-  mentions, an import) first locks both FOR KEY SHARE in id order (`inTxLockingUsers`), as
-  `patchUser` takes its locks. **The session row of a browser request comes right after the
-  user rows**, before teams and boards: `recheckAuthentication` locks it FOR SHARE, or FOR UPDATE
-  when the request changes its own session (sudo, password change; provider re-authentication
-  locks the person's row FOR NO KEY UPDATE first and the session FOR UPDATE in `openSudoWindow`),
-  so two of those cannot deadlock upgrading the lock; `patchUser` (`lockNone`) calls the recheck
-  itself after it locked its users. The routes that establish an identity (login, password reset,
-  the provider callback) run their transaction without an actor (`withoutAuthentication`), so
-  whatever cookie the browser carries is neither locked nor refused. Password reset and logout
-  take user, then session. The cleanup of expired sessions at login skips locked rows and deletes a bounded batch. **Every
-  write transaction also holds the acting account's row
-  FOR SHARE** (`inTxWithLocks`, next to `recheckAuthentication`), taken in the same id order.
-  It is a lock on a hot row under parallel calls of one account (a bot with many requests), but
-  it is what makes a disabling or a deactivation wait for the writes that were already
-  authenticated. A handler that changes rows of users itself must not upgrade a lock it holds,
-  because two requests that hold the weaker one then deadlock: it names the stronger lock for
-  those rows up front (`userLocks`): the reset link of an admin and avatar changes lock the admin
-  and the target, `patchMe`, token and bot creation and notification settings lock the actor's own
-  row FOR NO KEY UPDATE, `manageBot` the bot FOR UPDATE (which also waits for a transaction that
-  is putting the bot somewhere, see `refuseRetiredBot`; whoever is added to a team, board or card is locked FOR SHARE for that, and `retireBots` takes `FOR UPDATE` on the bots itself before it changes them), and `patchUser` opts out (`lockNone`)
-  because it locks all admins itself in id order. Notification fan-out to watchers is not locked in advance. As a safety net
-  `inTx` runs a transaction again, up to three times with a short random pause, when Postgres
-  aborts it as a deadlock (40P01) or serialization failure (40001); that is safe because the
-  callers write files, events and mail only after the transaction, never inside it.
+  active. A transfer reads the owner without a lock and plans its locks from that
+  (`transferPlan`: the actor, the previous owner and the target account, the owning and target
+  team, the board); it fails with `409` if the owner changed once it holds them (so it cannot
+  deadlock with `deleteTeam`, a team change or `patchUser`).
+- **Global lock order and the lock plan.** One order for every transaction: users (in id
+  order, each row with its own mode), then the session or API token of a browser or token
+  request, then teams (id order), then boards (id order), then lists and cards; written down in
+  `position.go`. The order only holds if every transaction takes its user, team and board locks
+  together, before anything else, so a transaction states them up front as a `txPlan`
+  (`tx_plan.go`: `Users`, `Teams`, `Boards`) and `inTxPlanned` takes them: it merges the acting
+  account into the plan, locks the users, calls `recheckAuthentication` (which locks the session
+  FOR SHARE, the token FOR SHARE, or the session FOR UPDATE when the request changes its own
+  session, see `withSessionWrite`: sudo and a password change; the mode is decided up front so
+  two requests never upgrade a lock), then the teams, then the boards, then repeats the board
+  access the request was granted (`recheckAccess`). Each row is locked once, in the strongest
+  mode asked for. A lock taken later in the callback could sort before one already held (the
+  other user of a transfer), which is how transfers deadlocked with `patchUser`. Handlers that
+  still lock teams and boards in their callback (`lockTeam`, `lockTeamAsRole`, `lockBoard`) do so
+  in this order, after the plan.
+  - **Every write transaction holds the acting account's row FOR SHARE** (`txPlan.withActor`),
+    which makes a disabling or a deactivation wait for the writes that were already authenticated
+    (a lock on a hot row under parallel calls of one account, a bot with many requests). A
+    handler that changes rows of users itself names the stronger lock for them in `Users`, so it
+    never upgrades one: the reset link of an admin and avatar changes lock the admin and the
+    target, `patchMe`, token and bot creation and notification settings lock the actor's own row
+    FOR NO KEY UPDATE, `manageBot` the bot FOR UPDATE (which also waits for a transaction that is
+    putting the bot somewhere, see `refuseRetiredBot`; whoever is added to a team, board or card
+    is locked FOR SHARE for that, and `retireBots` takes `FOR UPDATE` on the bots itself before
+    it changes them). A change that writes rows for the actor and another user (adding a member
+    or a card member, a comment or chat message with mentions, an import) plans both FOR KEY
+    SHARE (`inTxLockingUsers`). Creates (lists, comments, cards, labels, checklists and items,
+    attachments, links, chat messages), stars and chat read markers run in a transaction that
+    rechecks the access first.
+  - **`patchUser`** locks all active admins and its target itself in id order (a set known only
+    by reading it), so it opts out of the actor's row (`lockNone`), defers the recheck
+    (`recheckIsDeferred`) and calls `recheckAuthentication` after its user locks.
+  - **Routes that establish an identity** (login, password reset by mail, the provider callback)
+    run without an actor (`withoutAuthentication`): whatever cookie the browser carries is
+    neither locked nor refused. Login and the password reset lock their user inside the
+    transaction (found by the address or the token; nothing else is held). The provider callback
+    locks the person who started a link or re-authentication FOR NO KEY UPDATE up front: it is
+    what they take later. Password reset and logout take user, then session. The cleanup of
+    expired sessions at login skips locked rows and deletes a bounded batch.
+  - **Reading first, then locking.** A handler that learns its rows only by reading them (the
+    owner of a board) reads without a lock, plans, and checks under the locks that what it read
+    still holds (`409` if not, see Transfer). `inTx`, `inTxLockingUsers` and `inBoardTx` and its
+    variants are shortcuts for common plans.
+  - Notification fan-out to watchers is not locked in advance. As a safety net `inTxPlanned`
+    runs a transaction again, up to three times with a short random pause, when Postgres aborts
+    it as a deadlock (40P01) or serialization failure (40001); that is safe because the callers
+    write files, events and mail only after the transaction, never inside it.
 - **Chat.** Board channels: owner, editors and viewers read, only owner and editors write (the
   chat section's rule that viewers read only stands). Readers have no channel.
 - **Watching and notifications.** Watching needs membership (`403` for readers). The watches of
@@ -1530,11 +1547,11 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
 - **Delete.** Same path as the owner's delete (`deleteBoardAfter` in `boards.go`): rows,
   then attachment files after the commit, then `board.deleted`.
 - **Locks.** Every request (the two GETs too) runs `requireActiveAdminTx` in its transaction. A
-  change that names an owner first locks the admin and the owner user rows together in id order
-  (`lockUsersInOrder`), then the team, then the board. Rule for every transaction that locks several user
-  rows: take all of them in one statement ordered by id (`patchUser` locks the active admins and
-  its target that way), so that no two transactions wait for each other's row.
-  `lockTeam` and `lockBoard` answer 404 when the row is gone.
+  change that names an owner plans the admin, the previous and the new owner, their teams and the
+  board in one `txPlan` (`transferPlan`), taken in the global order. Rule for every transaction
+  that locks several user rows: take all of them in id order (`patchUser` locks the active admins
+  and its target that way), so that no two transactions wait for each other's row. A team or
+  board that is gone is a 404 when the plan is taken.
 - **Frontend.** `web/src/pages/BoardsTab.tsx`: a table (owner column) with search, owner (team or
   "personal"), user (a picker over all accounts, deactivated ones marked, with an owner or member
   role), visibility and archived filters, "Load more" paging and a row menu (open, join,

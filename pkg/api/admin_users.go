@@ -182,7 +182,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 
 	var updated adminUser
 	// The admin's own row is left to the statement below, which locks all admins in id order.
-	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNone}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNone}}, func(tx pgx.Tx) error {
 		// Locking every active admin makes concurrent demotions take turns, so the count of
 		// remaining admins below cannot be outdated. The target is locked in the same statement:
 		// user rows are always locked all at once in id order (see "Admin boards panel" in

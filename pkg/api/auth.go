@@ -436,7 +436,7 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	if newHash != nil {
 		ctx = withSessionWrite(ctx)
 	}
-	err := s.inTxWithLocks(ctx, userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	err := s.inTxPlanned(ctx, txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		if newHash != nil {
 			if err := s.checkPasswordChange(r, tx, me, body.CurrentPassword, *body.Password); err != nil {
 				return err

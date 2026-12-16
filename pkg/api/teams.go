@@ -422,7 +422,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	var actorRole string
-	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockKeyShare, userID: lockShare}}, func(tx pgx.Tx) error {
 		if body.Role != teamRoleMember {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
