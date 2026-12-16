@@ -33,6 +33,8 @@ type env struct {
 	accounts int
 }
 
+func TestMain(m *testing.M) { dbtest.Run(m) }
+
 // openRegistration is the configuration newEnv starts with.
 var openRegistration = config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}
 
