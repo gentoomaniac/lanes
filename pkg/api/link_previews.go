@@ -343,12 +343,8 @@ func (j *linkPreviewJobs) waitForInstanceSlot(ctx context.Context) bool {
 // collectFileKeys returns the file keys of a DELETE of link_previews that returns the image and
 // the icon key of each row, without the empty ones.
 func collectFileKeys(rows pgx.Rows) ([]string, error) {
-	keyPairs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ImageKey, FaviconKey string }])
-	var keys []string
-	for _, pair := range keyPairs {
-		keys = append(keys, pair.ImageKey, pair.FaviconKey)
-	}
-	return nonEmpty(keys), err
+	keys, _, err := collectCounted(rows)
+	return keys, err
 }
 
 func nonEmpty(values []string) []string {
