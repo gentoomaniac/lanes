@@ -20,6 +20,11 @@ type limits struct {
 	// logins cannot pin every CPU. A request waits HashSlotWait for a slot, then gets a 503.
 	HashSlots    int
 	HashSlotWait time.Duration
+	// AnonymousReadsPerAddressPerMinute is how many requests for world boards (and avatars of
+	// their people) one address may make without logging in: far more than a person opening
+	// boards needs (a board view, its cards and covers), little enough to stop a crawler from
+	// walking the instance.
+	AnonymousReadsPerAddressPerMinute int
 	// BodyReadTimeout is how long a client has to send the whole body of an ordinary request, and
 	// UploadReadTimeout the same for the routes that take files. The clock starts when the
 	// handler does and ends when the body is read; response streams are not affected.
@@ -35,19 +40,20 @@ type limits struct {
 
 func defaultLimits() limits {
 	return limits{
-		LoginFailuresPerAccount:   10,
-		LoginFailuresPerAddress:   30,
-		LoginWindow:               15 * time.Minute,
-		LoginUnknownEmailKeys:     rateLimiterMaxKeys,
-		RegistrationsPerAddress:   10,
-		HashSlots:                 4,
-		HashSlotWait:              2 * time.Second,
-		BodyReadTimeout:           30 * time.Second,
-		UploadReadTimeout:         10 * time.Minute,
-		FileImportSlots:           2,
-		FileImportQueue:           8,
-		FileImportWait:            30 * time.Second,
-		FileImportsPerUserPerHour: 30,
-		FileImportDeadline:        5 * time.Minute,
+		LoginFailuresPerAccount:           10,
+		LoginFailuresPerAddress:           30,
+		LoginWindow:                       15 * time.Minute,
+		LoginUnknownEmailKeys:             rateLimiterMaxKeys,
+		RegistrationsPerAddress:           10,
+		HashSlots:                         4,
+		HashSlotWait:                      2 * time.Second,
+		AnonymousReadsPerAddressPerMinute: 600,
+		BodyReadTimeout:                   30 * time.Second,
+		UploadReadTimeout:                 10 * time.Minute,
+		FileImportSlots:                   2,
+		FileImportQueue:                   8,
+		FileImportWait:                    30 * time.Second,
+		FileImportsPerUserPerHour:         30,
+		FileImportDeadline:                5 * time.Minute,
 	}
 }

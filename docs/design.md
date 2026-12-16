@@ -272,10 +272,10 @@ the card detail's members.
 
 **Logged-out visitors** can read `world` boards and nothing else: `GET /api/boards/{id}`, `.../archived`,
 `GET /api/cards/{id}` (with checklists, comments, attachments and labels), `GET /api/cards/{id}/links`,
-`GET /api/attachments/{id}`. They get no live event stream (it needs a login): they reload to see
+`GET /api/attachments/{id}`, and the avatars of the people with a role on a world board (`GET /api/users/{id}/avatar`). They get no live event stream (it needs a login): they reload to see
 changes. These are registered with `routePublicRead`, which accepts GET patterns only
 (it panics on anything else when the server starts) and limits each address to 600 requests per
-minute (`429`); every other endpoint answers `401` without a login. A board that is `members` or
+minute (`429`, `limits.AnonymousReadsPerAddressPerMinute`); every other endpoint answers `401` without a login. A board that is `members` or
 `instance` answers `401` as well, so a visitor cannot tell it from one that does not exist.
 
 **Caching.** Every `/api` response carries `Cache-Control: private, no-store` and `Vary: Cookie,
@@ -2077,7 +2077,10 @@ Built. Members upload a picture; everywhere a person is shown, the picture repla
   audit log").
 - **Serving.** `GET /api/users/{id}/avatar?v=<avatar_updated_at in microseconds since the epoch>`: any logged-in user may
   fetch any avatar. A logged-out visitor gets it only for the people with a role on a `world` board (owner, members, team people),
-  otherwise `404`, and the page shows initials. Headers: `Content-Type: image/png`,
+  otherwise `404`, and the page shows initials. The route is a `routePublicRead` one, so
+  visitors count against the per-address limit before the query runs, and the query starts from
+  the user's own board roles (`boardsWithRoleSQL`: owner, member rows, owning team, member teams;
+  all indexed) instead of asking `board_access_level` for every world board. Headers: `Content-Type: image/png`,
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`, and
   `Cache-Control: private, no-cache` and an `ETag` (the version), so the browser asks again on
   every use and gets a `304` after the access check: a viewer who lost access stops seeing the
