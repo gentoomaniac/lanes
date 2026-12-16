@@ -360,16 +360,20 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	// card in the opposite order.
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if body.CoverAttachmentID.Value != nil {
-			var isCoverImage bool
-			err := tx.QueryRow(r.Context(),
-				`SELECT EXISTS (SELECT 1 FROM attachments WHERE id::text = $1 AND card_id = $2 AND comment_id IS NULL AND NOT is_draft AND content_type = ANY($3))`,
-				*body.CoverAttachmentID.Value, cardID, inlineTypeList()).Scan(&isCoverImage)
-			if err != nil {
-				return err
+			coverID, idErr := parseID(*body.CoverAttachmentID.Value)
+			isCoverImage := false
+			if idErr == nil {
+				err := tx.QueryRow(r.Context(),
+					`SELECT EXISTS (SELECT 1 FROM attachments WHERE id = $1 AND card_id = $2 AND comment_id IS NULL AND NOT is_draft AND content_type = ANY($3))`,
+					coverID, cardID, inlineTypeList()).Scan(&isCoverImage)
+				if err != nil {
+					return err
+				}
 			}
 			if !isCoverImage {
 				return badRequest("cover_attachment_id must be an image attached to this card")
 			}
+			body.CoverAttachmentID.Value = &coverID
 		}
 		var before struct {
 			dueAt       *time.Time
@@ -529,9 +533,13 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
+	listID, err := parseID(body.ListID)
+	if err != nil {
+		return badRequest("list_id must be a list of the same board")
+	}
 	var targetBoardID string
 	var targetArchived bool
-	err = s.db.QueryRow(r.Context(), `SELECT board_id, archived FROM lists WHERE id::text = $1`, body.ListID).
+	err = s.db.QueryRow(r.Context(), `SELECT board_id, archived FROM lists WHERE id = $1`, listID).
 		Scan(&targetBoardID, &targetArchived)
 	if err != nil || targetBoardID != boardID {
 		return badRequest("list_id must be a list of the same board")
@@ -540,7 +548,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return badRequest("list_id is an archived list")
 	}
 
-	result := moveResult{ID: cardID, ListID: body.ListID}
+	result := moveResult{ID: cardID, ListID: listID}
 	var fromListID string
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var isCardArchived, isFromListArchived bool

@@ -25,8 +25,8 @@ func (s *Server) registerBoardAccessRoutes() {
 func (s *Server) getBoardAccess(w http.ResponseWriter, r *http.Request, me *user) error {
 	var candidates []string
 	for _, id := range strings.Split(r.URL.Query().Get("boards"), ",") {
-		if _, err := parseID(id); err == nil {
-			candidates = append(candidates, id)
+		if parsed, err := parseID(id); err == nil {
+			candidates = append(candidates, parsed)
 		}
 	}
 	if len(candidates) > maxBoardAccessIDs {

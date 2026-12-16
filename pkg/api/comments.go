@@ -299,16 +299,19 @@ func readCommentRequest(r *http.Request) (commentRequest, error) {
 // card or board, a card or comment file and an unknown id all fail the same way. The caller
 // holds the board lock, and the row locks of the update make a draft go to one comment only.
 func claimDrafts(ctx context.Context, tx pgx.Tx, commentID, cardID, authorID string, draftIDs []string) error {
-	draftIDs = slices.Compact(slices.Sorted(slices.Values(draftIDs)))
 	if len(draftIDs) == 0 {
 		return nil
 	}
 	invalid := badRequest("attachment_ids must be your own uploads for this card (draft=true) that no comment has taken yet")
-	for _, id := range draftIDs {
-		if _, err := parseID(id); err != nil {
+	parsed := make([]string, len(draftIDs))
+	for i, id := range draftIDs {
+		var err error
+		if parsed[i], err = parseID(id); err != nil {
 			return invalid
 		}
 	}
+	// The same file named twice, whatever the case, counts once.
+	draftIDs = slices.Compact(slices.Sorted(slices.Values(parsed)))
 	tag, err := tx.Exec(ctx,
 		`UPDATE attachments SET comment_id = $1, is_draft = false
 		 WHERE id = ANY($2::uuid[]) AND is_draft AND card_id = $3 AND uploaded_by = $4`,

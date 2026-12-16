@@ -38,10 +38,11 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 	includePublic := r.URL.Query().Get("include_public") == "true"
 	var boardID *string
 	if raw := r.URL.Query().Get("board_id"); raw != "" {
-		if _, err := parseID(raw); err != nil {
+		parsed, err := parseID(raw)
+		if err != nil {
 			return badRequest("invalid board_id")
 		}
-		boardID = &raw
+		boardID = &parsed
 	}
 	results := []searchResult{}
 	if query != "" {

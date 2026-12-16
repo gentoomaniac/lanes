@@ -201,7 +201,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 		if err != nil {
 			return err
 		}
-		if !strings.EqualFold(userID, plannedUserID) {
+		if userID != plannedUserID {
 			return errPlanStale
 		}
 		var isDeactivated bool

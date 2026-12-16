@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -141,13 +140,11 @@ func (s *Server) inBoardLibraryTx(ctx context.Context, me *user, boardID string,
 // boards of one owner, and transfers into it, meet here so that the limit holds. It comes after
 // the board lock in the lock order.
 func lockLibrary(ctx context.Context, tx pgx.Tx, owner boardOwner) error {
-	// The caller may have spelled the id in upper case (a transfer's target comes from the
-	// request): the same library must give the same lock.
 	libraryID := "background photos of "
 	if owner.UserID != nil {
-		libraryID += strings.ToLower(*owner.UserID)
+		libraryID += *owner.UserID
 	} else {
-		libraryID += strings.ToLower(*owner.TeamID)
+		libraryID += *owner.TeamID
 	}
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, libraryID)
 	return err

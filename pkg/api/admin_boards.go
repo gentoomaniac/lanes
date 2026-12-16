@@ -133,7 +133,8 @@ func (f *adminBoardsFilter) add(condition string, arg any) {
 func parseAdminBoardsCursor(cursor string) (time.Time, string, error) {
 	micros, boardID, found := strings.Cut(cursor, ".")
 	n, err := strconv.ParseInt(micros, 10, 64)
-	if _, idErr := parseID(boardID); !found || err != nil || idErr != nil {
+	boardID, idErr := parseID(boardID)
+	if !found || err != nil || idErr != nil {
 		return time.Time{}, "", badRequest("invalid cursor")
 	}
 	return time.UnixMicro(n), boardID, nil
@@ -292,15 +293,17 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 	case body.OwnerUserID != nil && body.OwnerTeamID != nil:
 		return badRequest("a board has one owner: owner_user_id or owner_team_id")
 	case body.OwnerUserID != nil:
-		if _, err := parseID(*body.OwnerUserID); err != nil {
+		ownerUserID, err := parseID(*body.OwnerUserID)
+		if err != nil {
 			return badRequest("owner_user_id is not a user id")
 		}
-		target = &boardOwner{UserID: body.OwnerUserID}
+		target = &boardOwner{UserID: &ownerUserID}
 	case body.OwnerTeamID != nil:
-		if _, err := parseID(*body.OwnerTeamID); err != nil {
+		ownerTeamID, err := parseID(*body.OwnerTeamID)
+		if err != nil {
 			return badRequest("owner_team_id is not a team id")
 		}
-		target = &boardOwner{TeamID: body.OwnerTeamID}
+		target = &boardOwner{TeamID: &ownerTeamID}
 	}
 
 	var updated adminBoard
@@ -349,7 +352,7 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 				}
 			}
 			// Making oneself the owner is joining by another way.
-			if target.UserID != nil && strings.EqualFold(*target.UserID, me.ID) {
+			if target.UserID != nil && *target.UserID == me.ID {
 				if err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_joined", struct{}{}); err != nil {
 					return err
 				}

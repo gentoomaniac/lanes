@@ -519,19 +519,22 @@ func readJSON(r *http.Request, into any) error {
 	return nil
 }
 
-// pathID returns the UUID in the named path wildcard; anything else is a 404 so that
-// malformed ids never reach the database.
+// pathID returns the UUID in the named path wildcard in the database's spelling (lower case);
+// anything else is a 404 so that malformed ids never reach the database.
 func pathID(r *http.Request, name string) (string, error) {
 	return parseID(r.PathValue(name))
 }
 
-// parseID is pathID for ids that come from somewhere else, such as a query or JSON body.
+// parseID is pathID for ids that come from somewhere else, such as a query or JSON body. The one
+// way to read an id of a request: it returns the id the way the database spells it, so that
+// comparing it with ids from the database, or with each other, does not depend on the case the
+// client used. Use the returned id, not the text that was parsed.
 func parseID(id string) (string, error) {
 	var parsed pgtype.UUID
 	if err := parsed.Scan(id); err != nil {
 		return "", errNotFound
 	}
-	return id, nil
+	return parsed.String(), nil
 }
 
 // optional distinguishes a JSON field that is absent (Set false) from one that is null
