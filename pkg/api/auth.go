@@ -235,9 +235,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	}
 	// Only a failed login stays counted, so a busy server or a right password gives the attempt
 	// back. Logging in does not reset the count of the client address.
-	isFailure := true
+	countsAsFailedAttempt := true
 	defer func() {
-		if !isFailure {
+		if !countsAsFailedAttempt {
 			s.refundLoginAttempt(attempt)
 		}
 	}()
@@ -245,7 +245,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	invalid := newError(http.StatusUnauthorized, "wrong email or password")
 	account := accountKey(body.Email)
 	// A bot has no password login, so its email counts as an unknown one. The lookup is the only
 	// difference between the two kinds of email until the attempt is counted, and both answer
@@ -261,72 +260,92 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	}
 	unlock, err := s.loginLocks.acquire(r.Context(), account, s.hashSlotWait)
 	if err != nil {
-		isFailure = false
+		countsAsFailedAttempt = false
 		return err
 	}
 	defer unlock()
-	var u user
-	var token string
-	var expires time.Time
 	release, err := s.acquireHashSlot(r.Context())
 	if err != nil {
-		isFailure = false
+		countsAsFailedAttempt = false
 		return err
 	}
 	defer release()
-	var failure, failedUserID string
+	var outcome loginOutcome
 	err = s.inTx(withoutAuthentication(r.Context()), func(tx pgx.Tx) error {
-		// The user is found by the address: nobody is logged in, so no row is held when it is locked.
-		allowLateLocks(tx)
-		failure, failedUserID = "", ""
-		var passwordHash string
-		var isDeactivated bool
-		// The row lock keeps a concurrent deactivation or password reset (FOR UPDATE, see patchUser)
-		// from running between the checks below and the new session, which it would not delete. It
-		// is NO KEY UPDATE rather than SHARE because two logins would deadlock upgrading a shared
-		// lock for last_login_at.
-		err := tx.QueryRow(r.Context(),
-			`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 AND NOT is_bot FOR NO KEY UPDATE`,
-			normalizeEmail(body.Email)).Scan(append([]any{&passwordHash, &isDeactivated}, u.scanTargets()...)...)
-		if errors.Is(err, pgx.ErrNoRows) {
-			_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(body.Password))
-			failure = "unknown_email"
-			return invalid
-		}
-		if err != nil {
-			return err
-		}
-		if !passwordMatches(passwordHash, body.Password) {
-			failure, failedUserID = "wrong_password", u.ID
-			return invalid
-		}
-		isFailure = false
-		if isDeactivated {
-			failure, failedUserID = "deactivated", u.ID
-			return newError(http.StatusForbidden, "this account is deactivated")
-		}
-		token, expires, err = createSession(r.Context(), tx, u.ID)
-		if err != nil {
-			return err
-		}
-		return recordAudit(r.Context(), tx, auditEntry{
-			ActorID: u.ID, Kind: auditLogin, TargetType: auditTargetUser, TargetID: u.ID,
-			Details: map[string]any{"method": "password"},
-		})
+		return s.checkPasswordLogin(r.Context(), tx, body, &outcome)
 	})
-	if failure != "" {
+	countsAsFailedAttempt = !outcome.passwordMatched
+	if outcome.failure != "" {
 		// Nothing of what was typed is kept, and an unknown address is written like a known one.
 		s.auditRefusal(r.Context(), auditEntry{
-			Kind: auditLoginFailed, TargetType: targetTypeOf(failedUserID, auditTargetUser), TargetID: failedUserID,
-			Details: map[string]any{"reason": failure},
+			Kind: auditLoginFailed, TargetType: targetTypeOf(outcome.failedUserID, auditTargetUser), TargetID: outcome.failedUserID,
+			Details: map[string]any{"reason": outcome.failure},
 		})
 	}
 	if err != nil {
 		return err
 	}
-	s.setSessionCookie(w, token, expires)
-	writeJSON(w, http.StatusOK, u)
+	s.setSessionCookie(w, outcome.token, outcome.expires)
+	writeJSON(w, http.StatusOK, outcome.user)
 	return nil
+}
+
+// loginOutcome is what checkPasswordLogin reports to login. It is shared by all attempts of a
+// transaction that Postgres runs again: passwordMatched stays once it was set, the failure is
+// reset by each attempt.
+type loginOutcome struct {
+	user    user
+	token   string
+	expires time.Time
+	// passwordMatched is whether the right password was given, whatever became of the account.
+	passwordMatched bool
+	// failure is why the login was refused, for the audit log; failedUserID is whose account it
+	// was, empty for an unknown email.
+	failure, failedUserID string
+}
+
+// checkPasswordLogin finds the user by their email, checks the password and the account state
+// and, if all is well, starts the session and audits the login.
+func (s *Server) checkPasswordLogin(ctx context.Context, tx pgx.Tx, body loginRequest, outcome *loginOutcome) error {
+	invalid := newError(http.StatusUnauthorized, "wrong email or password")
+	// The user is found by the address: nobody is logged in, so no row is held when it is locked.
+	allowLateLocks(tx)
+	outcome.failure, outcome.failedUserID = "", ""
+	u := &outcome.user
+	var passwordHash string
+	var isDeactivated bool
+	// The row lock keeps a concurrent deactivation or password reset (FOR UPDATE, see patchUser)
+	// from running between the checks below and the new session, which it would not delete. It
+	// is NO KEY UPDATE rather than SHARE because two logins would deadlock upgrading a shared
+	// lock for last_login_at.
+	err := tx.QueryRow(ctx,
+		`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 AND NOT is_bot FOR NO KEY UPDATE`,
+		normalizeEmail(body.Email)).Scan(append([]any{&passwordHash, &isDeactivated}, u.scanTargets()...)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(body.Password))
+		outcome.failure = "unknown_email"
+		return invalid
+	}
+	if err != nil {
+		return err
+	}
+	if !passwordMatches(passwordHash, body.Password) {
+		outcome.failure, outcome.failedUserID = "wrong_password", u.ID
+		return invalid
+	}
+	outcome.passwordMatched = true
+	if isDeactivated {
+		outcome.failure, outcome.failedUserID = "deactivated", u.ID
+		return newError(http.StatusForbidden, "this account is deactivated")
+	}
+	outcome.token, outcome.expires, err = createSession(ctx, tx, u.ID)
+	if err != nil {
+		return err
+	}
+	return recordAudit(ctx, tx, auditEntry{
+		ActorID: u.ID, Kind: auditLogin, TargetType: auditTargetUser, TargetID: u.ID,
+		Details: map[string]any{"method": "password"},
+	})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *user) error {
