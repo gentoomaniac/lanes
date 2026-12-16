@@ -212,3 +212,10 @@
    rechecks the credential); retired bots keep what they wrote. Member lists show a fixed
    "Your bot / Your team's bot / Person's bot / Team bot" chip with the owner as far as the
    viewer may know it. Reviewed by Opus and GPT 6.1 Sol over four rounds.
+50. **Browser notifications** (2026-12-16, the user's request: "browser notifications for chat
+   and card updates"). Desktop notifications from the open app (no Web Push yet): off until
+   switched on in the profile, then per kind (mentions, assignments, due dates, card updates,
+   chat) and "only when the tab is hidden". One tab shows them, chosen with a Web Lock; the
+   next tab takes over when it closes. Texts come from the server-filtered notification rows or
+   an access-checked message fetch; clicking opens the card, board or chat. Needs HTTPS or
+   localhost. Sonnet review approved.

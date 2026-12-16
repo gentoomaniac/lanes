@@ -16,35 +16,24 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 3. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server
    settings; local accounts as fallback; link accounts by email. Then Google, then GitHub
    (OAuth2 adapter), in that order (user, 2026-12-15).
-4. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
-   updates etc.; which notifications to send can be set in the user settings"). Desktop/system
-   notifications through the browser's Notification API while Lanes is open in any tab, fed by
-   the `notification` and `chat` frames of `GET /api/me/events`; one tab shows them (no
-   duplicates across tabs), clicking one focuses the tab and opens the card or chat. Per-user
-   settings on the profile page, per kind: chat messages in my channels, @mentions, card
-   updates on watched cards, added to card/board/team, due soon; plus "only when the tab is
-   hidden". Needs a secure context (HTTPS or localhost), so on the LAN it works once TLS is on
-   (reverse proxy or the self-signed flag); the settings page says so when unavailable. Web Push
-   (notifications with no tab open, service worker + VAPID keys) is a later step. After
-   notifications merges.
-5. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
+4. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
    activity"). Security and admin events plus every setting change (server, board,
    team, account; old and new value), admin tab, retention setting. After the admin boards
    panel (its admin_* activity rows move here).
-6. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
+5. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
    whom"). Activity panel per board and card, visibility per editors / viewers / world set by
    the owner. After notifications and board ownership and access.
-7. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+6. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
    "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
    Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
    connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
    replacing the team page layout. Sections for unbuilt features appear when they are built.
-8. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
+7. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
    account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
    separate counters for existing accounts after the lookup and before bcrypt, so made-up
    emails can't use up their room; weigh the enumeration trade-off.
-9. **Offline copies drop boards that lost access** (user, 2026-12-16: "When the app comes online
+8. **Offline copies drop boards that lost access** (user, 2026-12-16: "When the app comes online
    the server might want to send an event that lets the app remove the board ... Important is
    that there's no more updates"). Today a saved board is only cleared when the app reads it
    and gets 403/404. When the app comes back online (and on a live access-revoked event), check
