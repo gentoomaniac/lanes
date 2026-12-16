@@ -318,3 +318,9 @@
    the MCP server. Reacting needs write access; only readers of the item see its reactions. Display
    names are now limited to 100 characters. Reviewed by Sonnet, GPT 6.1 Sol (three rounds) and
    Claude Opus (standing in for Sol's last round).
+66. **Login hardening from the access audit** (2026-12-16, a GPT 6.1 Sol audit). Every write
+   checks the browser session again inside its transaction, so a revoked session can't finish a
+   slow request; logins to passwordless accounts spend the same bcrypt time as others; a password
+   reset by mail also unlinks external logins and ends personal bot tokens and the account's invite
+   links (default taken, see QUESTIONS.md). Lock order is users, then sessions, then teams and
+   boards. Reviewed by Sonnet, GPT 6.1 Sol and Claude Opus (two rounds, standing in for Sol).
