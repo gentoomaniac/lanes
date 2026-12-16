@@ -162,7 +162,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/register` | `{email, name, password, invite_token?}` → user, sets cookie |
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
-| `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, color_theme, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, see "Colour themes") |
+| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{id}` | bot accounts, see "Bot accounts": list my bots (`?team_id=` the team's, for its owners and admins) / create `{name, team_id?}` / rename or `{disabled}` / delete; login session only |
@@ -215,10 +215,10 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, link_previews_enabled, link_preview_cache_mb, default_color_theme, smtp_*, public_url, mail_enabled}` plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
-| `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot` and the `bot_owner`'s name) / create `{name, email, password}`; the user must change the password on first login |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, default_color_theme, smtp_*, public_url, mail_enabled}` plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
+| `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot`, the `bot_owner`'s name, `storage_used_bytes` and the own `storage_limit_mb`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
-| `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}` (a bot takes only `deactivated`: 400 for the others); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
+| `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password, storage_limit_mb}` (a bot takes only `deactivated` and `storage_limit_mb`: 400 for the others; `storage_limit_mb` is a number of MiB, 0 for unlimited, `null` for the server setting); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
 | `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
@@ -1423,6 +1423,22 @@ Built. Files of cards and photos for board backgrounds.
   multipart framing. Response: `{id, card_id, filename, content_type, size_bytes, uploaded_by,
   created_at}`; the card detail has them as `attachments`, the card summaries on the board have
   `attachment_count` and `cover_attachment_id`.
+- **Storage quota.** The server setting `storage_limit_mb` (MiB per user, 0 = unlimited, the
+  default) and the per-user override `users.storage_limit_mb` (NULL = follow the setting, 0 =
+  unlimited; set by instance admins in `PATCH /api/admin/users/{id}`). A user's usage is the sum of
+  `size_bytes` of the `attachments` and `background_photos` rows with `uploaded_by` = the user.
+  Avatars (one small fixed-size picture) and link preview pictures (fetched by the server) do not
+  count, and neither do the files of a Trello import, which has its own download budgets. A bot is
+  a user row of its own, so its uploads count against the bot, with the server default unless an
+  admin gave that bot a limit; its owner's usage is not affected. The check runs inside the
+  upload's transaction, after the file is stored: `receiveAttachment` and the photo upload lock
+  the uploader's row `FOR NO KEY UPDATE` (which conflicts with the `FOR SHARE` every request takes
+  on its actor, so the uploads of one user take turns), then `requireStorageFor` adds the new size
+  to the usage and answers `403` "Your storage limit of N MiB is used up; delete files or ask an
+  admin" when it exceeds the limit. The refusal takes the existing failure path, which removes the
+  stored file. The disk space check (`MIN_FREE_DISK_MB`, `507`) is done before, by the store. The
+  Users tab of the admin page shows the usage and edits the override; `GET /api/me` and the
+  profile show the own usage and effective limit.
 - **Download.** `GET /api/attachments/{id}` needs the reader role of the board, so world
   boards work logged out. It uses `http.ServeContent` (Range, `If-None-Match`; the ETag is the
   attachment id, `Cache-Control: private, no-cache`). The type is **sniffed from the first 512

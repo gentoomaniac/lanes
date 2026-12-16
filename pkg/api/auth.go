@@ -262,8 +262,20 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *user) error {
 	return nil
 }
 
-func (s *Server) getMe(w http.ResponseWriter, _ *http.Request, me *user) error {
-	writeJSON(w, http.StatusOK, me)
+// meResponse is the user with their storage usage, which the profile shows.
+type meResponse struct {
+	*user
+	// StorageUsedBytes is what the user uploaded, StorageLimitMB their quota in MiB (0: none).
+	StorageUsedBytes int64 `json:"storage_used_bytes"`
+	StorageLimitMB   int   `json:"storage_limit_mb"`
+}
+
+func (s *Server) getMe(w http.ResponseWriter, r *http.Request, me *user) error {
+	usedBytes, limitMB, err := storageUsage(r.Context(), s.db, me.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, meResponse{user: me, StorageUsedBytes: usedBytes, StorageLimitMB: limitMB})
 	return nil
 }
 

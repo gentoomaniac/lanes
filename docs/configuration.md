@@ -25,6 +25,14 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `TRUSTED_PROXIES` | empty (the pod sets loopback) | Comma separated IP addresses and CIDR ranges of the reverse proxies in front of Lanes; their `X-Forwarded-For` is believed, so rate limits and logs see the real client; see [Client address](#client-address) |
 | `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
 
+**Storage quota.** Instance admins can limit what each user keeps uploaded (server setting
+`storage_limit_mb`, in MiB, on the General tab; 0, the default, is unlimited) and give single users
+their own limit in the Users tab (0 for unlimited, empty to follow the server setting). It counts
+the attachments and board background photos the user uploaded; avatars and link preview pictures
+do not count. An upload over the limit is refused with `403`, existing files stay. A bot has its
+own usage and limit (the server setting unless an admin gave it one). People see their usage in
+their profile. The free disk space check (`MIN_FREE_DISK_MB`) applies in addition.
+
 **Link previews.** A card whose title or description holds web addresses shows a preview (picture,
 title, description, site). The server fetches the pages itself (only public addresses on ports 80
 and 443, at most 60 pages per minute) and stores the pictures, so browsers never contact the
