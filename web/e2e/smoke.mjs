@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { crc32, deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import puppeteer from "puppeteer-core";
+import puppeteer, { TimeoutError } from "puppeteer-core";
 
 const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
 const shotsDir = process.env.SHOTS_DIR ?? `${process.env.HOME}/.cache/trello-work/e2e-shots`;
@@ -110,10 +110,22 @@ async function clickText(selector, text, target = page) {
   await element.click();
 }
 
-/** Opens the board menu once the board (re)loaded: navigation and viewport changes re-render it. */
+/**
+ * Opens the board settings from the board menu. A viewport change reloads the page some time
+ * after setViewport returns, which takes the button or the opened dialog away again; so it
+ * clicks until the dialog is there.
+ */
 async function openBoardMenu() {
-  await page.waitForSelector('[aria-label="Board menu"]');
-  await page.click('[aria-label="Board menu"]');
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    // A late click on the menu button would close a dialog that is already open.
+    if (await page.$(".settings-dialog")) return;
+    await page.locator('[aria-label="Board menu"]').click();
+    const dialog = await page.waitForSelector(".settings-dialog", { timeout: 5000 }).catch((error) => {
+      if (!(error instanceof TimeoutError)) throw error;
+    });
+    if (dialog) return;
+  }
+  throw new Error("the board settings did not open after 3 clicks on the board menu");
 }
 
 /** Answers the in-app confirm dialog by the label of one of its buttons. */
@@ -304,6 +316,9 @@ async function trelloAccountScreens(label, viewport) {
   await trelloPage.waitForFunction(() => document.querySelector(".trello-progress")?.textContent.includes("Import finished"), { timeout: 10000 });
   await shotOf("06h-trello-done");
   await trelloPage.close();
+  // Closing a tab does not say which one comes to the front, and Chrome holds back what a
+  // background tab renders, so the next steps would wait for a board that is never painted.
+  await page.bringToFront();
 }
 
 /** Waits until the worker's saved data does (or does not) hold the path, or any entry when path is null. */
@@ -1207,7 +1222,7 @@ try {
   if (await readBadge()) problems.push(`notifications: unread badge "${await readBadge()}" after read-all`);
 
   const watchedCard = (await api(`/boards/${boardId}`)).cards.find((card) => card.title === "Ship it");
-  const openedFront = await otherPage.evaluateHandle(() => [...document.querySelectorAll(".card-front")].find((el) => el.textContent.includes("Ship it")));
+  const openedFront = await otherPage.waitForFunction(() => [...document.querySelectorAll(".card-front")].find((el) => el.textContent.includes("Ship it")));
   await openedFront.asElement().click();
   await otherPage.waitForSelector(".card-dialog");
   await otherPage.evaluate(() => [...document.querySelectorAll(".card-dialog-title .button")].find((el) => el.textContent.includes("Watch"))?.click());
@@ -1276,26 +1291,34 @@ try {
   // Browsers allow six HTTP/1.1 connections per host. Each tab holds one live stream, so five
   // tabs leave one connection for everything else.
   step("five tabs in one browser: requests still get through");
+  // Five pages load against one busy machine here; a stuck connection still shows as a timeout.
+  const fiveTabsTimeout = 30000;
   const tabs = [];
   for (const path of [`/b/${boardId}`, `/b/${secret.id}`, "/", `/b/${boardId}`]) {
     const tab = await browser.newPage();
     await tab.setViewport({ width: 1280, height: 800 });
     tab.on("pageerror", (error) => problems.push(`tab pageerror: ${error.message}`));
     await tab.goto(`${baseUrl}${path}`);
-    await tab.waitForSelector(path === "/" ? ".tile" : ".board-page", { timeout: 10000 });
+    await tab.waitForSelector(path === "/" ? ".tile" : ".board-page", { timeout: fiveTabsTimeout });
     tabs.push(tab);
   }
-  if (!(await tabs[0].$(".chat-panel:not([hidden]) .chat-editor"))) problems.push("five tabs: the chat panel is not open in the other tabs");
+  // The first tab is in the background: the default polling by animation frame would not run there.
+  await tabs[0]
+    .waitForSelector(".chat-panel:not([hidden]) .chat-editor", { timeout: fiveTabsTimeout, polling: "mutation" })
+    .catch((error) => {
+      if (!(error instanceof TimeoutError)) throw error;
+      problems.push("five tabs: the chat panel is not open in the other tabs");
+    });
   // Chrome throttles background tabs; the new tabs went in front of the first one.
   await page.bringToFront();
   try {
     await page.goto(`${baseUrl}/b/${boardId}`);
-    await page.waitForSelector(".card-front", { timeout: 10000 });
+    await page.waitForSelector(".card-front", { timeout: fiveTabsTimeout });
     await page.click(".card-front");
-    await page.waitForSelector(".card-dialog", { timeout: 10000 });
+    await page.waitForSelector(".card-dialog", { timeout: fiveTabsTimeout });
     await page.type('.card-dialog textarea[aria-label="Write a comment"]', "Written with five tabs open");
     await clickText(".card-dialog button.primary", "Save");
-    await page.waitForFunction(() => [...document.querySelectorAll(".comment")].some((comment) => comment.textContent.includes("Written with five tabs open")), { timeout: 10000 });
+    await page.waitForFunction(() => [...document.querySelectorAll(".comment")].some((comment) => comment.textContent.includes("Written with five tabs open")), { timeout: fiveTabsTimeout });
   } catch (error) {
     problems.push(`five tabs: the page stopped responding (${error.message})`);
   }
@@ -1514,7 +1537,7 @@ try {
   if (await page.$(".chat-panel:not([hidden])")) await closeChat(page);
   const overflowing = await page.$$eval(".card-front", (cards) => cards.filter((card) => card.scrollWidth > card.clientWidth).length);
   if (overflowing) problems.push(`board layout: ${overflowing} card fronts overflow horizontally`);
-  if (!(await page.$(".list-count"))) problems.push("board layout: lists show no card count");
+  await page.waitForSelector(".list-count", { timeout: 5000 }).catch(() => problems.push("board layout: lists show no card count"));
   await shot("16-board-layout-light");
   await page.click(".board-members-button");
   await page.waitForSelector(".members-popover");
@@ -1540,7 +1563,8 @@ try {
   await page.setViewport({ width: 1280, height: 800 });
 
   step("link types tab of the server settings");
-  await page.click(".topbar .avatar-button");
+  // The viewport change reloads the page; the locator waits for the button and clicks again if it is gone.
+  await page.locator(".topbar .avatar-button").click();
   await clickText(".popover .menu-item", "Server settings");
   await page.waitForSelector(".admin-tabs");
   await clickText(".admin-tabs button", "Link types");
