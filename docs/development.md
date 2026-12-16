@@ -1,7 +1,7 @@
 # Development
 
 ```
-make check   # gofumpt, go vet, tests against a throwaway Postgres, frontend unit tests, type check and build
+make check   # gofumpt, go vet, tests against a throwaway Postgres, frontend lint, unit tests, type check and build
 make fmt     # format the Go code with gofumpt (the version CI uses)
 make e2e     # browser smoke test with screenshots (needs Chrome)
 make readme-shots  # retake the README screenshots in docs/assets/screenshots from a seeded demo (needs Chrome)
@@ -12,8 +12,12 @@ make backup-test   # back up and restore between throwaway pods and check the da
 ```
 
 The frontend lives in `web/`; `npm run dev` serves it with an `/api` proxy to `LANES_API`
-(default `http://127.0.0.1:8000`). `make e2e` runs a puppeteer smoke test (`web/e2e/`) against
-a throwaway Postgres, `bin/lanes` and the built frontend and saves screenshots; it needs Chrome
+(default `http://127.0.0.1:8000`). `npm run lint` runs oxlint (`web/.oxlintrc.json`): the
+correctness rules plus the React hooks rules, so a missing effect dependency fails `make check`.
+Fix a finding in the code; where leaving a dependency out is intended, a one-line
+`// oxlint-disable-next-line <rule> -- <reason>` is the exception. `make e2e` runs a puppeteer
+smoke test (`web/e2e/`) against a throwaway Postgres, `bin/lanes` and the built frontend and
+saves screenshots; it needs Chrome
 and is not part of `make check`. The script builds its own server binary with `-tags e2e`
 (under `~/.cache/trello-work/`) and starts it with `LANES_E2E_PREVIEW_ADDRESS=127.0.0.1:<port>`:
 only that build can make link previews fetch, from exactly that local address (the test page
