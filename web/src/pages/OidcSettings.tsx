@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "../api";
+import { CopyButton } from "../components/CopyField";
 import { ProviderIcon } from "../components/ProviderIcon";
 import type { ServerSettings } from "../types";
 
@@ -72,22 +73,11 @@ export function OidcSettings() {
 
 /** The redirect address with a button that copies it, shown inside the setup guides. */
 function RedirectAddress({ url }: { url: string }) {
-  const [isCopied, setIsCopied] = useState(false);
   if (!url) return <em>set the public address in the Email tab first</em>;
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setIsCopied(true);
-    } catch {
-      setIsCopied(false);
-    }
-  };
   return (
     <>
       <code>{url}</code>{" "}
-      <button type="button" className="button" onClick={() => void copy()}>
-        {isCopied ? "Copied" : "Copy"}
-      </button>
+      <CopyButton text={url} />
     </>
   );
 }

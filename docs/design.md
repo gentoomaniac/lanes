@@ -859,6 +859,10 @@ stay as the user gave them; "How it is built" lists the choices where they left 
 - Search-as-you-type (cards in the top bar and pickers, people in `UserSearch`) goes through
   `useDebouncedSearch`: 250 ms after the last key, and an answer to an older query never replaces
   the results of the current one, nor brings results back after the query was cleared.
+- Copy buttons (API token, invite link, OIDC redirect address, theme) are `CopyButton` /
+  `CopyField` over `copyText`: `navigator.clipboard` where it exists (HTTPS), else, and when it
+  refuses, a selected temporary field and `execCommand("copy")`, because Lanes often runs on a
+  LAN over HTTP. The button says "Copied" or "Copy failed" for two seconds.
 
 ## API tokens, bot accounts and MCP (all three built)
 

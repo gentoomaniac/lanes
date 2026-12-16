@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CopyButton } from "../components/CopyField";
 import { contrast } from "./colors";
 import { MIN_TEXT_CONTRAST, parseTheme, themeProblem, themeString, themeVariables, type CustomColors, type ThemeSpec } from "./engine";
 import { PRESETS, findPreset } from "./presets";
@@ -101,14 +102,8 @@ export function ThemeSection({ user, instanceTheme, save }: { user: User; instan
     await choose(spec);
   };
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(themeShareText(current));
-      setMessage("Copied the theme and a link to it.");
-    } catch {
-      setMessage("Copying is not allowed here. Select the theme string and copy it by hand.");
-    }
-  };
+  const reportCopy = (isCopied: boolean) =>
+    setMessage(isCopied ? "Copied the theme and a link to it." : "Copying is not allowed here. Select the theme string and copy it by hand.");
 
   const resetToInstance = () => {
     setMessage("");
@@ -138,9 +133,7 @@ export function ThemeSection({ user, instanceTheme, save }: { user: User; instan
       <h3>Share</h3>
       <div className="row">
         <input className="theme-string" readOnly aria-label="Theme string" value={themeString(current)} onFocus={(e) => e.target.select()} />
-        <button className="button" onClick={() => void copy()}>
-          Copy theme
-        </button>
+        <CopyButton text={themeShareText(current)} label="Copy theme" onCopied={reportCopy} />
       </div>
       <div className="row">
         <input className="theme-string" aria-label="Paste a theme" placeholder="Paste a theme string or link" value={pasted} onChange={(e) => setPasted(e.target.value)} />
