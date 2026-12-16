@@ -11,6 +11,7 @@ import (
 const (
 	auditBoardVisibility         = "board.visibility_changed"
 	auditBoardActivityVisibility = "board.activity_visibility_changed"
+	auditBoardLinkPreviews       = "board.link_previews_changed"
 	auditBoardArchived           = "board.archived"
 	auditBoardRestored           = "board.restored"
 	auditBoardTransferred        = "board.transferred"
@@ -39,14 +40,16 @@ const (
 type boardSettings struct {
 	Visibility string
 	Archived   bool
+	// LinkPreviews is whether the board's cards get link previews.
+	LinkPreviews bool
 	// Activity is who sees the board's recorded changes, see activityVisibility.
 	Activity activityVisibility
 }
 
 func readBoardSettings(ctx context.Context, q querier, boardID string) (boardSettings, error) {
 	var settings boardSettings
-	err := q.QueryRow(ctx, `SELECT visibility, archived, activity_editors, activity_viewers, activity_readers FROM boards WHERE id = $1`, boardID).
-		Scan(&settings.Visibility, &settings.Archived, &settings.Activity.Editors, &settings.Activity.Viewers, &settings.Activity.Readers)
+	err := q.QueryRow(ctx, `SELECT visibility, archived, link_previews_enabled, activity_editors, activity_viewers, activity_readers FROM boards WHERE id = $1`, boardID).
+		Scan(&settings.Visibility, &settings.Archived, &settings.LinkPreviews, &settings.Activity.Editors, &settings.Activity.Viewers, &settings.Activity.Readers)
 	return settings, err
 }
 
@@ -69,6 +72,11 @@ func recordBoardSettingChanges(ctx context.Context, tx pgx.Tx, boardID string, b
 	}
 	if after.Activity != before.Activity {
 		if err := record(auditBoardActivityVisibility, auditChange(before.Activity, after.Activity)); err != nil {
+			return err
+		}
+	}
+	if after.LinkPreviews != before.LinkPreviews {
+		if err := record(auditBoardLinkPreviews, auditChange(before.LinkPreviews, after.LinkPreviews)); err != nil {
 			return err
 		}
 	}

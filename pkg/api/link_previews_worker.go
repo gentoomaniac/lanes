@@ -35,6 +35,7 @@ func (s *Server) startLinkPreviewWorkers(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-time.After(linkPreviewSweepInterval):
+			case <-s.previews.sweepNow:
 			}
 		}
 	})
