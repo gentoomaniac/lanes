@@ -80,7 +80,7 @@ keeps the text and buttons at AA whatever is chosen. The artwork always keeps th
 |-------|------|
 | Lanes | The default: slate violet on cool gray. |
 | Violet | The first Lanes look: saturated violet on warm paper. |
-| Olleet | Classic kanban blue, for people coming from older boards. |
+| Ollert | Classic kanban blue, for people coming from older boards. |
 | Ocean | Deep teal with a cool sea-glass page. |
 | Forest | Moss green and soft stone. |
 | Ember | Burnt orange on warm sand. |
@@ -89,8 +89,8 @@ keeps the text and buttons at AA whatever is chosen. The artwork always keeps th
 A custom theme is two or three colours (primary, top bar, optional page); the string, such as
 `#0e7490,#0f3d4c`, can be copied, pasted and shared as a link.
 
-Olleet is a colour scheme only (a saturated blue top bar and primary, light gray-blue page, white
-cards); it is opt-in and carries no marks of any other product.
+Ollert is a colour scheme only (a saturated blue top bar and primary, light gray-blue page,
+white cards); it is opt-in and carries no marks of any other product.
 
 ## Typography
 

@@ -14,7 +14,7 @@ import (
 // canonical spelling. The empty string means "no choice": the instance default applies.
 
 // colorThemePresets are the ids in web/src/theme/presets.ts; a test keeps both lists equal.
-var colorThemePresets = []string{"lanes", "violet", "olleet", "ocean", "forest", "ember", "contrast"}
+var colorThemePresets = []string{"lanes", "violet", "ollert", "ocean", "forest", "ember", "contrast"}
 
 const maxColorThemeBytes = 40
 

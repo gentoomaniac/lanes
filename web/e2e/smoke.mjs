@@ -773,9 +773,9 @@ try {
     );
 
   await openSettingsPage("/settings/preferences");
-  await clickText(".theme-tile", "Olleet");
+  await clickText(".theme-tile", "Ollert");
   await waitForTopbar("rgb(0, 121, 191)");
-  if ((await colorThemeOfMe()) !== "olleet") problems.push("themes: picking a preset is not stored on the server");
+  if ((await colorThemeOfMe()) !== "ollert") problems.push("themes: picking a preset is not stored on the server");
 
   // A custom theme: the contrast list tells how it reads, and a pale primary is adjusted, not allowed to fail.
   await setColor("Primary", "#7a1f5c");
@@ -822,14 +822,14 @@ try {
   await page.goto(`${baseUrl}/?theme=${encodeURIComponent("<script>alert(1)</script>")}`);
   await page.waitForSelector(".topbar");
   if (await page.$(".theme-banner")) problems.push("themes: a malformed shared theme was offered");
-  await page.goto(`${baseUrl}/?theme=olleet`);
+  await page.goto(`${baseUrl}/?theme=ollert`);
   await clickText(".theme-banner button", "Apply");
   await page.waitForSelector(".theme-banner", { hidden: true });
-  if ((await colorThemeOfMe()) !== "olleet") problems.push("themes: Apply did not store the shared theme");
+  if ((await colorThemeOfMe()) !== "ollert") problems.push("themes: Apply did not store the shared theme");
   await page.goto(boardUrl);
 
   // The gallery: a few themes in light, dark and on a phone.
-  for (const id of ["olleet", "violet", "ocean", "contrast"]) {
+  for (const id of ["ollert", "violet", "ocean", "contrast"]) {
     await patchMe({ color_theme: id });
     await page.reload();
     await page.waitForSelector(".card-front");
@@ -839,11 +839,11 @@ try {
     await shot(`07c-theme-${id}-dark`);
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
   }
-  await patchMe({ color_theme: "olleet" });
+  await patchMe({ color_theme: "ollert" });
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await page.reload();
   await page.waitForSelector(".card-front");
-  await shot("07c-theme-olleet-phone");
+  await shot("07c-theme-ollert-phone");
   await page.setViewport({ width: 1280, height: 800 });
   await patchMe({ color_theme: "" });
   await page.reload();
