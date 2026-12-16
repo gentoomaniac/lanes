@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "../api";
+import { newestRequestGuard } from "../newestRequest";
 import { ChatComposer } from "./ChatComposer";
 import { useChatEvents } from "./ChatProvider";
 import { MessageItem } from "./MessageItem";
@@ -13,18 +14,22 @@ export function ThreadView({ channel, parentId }: { channel: ChatChannel; parent
   const [members, setMembers] = useState<ChatMember[]>([]);
   const [error, setError] = useState("");
 
+  const beginThreadRequest = useMemo(newestRequestGuard, []);
+
   const reload = useCallback(async () => {
+    const isNewest = beginThreadRequest();
     try {
       const [loadedParent, loadedReplies] = await Promise.all([
         api.get<ChatMessage>(`/chat/messages/${parentId}`),
         api.get<ChatMessage[]>(`/chat/messages/${parentId}/replies`),
       ]);
+      if (!isNewest()) return;
       setParent(loadedParent);
       setReplies(loadedReplies);
     } catch (problem) {
-      setError(errorMessage(problem));
+      if (isNewest()) setError(errorMessage(problem));
     }
-  }, [parentId]);
+  }, [parentId, beginThreadRequest]);
 
   useEffect(() => {
     setParent(null);

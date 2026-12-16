@@ -4,6 +4,7 @@ import { Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } fr
 import { api, ApiError, errorMessage } from "../api";
 import { backgroundStyle } from "../backgrounds";
 import { Composer } from "../components/Composer";
+import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
 import { useSession } from "../session";
 import type { BoardView, CardSummary, List, MoveResult } from "../types";
@@ -28,6 +29,7 @@ export function BoardPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const [view, setView] = useState<BoardView | null>(null);
+  const isLoaded = useRef(false);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [toast, setToast] = useState("");
   const [settings, setSettings] = useState<BoardContextValue["settings"]>(null);
@@ -35,17 +37,25 @@ export function BoardPage() {
   const [archiveVersion, setArchiveVersion] = useState(0);
   const archiveChanged = useCallback(() => setArchiveVersion((version) => version + 1), []);
   const [searchParams, setSearchParams] = useSearchParams();
+  isLoaded.current = view !== null;
   const filter = useMemo(() => parseFilter(searchParams), [searchParams]);
   const setFilter = useCallback((next: CardFilter) => setSearchParams(filterToParams(next), { replace: true }), [setSearchParams]);
 
+  // The initial load, reloads and event refetches share one guard: an older answer, or one for
+  // the board we left, must not replace newer state.
+  const beginBoardRequest = useMemo(newestRequestGuard, []);
+
   const reload = useCallback(async () => {
+    const isNewest = beginBoardRequest();
     try {
-      setView(await api.get<BoardView>(`/boards/${boardId}`));
+      const loaded = await api.get<BoardView>(`/boards/${boardId}`);
+      if (!isNewest()) return;
+      setView(loaded);
       setLoadError(null);
     } catch (e) {
-      setLoadError(e instanceof ApiError ? e : new ApiError(0, errorMessage(e)));
+      if (isNewest()) setLoadError(e instanceof ApiError ? e : new ApiError(0, errorMessage(e)));
     }
-  }, [boardId]);
+  }, [boardId, beginBoardRequest]);
 
   useEffect(() => {
     setView(null);
@@ -69,14 +79,18 @@ export function BoardPage() {
       isRefetchQueued.current = true;
       return;
     }
+    const isNewest = beginBoardRequest();
     try {
-      setView(await api.get<BoardView>(`/boards/${boardId}`));
+      const loaded = await api.get<BoardView>(`/boards/${boardId}`);
+      if (isNewest()) setView(loaded);
     } catch (e) {
-      // The board is gone or no longer visible to this user. Other failures keep the current view.
+      if (!isNewest()) return;
+      // The board is gone or no longer visible to this user. Other failures keep the current view,
+      // unless there is none yet: the refetch outdated the first load, so nothing else would show them.
       if (e instanceof ApiError && e.status === 404) navigate("/", { state: { notice: "That board is no longer available to you." } });
-      if (e instanceof ApiError && e.status === 401) setLoadError(e);
+      else if ((e instanceof ApiError && e.status === 401) || !isLoaded.current) setLoadError(e instanceof ApiError ? e : new ApiError(0, errorMessage(e)));
     }
-  }, [boardId, navigate]);
+  }, [boardId, navigate, beginBoardRequest]);
 
   // Visitors without a login read a world board but get no live stream.
   const isLive = useBoardEvents(user ? boardId : undefined, (event) => {

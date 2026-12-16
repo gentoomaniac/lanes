@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMatch } from "react-router";
 import { api, clientId } from "../api";
+import { newestRequestGuard } from "../newestRequest";
 import { followChat, RESYNC } from "../liveEvents";
 import { OPEN_CHAT_EVENT } from "../notifications/NotificationBell";
 import type { ChatChannel, ChatEvent } from "./types";
@@ -70,9 +71,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const listeners = useRef(new Set<(event: ChatEvent) => void>());
   const refreshTimer = useRef<ReturnType<typeof setTimeout>>();
 
+  const beginChannelsRequest = useMemo(newestRequestGuard, []);
   const loadChannels = useCallback(() => {
-    api.get<ChatChannel[]>("/chat/channels").then(setChannels, () => {});
-  }, []);
+    const isNewest = beginChannelsRequest();
+    api.get<ChatChannel[]>("/chat/channels").then((loaded) => isNewest() && setChannels(loaded), () => {});
+  }, [beginChannelsRequest]);
 
   const refreshChannels = useCallback(() => {
     clearTimeout(refreshTimer.current);
