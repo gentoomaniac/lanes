@@ -1067,6 +1067,7 @@ try {
   await otherPage.setViewport({ width: 1280, height: 800 });
   otherPage.on("pageerror", (error) => problems.push(`other pageerror: ${error.message}`));
   await otherPage.goto(`${baseUrl}/register`);
+  await otherPage.waitForSelector('input[autocomplete="name"]');
   await otherPage.type('input[autocomplete="name"]', "Olive Observer");
   await otherPage.type('input[type="email"]', `obs-${unique}@example.com`);
   await otherPage.type('input[type="password"]', "correct horse battery");
