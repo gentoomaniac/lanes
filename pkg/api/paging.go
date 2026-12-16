@@ -23,6 +23,10 @@ func pageParams(r *http.Request, defaultLimit, maxLimit int) (limit int, before 
 	return limit, before, nil
 }
 
+// activityPageSize is how many items the activity feeds return, as page size and as the most a
+// client may ask for. It is its own number so that the comment page size can change alone.
+const activityPageSize = 50
+
 // pageLimit reads the limit query parameter.
 func pageLimit(r *http.Request, defaultLimit, maxLimit int) (int, error) {
 	raw := r.URL.Query().Get("limit")

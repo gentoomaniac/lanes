@@ -35,7 +35,7 @@ func (s *Server) registerMyFeedRoutes() {
 // shows up only while the user can still read it and its activity setting lets the user see its
 // changes (canReadSQL), so leaving a board or losing the view of its activity hides the rows.
 func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user) error {
-	limit, err := pageLimit(r, commentPageSize, commentPageSize)
+	limit, err := pageLimit(r, activityPageSize, activityPageSize)
 	if err != nil {
 		return err
 	}

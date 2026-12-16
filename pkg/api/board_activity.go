@@ -108,7 +108,7 @@ func (s *Server) listBoardActivity(w http.ResponseWriter, r *http.Request, me *u
 	} else if !ok {
 		return errForbidden
 	}
-	limit, err := pageLimit(r, commentPageSize, commentPageSize)
+	limit, err := pageLimit(r, activityPageSize, activityPageSize)
 	if err != nil {
 		return err
 	}
