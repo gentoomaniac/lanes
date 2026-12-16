@@ -16,15 +16,14 @@ export function launchBrowser() {
 }
 
 /**
- * Collects what the page does wrong into `problems`: uncaught errors and console errors. The 401 of
- * GET /api/me for logged-out visitors is always expected; `isExpected(text)` says what else is.
- * `label` names the page in the messages when a script has several.
+ * Collects what the page does wrong into `problems`: uncaught errors and console errors, except
+ * the ones `isExpected(text)` accepts. `label` names the page in the messages when a script has
+ * several.
  */
 export function watchPage(page, problems, { label = "", isExpected = () => false } = {}) {
   const where = label ? ` (${label})` : "";
   page.on("console", (message) => {
-    const text = message.text();
-    if (message.type() === "error" && !text.includes("401") && !isExpected(text)) problems.push(`console${where}: ${text}`);
+    if (message.type() === "error" && !isExpected(message.text())) problems.push(`console${where}: ${message.text()}`);
   });
   page.on("pageerror", (error) => problems.push(`pageerror${where}: ${error.message}`));
 }
