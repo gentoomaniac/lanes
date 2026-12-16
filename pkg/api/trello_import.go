@@ -40,12 +40,6 @@ const (
 	// importFinishTimeout bounds recording the end of an import, which runs even when the
 	// server is stopping.
 	importFinishTimeout = 5 * time.Second
-
-	// trelloHeartbeatInterval is how often a server says that its jobs are alive, and how often
-	// it looks for jobs whose server is gone.
-	trelloHeartbeatInterval = 30 * time.Second
-	// trelloHeartbeatTimeout is how old a heartbeat may be before the job counts as abandoned.
-	trelloHeartbeatTimeout = 2 * time.Minute
 )
 
 const (
@@ -262,8 +256,8 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 		return err
 	}
 	var importID string
-	err = s.db.QueryRow(r.Context(), `INSERT INTO trello_imports (user_id, status, boards, owner) VALUES ($1, 'queued', $2, $3) RETURNING id`,
-		me.ID, rawBoards, s.instanceID).Scan(&importID)
+	err = s.db.QueryRow(r.Context(), `INSERT INTO trello_imports (user_id, status, boards) VALUES ($1, 'queued', $2) RETURNING id`,
+		me.ID, rawBoards).Scan(&importID)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return newError(http.StatusConflict, "an import of yours is still waiting or running")
@@ -276,7 +270,7 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 	select {
 	case s.trelloQueue <- job:
 	default:
-		s.failTrelloImport(r.Context(), importID, "The server has too many imports waiting.", false)
+		s.failTrelloImport(r.Context(), importID, "The server has too many imports waiting.")
 		return newError(http.StatusServiceUnavailable, "busy, try again later")
 	}
 	view, err := s.loadTrelloImport(r.Context(), me.ID, importID)
@@ -288,10 +282,8 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 }
 
 // failTrelloImport ends an import that is queued or running, deletes the staged files and the
-// token like a normal end would, and says whether it did. With onlyIfAbandoned the heartbeat is
-// checked in the same statement that fails the job, so a job whose server is alive is never
-// failed by another server that looked a moment too early.
-func (s *Server) failTrelloImport(ctx context.Context, importID, reason string, onlyIfAbandoned bool) bool {
+// token like a normal end would, and says whether it did.
+func (s *Server) failTrelloImport(ctx context.Context, importID, reason string) bool {
 	var staged []string
 	var isFailed bool
 	// The token goes in the transaction that frees the user's slot: a new import or connection
@@ -299,7 +291,7 @@ func (s *Server) failTrelloImport(ctx context.Context, importID, reason string, 
 	// after a deadlock: what it found is taken from the last run only, so files the first run
 	// saw are never deleted on account of a run that was rolled back.
 	err := s.inTx(ctx, func(tx pgx.Tx) (err error) {
-		staged, isFailed, err = failTrelloImportIn(ctx, tx, importID, reason, onlyIfAbandoned)
+		staged, isFailed, err = failTrelloImportIn(ctx, tx, importID, reason)
 		return err
 	})
 	if err != nil {
@@ -312,16 +304,15 @@ func (s *Server) failTrelloImport(ctx context.Context, importID, reason string, 
 
 // failTrelloImportIn fails the import in the transaction and returns its staged file keys, which
 // the caller deletes once the transaction has committed; none, and false, when the import was not
-// queued or running (or not abandoned).
-func failTrelloImportIn(ctx context.Context, tx pgx.Tx, importID, reason string, onlyIfAbandoned bool) (staged []string, isFailed bool, err error) {
+// queued or running.
+func failTrelloImportIn(ctx context.Context, tx pgx.Tx, importID, reason string) (staged []string, isFailed bool, err error) {
 	var userID string
 	err = tx.QueryRow(ctx,
 		`WITH old AS (SELECT staged_keys FROM trello_imports WHERE id = $1 FOR UPDATE)
 		 UPDATE trello_imports t SET status = 'failed', error = $2, finished_at = now(), staged_keys = '{}'
 		 FROM old
 		 WHERE t.id = $1 AND t.status IN ('queued', 'running')
-		   AND (NOT $3 OR t.heartbeat_at < now() - make_interval(secs => $4))
-		 RETURNING t.user_id, old.staged_keys`, importID, reason, onlyIfAbandoned, trelloHeartbeatTimeout.Seconds()).Scan(&userID, &staged)
+		 RETURNING t.user_id, old.staged_keys`, importID, reason).Scan(&userID, &staged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -345,10 +336,10 @@ func (s *Server) releaseStagedFiles(ctx context.Context, importID string) {
 	s.removeFiles(ctx, staged)
 }
 
-// startTrelloImportWorkers runs the workers that take imports from the queue, and the heartbeat
-// that tells the other servers that their jobs are alive.
+// startTrelloImportWorkers fails the imports that the last run of the server left behind and
+// runs the workers that take imports from the queue.
 func (s *Server) startTrelloImportWorkers(ctx context.Context) {
-	s.reapAbandonedTrelloImports(ctx)
+	s.failInterruptedTrelloImports(ctx)
 	for range maxRunningTrelloImports {
 		s.workers.start("Trello import", func() {
 			for {
@@ -361,41 +352,24 @@ func (s *Server) startTrelloImportWorkers(ctx context.Context) {
 			}
 		})
 	}
-	s.workers.start("Trello import heartbeat", func() {
-		ticker := time.NewTicker(trelloHeartbeatInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				_, err := s.db.Exec(ctx, `UPDATE trello_imports SET heartbeat_at = now() WHERE owner = $1 AND status IN ('queued', 'running')`, s.instanceID)
-				if err != nil && ctx.Err() == nil {
-					log.Error().Err(err).Msg("send the Trello import heartbeat")
-				}
-				s.reapAbandonedTrelloImports(ctx)
-			case <-ctx.Done():
-				return
-			}
-		}
-	})
 }
 
-// reapAbandonedTrelloImports fails the imports whose server stopped sending heartbeats. Jobs of
-// a server that is alive are left alone, so several servers can share one database.
-func (s *Server) reapAbandonedTrelloImports(ctx context.Context) {
-	rows, err := s.db.Query(ctx,
-		`SELECT id FROM trello_imports
-		 WHERE status IN ('queued', 'running') AND heartbeat_at < now() - make_interval(secs => $1)`, trelloHeartbeatTimeout.Seconds())
+// failInterruptedTrelloImports fails the imports that are still queued or running when the
+// server starts. There is one server process, and the queue lives in its memory, so a restart
+// ended them; nothing resumes them.
+func (s *Server) failInterruptedTrelloImports(ctx context.Context) {
+	rows, err := s.db.Query(ctx, `SELECT id FROM trello_imports WHERE status IN ('queued', 'running')`)
 	if err != nil {
-		log.Error().Err(err).Msg("look for abandoned Trello imports")
+		log.Error().Err(err).Msg("look for interrupted Trello imports")
 		return
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		log.Error().Err(err).Msg("look for abandoned Trello imports")
+		log.Error().Err(err).Msg("look for interrupted Trello imports")
 		return
 	}
 	for _, importID := range ids {
-		s.failTrelloImport(ctx, importID, "The server stopped during the import.", true)
+		s.failTrelloImport(ctx, importID, "The import was interrupted by a server restart. Start it again.")
 	}
 }
 
@@ -416,7 +390,7 @@ type trelloImportJob struct {
 }
 
 func (j *trelloImportJob) run(serverCtx context.Context) {
-	tag, err := j.s.db.Exec(serverCtx, `UPDATE trello_imports SET status = 'running', heartbeat_at = now() WHERE id = $1 AND status = 'queued'`, j.id)
+	tag, err := j.s.db.Exec(serverCtx, `UPDATE trello_imports SET status = 'running' WHERE id = $1 AND status = 'queued'`, j.id)
 	if err != nil || tag.RowsAffected() == 0 {
 		return // cancelled while it waited, or the server is stopping
 	}

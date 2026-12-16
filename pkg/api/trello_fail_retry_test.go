@@ -23,7 +23,7 @@ func TestFailingAnImportNeverDeletesFilesOfARolledBackAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := pool.QueryRow(ctx,
-		`INSERT INTO trello_imports (user_id, status, boards, owner, staged_keys) VALUES ($1, 'running', '[]', 'test', '{file-1}') RETURNING id`,
+		`INSERT INTO trello_imports (user_id, status, boards, staged_keys) VALUES ($1, 'running', '[]', '{file-1}') RETURNING id`,
 		userID).Scan(&importID)
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func TestFailingAnImportNeverDeletesFilesOfARolledBackAttempt(t *testing.T) {
 			// The import finished for real between the attempts: its files belong to a board now.
 			mustExec(t, pool, `UPDATE trello_imports SET status = 'done', staged_keys = '{}' WHERE id = $1`, importID)
 		}
-		staged, isFailed, err = failTrelloImportIn(ctx, tx, importID, "gone", false)
+		staged, isFailed, err = failTrelloImportIn(ctx, tx, importID, "gone")
 		if err == nil && attempts == 1 {
 			if len(staged) != 1 || !isFailed {
 				t.Errorf("the first attempt found %v, %v", staged, isFailed)

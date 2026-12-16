@@ -3,7 +3,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"math"
@@ -87,8 +86,6 @@ type Server struct {
 	trelloStartLimit *rateLimiter
 	// previews holds the link preview addresses that wait for a worker, see link_previews.go.
 	previews *linkPreviewJobs
-	// instanceID names this server process in the rows of the jobs it runs.
-	instanceID string
 	// passwordCost is the bcrypt cost of new password hashes.
 	passwordCost int
 	// downloadBytesPerImport and downloadBytesPerDay are the download budgets of Trello imports.
@@ -178,7 +175,6 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		avatarLimit:            newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),
 		trelloQueue:            make(chan *trelloImportJob, maxQueuedTrelloImports),
 		trelloStartLimit:       newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
-		instanceID:             rand.Text(),
 		trustedProxies:         cfg.TrustedProxies,
 		passwordCost:           opts.PasswordCost,
 		downloadBytesPerImport: opts.DownloadBytesPerImport,
