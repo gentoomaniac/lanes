@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -26,6 +27,17 @@ const (
 // answer takes as long as for a wrong password and does not tell whether the account exists.
 // It is a bcrypt hash of a random string at bcrypt.DefaultCost.
 const dummyPasswordHash = "$2a$10$RjhtD96HHzsTKqgm1.EU8.sAJYkzg1ElUwdXf3D6Mvv/VbzsFf642"
+
+// passwordMatches checks a login password against the stored hash. An account without a password
+// (noPasswordHash, signs in through a provider) is compared with the dummy hash like an unknown
+// email, so that the answer does not take less time and tell it from one; it never matches.
+func passwordMatches(passwordHash, password string) bool {
+	if passwordHash == noPasswordHash {
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(password))
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) == nil
+}
 
 // accountKey is what the login limits count an email by: a hash, so that the memory per key is
 // fixed and the log can name the account without revealing the address.

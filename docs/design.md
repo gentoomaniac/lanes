@@ -3124,7 +3124,9 @@ counted by `Server.clientIP`, see "Client address" below.
   (a flood of 50,000 distinct emails, which the per-address limits make slow), a made-up email
   is never throttled while a real account is after ten failures, so someone who sent that flood
   can tell them apart at the cost of ten tries per email. An unknown email gets the same `401 wrong email or password` after a
-  compare with a fixed dummy bcrypt hash of the default cost, and the same `429`. Timing under
+  compare with a fixed dummy bcrypt hash of the default cost, and the same `429`; an account
+  without a password (SSO-only, hash `!`) gets that same dummy compare and then the same 401
+  (`passwordMatches`), so its quick bcrypt rejection does not tell it from an unknown email. Timing under
   concurrency: a wrong password for an account waits on the user row lock, a made-up email has no
   row, so concurrent requests would tell them apart. Both paths therefore take a per-email lock
   first (`emailLocks`: 256 striped locks keyed by the first byte of the email hash, so memory is

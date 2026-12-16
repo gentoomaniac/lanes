@@ -20,6 +20,22 @@ func TestDummyPasswordHashCostsAsMuchAsARealOne(t *testing.T) {
 	}
 }
 
+// TestAccountWithoutPasswordIsComparedWithTheDummyHash: the check must not return before it spent
+// a bcrypt comparison, whose cost (tens of milliseconds) is far above the bound used here.
+func TestAccountWithoutPasswordIsComparedWithTheDummyHash(t *testing.T) {
+	t.Parallel()
+	const bcryptFloor = 5 * time.Millisecond
+	for _, password := range []string{"", "!", "some-password"} {
+		start := time.Now()
+		if passwordMatches(noPasswordHash, password) {
+			t.Errorf("an account without a password matched %q", password)
+		}
+		if elapsed := time.Since(start); elapsed < bcryptFloor {
+			t.Errorf("answered in %v for %q: the dummy comparison did not run", elapsed, password)
+		}
+	}
+}
+
 func TestAddressBucket(t *testing.T) {
 	t.Parallel()
 	tests := map[string]string{
