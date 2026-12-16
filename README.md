@@ -48,6 +48,8 @@
 - Comments, attachments with image previews, and link previews that Lanes fetches itself, so
   your browser never contacts the linked site
 - Card links (blocks, relates to, parent of) with your own link types
+- Emoji reactions on cards, comments and chat messages, shown on the board with a quick `+`
+- Table and calendar views of every board, and one page with your cards across all boards
 - Card search, a filter by label, member and due date, and an archive to restore from
 - Board and card templates: mark a board or card as a template and start new ones from it
 
@@ -55,13 +57,17 @@
 - Personal and team boards: every board has an owner, an account or a team
 - Members edit, viewers read; visibility is members only, everyone on the instance, or anyone
   with the link, no login needed
-- Avatars, invitations, registration modes (open, invite-only, admin-created), password reset
-  by email
+- Login with a password, Google, GitHub or any OIDC provider; linked logins in the profile
+- Avatars, invite links, registration modes (open, invite-only, admin-created), password reset
+  by email, and "Sign out everywhere" for the breach case
+- Bot accounts with their own API tokens and icons, shown together with their owner
 
 **Working together**
 - Live updates: everybody on a board sees changes at once
-- A chat side panel with channels, threads, `#card` links and `@mentions`
-- Activity log, notifications and desktop notifications for chat and card updates (HTTPS or localhost)
+- A chat side panel with channels, threads, `#card` links, `@mentions`, files, pasted images and
+  typing indicators
+- A board activity view, a notifications page for everything that concerns you, and desktop
+  notifications for chat and card updates (HTTPS or localhost)
 
 **Getting data in and out**
 - Trello import, from a board's JSON export or a whole account through the Trello API, with
@@ -76,17 +82,21 @@
 - Installable as an app on Android, with offline reading of the boards you opened
 
 **Running it**
-- An admin area for users, boards, invites and server settings
-- Password confirmation for risky changes like making a board public, and support for running
-  behind a reverse proxy (`TRUSTED_PROXIES`)
-- Tests on every push; tagged releases ship binaries and images on ghcr.io
+- Settings pages for users, boards, invites and the server, with an audit log, user activity and
+  a per-user storage quota
+- Password confirmation for risky changes like making a board public, login throttling, and
+  HTTPS either behind a reverse proxy (`TRUSTED_PROXIES`) or served by Lanes itself
+- Backup and restore (`make backup` for the podman pod), a clean shutdown, and Prometheus
+  metrics
+- Tests on every pull request; tagged releases ship binaries and images on ghcr.io
 
 ## What's next
 
-Lanes is under active development. Next up: login throttling, a clean shutdown, backup and restore,
-bot accounts, a per-user storage quota, a new card view, login through OIDC, reverse proxy and TLS
-settings, user activity for admins, an audit log, a board activity view,
-server metrics and settings pages. The full queue is in [TASKS.md](TASKS.md).
+Lanes is under active development. The next release, 0.6.0, brings settings pages in one layout,
+colour themes per board, a "Recently viewed" row on the home page, and card numbers with board
+slugs, so a card can be named `#LT-42` in chat and out loud. Later: syncing a board with GitHub
+Projects, linked Trello boards, a personal inbox and automation rules. The full queue is in
+[TASKS.md](TASKS.md).
 
 ## Quick start
 
