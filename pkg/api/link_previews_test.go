@@ -63,7 +63,7 @@ type previewFixture struct {
 
 func newPreviewFixture(t *testing.T) previewFixture {
 	t.Helper()
-	e := newEnvWithFetcher(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, localFetcher())
+	e := newEnvWithWorkers(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, localFetcher())
 	f := attachmentFixture{boardFixture: newBoardFixture(e), e: e}
 	f.bob, f.cleo, f.eve = e.register("bob"), e.register("cleo"), e.register("eve")
 	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "bob@example.com", "role": "editor"})
@@ -286,7 +286,7 @@ func TestLinkPreviewsCanBeTurnedOff(t *testing.T) {
 }
 
 func TestLinkPreviewsNeverReachTheLocalNetwork(t *testing.T) {
-	e := newEnv(t) // the server's own fetcher: the guard is as in production
+	e := newEnvWithWorkers(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, nil) // the server's own fetcher: the guard is as in production
 	site := newPreviewSite(t, http.StatusOK)
 	f := newBoardFixture(e)
 	f.addCard(f.todo, site.URL+"/local")

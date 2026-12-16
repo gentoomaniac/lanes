@@ -67,3 +67,6 @@ Test environments (`newEnv` in `pkg/api/helpers_test.go`) hash passwords with `b
 through `api.Options` (see `export_test.go`): at the production cost bcrypt under the race
 detector took most of the 15 minutes the `pkg/api` suite needed. One test keeps the production
 cost covered. `go test -race ./pkg/api` now takes about 1.5 minutes.
+
+`newEnv` also leaves out the background workers (notification jobs, Trello imports, link
+previews) with `api.Options.NoWorkers`; tests that need them use `newEnvWithWorkers`.

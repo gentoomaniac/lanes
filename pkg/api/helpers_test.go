@@ -39,11 +39,12 @@ func newEnv(t *testing.T) *env {
 
 func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
 	t.Helper()
-	return newEnvWithFetcher(t, cfg, nil)
+	return newEnvWithOptions(t, cfg, api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true})
 }
 
-// newEnvWithFetcher is newEnvWithConfig with the link preview fetcher given (nil: the server's own).
-func newEnvWithFetcher(t *testing.T, cfg config.Config, fetcher *linkpreview.Fetcher) *env {
+// newEnvWithWorkers is newEnvWithConfig with the background workers running, which the tests of
+// link previews and Trello imports need, and the link preview fetcher given (nil: the server's own).
+func newEnvWithWorkers(t *testing.T, cfg config.Config, fetcher *linkpreview.Fetcher) *env {
 	t.Helper()
 	return newEnvWithOptions(t, cfg, api.Options{Fetcher: fetcher, PasswordCost: bcrypt.MinCost})
 }

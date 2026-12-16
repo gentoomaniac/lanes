@@ -106,6 +106,9 @@ type options struct {
 	// PasswordCost is the bcrypt cost of new password hashes; tests lower it, because bcrypt under
 	// the race detector dominated the run time of the suite.
 	PasswordCost int
+	// NoWorkers leaves out the background workers: notification jobs, Trello imports and their
+	// cleanup, link preview fetches. Most tests need none of them; they start per server.
+	NoWorkers bool
 }
 
 func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts options) http.Handler {
@@ -146,10 +149,12 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	}
 	s.previews = newLinkPreviewJobs(opts.Fetcher)
 	go s.hub.listen(ctx, pool)
-	go runNotificationJobs(ctx, pool)
-	s.startTrelloImportWorkers(ctx)
-	s.startLinkPreviewWorkers(ctx)
-	go s.cleanUpTrello(ctx)
+	if !opts.NoWorkers {
+		go runNotificationJobs(ctx, pool)
+		s.startTrelloImportWorkers(ctx)
+		s.startLinkPreviewWorkers(ctx)
+		go s.cleanUpTrello(ctx)
+	}
 	s.registerRoutes()
 	// Not a Server.handle route: it is no part of the JSON API (openapi.json) and does its own
 	// token check. The MCP tools call this very mux, so they pass the same auth and permissions.
