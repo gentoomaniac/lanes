@@ -37,9 +37,10 @@ web/node_modules: web/package-lock.json
 	cd web && npm ci --no-audit --no-fund --silent
 	touch web/node_modules
 
-# Unit tests (the theme contrast guard), type check and production build of the frontend (the
-# build script runs tsc first).
+# Lint, unit tests (the theme contrast guard), type check and production build of the frontend
+# (the build script runs tsc first).
 web-check: web/node_modules
+	cd web && npm run --silent lint
 	cd web && npm test --silent
 	cd web && npm run --silent build
 
