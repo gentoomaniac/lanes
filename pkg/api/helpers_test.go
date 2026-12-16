@@ -85,6 +85,8 @@ type client struct {
 	t    *testing.T
 	url  string
 	http *http.Client
+	// pool is the server's database, which the helpers of the event streams send events through.
+	pool *pgxpool.Pool
 	id   string
 	// password is the one register gave the account.
 	password string
@@ -99,7 +101,7 @@ func (e *env) newClient() *client {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return &client{t: e.t, url: e.url, http: &http.Client{Jar: jar}}
+	return &client{t: e.t, url: e.url, pool: e.pool, http: &http.Client{Jar: jar}}
 }
 
 // register creates the account "<name>@example.com" and returns a logged-in client.
