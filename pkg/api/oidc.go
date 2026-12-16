@@ -1,0 +1,749 @@
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/rs/zerolog/log"
+	"golang.org/x/oauth2"
+
+	"github.com/gentoomaniac/lanes/pkg/config"
+)
+
+// Login with an external identity provider (see "Login with OIDC" in docs/design.md). The one
+// provider there is today is the generic OIDC one, `oidcProviderID`; a provider has an id, a
+// name for the button and a way to turn a callback into verified claims, and the identity table
+// is keyed by that id, so Google or GitHub can be added next to it.
+const (
+	oidcProviderID = "oidc"
+
+	oidcCookie = "lanes_oidc"
+	// oidcLoginTTL is how long a login may take at the provider (typing a password, a second factor).
+	oidcLoginTTL = 10 * time.Minute
+	// oidcRequestsPerAddressPerHour caps starts and callbacks together; a login is two requests.
+	oidcRequestsPerAddressPerHour = 60
+	oidcDiscoveryTTL              = time.Hour
+	oidcHTTPTimeout               = 10 * time.Second
+	maxNextPathBytes              = 512
+	// oidcMaxAuthAge is how old the sign-in at the provider may be to count as confirming the
+	// identity, and oidcAuthSkew how far ahead of our clock its auth_time may be.
+	oidcMaxAuthAge = 5 * time.Minute
+	oidcAuthSkew   = time.Minute
+)
+
+// What a started login is for: signing in, adding the provider's account to the logged-in user,
+// or confirming the logged-in user's identity again (sudo mode for accounts without a password).
+const (
+	purposeLogin  = "login"
+	purposeLink   = "link"
+	purposeReauth = "reauth"
+)
+
+// oidcFailure is the reason code the page shows after a failed login. The provider's own error
+// text never goes into the address: anybody can link to the callback.
+type oidcFailure string
+
+func (f oidcFailure) Error() string { return string(f) }
+
+const (
+	oidcFailed        oidcFailure = "failed"
+	oidcUnavailable   oidcFailure = "unavailable"
+	oidcLimited       oidcFailure = "limited"
+	oidcClosed        oidcFailure = "closed"
+	oidcDeactivated   oidcFailure = "deactivated"
+	oidcUnverified    oidcFailure = "unverified"
+	oidcFirstLocal    oidcFailure = "first_account"
+	oidcLinkRequired  oidcFailure = "link_required"
+	oidcAlreadyLinked oidcFailure = "already_linked"
+)
+
+func (s *Server) registerOIDCRoutes() {
+	s.routeOpen("GET /api/auth/oidc/start", s.startOIDCLogin)
+	s.routeOpen("GET /api/auth/oidc/callback", s.finishOIDCLogin)
+	s.routeAuthed("GET /api/me/identities", s.listIdentities)
+	s.routeAuthed("DELETE /api/me/identities/{provider}", s.unlinkIdentity)
+	s.routeAuthed("POST /api/me/identities/{provider}/link", s.startLinkIdentity)
+	s.routeAuthed("POST /api/me/sudo/oidc", s.startOIDCReauth)
+}
+
+// oidcDiscovery caches the provider's discovery document and keys for one issuer.
+type oidcDiscovery struct {
+	mu        sync.Mutex
+	issuer    string
+	provider  *oidc.Provider
+	fetchedAt time.Time
+}
+
+func oidcContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(ctx, oidcHTTPTimeout)
+	return oidc.ClientContext(ctx, &http.Client{Timeout: oidcHTTPTimeout}), cancel
+}
+
+// get returns the provider of the issuer, reading its .well-known document at most once an hour.
+func (d *oidcDiscovery) get(ctx context.Context, issuer string) (*oidc.Provider, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.provider != nil && d.issuer == issuer && time.Since(d.fetchedAt) < oidcDiscoveryTTL {
+		return d.provider, nil
+	}
+	ctx, cancel := oidcContext(ctx)
+	defer cancel()
+	provider, err := oidc.NewProvider(ctx, issuer)
+	if err != nil {
+		return nil, err
+	}
+	d.issuer, d.provider, d.fetchedAt = issuer, provider, time.Now()
+	return provider, nil
+}
+
+func oauthConfig(settings oidcSettings, provider *oidc.Provider) *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     settings.ClientID,
+		ClientSecret: settings.ClientSecret,
+		Endpoint:     provider.Endpoint(),
+		RedirectURL:  settings.redirectURL(),
+		Scopes:       strings.Fields(settings.Scopes),
+	}
+}
+
+// loginProvider is what the login page needs to draw a button.
+type loginProvider struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// loginProviders lists the providers people can sign in with.
+func (s *Server) loginProviders(ctx context.Context, q rowQuerier) ([]loginProvider, error) {
+	settings, err := s.loadOIDCSettings(ctx, q)
+	if err != nil || !settings.isEnabled() {
+		return []loginProvider{}, err
+	}
+	return []loginProvider{{ID: oidcProviderID, Name: settings.Name}}, nil
+}
+
+// safeNextPath returns next when it is a path of this site, else "/": anything with a scheme, a
+// host or a leading "//" would send the freshly logged-in person to another site.
+func safeNextPath(next string) string {
+	if next == "" || len(next) > maxNextPathBytes || next[0] != '/' || strings.HasPrefix(next, "//") || strings.ContainsAny(next, `\`) {
+		return "/"
+	}
+	if strings.IndexFunc(next, unicode.IsControl) >= 0 {
+		return "/"
+	}
+	parsed, err := url.Parse(next)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" {
+		return "/"
+	}
+	return next
+}
+
+// withQuery adds a parameter to a path of this site.
+func withQuery(path, name, value string) string {
+	separator := "?"
+	if strings.Contains(path, "?") {
+		separator = "&"
+	}
+	return path + separator + url.QueryEscape(name) + "=" + url.QueryEscape(value)
+}
+
+// failOIDCLogin sends the browser back with a reason code: to the login page for a login, to the
+// page the person came from for a link or a re-authentication (the login page would bounce a
+// logged-in person away).
+func (s *Server) failOIDCLogin(w http.ResponseWriter, r *http.Request, purpose, next string, failure oidcFailure) {
+	if purpose == purposeLogin {
+		http.Redirect(w, r, "/login?oidc_error="+url.QueryEscape(string(failure)), http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, withQuery(safeNextPath(next), "oidc_error", string(failure)), http.StatusFound)
+}
+
+// takeOIDCRequest counts a start or callback against the client address.
+func (s *Server) takeOIDCRequest(r *http.Request) bool {
+	return s.oidcByAddress.allow(addressBucket(s.clientIP(r)), 1)
+}
+
+func (s *Server) startOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user) error {
+	query := r.URL.Query()
+	if !s.takeOIDCRequest(r) {
+		s.failOIDCLogin(w, r, purposeLogin, "", oidcLimited)
+		return nil
+	}
+	if query.Get("provider") != oidcProviderID {
+		s.failOIDCLogin(w, r, purposeLogin, "", oidcUnavailable)
+		return nil
+	}
+	authURL, err := s.beginOIDC(w, r, purposeLogin, "", query.Get("next"), inviteHash(query.Get("invite")))
+	var failure oidcFailure
+	if errors.As(err, &failure) {
+		s.failOIDCLogin(w, r, purposeLogin, "", failure)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	http.Redirect(w, r, authURL, http.StatusFound)
+	return nil
+}
+
+type oidcStartRequest struct {
+	Next string `json:"next" doc:"The path of this site to come back to."`
+}
+
+type oidcStartResponse struct {
+	URL string `json:"url" doc:"Where to send the browser: the provider's sign-in page."`
+}
+
+// startLinkIdentity starts adding the provider's account to the logged-in user. It needs sudo
+// mode: whoever links an account can sign in as the user from then on.
+func (s *Server) startLinkIdentity(w http.ResponseWriter, r *http.Request, me *user) error {
+	if r.PathValue("provider") != oidcProviderID {
+		return errNotFound
+	}
+	if err := s.inTx(r.Context(), func(tx pgx.Tx) error { return requireSudoTx(r, tx, me) }); err != nil {
+		return err
+	}
+	return s.startBoundOIDC(w, r, me, purposeLink)
+}
+
+// startOIDCReauth starts signing in again at the provider, which opens the sudo window for an
+// account that has no password to confirm.
+func (s *Server) startOIDCReauth(w http.ResponseWriter, r *http.Request, me *user) error {
+	return s.startBoundOIDC(w, r, me, purposeReauth)
+}
+
+func (s *Server) startBoundOIDC(w http.ResponseWriter, r *http.Request, me *user, purpose string) error {
+	var body oidcStartRequest
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if !s.takeOIDCRequest(r) {
+		return errTooManyRequests
+	}
+	authURL, err := s.beginOIDC(w, r, purpose, me.ID, body.Next, nil)
+	var failure oidcFailure
+	if errors.As(err, &failure) {
+		return newError(http.StatusConflict, "single sign-on is not available")
+	}
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, oidcStartResponse{URL: authURL})
+	return nil
+}
+
+// beginOIDC stores the state of a login, sets the cookie that binds it to this browser and returns
+// the provider's address to send the browser to. userID is the session's user for a link or a
+// re-authentication.
+func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, purpose, userID, next string, invite []byte) (string, error) {
+	settings, err := s.loadOIDCSettings(r.Context(), s.db)
+	if err != nil {
+		return "", err
+	}
+	if !settings.isEnabled() {
+		return "", oidcUnavailable
+	}
+	provider, err := s.oidcDiscovery.get(r.Context(), settings.Issuer)
+	if err != nil {
+		log.Warn().Err(err).Str("issuer", settings.Issuer).Msg("OIDC discovery failed")
+		return "", oidcUnavailable
+	}
+
+	var secrets [3]string
+	for i := range secrets {
+		if secrets[i], err = newToken(); err != nil {
+			return "", err
+		}
+	}
+	cookieValue, state, nonce := secrets[0], secrets[1], secrets[2]
+	verifier := oauth2.GenerateVerifier()
+	if _, err = s.db.Exec(r.Context(), `DELETE FROM oidc_logins WHERE expires_at < now()`); err != nil {
+		return "", err
+	}
+	var boundUser *string
+	if userID != "" {
+		boundUser = &userID
+	}
+	_, err = s.db.Exec(r.Context(),
+		`INSERT INTO oidc_logins (cookie_hash, provider, issuer, client_id, purpose, user_id, state, nonce, verifier, next_path, invite_hash, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => $12))`,
+		hashToken(cookieValue), oidcProviderID, settings.Issuer, settings.ClientID, purpose, boundUser, state, nonce, verifier, safeNextPath(next), invite, oidcLoginTTL.Seconds())
+	if err != nil {
+		return "", err
+	}
+	s.setOIDCCookie(w, cookieValue, int(oidcLoginTTL.Seconds()))
+	options := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("nonce", nonce)}
+	if purpose == purposeReauth {
+		// Ask for a fresh sign-in, whatever session the provider has; the callback checks auth_time.
+		options = append(options, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	}
+	return oauthConfig(settings, provider).AuthCodeURL(state, options...), nil
+}
+
+// setOIDCCookie binds a login to the browser that started it. SameSite=Lax still sends it on the
+// redirect back from the provider, which is a top level navigation.
+func (s *Server) setOIDCCookie(w http.ResponseWriter, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     oidcCookie,
+		Value:    value,
+		Path:     "/api/auth/oidc",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   s.cfg.SecureCookies(),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// pendingOIDCLogin is the row of a login that went to the provider.
+type pendingOIDCLogin struct {
+	provider, issuer, clientID, purpose, state, nonce, verifier, nextPath string
+	// userID is the logged-in user a link or re-authentication belongs to.
+	userID     *string
+	inviteHash []byte
+	expiresAt  time.Time
+}
+
+// takePendingOIDCLogin returns the login the browser's cookie belongs to and deletes it: a state
+// works once.
+func (s *Server) takePendingOIDCLogin(r *http.Request) (pendingOIDCLogin, bool, error) {
+	cookie, err := r.Cookie(oidcCookie)
+	if err != nil {
+		return pendingOIDCLogin{}, false, nil
+	}
+	var p pendingOIDCLogin
+	err = s.db.QueryRow(r.Context(),
+		`DELETE FROM oidc_logins WHERE cookie_hash = $1
+		 RETURNING provider, issuer, client_id, purpose, user_id, state, nonce, verifier, next_path, invite_hash, expires_at`, hashToken(cookie.Value)).
+		Scan(&p.provider, &p.issuer, &p.clientID, &p.purpose, &p.userID, &p.state, &p.nonce, &p.verifier, &p.nextPath, &p.inviteHash, &p.expiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pendingOIDCLogin{}, false, nil
+	}
+	return p, err == nil && time.Now().Before(p.expiresAt), err
+}
+
+// oidcClaims are the ID token claims Lanes uses.
+type oidcClaims struct {
+	Subject           string       `json:"sub"`
+	Email             string       `json:"email"`
+	EmailVerified     verifiedFlag `json:"email_verified"`
+	Name              string       `json:"name"`
+	PreferredUsername string       `json:"preferred_username"`
+	Nonce             string       `json:"nonce"`
+	// AuthTime is when the person signed in at the provider, in Unix seconds; 0 when absent.
+	AuthTime int64 `json:"auth_time"`
+}
+
+// isFreshSignIn tells whether the person signed in at the provider just now. A login through a
+// session the provider kept from long ago, or one without an auth_time, proves nothing new.
+func (c oidcClaims) isFreshSignIn() bool {
+	if c.AuthTime == 0 {
+		return false
+	}
+	age := time.Since(time.Unix(c.AuthTime, 0))
+	return age <= oidcMaxAuthAge && age >= -oidcAuthSkew
+}
+
+// verifiedFlag reads email_verified, which some providers send as the string "true".
+type verifiedFlag bool
+
+func (v *verifiedFlag) UnmarshalJSON(raw []byte) error {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		*v = verifiedFlag(text == "true")
+		return nil
+	}
+	var flag bool
+	err := json.Unmarshal(raw, &flag)
+	*v = verifiedFlag(flag)
+	return err
+}
+
+// verifiedOIDCClaims exchanges the code and checks the ID token: signature (the provider's keys),
+// issuer, audience, expiry, and that the nonce is the one of this login. A re-authentication
+// also needs a sign-in at the provider that happened just now (see isFreshSignIn).
+func verifiedOIDCClaims(ctx context.Context, settings oidcSettings, provider *oidc.Provider, pending pendingOIDCLogin, code string) (oidcClaims, error) {
+	ctx, cancel := oidcContext(ctx)
+	defer cancel()
+	token, err := oauthConfig(settings, provider).Exchange(ctx, code, oauth2.VerifierOption(pending.verifier))
+	if err != nil {
+		return oidcClaims{}, err
+	}
+	rawIDToken, _ := token.Extra("id_token").(string)
+	if rawIDToken == "" {
+		return oidcClaims{}, errors.New("the token response has no id_token")
+	}
+	idToken, err := provider.Verifier(&oidc.Config{ClientID: settings.ClientID}).Verify(ctx, rawIDToken)
+	if err != nil {
+		return oidcClaims{}, err
+	}
+	var claims oidcClaims
+	if err := idToken.Claims(&claims); err != nil {
+		return oidcClaims{}, err
+	}
+	if subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(pending.nonce)) != 1 {
+		return oidcClaims{}, errors.New("the nonce of the ID token is not the one of this login")
+	}
+	if claims.Subject == "" {
+		return oidcClaims{}, errors.New("the ID token has no subject")
+	}
+	if pending.purpose == purposeReauth && !claims.isFreshSignIn() {
+		return oidcClaims{}, errors.New("the sign-in at the provider is not recent")
+	}
+	claims.Email = normalizeEmail(claims.Email)
+	return claims, nil
+}
+
+func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user) error {
+	if !s.takeOIDCRequest(r) {
+		s.failOIDCLogin(w, r, purposeLogin, "", oidcLimited)
+		return nil
+	}
+	pending, isValid, err := s.takePendingOIDCLogin(r)
+	s.setOIDCCookie(w, "", -1)
+	if err != nil {
+		return err
+	}
+	query := r.URL.Query()
+	if !isValid || subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(pending.state)) != 1 {
+		s.failOIDCLogin(w, r, purposeLogin, "", oidcFailed)
+		return nil
+	}
+	fail := func(failure oidcFailure) {
+		s.failOIDCLogin(w, r, pending.purpose, pending.nextPath, failure)
+	}
+	if providerError := query.Get("error"); providerError != "" {
+		log.Warn().Str("error", providerError).Str("description", query.Get("error_description")).Msg("OIDC provider refused the login")
+		fail(oidcFailed)
+		return nil
+	}
+	settings, err := s.loadOIDCSettings(r.Context(), s.db)
+	if err != nil {
+		return err
+	}
+	// A login that started under other settings is not finished under these: whoever knew the
+	// state of the old provider could otherwise answer with a code of the new one.
+	if pending.provider != oidcProviderID || !settings.isEnabled() || pending.issuer != settings.Issuer || pending.clientID != settings.ClientID {
+		fail(oidcUnavailable)
+		return nil
+	}
+	provider, err := s.oidcDiscovery.get(r.Context(), settings.Issuer)
+	if err != nil {
+		log.Warn().Err(err).Msg("OIDC discovery failed")
+		fail(oidcUnavailable)
+		return nil
+	}
+	claims, err := verifiedOIDCClaims(r.Context(), settings, provider, pending, query.Get("code"))
+	if err != nil {
+		log.Warn().Err(err).Msg("OIDC login refused")
+		fail(oidcFailed)
+		return nil
+	}
+
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		switch pending.purpose {
+		case purposeLink:
+			return s.linkIdentity(r, tx, settings.Issuer, claims, *pending.userID)
+		case purposeReauth:
+			return s.reauthenticate(w, r, tx, settings.Issuer, claims, *pending.userID)
+		}
+		userID, err := s.userOfIdentity(r.Context(), tx, settings.Issuer, claims, pending.inviteHash)
+		if err != nil {
+			return err
+		}
+		token, expires, err := createSession(r.Context(), tx, userID)
+		if err != nil {
+			return err
+		}
+		// Signing in at the provider just now counts as confirming the identity, like typing the
+		// password for the sudo window; a login the provider answered from an old session of
+		// its own does not.
+		if claims.isFreshSignIn() {
+			if _, err = tx.Exec(r.Context(), `UPDATE sessions SET sudo_until = now() + make_interval(secs => $2) WHERE token_hash = $1`,
+				hashToken(token), sudoWindow.Seconds()); err != nil {
+				return err
+			}
+		}
+		s.setSessionCookie(w, token, expires)
+		return nil
+	})
+	var failure oidcFailure
+	if errors.As(err, &failure) {
+		fail(failure)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	next := pending.nextPath
+	if pending.purpose == purposeLink {
+		next = withQuery(next, "oidc_notice", "linked")
+	}
+	http.Redirect(w, r, next, http.StatusFound)
+	return nil
+}
+
+// linkIdentity adds the provider's account to the user whose session started the link. The email
+// plays no part: the person proved the account by being logged in and signing in at the provider.
+func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, issuer string, claims oidcClaims, userID string) error {
+	var isActive bool
+	err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&isActive)
+	if err != nil {
+		return err
+	}
+	hasLiveSession, err := hasSession(r, tx, userID)
+	if err != nil {
+		return err
+	}
+	if !isActive || !hasLiveSession {
+		return oidcFailed
+	}
+	_, err = tx.Exec(r.Context(), `INSERT INTO external_identities (provider, issuer, subject, user_id, email) VALUES ($1, $2, $3, $4, $5)`,
+		oidcProviderID, issuer, claims.Subject, userID, claims.Email)
+	if isUniqueViolation(err) {
+		return oidcAlreadyLinked
+	}
+	return err
+}
+
+// reauthenticate opens the sudo window of the session that started the re-authentication, if the
+// person signed in as the account's own identity.
+func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.Tx, issuer string, claims oidcClaims, userID string) error {
+	var owner string
+	err := tx.QueryRow(r.Context(),
+		`SELECT user_id FROM external_identities WHERE provider = $1 AND issuer = $2 AND subject = $3`,
+		oidcProviderID, issuer, claims.Subject).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && owner != userID) {
+		return oidcFailed
+	}
+	if err != nil {
+		return err
+	}
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return oidcFailed
+	}
+	secret, _, expires, err := openSudoWindow(r.Context(), tx, userID, cookie.Value)
+	if errors.Is(err, errUnauthorized) {
+		return oidcFailed
+	}
+	if err != nil {
+		return err
+	}
+	s.setSessionCookie(w, secret, expires)
+	return nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// identityUser finds the user an identity belongs to, locking the row. A deactivated user or a
+// bot never logs in this way.
+func identityUser(ctx context.Context, tx pgx.Tx, issuer, subject string) (userID string, found bool, err error) {
+	var isDeactivated, isBot bool
+	err = tx.QueryRow(ctx,
+		`SELECT u.id, u.deactivated, u.is_bot FROM external_identities i JOIN users u ON u.id = i.user_id
+		 WHERE i.provider = $1 AND i.issuer = $2 AND i.subject = $3 FOR NO KEY UPDATE OF u`,
+		oidcProviderID, issuer, subject).Scan(&userID, &isDeactivated, &isBot)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err == nil && (isDeactivated || isBot) {
+		err = oidcDeactivated
+	}
+	return userID, err == nil, err
+}
+
+// userOfIdentity finds the user the claims log in, or links or creates one.
+//
+// Only the issuer and subject identify a person at the provider. The email never links an account
+// that has a password: local sign-up does not verify addresses, so anybody could have registered
+// the victim's address first and would keep the password of an account the victim then signs
+// into. Such a person signs in with the password and links the provider in the profile. An
+// account without a password (made by a provider login) is linked by a verified email, which
+// makes the admin's choice of provider the trust decision.
+func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, issuer string, claims oidcClaims, inviteHash []byte) (string, error) {
+	userID, found, err := identityUser(ctx, tx, issuer, claims.Subject)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		// The lock makes two first logins of one person take turns instead of both creating the
+		// account; the second looks again once it has it.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, registrationLockID); err != nil {
+			return "", err
+		}
+		if userID, found, err = identityUser(ctx, tx, issuer, claims.Subject); err != nil {
+			return "", err
+		}
+	}
+	if found {
+		_, err = tx.Exec(ctx, `UPDATE external_identities SET email = $4, last_login_at = now() WHERE provider = $1 AND issuer = $2 AND subject = $3`,
+			oidcProviderID, issuer, claims.Subject, claims.Email)
+		return userID, err
+	}
+
+	if claims.Email == "" || !bool(claims.EmailVerified) {
+		return "", oidcUnverified
+	}
+	var isDeactivated, isBot, hasPassword bool
+	err = tx.QueryRow(ctx, `SELECT id, deactivated, is_bot, password_hash <> $2 FROM users WHERE lower(email) = $1 FOR NO KEY UPDATE`,
+		claims.Email, noPasswordHash).Scan(&userID, &isDeactivated, &isBot, &hasPassword)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.createUserOfIdentity(ctx, tx, issuer, claims, inviteHash)
+	}
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case isDeactivated || isBot:
+		return "", oidcDeactivated
+	case hasPassword:
+		return "", oidcLinkRequired
+	}
+	// A person has one identity per provider and issuer: another subject for an account that has
+	// one is not the same person, whatever its email says.
+	_, err = tx.Exec(ctx, `INSERT INTO external_identities (provider, issuer, subject, user_id, email) VALUES ($1, $2, $3, $4, $5)`,
+		oidcProviderID, issuer, claims.Subject, userID, claims.Email)
+	if isUniqueViolation(err) {
+		return "", oidcFailed
+	}
+	return userID, err
+}
+
+// createUserOfIdentity registers a person the provider vouches for, under the registration mode
+// like a sign-up with a password; an invite link works the same way. The first account of an
+// instance is never made here: the first admin comes from the local sign-up page, so that
+// reaching a fresh server's provider is not enough to own it.
+func (s *Server) createUserOfIdentity(ctx context.Context, tx pgx.Tx, issuer string, claims oidcClaims, inviteHash []byte) (string, error) {
+	isFirst, err := isFirstAccount(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	if isFirst {
+		return "", oidcFirstLocal
+	}
+	mode, err := s.registrationMode(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	if mode == config.RegistrationAdmin {
+		return "", oidcClosed
+	}
+	inviteTeamID, err := claimInvite(ctx, tx, mode, inviteHash)
+	var refused *apiError
+	if errors.As(err, &refused) {
+		return "", oidcClosed
+	}
+	if err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(claims.Name)
+	if name == "" {
+		name = strings.TrimSpace(claims.PreferredUsername)
+	}
+	if name == "" {
+		name, _, _ = strings.Cut(claims.Email, "@")
+	}
+	var userID string
+	err = tx.QueryRow(ctx, `INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id`,
+		claims.Email, name, noPasswordHash).Scan(&userID)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO external_identities (provider, issuer, subject, user_id, email) VALUES ($1, $2, $3, $4, $5)`,
+		oidcProviderID, issuer, claims.Subject, userID, claims.Email); err != nil {
+		return "", err
+	}
+	if inviteTeamID != nil {
+		_, err = tx.Exec(ctx, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, *inviteTeamID, userID)
+	}
+	return userID, err
+}
+
+// noPasswordHash is the password hash of an account that signs in only through a provider: no
+// password can match it (bots use it too). A password reset or change replaces it.
+const noPasswordHash = "!"
+
+// identity is a linked external account, as the profile shows it.
+type identity struct {
+	Provider string    `json:"provider"`
+	Name     string    `json:"name" doc:"The provider's name on the login button."`
+	Email    string    `json:"email" doc:"The email the provider gave at the last login."`
+	LinkedAt time.Time `json:"linked_at"`
+	// IsCurrent is false for an account linked at an issuer Lanes no longer uses: it cannot log in.
+	IsCurrent bool `json:"is_current"`
+}
+
+type identitiesResponse struct {
+	Identities []identity `json:"identities"`
+	// HasPassword is false for an account that only signs in through a provider; such an account
+	// cannot unlink its last identity.
+	HasPassword bool `json:"has_password"`
+}
+
+func (s *Server) listIdentities(w http.ResponseWriter, r *http.Request, me *user) error {
+	settings, err := s.loadOIDCSettings(r.Context(), s.db)
+	if err != nil {
+		return err
+	}
+	response := identitiesResponse{Identities: []identity{}}
+	err = s.db.QueryRow(r.Context(), `SELECT password_hash <> $2 FROM users WHERE id = $1`, me.ID, noPasswordHash).Scan(&response.HasPassword)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT provider, issuer, email, created_at FROM external_identities WHERE user_id = $1 ORDER BY created_at`, me.ID)
+	if err != nil {
+		return err
+	}
+	response.Identities, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (identity, error) {
+		var i identity
+		var issuer string
+		err := row.Scan(&i.Provider, &issuer, &i.Email, &i.LinkedAt)
+		i.Name = settings.Name
+		i.IsCurrent = issuer == settings.Issuer
+		return i, err
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, response)
+	return nil
+}
+
+// unlinkIdentity removes the linked accounts of the provider, those of earlier issuers too: they
+// log nobody in any more, and the person asked to be rid of the provider. It is refused when the
+// person could then no longer log in.
+func (s *Server) unlinkIdentity(w http.ResponseWriter, r *http.Request, me *user) error {
+	provider := r.PathValue("provider")
+	err := s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+		var hasPassword bool
+		if err := tx.QueryRow(r.Context(), `SELECT password_hash <> $2 FROM users WHERE id = $1`, me.ID, noPasswordHash).Scan(&hasPassword); err != nil {
+			return err
+		}
+		if !hasPassword {
+			return newError(http.StatusConflict, "set a password first, or you could not log in any more")
+		}
+		tag, err := tx.Exec(r.Context(), `DELETE FROM external_identities WHERE user_id = $1 AND provider = $2`, me.ID, provider)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

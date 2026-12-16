@@ -77,6 +77,10 @@ type Server struct {
 	throttleLog                                         *throttleLogger
 	// registrationsByAddress caps the sign-ups, see register.
 	registrationsByAddress *rateLimiter
+	// oidcByAddress caps the starts and callbacks of single sign-on, oidcDiscovery caches the
+	// provider's keys and endpoints, see oidc.go.
+	oidcByAddress *rateLimiter
+	oidcDiscovery oidcDiscovery
 	// loginLocks serialise the logins of one email.
 	loginLocks *emailLocks
 	// hashSlots holds a token while a bcrypt hash or compare runs, see hash_slots.go.
@@ -180,6 +184,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		loginByAccount:         newAccountRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
 		loginByUnknownEmail:    newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
 		throttleLog:            newThrottleLogger(log.Logger, lim.LoginWindow),
+		oidcByAddress:          newRateLimiter(oidcRequestsPerAddressPerHour, rateWindow),
 		loginLocks:             newEmailLocks(),
 		registrationsByAddress: newKeepingRateLimiter(lim.RegistrationsPerAddress, rateWindow),
 		hashSlots:              make(chan struct{}, lim.HashSlots),
@@ -220,6 +225,7 @@ func (s *Server) registerRoutes() {
 	s.routeOpen("GET /api/healthz", s.health)
 	s.handle("GET /api/openapi.json", true, s.serveOpenAPI)
 	s.registerAuthRoutes()
+	s.registerOIDCRoutes()
 	s.registerAPITokenRoutes()
 	s.registerBotRoutes()
 	s.registerSudoRoutes()

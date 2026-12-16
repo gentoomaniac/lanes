@@ -56,9 +56,12 @@ type queryParam struct {
 
 const adminPrefix = "/api/admin/"
 
+// browserPrefix holds the routes only a browser follows (the redirects of single sign-on).
+const browserPrefix = "/api/auth/oidc/"
+
 // isDocumented is false for the routes openapi.json leaves out.
 func isDocumented(pattern string) bool {
-	return !strings.Contains(pattern, " "+adminPrefix)
+	return !strings.Contains(pattern, " "+adminPrefix) && !strings.Contains(pattern, " "+browserPrefix)
 }
 
 // schemaBuilder turns Go types into JSON schemas; named structs become components.
