@@ -455,3 +455,5 @@
 96. **Board stops updating live after a server restart** (2026-12-16, user report). A stream the server refused (a 502 during a restart) made the client drop the board from its stream for good; it now retries with growing pauses (2 s … 30 s) and takes the board back, shows "Reconnecting…" meanwhile, and the chat and notification streams recover the same way. Unit test with a fake EventSource, e2e step. Reviewed by Sonnet.
 
 97. **Board themes and the board options** (2026-12-16, user ask). Board editors give a board its own colour theme (board settings → Appearance), worn while the board is open; Settings has two independent options, "Use board themes" and "Show board backgrounds". Migration 00042, activity entry board_theme_changed, live through board.updated. Reviewed by Sonnet.
+
+98. **Archive button on the board** (2026-12-16, user ask). A round button in the board's lower right corner opens the archive panel, hidden while a side panel is open. Reviewed by Haiku.
