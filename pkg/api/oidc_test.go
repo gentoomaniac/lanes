@@ -311,6 +311,20 @@ func TestOIDCLoginCreatesAnAccountOnce(t *testing.T) {
 	if location := e.callback(t, b, e.authorize(t, b, authURL, loginOptions{claims: staleAuth})); location != "/b/1?oidc_error=failed" {
 		t.Fatalf("a stale sign-in redirected to %q", location)
 	}
+	// A session that ended while the person was at the provider cannot be confirmed.
+	// The session is restored by logging in again, so the rest of the test goes on.
+	authURL, _ = e.startBound(t, b, "/api/me/sudo/oidc")
+	authorized := e.authorize(t, b, authURL, loginOptions{})
+	if _, err := e.pool.Exec(t.Context(), `DELETE FROM sessions`); err != nil {
+		t.Fatal(err)
+	}
+	if location := e.callback(t, b, authorized); location != "/b/1?oidc_error=failed" {
+		t.Fatalf("re-authentication after the session ended redirected to %q", location)
+	}
+	b = e.browser()
+	e.signIn(t, b, loginOptions{})
+	e.endSudo()
+
 	authURL, _ = e.startBound(t, b, "/api/me/sudo/oidc")
 	params, _ := url.Parse(authURL)
 	if params.Query().Get("prompt") != "login" || params.Query().Get("max_age") != "0" {

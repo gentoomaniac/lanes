@@ -24,6 +24,16 @@ func TestPasswordResetHasTheLinkInBothVersions(t *testing.T) {
 	}
 }
 
+func TestPasswordResetMailWarnsThatLoginsAreUnlinked(t *testing.T) {
+	msg, err := PasswordReset(site, "Ada", "https://lanes.example.com/reset-password?token=abc_123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg.HTML, "unlinks Google, GitHub") {
+		t.Errorf("the mail does not say that the logins are unlinked:\n%s", msg.HTML)
+	}
+}
+
 func TestUserTextIsEscapedInHTMLAndKeptInText(t *testing.T) {
 	name := `<script>alert("x")</script> & Co`
 	msg, err := Invite(site, name, "R&D", "https://lanes.example.com/register?invite=t", time.Now())

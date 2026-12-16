@@ -49,17 +49,36 @@ export function ResetPasswordPage() {
   const navigate = useNavigate();
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [isDone, setIsDone] = useState(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError("");
     try {
       await api.post("/auth/reset", { token, password });
-      navigate("/login", { replace: true });
+      setIsDone(true);
     } catch (e) {
       setError(errorMessage(e));
     }
   };
+
+  if (isDone) {
+    return (
+      <main className="auth-page">
+        <div className="auth-card" role="status">
+          <Logo />
+          <h1>Password changed</h1>
+          <p className="hint">
+            We signed you out everywhere, ended your API tokens, those of your bots and the invite links you made, and unlinked Google, GitHub and other single
+            sign-on logins from your account. Log in with your new password, then link them again in your profile.
+          </p>
+          <button className="button primary wide" autoFocus onClick={() => navigate("/login", { replace: true })}>
+            Go to login
+          </button>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="auth-page">
@@ -70,7 +89,7 @@ export function ResetPasswordPage() {
           New password
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required autoFocus />
         </label>
-        <p className="hint">At least 8 characters. You are logged out everywhere and log in again with it.</p>
+        <p className="hint">At least 8 characters. You are logged out everywhere, and linked Google, GitHub and single sign-on logins are unlinked.</p>
         {error && <p className="form-error">{error}</p>}
         <button className="button primary wide" disabled={!token}>
           Change password

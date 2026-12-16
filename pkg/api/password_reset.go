@@ -153,7 +153,8 @@ type resetPasswordRequest struct {
 }
 
 // resetPassword sets a new password with the token from the mail. The token works once; the new
-// password ends every session, like an admin's reset does.
+// password ends every session and API token, like an admin's reset does, and also unlinks the
+// external logins (Google, GitHub, OIDC) and ends the tokens of the personal bots of the account.
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) error {
 	var body resetPasswordRequest
 	if err := readJSON(r, &body); err != nil {
@@ -186,7 +187,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 	}
 
 	var email string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTx(withoutAuthentication(r.Context()), func(tx pgx.Tx) error {
 		// The user row is locked before the token is deleted, the order every other writer uses.
 		var userID string
 		err := tx.QueryRow(r.Context(), `SELECT user_id FROM password_resets WHERE token_hash = $1`, hashToken(body.Token)).Scan(&userID)
@@ -221,9 +222,30 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 		if err := revokeAPITokens(r.Context(), tx, userID); err != nil {
 			return err
 		}
+		// The link proved the mailbox, not who registered the account: someone who signed up
+		// with this address first may have linked a login of their own or made a bot.
+		unlinked, err := tx.Query(r.Context(), `DELETE FROM external_identities WHERE user_id = $1 RETURNING provider`, userID)
+		if err != nil {
+			return err
+		}
+		unlinkedProviders, err := pgx.CollectRows(unlinked, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		if err := revokeBotTokensOf(r.Context(), tx, userID); err != nil {
+			return err
+		}
+		// Invite links the squatter made would otherwise let their friends register later.
+		invites, err := tx.Exec(r.Context(), `UPDATE invites SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`, userID)
+		if err != nil {
+			return err
+		}
 		err = recordAudit(r.Context(), tx, auditEntry{
 			ActorID: userID, Kind: auditPasswordReset, TargetType: auditTargetUser, TargetID: userID,
-			Details: map[string]any{"sessions_revoked": true, "tokens_revoked": true},
+			Details: map[string]any{
+				"sessions_revoked": true, "tokens_revoked": true, "bot_tokens_revoked": true,
+				"identities_unlinked": unlinkedProviders, "invites_revoked": invites.RowsAffected(),
+			},
 		})
 		if err != nil {
 			return err
