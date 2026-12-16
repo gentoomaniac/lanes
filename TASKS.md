@@ -37,15 +37,13 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 7. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
    whom"). Activity panel per board and card, visibility per editors / viewers / world set by
    the owner. After notifications and board ownership and access.
-8. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
-   Overview tab with a few numbers.
-9. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+8. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
    "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
    Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
    connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
    replacing the team page layout. Sections for unbuilt features appear when they are built.
-10. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
+9. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
    account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
    separate counters for existing accounts after the lookup and before bcrypt, so made-up
    emails can't use up their room; weigh the enumeration trade-off.
