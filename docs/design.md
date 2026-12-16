@@ -225,6 +225,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/boards/{id}/background-photos` | the photo library of the board's owner (editor), newest first |
 | `GET/DELETE /api/background-photos/{id}` | download / delete (library managers; 409 while a board uses it) |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
+| `GET /api/refs/{ref}?board_id=` | resolves `LT` or `LT-42` (or a bare `42` with `board_id`) to board and card, members only; see "Card numbers and board slugs" |
 | `GET /api/boards/{id}/archived?kind=&q=&limit=&before=` | archived lists and cards, or one page of a kind, see below |
 | `GET /api/notifications?unread=1&reason=&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, `reason` keeps one of mention, added, due, chat, watching; see "Notifications" and "Personal notifications" |
 | `GET /api/notifications/unread-count` | `{unread}`, the badge |
@@ -403,7 +404,7 @@ list plus `card_count` (all cards in them), by position. Restoring is `PATCH` wi
 a card whose list is archived goes to the end of the board's first open list (409 when there is none).
 
 **Search.** `GET /api/search?q=` (login required) returns an array of at most 50 cards,
-`{id, title, board_id, board_title, list_id, list_title, labels: [{id, name, color}]}`, whose
+`{id, number, ref, title, board_id, board_title, list_id, list_title, labels: [{id, name, color}]}`, whose
 title or description contains `q` (case-insensitive substring; `%` and `_` are literal; a blank
 `q` gives `[]`). The optional `board_id` limits the search to that board (applied before the 50-card cap). Title matches come first, then the most recently updated. Only non-archived
 cards in non-archived lists on non-archived boards are searched, and only on boards the user
@@ -3555,6 +3556,17 @@ the issue title. Needs a token with the `project` scope and care for GraphQL rat
   `DELETE /api/boards/{id}/slugs/{slug}` drops an alias. Admins list the reserved slugs of deleted
   boards with `GET /api/admin/board-slugs` and release one with `DELETE /api/admin/board-slugs/{slug}`
   (audit entry `board.slug_released`).
+- `GET /api/refs/{ref}` is a public-read route that answers every logged-out call with the 404 of
+  an unknown reference. The slug forms need a viewer role or more and resolve in one query (slug,
+  board, access, card), which has no row for an unknown reference and for one without a role alike.
+  **Decision (departs from the plan's "only members"): a bare number with `board_id` needs read
+  access to the board, not a role.** A reader of an instance or world board already sees every
+  card of it with its number, so the number tells nothing new, and `/b/<id>/c/42` and the search
+  of the board that is open work for readers. Slugs, which are short and guessable, keep the role
+  rule. The answer carries the board's current slug, also for an alias.
+- Search treats `LT-42` and `#LT-42` as an extra match (members only) next to the usual title and
+  description match, and such a reference-shaped query is limited to boards with a role as a
+  whole, also its text match under `include_public`; `42` does the same on `board_id`.
 - The Trello import keeps `idShort` and numbers the rest above the largest one in export order;
   a board copy rewrites `#card:<id>` that point into the copied set (`pointCopiedRefsToCopies`).
 

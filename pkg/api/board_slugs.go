@@ -17,8 +17,10 @@ import (
 // test's bare INSERT has none.
 const currentSlugSQL = `coalesce((SELECT slug FROM board_slugs WHERE board_id = b.id AND is_current), '')`
 
-// cardRefSQL is the card's reference, LT-42, as a column of a query on cards c.
-const cardRefSQL = `coalesce((SELECT slug || '-' || c.number FROM board_slugs WHERE board_id = c.board_id AND is_current), '')`
+// cardRefSQL is the reference of the card with the alias, LT-42, as a column of a query.
+func cardRefSQL(card string) string {
+	return `coalesce((SELECT slug || '-' || ` + card + `.number FROM board_slugs WHERE board_id = ` + card + `.board_id AND is_current), '')`
+}
 
 // maxSlugAliases is how many old slugs a board keeps; at the cap its owner drops one before the
 // next rename.

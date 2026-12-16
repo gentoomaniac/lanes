@@ -77,7 +77,7 @@ func queryCards(ctx context.Context, db querier, where string, args ...any) ([]c
 	viewerPlaceholder := "$" + strconv.Itoa(len(args)+1)
 	queryArgs := append(slices.Clone(args), viewerOf(ctx))
 	rows, err := db.Query(ctx,
-		`SELECT c.id, c.number, `+cardRefSQL+`, c.list_id, c.title, c.position, c.description <> '', c.due_at, c.due_complete, c.start_at,
+		`SELECT c.id, c.number, `+cardRefSQL("c")+`, c.list_id, c.title, c.position, c.description <> '', c.due_at, c.due_complete, c.start_at,
 		        c.cover_color, c.archived, c.is_template,
 		        coalesce((SELECT array_agg(label_id::text) FROM card_labels WHERE card_id = c.id), '{}'),
 		        coalesce((SELECT array_agg(user_id::text) FROM card_members WHERE card_id = c.id), '{}'),

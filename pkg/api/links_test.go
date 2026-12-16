@@ -64,7 +64,7 @@ func TestLinkIsOneRowSeenFromBothEnds(t *testing.T) {
 	if fromA["name"] != "blocks" || fromA["direction"] != "outward" || fromA["blocks_target"] != true {
 		t.Fatalf("from A: %v", fromA)
 	}
-	if other := objOf(t, fromA, "other"); other["title"] != "B" || other["list_title"] != "To do" || other["board_title"] != "Work" || other["hidden"] != false {
+	if other := objOf(t, fromA, "other"); other["title"] != "B" || other["list_title"] != "To do" || other["board_title"] != "Work" || other["hidden"] != false || other["ref"] != "WO-2" {
 		t.Fatalf("other end: %v", other)
 	}
 	if got := linkNames(f.owner, b); len(got) != 1 || got[0] != "is blocked by A" {

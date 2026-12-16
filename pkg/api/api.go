@@ -328,6 +328,7 @@ func (s *Server) registerRoutes() {
 	s.registerSearchRoutes()
 	s.registerEventRoutes()
 	s.registerBoardAccessRoutes()
+	s.registerRefRoutes()
 	s.registerNotificationRoutes()
 	s.registerChatRoutes()
 	s.registerTrelloImportRoutes()
