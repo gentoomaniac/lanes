@@ -74,7 +74,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 
 ```
 users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avatar_updated_at NULL,
-      theme, color_theme, is_admin, created_at, must_change_password, deactivated, last_login_at,
+      theme, color_theme, use_board_themes, show_board_backgrounds, is_admin, created_at, must_change_password, deactivated, last_login_at,
       last_active_at, is_bot, bot_owner_user_id NULL, bot_owner_team_id NULL,
       bot_admin_disabled)   -- bots: see "Bot accounts"
 sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_until NULL)
@@ -83,7 +83,7 @@ api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, crea
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
 boards(id, title, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
-       background, archived, is_template, created_at)      -- exactly one of owner_user_id and owner_team_id is set
+       background, color_theme, archived, is_template, created_at)      -- exactly one of owner_user_id and owner_team_id is set
 board_members(board_id, user_id, role: editor|viewer)
 board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
@@ -170,7 +170,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
-| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, see "Colour themes") |
+| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{id}` | bot accounts, see "Bot accounts": list my bots (`?team_id=` the team's, for its owners and admins) / create `{name, team_id?}` / rename or `{disabled}` / delete; login session only |
@@ -187,7 +187,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members`. With `template_id` (a board I can read that is marked as a template) and `keep_due_dates?`: a copy of its labels, lists and cards; `title` and `background` default to the template's, see "Templates" |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts, reactions (`[{emoji, count, mine}]`, no names) |
-| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility, activity_visibility, is_template}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
+| `PATCH/DELETE /api/boards/{id}` | `{title, background, color_theme, archived, show_archive_lane}` (editor; `color_theme` is the board's theme, see "Board themes"), `{visibility, activity_visibility, is_template}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
@@ -320,7 +320,7 @@ member endpoints) include `members: [{user_id, name, email, avatar_color, avatar
 deletes its boards. Member add/change returns the whole team.
 
 **Boards**: `{id, title, owner_user_id|null, owner_team_id|null, created_by, visibility, background,
-archived, show_archive_lane, activity_visibility: {editors, viewers, readers}, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
+color_theme, archived, show_archive_lane, activity_visibility: {editors, viewers, readers}, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
 `members`, `instance` or `world`. `GET /api/boards` returns `{personal, teams: [{team, boards}],
 shared, starred}`: `personal` are the boards I own, `teams` has every team I am in (also with no
 boards) with the boards that team owns, `shared` are the other boards I am a member of (added
@@ -3565,6 +3565,41 @@ never changed by a theme.
   `GET /api/auth/registration`, so the login page already has it.
 - **Top bar tokens:** the bar has its own `--topbar-*` variables (background, text, accent for the
   logo, action button), so a theme can paint it in a colour; they default to the page's.
+
+### Board themes
+
+Asked for by the user on 2026-12-16: "a setting to set the page theme only for this board. users
+get an option to disable board themes and fall back to their chosen one", and, as a separate
+option, to disable the board backgrounds (user, 2026-12-16: not a sub-option, not dependent).
+
+- **A board has a theme** (`boards.color_theme`, empty means none): the same string as a user's
+  theme, validated by the same `normalizeColorTheme` (a bad one is `400`). Anyone who may change
+  the board's background (editors and the owner) sets it with `PATCH /api/boards/{id}`
+  `{color_theme}`; it is in every board JSON (the view, the listings, offline copies), so open
+  boards pick a change up with the usual `board.updated` event and refetch. A change is recorded
+  as the board activity `board_theme_changed` `{from, to}` (nothing when the value is the same).
+  A board copied from a template does not take its theme. The MCP `update_board` only edits the
+  title and the template mark, not the background either, so it is left as it is.
+- **Two flags per user**, both default on, in `/api/me` and `PATCH /api/me` and on the Settings
+  page (Preferences) under "Boards": `use_board_themes` ("Use board themes": off
+  means my own theme everywhere) and `show_board_backgrounds` ("Show board backgrounds": off
+  means boards show the plain page background instead of their colour or photo). The two
+  are **independent toggles**, side by side with no hierarchy: each works alone in every
+  combination, and neither is greyed out or hidden by the other. Background off
+  also applies to the board tiles on the home and team pages (the tile keeps its title on the
+  plain surface colour), since the setting is about what boards look like to me.
+- **Which theme applies** (`web/src/theme/boardTheme.ts`, unit-tested): on a board page and its
+  settings and card routes, the board's theme if it has one and the user has `use_board_themes`;
+  otherwise the user's own theme, otherwise the instance default. It goes through the same
+  engine and contrast guard as any theme, in the user's light or dark mode (the mode stays the
+  user's). Leaving the board restores the user's theme. A board theme the guard refuses
+  (`themeProblem`) is not applied. The board theme is never written to the paint cache
+  (`lanes.paint`, which holds the user's theme), so the next load of any other page does not flash
+  it; a reload directly on a board shows the user's theme for a moment before the board's, which
+  was accepted over a second cache keyed by board.
+- **Editor**: the board settings page "Appearance" (was "Background") holds the background and
+  the theme picker of the Settings page (presets, custom colours, a pasted theme string, preview)
+  with the extra choice "None (use each person's own theme)".
 
 ## Settings pages
 

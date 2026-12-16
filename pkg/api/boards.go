@@ -24,7 +24,9 @@ type board struct {
 	CreatedBy   *string `json:"created_by" doc:"The account that made the board; null once that account is gone."`
 	Visibility  string  `json:"visibility" enum:"members,instance,world" doc:"members: only the members; instance: every logged-in account can read; world: anyone with the link, without login."`
 	Background  string  `json:"background" doc:"A colour or gradient key, or an image reference."`
-	Archived    bool    `json:"archived"`
+	// ColorTheme is the board's own colour theme (see theme.go) for people who use board themes; empty is none.
+	ColorTheme string `json:"color_theme"`
+	Archived   bool   `json:"archived"`
 	// IsTemplate marks the board as a template for new boards, see "Templates" in docs/design.md.
 	IsTemplate bool `json:"is_template"`
 	// ShowArchiveLane makes the board show its archived cards and lists as a last lane, for everybody.
@@ -113,13 +115,13 @@ type teamBoards struct {
 	Boards []board `json:"boards"`
 }
 
-const boardColumns = `b.id, b.title, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background,
+const boardColumns = `b.id, b.title, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background, b.color_theme,
 	b.archived, b.is_template, b.show_archive_lane, b.activity_editors, b.activity_viewers, b.activity_readers, b.created_at,
 	EXISTS (SELECT 1 FROM board_stars bs WHERE bs.board_id = b.id AND bs.user_id = $1::uuid)`
 
 func scanBoard(row pgx.Row) (board, error) {
 	var b board
-	err := row.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
+	err := row.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background, &b.ColorTheme,
 		&b.Archived, &b.IsTemplate, &b.ShowArchiveLane,
 		&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred)
 	return b, err
@@ -227,7 +229,7 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 	for rows.Next() {
 		var b archivedBoard
 		var role boardRole
-		err := rows.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
+		err := rows.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background, &b.ColorTheme,
 			&b.Archived, &b.IsTemplate, &b.ShowArchiveLane,
 			&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred, &role)
 		if err != nil {
@@ -506,6 +508,7 @@ type patchBoardRequest struct {
 	Title      *string `json:"title"`
 	Visibility *string `json:"visibility" enum:"members,instance,world"`
 	Background *string `json:"background"`
+	ColorTheme *string `json:"color_theme" doc:"A colour theme string (a preset id or 2 or 3 #rrggbb colours) for everybody who uses board themes; empty is none."`
 	Archived   *bool   `json:"archived"`
 	// IsTemplate marks or unmarks the board as a template; the owner's to change.
 	IsTemplate *bool `json:"is_template"`
@@ -543,6 +546,13 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := checkVisibility(*body.Visibility); err != nil {
 			return err
 		}
+	}
+	if body.ColorTheme != nil {
+		colorTheme, err := normalizeColorTheme(*body.ColorTheme)
+		if err != nil {
+			return err
+		}
+		body.ColorTheme = &colorTheme
 	}
 	var activity activityVisibilityPatch
 	if body.ActivityVisibility != nil {
@@ -591,17 +601,31 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
+		var colorThemeBefore string
+		if err := tx.QueryRow(r.Context(), `SELECT color_theme FROM boards WHERE id = $1`, boardID).Scan(&colorThemeBefore); err != nil {
+			return err
+		}
 		_, err = tx.Exec(r.Context(),
 			`UPDATE boards SET title = coalesce($2, title), visibility = coalesce($3, visibility),
 			        background = coalesce($4, background), archived = coalesce($5, archived),
 			        show_archive_lane = coalesce($6, show_archive_lane),
 			        activity_editors = coalesce($7, activity_editors), activity_viewers = coalesce($8, activity_viewers),
-			        activity_readers = coalesce($9, activity_readers), is_template = coalesce($10, is_template)
+			        activity_readers = coalesce($9, activity_readers), is_template = coalesce($10, is_template),
+			        color_theme = coalesce($11, color_theme)
 			 WHERE id = $1`,
 			boardID, body.Title, body.Visibility, background, body.Archived, body.ShowArchiveLane,
-			activity.Editors, activity.Viewers, activity.Readers, body.IsTemplate)
+			activity.Editors, activity.Viewers, activity.Readers, body.IsTemplate, body.ColorTheme)
 		if err != nil {
 			return err
+		}
+		if body.ColorTheme != nil && *body.ColorTheme != colorThemeBefore {
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, ActorID: me.ID, Kind: activityBoardThemeChanged,
+				Data: map[string]any{"from": colorThemeBefore, "to": *body.ColorTheme},
+			})
+			if err != nil {
+				return err
+			}
 		}
 		if err := recordBoardSettingChanges(r.Context(), tx, boardID, before, false); err != nil {
 			return err

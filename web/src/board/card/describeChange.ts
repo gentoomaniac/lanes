@@ -48,6 +48,8 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
       return `added the list "${data.title}"`;
     case "board_member_added":
       return `added ${memberName(data.user_id)} to the board`;
+    case "board_theme_changed":
+      return data.to ? "set the board's colour theme" : "removed the board's colour theme";
     case "board_transferred":
       return "transferred the board";
     default:
