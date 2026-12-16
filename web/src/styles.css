@@ -911,6 +911,28 @@ label input {
   background: var(--surface-hover);
 }
 
+/* Linked accounts of the profile: the provider's mark, its name and the Link or Unlink button. */
+.linked-account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.linked-account-name {
+  flex: 1;
+}
+
+.linked-account.highlighted {
+  outline: 2px solid currentColor;
+  background: var(--surface-hover);
+}
+
+.linked-account .provider-button {
+  min-height: 36px;
+}
+
 .provider-icon {
   width: 20px;
   height: 20px;

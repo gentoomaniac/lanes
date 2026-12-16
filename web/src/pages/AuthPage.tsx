@@ -20,7 +20,7 @@ const OIDC_ERRORS: Record<string, string> = {
   limited: "Too many sign-in attempts from this address, try again later.",
   closed: "There is no account for you here, and new accounts are not open to you. Ask an admin or use an invite link.",
   deactivated: "This account is deactivated.",
-  link_required: "An account with this email exists. Sign in with your password, then link this provider in your profile.",
+  link_required: "An account with this email already exists here. Log in with its password; then you can link {provider} in your profile.",
   already_linked: "That provider account is linked to another user already.",
   unverified: "The provider did not confirm your email address, so it cannot be matched to an account.",
   first_account: "The first account of this server has to be created with an email and a password.",
@@ -38,13 +38,17 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
   const registration = useRegistrationInfo();
   const searchParams = useSearchParams()[0];
   const inviteToken = searchParams.get("invite") ?? "";
-  const providerError = OIDC_ERRORS[searchParams.get("oidc_error") ?? ""] ?? "";
+  const providers = registration?.login_providers ?? [];
+  // After a refused provider login the person logs in with the password and is taken to the Link button of that provider.
+  const providerToLink = searchParams.get("oidc_error") === "link_required" ? providers.find((provider) => provider.id === searchParams.get("oidc_provider")) : undefined;
+  const providerError = (OIDC_ERRORS[searchParams.get("oidc_error") ?? ""] ?? "").replace("{provider}", providerToLink?.name ?? "this provider");
+  const afterLogin = providerToLink ? `/settings/profile?link=${encodeURIComponent(providerToLink.id)}#linked-accounts` : returnPath;
   const [invite, setInvite] = useState<InviteInfo | null>(null);
   useEffect(() => {
     if (inviteToken) api.get<InviteInfo>(`/invites/${encodeURIComponent(inviteToken)}`).then(setInvite, () => setInvite({ valid: false, team_name: null }));
   }, [inviteToken]);
 
-  if (user) return <Navigate to={returnPath} replace />;
+  if (user) return <Navigate to={afterLogin} replace />;
 
   const isRegister = mode === "register";
   const isInviteChecked = !inviteToken || invite !== null;
@@ -61,7 +65,7 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
       await syncWorker(loggedIn.id);
       // Reading /me through the worker saves it, so that the first offline start knows who this is.
       setUser(await api.get<User>("/me").catch(() => loggedIn));
-      navigate(returnPath, { replace: true });
+      navigate(afterLogin, { replace: true });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -91,7 +95,6 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
     );
   }
 
-  const providers = registration?.login_providers ?? [];
   const canRegister = registration === null || registration.is_first_account || registration.mode !== "admin";
 
   return (

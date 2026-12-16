@@ -159,7 +159,12 @@ func (s *Server) failOIDCLogin(w http.ResponseWriter, r *http.Request, providerI
 		s.auditRefusal(r.Context(), auditEntry{Kind: auditOIDCFailed, Details: map[string]any{"provider": providerID, "purpose": purpose, "reason": string(failure)}})
 	}
 	if purpose == purposeLogin {
-		http.Redirect(w, r, "/login?oidc_error="+url.QueryEscape(string(failure)), http.StatusFound)
+		target := "/login?oidc_error=" + url.QueryEscape(string(failure))
+		// The login page names the provider and, after the password login, leads to its Link button.
+		if failure == oidcLinkRequired && isLoginProvider(providerID) {
+			target += "&oidc_provider=" + url.QueryEscape(providerID)
+		}
+		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 	http.Redirect(w, r, withQuery(safeNextPath(next), "oidc_error", string(failure)), http.StatusFound)

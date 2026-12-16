@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, errorMessage } from "../../api";
+import { useSearchParams } from "react-router";
 import { Avatar } from "../../components/Avatar";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { StorageSection } from "../../components/StorageSection";
-import { useRegistrationInfo } from "../../registration";
 import { useSession } from "../../session";
-import type { Identities, User } from "../../types";
+import type { Identities, RegistrationInfo, User } from "../../types";
 import { useProfilePatch } from "./useProfilePatch";
 
 const AVATAR_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -23,10 +24,21 @@ export function ProfilePage() {
   const [uploading, setUploading] = useState<{ previewUrl: string; progress: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [identities, setIdentities] = useState<Identities | null>(null);
-  const loginProviders = useRegistrationInfo()?.login_providers ?? [];
+  const [loginProviders, setLoginProviders] = useState<RegistrationInfo["login_providers"]>([]);
+  // The outcomes of the linked accounts show inside their section: it is at the top of a long page.
+  const [accountsError, setAccountsError] = useState("");
+  const [accountsMessage, setAccountsMessage] = useState("");
   useEffect(() => {
-    api.get<Identities>("/me/identities").then(setIdentities, () => {});
+    api.get<Identities>("/me/identities").then(setIdentities, (e) => setAccountsError(`Could not load the linked accounts: ${errorMessage(e)}`));
+    api.get<RegistrationInfo>("/auth/registration").then(
+      (info) => setLoginProviders(info.login_providers),
+      (e) => setAccountsError(`Could not load the login providers: ${errorMessage(e)}`),
+    );
   }, []);
+  // The login page sends people here with ?link=<provider> after a login that needs linking.
+  const highlighted = useSearchParams()[0].get("link");
+  // A stable callback, so that it only runs when the row appears and not on every render.
+  const scrollIntoView = useCallback((row: HTMLElement | null) => row?.scrollIntoView({ block: "center" }), []);
   if (!user) return null;
 
   const chooseAvatar = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -75,26 +87,26 @@ export function ProfilePage() {
   };
 
   const unlink = async (provider: string) => {
-    setError("");
-    setMessage("");
+    setAccountsError("");
+    setAccountsMessage("");
     try {
       await api.delete(`/me/identities/${encodeURIComponent(provider)}`);
       setIdentities(await api.get<Identities>("/me/identities"));
-      setMessage("Unlinked.");
+      setAccountsMessage("Unlinked.");
     } catch (e) {
-      setError(errorMessage(e));
+      setAccountsError(errorMessage(e));
     }
   };
 
   // Linking asks for the password first (see api.ts) and then leaves for the provider's sign-in page.
   const link = async (provider: string) => {
-    setError("");
-    setMessage("");
+    setAccountsError("");
+    setAccountsMessage("");
     try {
       const { url } = await api.post<{ url: string }>(`/me/identities/${encodeURIComponent(provider)}/link`, { next: window.location.pathname });
       window.location.assign(url);
     } catch (e) {
-      setError(errorMessage(e));
+      setAccountsError(errorMessage(e));
     }
   };
 
@@ -109,6 +121,47 @@ export function ProfilePage() {
         <button className="button">Save</button>
       </form>
       <p className="hint">{user.email}</p>
+
+      {(accountsError || (identities && loginProviders.length > 0)) && (
+        <fieldset id="linked-accounts">
+          <legend>Linked accounts</legend>
+          <p className="hint">Link a provider to sign in with it instead of your password.</p>
+          {identities && loginProviders
+            .filter((provider) => !identities.identities.some((identity) => identity.provider === provider.id && identity.is_current))
+            .map((provider) => (
+              <div
+                key={provider.id}
+                data-provider={provider.id}
+                className={`linked-account ${provider.id === highlighted ? "highlighted" : ""}`}
+                ref={provider.id === highlighted ? scrollIntoView : undefined}
+              >
+                <ProviderIcon id={provider.id} />
+                <span className="linked-account-name">{provider.name}</span>
+                <button className="button provider-button" aria-label={`Link ${provider.name}`} onClick={() => void link(provider.id)}>
+                  Link
+                </button>
+              </div>
+            ))}
+          {identities?.identities.map((identity) => (
+            <div key={identity.provider} className="linked-account" data-provider={identity.provider}>
+              <ProviderIcon id={identity.provider} />
+              <span className="linked-account-name">
+                {identity.name}
+                {identity.email && <span className="hint"> {identity.email}</span>}
+              </span>
+              <button className="button provider-button" aria-label={`Unlink ${identity.name}`} disabled={!identities.has_password} onClick={() => void unlink(identity.provider)}>
+                Unlink
+              </button>
+            </div>
+          ))}
+          {identities && identities.identities.length > 0 && !identities.has_password && <p className="hint">Choose a password below before you unlink, or you could not log in any more.</p>}
+          {identities && !identities.has_password && identities.identities.length > 0 && !identities.identities.some((identity) => identity.is_current && identity.can_confirm_identity) && (
+            <p className="hint">GitHub cannot confirm your identity for sensitive changes. Use "Forgot password" on the login page to choose a first password, or ask an admin.</p>
+          )}
+          {accountsError && <p className="form-error">{accountsError}</p>}
+          {accountsMessage && <p className="form-ok">{accountsMessage}</p>}
+        </fieldset>
+      )}
 
       <fieldset>
         <legend>Avatar</legend>
@@ -138,37 +191,6 @@ export function ProfilePage() {
           ))}
         </div>
       </fieldset>
-
-      {identities && loginProviders.length > 0 && (
-        <fieldset>
-          <legend>Linked accounts</legend>
-          {loginProviders
-            .filter((provider) => !identities.identities.some((identity) => identity.provider === provider.id && identity.is_current))
-            .map((provider) => (
-              <div key={provider.id} className="row">
-                <span>{provider.name}</span>
-                <button className="button" onClick={() => void link(provider.id)}>
-                  Link
-                </button>
-              </div>
-            ))}
-          {identities.identities.map((identity) => (
-            <div key={identity.provider} className="row">
-              <span>
-                {identity.name}
-                {identity.email && <span className="hint"> {identity.email}</span>}
-              </span>
-              <button className="button" disabled={!identities.has_password} onClick={() => void unlink(identity.provider)}>
-                Unlink
-              </button>
-            </div>
-          ))}
-          {identities.identities.length > 0 && !identities.has_password && <p className="hint">Choose a password below before you unlink, or you could not log in any more.</p>}
-          {!identities.has_password && identities.identities.length > 0 && !identities.identities.some((identity) => identity.is_current && identity.can_confirm_identity) && (
-            <p className="hint">GitHub cannot confirm your identity for sensitive changes. Use "Forgot password" on the login page to choose a first password, or ask an admin.</p>
-          )}
-        </fieldset>
-      )}
 
       <form className="stack" onSubmit={savePassword}>
         <h2>{hasPassword ? "Change password" : "Choose a password"}</h2>

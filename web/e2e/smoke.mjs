@@ -768,6 +768,43 @@ try {
   if (await avatarImage(".topbar .avatar")) problems.push("avatar: the top bar still shows the picture after removing it");
   if (await avatarImage(".card-front .card-members .avatar")) problems.push("avatar: the card front still shows the picture after removing it");
 
+  step("linked accounts: the profile offers Link for each provider with its mark, and a refused provider login leads there");
+  const boardPageUrl = page.url();
+  await openSettingsPage("/settings/profile");
+  await page.waitForSelector("#linked-accounts");
+  const linkRows = await page.$$eval("#linked-accounts .linked-account", (rows) =>
+    rows.map((row) => ({ provider: row.dataset.provider, hasIcon: !!row.querySelector("svg.provider-icon"), button: row.querySelector("button")?.getAttribute("aria-label") })),
+  );
+  const wantedRows = [
+    { provider: "oidc", hasIcon: true, button: "Link Corporate SSO" },
+    { provider: "google", hasIcon: true, button: "Link Google" },
+    { provider: "github", hasIcon: true, button: "Link GitHub" },
+  ];
+  if (JSON.stringify(linkRows) !== JSON.stringify(wantedRows)) problems.push(`linked accounts: ${JSON.stringify(linkRows)}`);
+  await shot("05-linked-accounts");
+  const linkContext = await browser.createBrowserContext();
+  const linkPage = await linkContext.newPage();
+  await linkPage.goto(`${baseUrl}/login?oidc_error=link_required&oidc_provider=google`);
+  await linkPage.waitForSelector(".form-error");
+  const linkMessage = await linkPage.$eval(".form-error", (el) => el.textContent);
+  if (!linkMessage.includes("link Google in your profile")) problems.push(`link_required message: ${linkMessage}`);
+  await linkPage.type('input[type="email"]', email);
+  await linkPage.type('input[type="password"]', "correct horse battery");
+  await linkPage.click("button.primary");
+  await linkPage.waitForSelector(".linked-account.highlighted");
+  if ((await linkPage.$eval(".linked-account.highlighted", (row) => row.textContent)) !== "GoogleLink") problems.push("the highlighted row is not the Google one");
+  await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-light.png` });
+  await linkPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-dark.png` });
+  await linkPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(300);
+  await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-phone.png` });
+  if (!linkPage.url().endsWith("/settings/profile?link=google#linked-accounts")) problems.push(`after the password login: ${linkPage.url()}`);
+  await linkContext.close();
+  await page.goto(boardPageUrl);
+  await page.waitForSelector(".card-front");
+
   step("themes: pick a preset, edit a custom theme, paste and share one, keep it after a reload");
   const boardUrl = page.url();
   const topbarColor = () => page.$eval(".topbar", (bar) => getComputedStyle(bar).backgroundColor);

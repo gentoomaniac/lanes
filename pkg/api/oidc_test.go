@@ -264,8 +264,14 @@ func (e *oidcEnv) expectSignedIn(t *testing.T, b *client, location string) obj {
 
 func (e *oidcEnv) expectRefused(t *testing.T, b *client, location, reason string) {
 	t.Helper()
-	if location != "/login?oidc_error="+reason {
-		t.Fatalf("redirected to %q, want the login page with %q", location, reason)
+	provider := cmp.Or(e.provider, "oidc")
+	want := "/login?oidc_error=" + reason
+	if reason == "link_required" {
+		// The page needs to know which provider to offer linking after the password login.
+		want += "&oidc_provider=" + provider
+	}
+	if location != want {
+		t.Fatalf("redirected to %q, want %q", location, want)
 	}
 	b.expectStatus(http.StatusUnauthorized, "GET", "/api/me", nil)
 }
