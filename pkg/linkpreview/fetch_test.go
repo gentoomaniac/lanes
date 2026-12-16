@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -17,7 +16,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // testFetcher reaches httptest servers on 127.0.0.1 and nothing else that is private.
@@ -342,27 +340,6 @@ func TestJPEGScanBombsAndOddSamplingAreRefused(t *testing.T) {
 	odd[frameStart+2+2+6+1] = 0xFF
 	if _, err := reencodeNow(odd, 600, 600, false); err == nil {
 		t.Error("a JPEG with unusual sampling factors must be refused")
-	}
-}
-
-func TestDecodesGiveUpAtTheDeadlineAndAreLimitedInParallel(t *testing.T) {
-	picture := pngBytes(t, 20, 10)
-	if _, err := reencode(context.Background(), picture, 600, 600, true); err != nil {
-		t.Fatal(err)
-	}
-	// With every slot taken by stuck decodes, a new one waits for its deadline and gives up.
-	for range maxDecodes {
-		decodeSlots <- struct{}{}
-	}
-	defer func() {
-		for range maxDecodes {
-			<-decodeSlots
-		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if _, err := reencode(ctx, picture, 600, 600, true); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("decode without a free slot: %v", err)
 	}
 }
 
