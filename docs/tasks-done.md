@@ -381,3 +381,8 @@
 75. **Invite links in the Users tab** (2026-12-16, user: "Invites should be in the users section
    as they're sort of a user creation variant"). The server settings show the invite links next
    to "Create a user"; the separate Invites tab is gone. Reviewed by Haiku.
+76. **Parse the last raw request ids** (2026-12-16, Opus review of the lock plan). The board
+   create `owner_team_id` and the Trello imports' mapped user ids and team ids go through
+   parseID where they enter (an upper-case mapped id used to drop the user silently), so the
+   lock plan no longer lower-cases ids. Mentions stay a lower-case grammar shared with the web
+   app. Reviewed by Opus (security, standing in for Sol).

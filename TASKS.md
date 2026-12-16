@@ -3,10 +3,7 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-1. **Parse the last raw request ids** (Opus review, 2026-12-16): the board create
-   `owner_team_id`, the Trello import's mapped user ids and team id, and mentioned user ids from
-   comment text still reach the code unparsed (tx_plan lower-cases them for the lock order).
-   Parse them with parseID where they enter, then drop `lowerAll` in tx_plan.
+The queue is empty.
 
 ## Later
 
