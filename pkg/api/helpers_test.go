@@ -301,3 +301,45 @@ func path(format string, args ...any) string { return fmt.Sprintf(format, args..
 func (c *client) makeWorld() obj {
 	return obj{"visibility": "world"}
 }
+
+// boardFixture is a board with two lists, used by the card tests.
+type boardFixture struct {
+	owner         *client
+	boardID       string
+	todo, done    string
+	boardViewPath string
+}
+
+func newBoardFixture(e *env) boardFixture {
+	owner := e.register("owner")
+	boardID := createBoard(owner, obj{"title": "Work"})
+	return boardFixture{
+		owner:         owner,
+		boardID:       boardID,
+		todo:          createList(owner, boardID, "To do"),
+		done:          createList(owner, boardID, "Done"),
+		boardViewPath: "/api/boards/" + boardID,
+	}
+}
+
+func (f boardFixture) addCard(listID, title string) string {
+	return createCard(f.owner, listID, title)
+}
+
+// cardTitles returns the titles of a list's cards in board-view order.
+func (f boardFixture) cardTitles(listID string) []string {
+	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
+	titles := []string{}
+	for _, c := range view["cards"].([]any) {
+		card := c.(obj)
+		if card["list_id"] == listID {
+			titles = append(titles, card["title"].(string))
+		}
+	}
+	return titles
+}
+
+// addBoardMember makes the user a board member with the given role.
+func (f boardFixture) addBoardMember(user *client, role string) {
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": user.id, "role": role})
+}
