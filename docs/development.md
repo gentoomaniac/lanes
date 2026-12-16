@@ -21,6 +21,8 @@ server), and a normal build has no such switch. The ports are free ones from the
 `make e2e` can run in several worktrees at once, and the script waits (60 s) for
 `/api/healthz` through the web server before the first page load and names what did not come
 up if it fails.
+CI runs a shorter script, `web/e2e/ci-smoke.mjs` (register, log in, board, list, card), in the `smoke` job
+of `tests.yaml`; against any running Lanes: `BASE_URL=... CHROME=... node web/e2e/ci-smoke.mjs`.
 `make readme-shots` reuses that stack (`web/e2e/run.sh` with `E2E_SCRIPT=readme-shots.mjs`): the
 script seeds a demo team, board and cards through the API, generates every picture on a canvas
 (no network) and overwrites the ten PNGs in `docs/assets/screenshots/`; retake them when the
