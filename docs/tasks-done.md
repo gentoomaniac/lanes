@@ -346,3 +346,10 @@
    read deadline and logins count before reading theirs; anonymous avatar reads are rate limited;
    deactivating an account stops its Trello imports. Reviewed by Sonnet and Claude Opus (two
    rounds, standing in for Sol).
+70. **Lock plans for every transaction** (2026-12-16, GPT 6.1 Sol's history review: lock order
+   bugs kept coming back, and a board transfer could deadlock with an admin's user change). Each
+   transaction names its user, team and board rows up front and locks them in one order (users,
+   then the session, then teams, then boards); rows read before locking are checked under the
+   lock and the plan is made again when they changed. A guard refuses a later lock clause on
+   users, teams or boards. Reviewed by Sonnet and Claude Opus (two rounds each, Opus standing in
+   for Sol).
