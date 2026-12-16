@@ -3,33 +3,27 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-1. **Per-user storage quota** (user, 2026-12-15). Server setting: attachment storage per user in
-   MiB (default unlimited), with per-user overrides in the admin Users tab. Storage counts the
-   attachment and photo bytes a user uploaded. Over the limit, uploading gets a clear 403 naming
-   the limit; existing data stays. The usage shows in the user's settings and the admin Users
-   tab. No limit on boards per user (user: "skip the limited boards, there is likely no real use
-   case for it").
-2. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server
+1. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server
    settings; local accounts as fallback; link accounts by email. Then Google, then GitHub
    (OAuth2 adapter), in that order (user, 2026-12-15).
-3. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
+2. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
    activity"). Security and admin events plus every setting change (server, board,
    team, account; old and new value), admin tab, retention setting. After the admin boards
    panel (its admin_* activity rows move here).
-4. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
+3. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
    whom"). Activity panel per board and card, visibility per editors / viewers / world set by
    the owner. After notifications and board ownership and access.
-5. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+4. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
    "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
    Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
    connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
    replacing the team page layout. Sections for unbuilt features appear when they are built.
-6. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
+5. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
    account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
    separate counters for existing accounts after the lookup and before bcrypt, so made-up
    emails can't use up their room; weigh the enumeration trade-off.
-7. **Offline copies drop boards that lost access** (user, 2026-12-16: "When the app comes online
+6. **Offline copies drop boards that lost access** (user, 2026-12-16: "When the app comes online
    the server might want to send an event that lets the app remove the board ... Important is
    that there's no more updates"). Today a saved board is only cleared when the app reads it
    and gets 403/404. When the app comes back online (and on a live access-revoked event), check
