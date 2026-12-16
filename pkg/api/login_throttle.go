@@ -37,17 +37,24 @@ func accountKey(email string) string {
 // loginAttempt is what a login reserved in the limits.
 type loginAttempt struct {
 	address, account reservation
+	accountLimiter   *rateLimiter
 }
 
 // takeLoginAttempt counts a login against its client address and its account, and refuses it
 // when either has used up its failed logins. The attempt is counted before the password is
 // checked, so concurrent guesses cannot all slip under the limit; refundLoginAttempt gives it
-// back when the password was right. Every email counts, also one without an account, so the
-// answer does not tell the two apart.
+// back when the password was right.
 //
-// The address is reserved first, and a throttled address stops there: a client that is over its
-// limit cannot churn made-up emails through the account limiter.
-func (s *Server) takeLoginAttempt(account, ip string) (loginAttempt, error) {
+// The account is counted after the user lookup and before bcrypt, in one of two limiters: a
+// real account in loginByAccount, whose keys only real accounts can create, so no flood of
+// made-up emails can fill it; an email without an account in loginByUnknownEmail, which can fill
+// up, and then new made-up emails go uncounted. Nothing is lost by that: there is no password to
+// guess for them. Both limiters have the same limit, window and answer, so the 429 does not tell
+// the two apart.
+//
+// The address is reserved first, and a throttled address stops there, before the lookup: a
+// client that is over its limit cannot churn made-up emails through the account limiters.
+func (s *Server) takeLoginAttempt(account, ip string, accountExists func() (bool, error)) (loginAttempt, error) {
 	var attempt loginAttempt
 	var isAllowed bool
 	var retryAfter time.Duration
@@ -55,7 +62,16 @@ func (s *Server) takeLoginAttempt(account, ip string) (loginAttempt, error) {
 	if !isAllowed {
 		return attempt, s.throttleLogin("address", addressBucket(ip), account, ip, retryAfter)
 	}
-	attempt.account, isAllowed, retryAfter = s.loginByAccount.reserve(account)
+	exists, err := accountExists()
+	if err != nil {
+		s.loginByAddress.refund(attempt.address)
+		return attempt, err
+	}
+	attempt.accountLimiter = s.loginByUnknownEmail
+	if exists {
+		attempt.accountLimiter = s.loginByAccount
+	}
+	attempt.account, isAllowed, retryAfter = attempt.accountLimiter.reserve(account)
 	if !isAllowed {
 		s.loginByAddress.refund(attempt.address)
 		return attempt, s.throttleLogin("account", account, account, ip, retryAfter)
@@ -64,14 +80,14 @@ func (s *Server) takeLoginAttempt(account, ip string) (loginAttempt, error) {
 		s.throttleLog.warnLimiterFull("login address")
 	}
 	if !attempt.account.isTracked() {
-		s.throttleLog.warnLimiterFull("login account")
+		s.throttleLog.warnLimiterFull("login unknown email")
 	}
 	return attempt, nil
 }
 
 func (s *Server) refundLoginAttempt(attempt loginAttempt) {
 	s.loginByAddress.refund(attempt.address)
-	s.loginByAccount.refund(attempt.account)
+	attempt.accountLimiter.refund(attempt.account)
 }
 
 // throttleLogin logs the event and builds the 429. limitKey is the key of the limit that was hit.

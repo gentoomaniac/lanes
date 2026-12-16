@@ -1,6 +1,7 @@
 package api
 
 import (
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -29,6 +30,8 @@ var errTooManyMails = newError(http.StatusTooManyRequests, "too many emails, try
 type rateLimiter struct {
 	limit  int
 	window time.Duration
+	// maxKeys is how many keys the limiter holds before it is full.
+	maxKeys int
 	// keepsLiveKeys makes a full limiter refuse new keys instead of evicting live ones.
 	keepsLiveKeys bool
 
@@ -59,7 +62,16 @@ type reservation struct {
 func (r reservation) isTracked() bool { return r.id != untrackedID }
 
 func newRateLimiter(limit int, window time.Duration) *rateLimiter {
-	return &rateLimiter{limit: limit, window: window, hits: map[string][]hit{}}
+	return &rateLimiter{limit: limit, window: window, maxKeys: rateLimiterMaxKeys, hits: map[string][]hit{}}
+}
+
+// newAccountRateLimiter is for keys that exist only for real accounts. A made-up key cannot get
+// in, so the number of accounts bounds the limiter and it never counts as full: a flood of
+// made-up emails or addresses has no way to push an account's counter out or leave it untracked.
+func newAccountRateLimiter(limit int, window time.Duration) *rateLimiter {
+	l := newRateLimiter(limit, window)
+	l.maxKeys = math.MaxInt
+	return l
 }
 
 // newKeepingRateLimiter is for limits that guard accounts: a full limiter evicts only expired
@@ -105,7 +117,7 @@ func (l *rateLimiter) take(key string, n int) (firstID uint64, isAllowed bool, r
 		}
 		return 0, false, recent[leaving].at.Add(l.window).Sub(now)
 	}
-	if len(recent) == 0 && len(l.hits) >= rateLimiterMaxKeys && !l.makeRoom(now) {
+	if len(recent) == 0 && len(l.hits) >= l.maxKeys && !l.makeRoom(now) {
 		return untrackedID, true, 0
 	}
 	firstID = l.nextID
@@ -149,7 +161,7 @@ func (l *rateLimiter) makeRoom(now time.Time) bool {
 	if now.Sub(l.lastSweep) >= rateLimiterFullSweepInterval {
 		l.sweep(now)
 	}
-	if len(l.hits) < rateLimiterMaxKeys {
+	if len(l.hits) < l.maxKeys {
 		return true
 	}
 	if l.keepsLiveKeys {

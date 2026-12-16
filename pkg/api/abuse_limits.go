@@ -11,6 +11,9 @@ type limits struct {
 	// LoginWindow for one account (by email, existing or not) and for one client address.
 	LoginFailuresPerAccount, LoginFailuresPerAddress int
 	LoginWindow                                      time.Duration
+	// LoginUnknownEmailKeys is how many emails without an account the login limit tracks at once;
+	// beyond that, new ones go uncounted. Accounts have no such bound.
+	LoginUnknownEmailKeys int
 	// RegistrationsPerAddress is how many sign-ups one client address may try per hour.
 	RegistrationsPerAddress int
 	// HashSlots bounds the bcrypt hashes and compares that run at once, so that a burst of
@@ -24,6 +27,7 @@ func defaultLimits() limits {
 		LoginFailuresPerAccount: 10,
 		LoginFailuresPerAddress: 30,
 		LoginWindow:             15 * time.Minute,
+		LoginUnknownEmailKeys:   rateLimiterMaxKeys,
 		RegistrationsPerAddress: 10,
 		HashSlots:               4,
 		HashSlotWait:            2 * time.Second,

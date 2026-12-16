@@ -71,9 +71,10 @@ type Server struct {
 	passwordChecks *rateLimiter
 	// anonymousReadsByIP caps what logged-out visitors read of world boards, see routePublicRead.
 	anonymousReadsByIP *rateLimiter
-	// loginByAddress and loginByAccount count the failed logins, see login_throttle.go.
-	loginByAddress, loginByAccount *rateLimiter
-	throttleLog                    *throttleLogger
+	// loginByAddress, loginByAccount and loginByUnknownEmail count the failed logins, see
+	// login_throttle.go.
+	loginByAddress, loginByAccount, loginByUnknownEmail *rateLimiter
+	throttleLog                                         *throttleLogger
 	// registrationsByAddress caps the sign-ups, see register.
 	registrationsByAddress *rateLimiter
 	// loginLocks serialise the logins of one email.
@@ -172,11 +173,12 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		tokenLimit:             newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:            newRateLimiter(resetMailsPerUserPerHour, rateWindow),
 		resetByIP:              newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
-		passwordChecks:         newRateLimiter(passwordChecksPerUserPerHour, rateWindow),
+		passwordChecks:         newAccountRateLimiter(passwordChecksPerUserPerHour, rateWindow),
 		resetAttemptsByIP:      newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
 		anonymousReadsByIP:     newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
 		loginByAddress:         newKeepingRateLimiter(lim.LoginFailuresPerAddress, lim.LoginWindow),
-		loginByAccount:         newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
+		loginByAccount:         newAccountRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
+		loginByUnknownEmail:    newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
 		throttleLog:            newThrottleLogger(log.Logger, lim.LoginWindow),
 		loginLocks:             newEmailLocks(),
 		registrationsByAddress: newKeepingRateLimiter(lim.RegistrationsPerAddress, rateWindow),
@@ -193,6 +195,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		downloadBytesPerImport: opts.DownloadBytesPerImport,
 		downloadBytesPerDay:    opts.DownloadBytesPerDay,
 	}
+	s.loginByUnknownEmail.maxKeys = lim.LoginUnknownEmailKeys
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
 	s.workers.start("event listener", func() { s.hub.listen(ctx, pool) })
 	if !opts.NoWorkers {

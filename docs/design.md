@@ -2336,15 +2336,28 @@ counted by `Server.clientIP`, see "Client address" below.
   subscriber usually holds a whole /64 and could otherwise pick a new address per try). Logs
   keep the full address.
 - **Limiter order and bounds:** the address is reserved first, and a throttled address stops
-  there, so it cannot churn made-up emails through the account limiter. The two login limiters
-  keep live keys (`newKeepingRateLimiter`): at 50,000 keys only expired keys are evicted, so a
-  flood of made-up emails cannot push real counters out. When all keys are live, a new key is let
-  through untracked (its limit is off, the other limit still applies, and a warning is logged
-  once a minute): failing closed would let the same flood, about 1,700 addresses or /64s, lock
-  every login out, including correct passwords and the reset path. (Other limiters evict an
-  arbitrary key when full, which favours availability too.)
+  there, so it cannot churn made-up emails through the account limiters. The account is counted
+  after the user lookup (`NOT is_bot`; a bot's email counts as unknown, bots cannot log in) and
+  before bcrypt, in one of two limiters with the same limit, window and answer. Accounts that
+  exist use `loginByAccount`: only real accounts can create its keys, so the number of accounts
+  bounds it (no key cap, an expired key is swept) and a flood of made-up emails can neither fill
+  it nor push a counter out; nothing is ever left untracked there. Emails without an account use
+  `loginByUnknownEmail`, 50,000 live keys (`newKeepingRateLimiter`, `limits.LoginUnknownEmailKeys`):
+  when it is full, new made-up emails go uncounted (a warning is logged once a minute). That
+  costs nothing, there is no password to guess; failing closed would only give a flood a quick
+  oracle for "this email has no account", because real accounts still get their ten tries first.
+  The address limiter keeps live keys too: when all 50,000 are live, a new address is let through
+  untracked (the account limit still applies; failing closed would let about 1,700 addresses or
+  /64s lock every login out, including the reset path). (Other limiters evict an arbitrary key
+  when full, which favours availability too.) The password checks of password change and sudo
+  mode are keyed by the logged-in user id, so `passwordChecks` has no key cap either.
 - **No account enumeration:** the account key is the SHA-256 of the normalised email, whether or
-  not the account exists. An unknown email gets the same `401 wrong email or password` after a
+  not the account exists. The lookup, the account limit and the answer do not depend on it
+  (a throttled real account and a throttled made-up email get the same `429`, after the same
+  work, and neither runs bcrypt). Known remaining leak: once the unknown-email limiter is full
+  (a flood of 50,000 distinct emails, which the per-address limits make slow), a made-up email
+  is never throttled while a real account is after ten failures, so someone who sent that flood
+  can tell them apart at the cost of ten tries per email. An unknown email gets the same `401 wrong email or password` after a
   compare with a fixed dummy bcrypt hash of the default cost, and the same `429`. Timing under
   concurrency: a wrong password for an account waits on the user row lock, a made-up email has no
   row, so concurrent requests would tell them apart. Both paths therefore take a per-email lock

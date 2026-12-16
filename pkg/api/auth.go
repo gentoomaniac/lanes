@@ -188,7 +188,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	}
 	invalid := newError(http.StatusUnauthorized, "wrong email or password")
 	account := accountKey(body.Email)
-	attempt, err := s.takeLoginAttempt(account, s.clientIP(r))
+	// A bot has no password login, so its email counts as an unknown one. The lookup is the only
+	// difference between the two kinds of email until the attempt is counted, and both answer
+	// alike afterwards, so neither the answer nor its timing tells them apart.
+	accountExists := func() (exists bool, err error) {
+		err = s.db.QueryRow(r.Context(),
+			`SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = $1 AND NOT is_bot)`, normalizeEmail(body.Email)).Scan(&exists)
+		return exists, err
+	}
+	attempt, err := s.takeLoginAttempt(account, s.clientIP(r), accountExists)
 	if err != nil {
 		return err
 	}

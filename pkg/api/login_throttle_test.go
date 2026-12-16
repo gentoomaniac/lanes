@@ -114,6 +114,39 @@ func TestLoginDoesNotRevealWhetherAnAccountExists(t *testing.T) {
 	}
 }
 
+// A flood of made-up emails fills the limiter of unknown emails; the account's own limit holds,
+// and the 429 for it is the same as for a made-up email that is at its limit.
+func TestFloodOfMadeUpEmailsDoesNotUnthrottleARealAccount(t *testing.T) {
+	t.Parallel()
+	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) {
+		l.LoginFailuresPerAccount = 3
+		l.LoginFailuresPerAddress = 100
+		l.LoginUnknownEmailKeys = 2
+	}))
+	e.register("ada")
+	browser := e.newClient()
+
+	for i := range 6 {
+		tryLogin(browser, path("flood%d@example.com", i), "wrong-password")
+	}
+	for range 3 {
+		if status, _, _ := tryLogin(browser, "ada@example.com", "wrong-password"); status != http.StatusUnauthorized {
+			t.Fatalf("wrong password: status %d", status)
+		}
+	}
+	realStatus, realMessage, realRetry := tryLogin(browser, "ada@example.com", "password-ada")
+	for range 3 {
+		tryLogin(browser, "flood0@example.com", "wrong-password")
+	}
+	unknownStatus, unknownMessage, unknownRetry := tryLogin(browser, "flood0@example.com", "wrong-password")
+	if realStatus != http.StatusTooManyRequests {
+		t.Fatalf("real account after a flood: status %d, want 429", realStatus)
+	}
+	if realStatus != unknownStatus || realMessage != unknownMessage || (realRetry == "") != (unknownRetry == "") {
+		t.Errorf("real: %d %q %q, unknown: %d %q %q", realStatus, realMessage, realRetry, unknownStatus, unknownMessage, unknownRetry)
+	}
+}
+
 func TestLoginLimitsAreCountedPerClientBehindAProxy(t *testing.T) {
 	t.Parallel()
 	cfg := openRegistration
