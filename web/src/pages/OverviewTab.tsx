@@ -1,18 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
+import { formatBytes } from "../formatBytes";
 import type { AdminOverview } from "../types";
-
-const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
-
-function formatBytes(bytes: number): string {
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${unit === 0 ? value : value.toFixed(1)} ${BYTE_UNITS[unit]}`;
-}
 
 function formatUptime(seconds: number): string {
   const days = Math.floor(seconds / 86400);

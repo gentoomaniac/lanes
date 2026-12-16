@@ -1,10 +1,42 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { Avatar } from "../components/Avatar";
+import { formatBytes } from "../formatBytes";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
 import type { AdminUser } from "../types";
 import { inactiveFor, sortUsers, type UserSortKey } from "../userList";
+
+/** The storage a user uses and their own limit; an empty field follows the server setting. */
+function StorageLimitForm({ target, onSave }: { target: AdminUser; onSave: (limitMB: number | null) => Promise<boolean> }) {
+  const [value, setValue] = useState(target.storage_limit_mb === null ? "" : String(target.storage_limit_mb));
+  const isChanged = value !== (target.storage_limit_mb === null ? "" : String(target.storage_limit_mb));
+  return (
+    <form
+      className="row"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSave(value === "" ? null : Number(value));
+      }}
+    >
+      <span className="hint">{formatBytes(target.storage_used_bytes)} used</span>
+      <input
+        type="number"
+        min={0}
+        aria-label={`Storage limit of ${target.name} in MiB`}
+        placeholder="server setting"
+        title="Limit in MiB; 0 is unlimited, empty follows the server setting"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        style={{ width: "9em" }}
+      />
+      <span className="hint">MiB</span>
+      <button className="button" disabled={!isChanged}>
+        Set limit
+      </button>
+    </form>
+  );
+}
 
 export function UsersTab() {
   const { user: me } = useSession();
@@ -169,6 +201,7 @@ export function UsersTab() {
                 </button>
               )}
             </div>
+            <StorageLimitForm key={`${target.id}-${target.storage_limit_mb}`} target={target} onSave={(limit) => run(() => api.patch(`/admin/users/${target.id}`, { storage_limit_mb: limit }))} />
             {resettingId === target.id && (
               <form className="row" onSubmit={(event) => void reset(event, target)}>
                 <input

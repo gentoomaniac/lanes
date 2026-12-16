@@ -30,6 +30,13 @@ export interface User {
   must_change_password: boolean;
 }
 
+/** What `GET /api/me` returns: the user with their storage usage. */
+export interface Me extends User {
+  storage_used_bytes: number;
+  /** The quota in MiB that applies to the user; 0 is unlimited. */
+  storage_limit_mb: number;
+}
+
 /** Someone shown as an avatar: board member, team member or card member. */
 export interface Person {
   user_id: string;
@@ -320,6 +327,8 @@ export interface ServerSettings {
   commit: string;
   /** Largest accepted upload in megabytes. */
   max_upload_mb: number;
+  /** Uploads each user may keep, in MiB, unless their own limit says otherwise; 0 is unlimited. */
+  storage_limit_mb: number;
   /** Whether cards show previews of the web pages they link to. */
   link_previews_enabled: boolean;
   /** Size the cache of preview pictures may reach, in megabytes. */
@@ -347,6 +356,9 @@ export interface AdminUser extends User {
   last_active_at: string | null;
   /** The person or team that owns a bot; empty for people. */
   bot_owner: string;
+  storage_used_bytes: number;
+  /** The user's own quota in MiB: null follows the server setting, 0 is unlimited. */
+  storage_limit_mb: number | null;
 }
 
 export type InviteStatus = "active" | "expired" | "used" | "revoked";
