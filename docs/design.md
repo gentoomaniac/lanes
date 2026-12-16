@@ -568,6 +568,11 @@ Later on 2026-12-15:
   for that password and leads to the profile, where the provider is linked (or linked any time
   under Profile, Linked accounts). New SSO users with a verified email still get an account per
   registration mode; accounts made by SSO match by issuer and subject.
+- **Markdown is enough** (user, 2026-12-16): raw HTML in Markdown (`<kbd>`, `<sub>`,
+  `<details>`, `<u>` and the like) is not rendered; only what Markdown itself produces is shown.
+- **External images in Markdown stay** (user, 2026-12-16): an image from another site tells
+  that site a reader's address and the time, but only people trusted to write on a board can
+  post one (no anonymous edits, only views), so there is no image proxy.
 
 ## Board ownership and access
 
