@@ -1,9 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { MemberIdentity } from "./MemberIdentity";
-import { api } from "../api";
 import type { User } from "../types";
-
-const SEARCH_DEBOUNCE_MS = 250;
+import { useDebouncedSearch } from "./useDebouncedSearch";
 
 interface UserSearchProps {
   /** Users that are already members and should not be offered. */
@@ -16,18 +14,8 @@ interface UserSearchProps {
 /** Search box over /api/users?q=; clicking a result calls onPick. */
 export function UserSearch({ excludedUserIds, isPeopleOnly, onPick }: UserSearchProps) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<User[]>([]);
-
-  useEffect(() => {
-    if (!query.trim()) {
-      setResults([]);
-      return;
-    }
-    const timer = setTimeout(() => {
-      api.get<User[]>(`/users?q=${encodeURIComponent(query.trim())}`).then(setResults, () => setResults([]));
-    }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [query]);
+  const trimmed = query.trim();
+  const results = useDebouncedSearch<User>(trimmed ? `/users?q=${encodeURIComponent(trimmed)}` : null) ?? [];
 
   return (
     <div className="user-search">
