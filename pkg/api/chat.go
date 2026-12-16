@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const (
@@ -552,12 +551,13 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 	}
 	if req.ParentID != nil {
 		// Replies are one level deep: the parent must be a top-level message of this channel.
-		var parent pgtype.UUID
-		if err := parent.Scan(*req.ParentID); err != nil {
+		parent, err := parseID(*req.ParentID)
+		if err != nil {
 			return badRequest("parent_id must be a message id")
 		}
+		req.ParentID = &parent
 		var parentOK bool
-		err := s.db.QueryRow(r.Context(),
+		err = s.db.QueryRow(r.Context(),
 			`SELECT EXISTS (SELECT 1 FROM chat_messages WHERE id = $1 AND channel_id = $2 AND parent_id IS NULL)`,
 			*req.ParentID, channelID).Scan(&parentOK)
 		if err != nil {

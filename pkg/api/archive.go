@@ -74,11 +74,9 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 		return err
 	}
 	query := r.URL.Query()
-	limit := defaultArchivePage
-	if raw := query.Get("limit"); raw != "" {
-		if limit, err = strconv.Atoi(raw); err != nil || limit < 1 || limit > maxArchivePage {
-			return badRequest("limit must be between 1 and " + strconv.Itoa(maxArchivePage))
-		}
+	limit, err := pageLimit(r, defaultArchivePage, maxArchivePage)
+	if err != nil {
+		return err
 	}
 	titlePattern := "%" + escapeLike(strings.TrimSpace(query.Get("q"))) + "%"
 	before := query.Get("before")
