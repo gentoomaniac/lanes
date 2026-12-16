@@ -33,6 +33,7 @@ type patchMeRequest struct {
 	UseBoardThemes       *bool   `json:"use_board_themes" doc:"Off: a board's own colour theme never replaces mine."`
 	ShowBoardBackgrounds *bool   `json:"show_board_backgrounds" doc:"Off: boards show the plain page background instead of their colour or photo."`
 	AvatarColor          *string `json:"avatar_color"`
+	ShowLinkPreviews     *bool   `json:"show_link_previews" doc:"false: this account's apps do not show link previews of cards."`
 	Password             *string `json:"password"`
 	CurrentPassword      string  `json:"current_password"`
 }
@@ -105,9 +106,10 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 			        avatar_color = coalesce($4, avatar_color), password_hash = coalesce($5, password_hash),
 			        must_change_password = must_change_password AND $5::text IS NULL,
 			        color_theme = coalesce($6, color_theme), use_board_themes = coalesce($7, use_board_themes),
-			        show_board_backgrounds = coalesce($8, show_board_backgrounds)
+			        show_board_backgrounds = coalesce($8, show_board_backgrounds), show_link_previews = coalesce($9, show_link_previews)
 			 WHERE id = $1 RETURNING `+userColumns,
-			me.ID, body.Name, body.Theme, body.AvatarColor, newHash, body.ColorTheme, body.UseBoardThemes, body.ShowBoardBackgrounds))
+			me.ID, body.Name, body.Theme, body.AvatarColor, newHash, body.ColorTheme, body.UseBoardThemes, body.ShowBoardBackgrounds,
+			body.ShowLinkPreviews))
 		if err != nil || newHash == nil {
 			return err
 		}
