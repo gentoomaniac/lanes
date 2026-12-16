@@ -3147,6 +3147,16 @@ counted by `Server.clientIP`, see "Client address" below.
   gets `503 busy, try again`, so a burst cannot pin every CPU. Cheap checks (limits, validation)
   run before the wait.
 
+- **Request body deadline:** the HTTP server has only a header timeout (event streams live long),
+  so every route that takes a body sets an absolute read deadline on the connection when its
+  handler starts (`wrap`, pkg/api/body_deadline.go): 30 seconds for JSON bodies, 10 minutes for
+  file uploads (`limits.BodyReadTimeout`, `UploadReadTimeout`). A client that sends slowly or
+  stops gets `400` at the deadline and the connection ends. The deadline is cleared when the
+  body has been read, so a handler that runs on is not cancelled; requests without a body (the
+  event stream, every GET) get none. The login reserves the client address's attempt before it
+  reads its body, so unfinished, malformed and empty bodies count against the per-address limit
+  like failed logins (a throttled address is
+  refused without a body read; its log line then has no email hash).
 - **Trello file imports and previews** (`fileImportGate`, pkg/api/file_import_gate.go): both
   parse an export in memory and the import writes for a long time, so they are admitted before
   the body is read. A user has one at a time (`429`) and at most 30 starts per hour (`429`,

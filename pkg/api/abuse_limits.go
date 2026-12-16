@@ -20,6 +20,10 @@ type limits struct {
 	// logins cannot pin every CPU. A request waits HashSlotWait for a slot, then gets a 503.
 	HashSlots    int
 	HashSlotWait time.Duration
+	// BodyReadTimeout is how long a client has to send the whole body of an ordinary request, and
+	// UploadReadTimeout the same for the routes that take files. The clock starts when the
+	// handler does and ends when the body is read; response streams are not affected.
+	BodyReadTimeout, UploadReadTimeout time.Duration
 	// FileImportSlots Trello export files (imports and previews) are handled at once, and up to
 	// FileImportQueue more wait FileImportWait for a place; a user has one at a time, starts at
 	// most FileImportsPerUserPerHour, and each must finish within FileImportDeadline.
@@ -38,6 +42,8 @@ func defaultLimits() limits {
 		RegistrationsPerAddress:   10,
 		HashSlots:                 4,
 		HashSlotWait:              2 * time.Second,
+		BodyReadTimeout:           30 * time.Second,
+		UploadReadTimeout:         10 * time.Minute,
 		FileImportSlots:           2,
 		FileImportQueue:           8,
 		FileImportWait:            30 * time.Second,

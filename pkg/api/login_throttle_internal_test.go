@@ -12,6 +12,16 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// takeLoginAttempt reserves both halves of a login attempt, like the login handler does around
+// reading its body.
+func (s *Server) takeLoginAttempt(account, ip string, accountExists func() (bool, error)) (loginAttempt, error) {
+	attempt, err := s.reserveLoginAddress(ip)
+	if err != nil {
+		return attempt, err
+	}
+	return attempt, s.reserveLoginAccount(&attempt, account, ip, accountExists)
+}
+
 func TestDummyPasswordHashCostsAsMuchAsARealOne(t *testing.T) {
 	t.Parallel()
 	cost, err := bcrypt.Cost([]byte(dummyPasswordHash))

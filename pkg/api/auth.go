@@ -192,12 +192,34 @@ func (s *Server) getRegistration(w http.ResponseWriter, r *http.Request, _ *user
 	return nil
 }
 
+// auditThrottledLogin records the first refusal of a limit key. The address is the point; the
+// typed email is kept for failed logins only.
+func (s *Server) auditThrottledLogin(ctx context.Context, attempt loginAttempt) {
+	if attempt.isNewThrottle {
+		s.auditRefusal(ctx, auditEntry{Kind: auditLoginThrottled, Details: map[string]any{"limit": attempt.throttledBy}})
+	}
+}
+
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
+	ip := s.clientIP(r)
+	attempt, err := s.reserveLoginAddress(ip)
+	if err != nil {
+		s.auditThrottledLogin(r.Context(), attempt)
+		return err
+	}
+	// Only a failed login stays counted, so a busy server or a right password gives the attempt
+	// back. Logging in does not reset the count of the client address.
+	isFailure := true
+	defer func() {
+		if !isFailure {
+			s.refundLoginAttempt(attempt)
+		}
+	}()
 	var body loginRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -212,25 +234,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 			`SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = $1 AND NOT is_bot)`, normalizeEmail(body.Email)).Scan(&exists)
 		return exists, err
 	}
-	attempt, err := s.takeLoginAttempt(account, s.clientIP(r), accountExists)
-	if err != nil {
-		if attempt.isNewThrottle {
-			// The address is the point; the typed email is kept for failed logins only.
-			s.auditRefusal(r.Context(), auditEntry{
-				Kind:    auditLoginThrottled,
-				Details: map[string]any{"limit": attempt.throttledBy},
-			})
-		}
+	if err := s.reserveLoginAccount(&attempt, account, ip, accountExists); err != nil {
+		s.auditThrottledLogin(r.Context(), attempt)
 		return err
 	}
-	// Only a failed login stays counted, so a busy server or a right password gives the attempt
-	// back. Logging in does not reset the count of the client address.
-	isFailure := true
-	defer func() {
-		if !isFailure {
-			s.refundLoginAttempt(attempt)
-		}
-	}()
 	unlock, err := s.loginLocks.acquire(r.Context(), account, s.hashSlotWait)
 	if err != nil {
 		isFailure = false
