@@ -286,3 +286,10 @@
    or Cmd+Enter on macOS, saves the card description and new or edited comments and submits the
    team description and invite forms; plain Enter is unchanged and IME composition (Safari's
    keyCode 229 too) never submits. Reviewed by Haiku (two rounds).
+61. **Calendar and table views** (2026-12-16, the user's card "Calendar and table views,
+   workspace-wide views"). Every board has Board, Table and Calendar views (`?view=`, remembered
+   per board); the calendar shows month or week, and editors drag a card to another day. A new
+   Cards page (`/cards`, replacing Settings, Cards) shows the same views across the boards the
+   user is a member of, by scope (all, personal, a team) and "only assigned to me", backed by
+   `GET /api/me/cards`; the MCP server gains `list_due_cards`. Reviewed by Sonnet (two rounds)
+   and GPT 6.1 Sol.
