@@ -64,7 +64,7 @@ $$;
 -- +goose StatementEnd
 
 -- +goose Down
--- Gives the old model what the new one granted, so that nobody loses access by a rollback and
+-- Lossy: gives the old model what the new one granted, so that nobody loses access by a rollback and
 -- nobody gains any: the rows are the effective access of every person (owner, editor and viewer
 -- become board admin, member and observer, also through the owning team and member teams), merged
 -- with the explicit rows by the strongest role. A creator who has no access gets nothing: the

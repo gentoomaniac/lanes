@@ -31,7 +31,7 @@ DELETE FROM attachments WHERE card_id IS NULL;
 ALTER TABLE attachments ALTER COLUMN card_id SET NOT NULL;
 
 -- +goose Down
--- Every board that uses a photo gets an attachment of its own for it (the old model had one
+-- Lossy: every board that uses a photo gets an attachment of its own for it (the old model had one
 -- photo per board and no library); photos that no board uses are dropped, and their files stay
 -- behind. Boards that shared a photo now share its file: deleting one of those photos deletes
 -- the file of the others too.
