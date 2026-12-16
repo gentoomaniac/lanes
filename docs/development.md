@@ -93,6 +93,9 @@ through `api.Options`: at the production cost bcrypt under the race
 detector took most of the 15 minutes the `pkg/api` suite needed. Three tests keep the production
 cost covered. `go test -race ./pkg/api` now takes about 1.5 minutes.
 
+Test files of `pkg/api` are `package api_test` (the HTTP API through `newEnv`) unless they need
+package internals; those end in `_internal_test.go`. Shared helpers live in `helpers_test.go`.
+
 `newEnv` also leaves out the background workers (notification jobs, Trello imports, link
 previews) with `api.Options.NoWorkers`; tests that need them pass `withWorkers(fetcher)`. The
 other variations are options too (`withConfig`, `withLimits`, `withOptions`,

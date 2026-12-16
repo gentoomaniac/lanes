@@ -980,7 +980,7 @@ contract. Plan, in three steps:
      those types by reflection (`json` tags; a pointer is nullable, `omitempty` optional;
      the `enum:"a,b"` and `doc:"..."` tags refine a field), so they cannot drift from the
      handlers; request bodies are therefore named types (`createBoardRequest`, ...), not
-     anonymous structs. `openapi_test.go` registers all routes on a bare server and fails when a
+     anonymous structs. `openapi_internal_test.go` registers all routes on a bare server and fails when a
      documented route has no descriptor, a descriptor has no ID or description, an ID repeats,
      a descriptor names no route, or a reference dangles. The instance admin routes under
      `/api/admin/` are left out on purpose (tokens cannot use them; `adminPrefix`). Routes are
