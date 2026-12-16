@@ -789,7 +789,9 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     again under the lock. The provider callback reads the user of the identity or the verified
     address (or the person who started a link or re-authentication, locked FOR NO KEY UPDATE up
     front: it is what they take later), plans that row before the invite's team, and checks under
-    the lock that it is the same row. The last lock of the callback is the shared
+    the lock that it is the same row. A link locks the session that started it FOR SHARE after
+    the user (`lockSession`) and keeps it through the commit, so a logout cannot delete it
+    between the check and the insert of the identity. The last lock of the callback is the shared
     advisory lock of the provider's settings (see "Login with OIDC"), taken after the user and
     the session. Password reset and logout take user, then session. The cleanup of expired
     sessions at login skips locked rows and deletes a bounded batch.

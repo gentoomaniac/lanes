@@ -2,6 +2,8 @@ package api
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -77,5 +79,51 @@ func TestProviderLoginThatWaitedForARecoveryGetsNoSession(t *testing.T) {
 	// The reset gave the account a password, so the address no longer links it: no session.
 	if err := <-loginErr; !errors.Is(err, oidcLinkRequired) {
 		t.Errorf("login after the identity was removed: %v, want oidcLinkRequired", err)
+	}
+}
+
+// TestLogoutWaitsForALinkThatCheckedTheSession: the link of an identity checks that the session
+// that started it is live. The session stays locked until the link commits, so a logout cannot
+// delete it between the check and the insert and leave an identity that nobody confirmed.
+func TestLogoutWaitsForALinkThatCheckedTheSession(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.New(t)
+	s := &Server{db: pool}
+	ctx := t.Context()
+	userID := insertReturningID(t, pool, `INSERT INTO users (email, name, password_hash) VALUES ('a@example.com', 'a', 'x') RETURNING id`)
+	token, _, err := createSession(ctx, pool, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/auth/oidc/callback", nil)
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+
+	// The callback holds the user as its plan says, checks the session and inserts the identity.
+	link, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if _, err := link.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		t.Fatal(err)
+	}
+	provider := providerSettings{ID: "oidc", Issuer: "issuer"}
+	if err := s.linkIdentity(r, link, provider, oidcClaims{Subject: "sub"}, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	logoutErr := make(chan error, 1)
+	go func() { logoutErr <- s.endSession(ctx, token) }()
+	waitUntilBlocked(t, pool)
+	if err := link.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-logoutErr; err != nil {
+		t.Fatal(err)
+	}
+	var identities, sessions int
+	err = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM external_identities), (SELECT count(*) FROM sessions)`).Scan(&identities, &sessions)
+	if err != nil || identities != 1 || sessions != 0 {
+		t.Errorf("identities %d, sessions %d, error %v: want the link made while the session lived, then the logout", identities, sessions, err)
 	}
 }
