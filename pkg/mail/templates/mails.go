@@ -16,7 +16,8 @@ func message(site Site, subject string, content Content) (mail.Message, error) {
 	if err != nil {
 		return mail.Message{}, err
 	}
-	return mail.Message{Subject: subject, Text: textBody, HTML: htmlBody}, nil
+	logo := mail.InlineImage{ContentID: logoContentID, MediaType: "image/png", Data: logoPNG}
+	return mail.Message{Subject: subject, Text: textBody, HTML: htmlBody, InlineImages: []mail.InlineImage{logo}}, nil
 }
 
 // PasswordReset mails the link that sets a new password.

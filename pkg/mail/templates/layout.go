@@ -13,12 +13,16 @@ import (
 
 // Site is the Lanes instance that sends the mail.
 type Site struct {
-	// URL is the public address of the instance, without a trailing slash. The logo is loaded
-	// from it, so it has to be reachable from the recipient's mail client.
+	// URL is the public address of the instance, without a trailing slash. It is only linked:
+	// the logo travels inside the mail, so the mail works for an instance nobody can reach.
 	URL string
 }
 
-func (s Site) logoURL() string { return s.URL + "/mail-logo.png" }
+// logoContentID names the logo part of a mail; the HTML refers to it as "cid:" plus this ID.
+const logoContentID = "lanes-logo@mail.lanes"
+
+//go:embed mail-logo.png
+var logoPNG []byte
 
 // Button is the one primary action of a mail. Its link is also written out in both versions, for
 // clients that block buttons and for people who like to see where a link goes.
@@ -49,13 +53,13 @@ var layout = template.Must(template.New("layout").Parse(layoutSource))
 type layoutData struct {
 	Content
 	Site    Site
-	LogoURL string
+	LogoSrc template.URL // html/template would drop the cid: scheme from a plain string
 }
 
 // render returns the HTML and the plain text version of a mail.
 func render(site Site, content Content) (htmlBody, textBody string, err error) {
 	var page bytes.Buffer
-	if err := layout.Execute(&page, layoutData{Content: content, Site: site, LogoURL: site.logoURL()}); err != nil {
+	if err := layout.Execute(&page, layoutData{Content: content, Site: site, LogoSrc: template.URL("cid:" + logoContentID)}); err != nil {
 		return "", "", err
 	}
 	return page.String(), renderText(site, content), nil

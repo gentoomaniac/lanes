@@ -20,14 +20,15 @@ is solid. The tilt says "work is moving", the label bar says "card" at sizes abo
 | `wordmark.svg`, `wordmark-dark.svg` | Mark plus "Lanes" in one line |
 | `banner.svg`, `banner-dark.svg` | README banner, 1280 x 400 |
 | `social-preview.svg` / `.png` | GitHub social preview, 1280 x 640 (upload the PNG in the repository settings) |
-| `web/public/mail-logo.png` | The mark at 96 px for the emails (shown at 40 px) |
+| `web/public/mail-logo.png` | The mark at 96 px for the emails (shown at 40 px); a copy in `pkg/mail/templates/mail-logo.png` is embedded in the mails |
 
 The text in the wordmark, banner and social preview is outlined Inter (bold for the name, medium
 and regular for the taglines), so the art looks the same without the font installed. The
 favicon is `web/public/favicon.svg` (a copy of `logo.svg`); the top bar draws the mark in
 `web/src/components/Logo.tsx` with the theme variables `--primary` and `--logo-lane`. Edit the
 SVGs by hand; if the mark changes, change all variants, the favicon, `Logo.tsx`, the mail PNG
-(`rsvg-convert -w 96 -h 96 docs/assets/logo.svg -o web/public/mail-logo.png`), the social
+(`rsvg-convert -w 96 -h 96 docs/assets/logo.svg -o web/public/mail-logo.png`, then copy it to
+`pkg/mail/templates/mail-logo.png`), the social
 preview PNG and the app icons. The app icons (`icon-192.png`, `icon-512.png`,
 `icon-maskable-512.png`, `apple-touch-icon.png`) in `web/public/` are rendered from `logo.svg` by
 `make icons`; rerun it when the mark changes.

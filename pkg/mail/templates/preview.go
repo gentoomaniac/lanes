@@ -3,13 +3,18 @@ package templates
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/mail"
 )
 
+// logoFile is the logo next to the preview pages.
+const logoFile = "mail-logo.png"
+
 // WritePreviews writes every mail with sample data as <name>.html and <name>.txt into dir, so a
-// change to the layout can be looked at in a browser (`make mail-preview`).
+// change to the layout can be looked at in a browser (`make mail-preview`). A browser cannot
+// resolve the cid: link of the logo, so the pages load the PNG written next to them instead.
 func WritePreviews(dir string, site Site) error {
 	expiresAt := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
 	samples := []struct {
@@ -31,12 +36,15 @@ func WritePreviews(dir string, site Site) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	if err := os.WriteFile(filepath.Join(dir, logoFile), logoPNG, 0o644); err != nil {
+		return err
+	}
 	for _, sample := range samples {
 		msg, err := sample.build()
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, sample.name+".html"), []byte(msg.HTML), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, sample.name+".html"), []byte(strings.ReplaceAll(msg.HTML, "cid:"+logoContentID, logoFile)), 0o644); err != nil {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(dir, sample.name+".txt"), []byte(msg.Text), 0o644); err != nil {

@@ -1357,8 +1357,13 @@ Built: the mailer and settings, invite mails, password reset links.
   into both alternatives. The HTML is table-based with inline CSS (Gmail, Outlook and Apple Mail
   ignore much else), a light page, `color-scheme` metas and `prefers-color-scheme` rules for the
   dark theme (clients that invert colours themselves still get readable pairs), no web fonts and no
-  script. The mark is `<public_url>/mail-logo.png` (a 96 px PNG of the mark in `web/public`, shown
-  at 40 px); the wordmark is text beside it, so a blocked image leaves a branded header. Text and
+  script. The mark is a 96 px PNG (shown at 40 px) embedded in the binary
+  (`pkg/mail/templates/mail-logo.png`, a copy of `web/public/mail-logo.png`; a test fails when they
+  differ) and sent inside every mail as an inline `Content-ID` part, which the HTML references as
+  `<img src="cid:...">`. It is not linked from `public_url`: Gmail loads images through its own
+  proxy on the internet, which cannot reach an instance on a private address, and it strips
+  `data:` URIs. The wordmark is text beside it and the image has `alt="Lanes"` and fixed
+  `width`/`height`, so a blocked image leaves a tidy, branded header. Text and
   button label come from the Go code, are escaped by `html/template`, and `html/template` also drops
   links that are not http(s). The plain text version is the same words wrapped at 72 columns, with
   the button's link on a line of its own. Mails: password reset (also the admin reset link),
