@@ -279,6 +279,19 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 				return err
 			}
 		}
+		// Provider locks come before the lock of any setting, so that two changes never wait for
+		// each other's locks in opposite orders.
+		providerPatches := append([]providerPatch{oidc}, clientPatches...)
+		isPublicURLChanging := body.mailPatch.PublicURL != nil
+		if err := lockProviderChanges(r.Context(), tx, providerPatches, isPublicURLChanging); err != nil {
+			return err
+		}
+		if isPublicURLChanging {
+			// The redirect address of every provider changed: no pending login fits any more.
+			if _, err := tx.Exec(r.Context(), `DELETE FROM oidc_logins`); err != nil {
+				return err
+			}
+		}
 		if body.RegistrationMode != nil {
 			if err := setSetting(r.Context(), tx, settingRegistrationMode, *body.RegistrationMode, me.ID); err != nil {
 				return err

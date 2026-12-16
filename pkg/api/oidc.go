@@ -489,7 +489,10 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 	err = s.inTxReplanned(withoutAuthentication(r.Context()), plan, func(tx pgx.Tx) error {
 		switch pending.purpose {
 		case purposeLink:
-			return s.linkIdentity(r, tx, settings, claims, *pending.userID)
+			if err := s.linkIdentity(r, tx, settings, claims, *pending.userID); err != nil {
+				return err
+			}
+			return s.requireSettingsInForce(r.Context(), tx, settings)
 		case purposeReauth:
 			return s.reauthenticate(w, r, tx, settings, claims, *pending.userID)
 		}
@@ -517,6 +520,9 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 				return err
 			}
 		}
+		if err := s.requireSettingsInForce(r.Context(), tx, settings); err != nil {
+			return err
+		}
 		s.setSessionCookie(w, token, expires)
 		return nil
 	})
@@ -539,6 +545,25 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		next = withQuery(next, "oidc_notice", "linked")
 	}
 	http.Redirect(w, r, next, http.StatusFound)
+	return nil
+}
+
+// requireSettingsInForce refuses a callback whose provider was disabled or reconfigured while it
+// waited for the provider: it reads the settings again under the shared lock of
+// lockProviderSettings, which a change of them holds until it commits, and keeps the lock
+// through the commit of the login, link or re-authentication. It is the last lock of the
+// callback, after the user and the session, and runs before the session cookie is set.
+func (s *Server) requireSettingsInForce(ctx context.Context, tx pgx.Tx, used providerSettings) error {
+	if err := lockProviderSettings(ctx, tx, used.ID, false); err != nil {
+		return err
+	}
+	current, err := s.providerSettings(ctx, tx, used.ID)
+	if err != nil {
+		return err
+	}
+	if current != used || !current.isEnabled() {
+		return oidcUnavailable
+	}
 	return nil
 }
 
@@ -613,6 +638,9 @@ func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.T
 		return oidcFailed
 	}
 	if err != nil {
+		return err
+	}
+	if err := s.requireSettingsInForce(r.Context(), tx, provider); err != nil {
 		return err
 	}
 	s.setSessionCookie(w, secret, expires)
