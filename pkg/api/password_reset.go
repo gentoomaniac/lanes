@@ -115,8 +115,8 @@ func (s *Server) mailPasswordReset(m *mailer, email, address string) {
 // request that waited cannot issue a token for an account deactivated meanwhile. A token issued
 // right after a password change is accepted: the user asked for the reset before changing it.
 func issueResetToken(ctx context.Context, tx pgx.Tx, userID string) (string, error) {
-	var isDeactivated bool
-	if err := tx.QueryRow(ctx, `SELECT deactivated FROM users WHERE id = $1`, userID).Scan(&isDeactivated); err != nil {
+	isDeactivated, err := userIsDeactivated(ctx, tx, userID)
+	if err != nil {
 		return "", err
 	}
 	if isDeactivated {
@@ -204,8 +204,8 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 		if userID != plannedUserID {
 			return errPlanStale
 		}
-		var isDeactivated bool
-		if err := tx.QueryRow(r.Context(), `SELECT deactivated FROM users WHERE id = $1`, userID).Scan(&isDeactivated); err != nil {
+		isDeactivated, err := userIsDeactivated(r.Context(), tx, userID)
+		if err != nil {
 			return err
 		}
 		err = tx.QueryRow(r.Context(),

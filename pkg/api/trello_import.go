@@ -293,8 +293,8 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 // importer's row was locked (importPlan): the deactivation locks it exclusively, so an
 // import cannot write as an account that was deactivated while the import waited or ran.
 func requireActiveImporter(ctx context.Context, tx pgx.Tx, importerID string) error {
-	var isDeactivated bool
-	if err := tx.QueryRow(ctx, `SELECT deactivated FROM users WHERE id = $1`, importerID).Scan(&isDeactivated); err != nil {
+	isDeactivated, err := userIsDeactivated(ctx, tx, importerID)
+	if err != nil {
 		return err
 	}
 	if isDeactivated {

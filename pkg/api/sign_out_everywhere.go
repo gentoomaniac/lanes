@@ -40,7 +40,7 @@ func (s *Server) signOutEverywhere(w http.ResponseWriter, r *http.Request, me *u
 			return err
 		}
 		var hasPassword bool
-		err := tx.QueryRow(r.Context(), `SELECT password_hash <> $2, email, name FROM users WHERE id = $1`, me.ID, noPasswordHash).Scan(&hasPassword, &email, &name)
+		err := tx.QueryRow(r.Context(), `SELECT `+hasPasswordSQL+`, email, name FROM users WHERE id = $1`, me.ID).Scan(&hasPassword, &email, &name)
 		if err != nil {
 			return err
 		}

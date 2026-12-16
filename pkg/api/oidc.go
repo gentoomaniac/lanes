@@ -599,8 +599,7 @@ func (s *Server) oidcUserToLock(ctx context.Context, pending pendingOIDCLogin, p
 // linkIdentity adds the provider's account to the user whose session started the link. The email
 // plays no part: the person proved the account by being logged in and signing in at the provider.
 func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID, sessionID string) error {
-	var isActive bool
-	err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1`, userID).Scan(&isActive)
+	isDeactivated, err := userIsDeactivated(r.Context(), tx, userID)
 	if err != nil {
 		return err
 	}
@@ -610,7 +609,7 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSetti
 	if err != nil {
 		return err
 	}
-	if !isActive || !hasLiveSession {
+	if isDeactivated || !hasLiveSession {
 		return oidcFailed
 	}
 	err = insertIdentity(r.Context(), tx, provider, claims, userID)
@@ -629,14 +628,14 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSetti
 // currentSessionID is the stable id of the live session of the user that the request's cookie
 // belongs to; errUnauthorized when there is none.
 func currentSessionID(r *http.Request, q querier, userID string) (string, error) {
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
+	secret, ok := sessionSecretOf(r)
+	if !ok {
 		return "", errUnauthorized
 	}
 	var id string
-	err = q.QueryRow(r.Context(),
+	err := q.QueryRow(r.Context(),
 		`SELECT id FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now()`,
-		hashToken(cookie.Value), userID).Scan(&id)
+		hashToken(secret), userID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", errUnauthorized
 	}
@@ -646,14 +645,14 @@ func currentSessionID(r *http.Request, q querier, userID string) (string, error)
 // lockSession tells whether the request's cookie is the live session sessionID of the user, and
 // locks its row FOR SHARE, which makes a logout of it wait for the end of the transaction.
 func lockSession(r *http.Request, tx pgx.Tx, userID, sessionID string) (bool, error) {
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
+	secret, ok := sessionSecretOf(r)
+	if !ok {
 		return false, nil
 	}
 	var found int
-	err = tx.QueryRow(r.Context(),
+	err := tx.QueryRow(r.Context(),
 		`SELECT 1 FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND id = $3 AND expires_at > now() FOR SHARE`,
-		hashToken(cookie.Value), userID, sessionID).Scan(&found)
+		hashToken(secret), userID, sessionID).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -673,11 +672,11 @@ func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.T
 	if err != nil {
 		return err
 	}
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
+	currentSecret, ok := sessionSecretOf(r)
+	if !ok {
 		return oidcFailed
 	}
-	secret, _, expires, err := openSudoWindow(r.Context(), tx, userID, sessionID, cookie.Value)
+	secret, _, expires, err := openSudoWindow(r.Context(), tx, userID, sessionID, currentSecret)
 	if errors.Is(err, errUnauthorized) {
 		return oidcFailed
 	}
@@ -763,8 +762,8 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider provide
 		return "", oidcUnverified
 	}
 	var isDeactivated, isBot, hasPassword bool
-	err = tx.QueryRow(ctx, `SELECT id, deactivated, is_bot, password_hash <> $2 FROM users WHERE lower(email) = $1`,
-		claims.Email, noPasswordHash).Scan(&userID, &isDeactivated, &isBot, &hasPassword)
+	err = tx.QueryRow(ctx, `SELECT id, deactivated, is_bot, `+hasPasswordSQL+` FROM users WHERE lower(email) = $1`,
+		claims.Email).Scan(&userID, &isDeactivated, &isBot, &hasPassword)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if plannedUserID != "" {
 			return "", errPlanStale
@@ -856,10 +855,6 @@ func (s *Server) createUserOfIdentity(ctx context.Context, tx pgx.Tx, provider p
 	return userID, err
 }
 
-// noPasswordHash is the password hash of an account that signs in only through a provider: no
-// password can match it (bots use it too). A password reset or change replaces it.
-const noPasswordHash = "!"
-
 // identity is a linked external account, as the profile shows it.
 type identity struct {
 	Provider string    `json:"provider"`
@@ -881,7 +876,7 @@ type identitiesResponse struct {
 
 func (s *Server) listIdentities(w http.ResponseWriter, r *http.Request, me *user) error {
 	response := identitiesResponse{Identities: []identity{}}
-	err := s.db.QueryRow(r.Context(), `SELECT password_hash <> $2 FROM users WHERE id = $1`, me.ID, noPasswordHash).Scan(&response.HasPassword)
+	err := s.db.QueryRow(r.Context(), `SELECT `+hasPasswordSQL+` FROM users WHERE id = $1`, me.ID).Scan(&response.HasPassword)
 	if err != nil {
 		return err
 	}
@@ -919,7 +914,7 @@ func (s *Server) unlinkIdentity(w http.ResponseWriter, r *http.Request, me *user
 	provider := r.PathValue("provider")
 	err := s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		var hasPassword bool
-		if err := tx.QueryRow(r.Context(), `SELECT password_hash <> $2 FROM users WHERE id = $1`, me.ID, noPasswordHash).Scan(&hasPassword); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT `+hasPasswordSQL+` FROM users WHERE id = $1`, me.ID).Scan(&hasPassword); err != nil {
 			return err
 		}
 		if !hasPassword {

@@ -56,8 +56,8 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 		return err
 	}
 	defer release()
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
+	currentSecret, ok := sessionSecretOf(r)
+	if !ok {
 		return errUnauthorized
 	}
 	var newSecret string
@@ -74,7 +74,7 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Password)) != nil {
 			return errWrongPassword
 		}
-		newSecret, until, expires, err = openSudoWindow(r.Context(), tx, me.ID, "", cookie.Value)
+		newSecret, until, expires, err = openSudoWindow(r.Context(), tx, me.ID, "", currentSecret)
 		if err != nil {
 			return err
 		}
@@ -134,23 +134,22 @@ func requireSudoTx(r *http.Request, tx pgx.Tx, me *user) error {
 	if tokenIDOf(r) != "" {
 		return nil
 	}
-	var isActive bool
-	err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1`, me.ID).Scan(&isActive)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isActive) {
+	isDeactivated, err := userIsDeactivated(r.Context(), tx, me.ID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && isDeactivated) {
 		return errUnauthorized
 	}
 	if err != nil {
 		return err
 	}
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
+	secret, ok := sessionSecretOf(r)
+	if !ok {
 		return errUnauthorized
 	}
 	var isSudo bool
 	err = tx.QueryRow(r.Context(),
 		`SELECT coalesce(token_hash = $1 AND sudo_until > now(), false) FROM sessions
 		 WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now()`,
-		hashToken(cookie.Value), me.ID).Scan(&isSudo)
+		hashToken(secret), me.ID).Scan(&isSudo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errUnauthorized
 	}
