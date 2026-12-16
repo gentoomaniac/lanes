@@ -363,3 +363,67 @@ export const settingsPages = defineStep("settings-pages", "settings pages: the s
   await page.setViewport({ width: 1280, height: 800 });
   await page.waitForSelector(".settings-nav");
 });
+
+export const storage = defineStep("storage", "storage page: files show up with the quota, deleting one frees it and leaves a placeholder, clean up deletes the rest", ["card-links"], async (ctx) => {
+  const { answerConfirm, api, apiSend, boardId, clickText, page, problems, shot, switchViewport } = ctx;
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".home-section");
+  const storageCardId = (await api(`/boards/${boardId}`)).cards[0].id;
+  const uploadToCard = (name, size) =>
+    page.evaluate(
+      async (cardId, name, size) => {
+        const form = new FormData();
+        form.append("file", new File(["x".repeat(size)], name, { type: "text/plain" }));
+        return (await fetch(`/api/cards/${cardId}/attachments`, { method: "POST", headers: { "X-Requested-With": "lanes" }, body: form })).status;
+      },
+      storageCardId,
+      name,
+      size,
+    );
+  await uploadToCard("storage-a.txt", 1000);
+  await uploadToCard("storage-b.txt", 2000);
+  const storageUsed = async () => (await api("/me")).storage_used_bytes;
+  const usedBefore = await storageUsed();
+  await page.goto(`${baseUrl}/settings/storage`);
+  await page.waitForSelector(".storage-file");
+  const fileNames = () => page.$$eval(".storage-file-name", (names) => names.map((name) => name.textContent));
+  if (!(await fileNames()).includes("storage-a.txt") || !(await fileNames()).includes("storage-b.txt")) problems.push(`storage: the uploaded files are not listed (${await fileNames()})`);
+  if (!(await page.$(".storage-quota"))) problems.push("storage: the quota is not shown");
+  await shot("06f-storage-dark");
+  await apiSend("PATCH", "/me", { theme: "light" });
+  await page.reload();
+  await page.waitForSelector(".storage-file");
+  await shot("06f-storage-light");
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".storage-file");
+  await shot("06f-storage-phone");
+  await switchViewport({ width: 1280, height: 800 });
+  await page.waitForSelector(".storage-file");
+  await apiSend("PATCH", "/me", { theme: "dark" });
+  await page.evaluate(() => [...document.querySelectorAll(".storage-file")].find((row) => row.textContent.includes("storage-a.txt")).querySelector("button").click());
+  await answerConfirm("Delete");
+  await page.waitForFunction(() => ![...document.querySelectorAll(".storage-file-name")].some((name) => name.textContent === "storage-a.txt"));
+  if ((await storageUsed()) !== usedBefore - 1000) problems.push(`storage: deleting a 1000 byte file changed the usage from ${usedBefore} to ${await storageUsed()}`);
+  const placeholder = (await api(`/cards/${storageCardId}`)).attachments.find((file) => file.filename === "storage-a.txt");
+  if (!placeholder?.is_deleted) problems.push("storage: the deleted file left no placeholder on the card");
+  await page.select(".storage-cleanup select", "date");
+  const tomorrow = new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10);
+  await page.$eval(
+    '.storage-cleanup input[type="date"]',
+    (input, day) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, day);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    tomorrow,
+  );
+  await clickText(".storage-cleanup button", "Clean up");
+  await page.waitForSelector(".confirm-dialog");
+  await page.click(".confirm-dialog .danger-solid");
+  await page.waitForSelector(".confirm-dialog", { hidden: true });
+  // Photos that a board uses are left out of a clean up; everything else is gone.
+  await page.waitForFunction(() => [...document.querySelectorAll(".storage-file")].every((row) => row.textContent.includes("Board photo")));
+  const photoBytes = (await api("/me/files")).items.reduce((sum, file) => sum + file.size_bytes, 0);
+  if ((await storageUsed()) !== photoBytes) problems.push(`storage: after the clean up ${await storageUsed()} bytes are used, the photos have ${photoBytes}`);
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".home-section");
+});

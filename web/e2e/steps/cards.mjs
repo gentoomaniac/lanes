@@ -160,6 +160,15 @@ export const attachments = defineStep("attachments", "attachments: upload an ima
   });
   if (!notes.disposition?.startsWith("attachment") || notes.body !== "plain notes\n") problems.push(`text attachment download: ${JSON.stringify(notes)}`);
   await shot("04a-card-attachments");
+  // A click on an image opens it in the overlay on top of the card, and Escape closes only the overlay.
+  const cardPath = new URL(page.url()).pathname;
+  await page.click(".attachment-row .attachment-thumb");
+  await page.waitForSelector(".lightbox .lightbox-image");
+  if (new URL(page.url()).pathname !== cardPath) problems.push("lightbox: opening an image left the card");
+  await shot("04b-lightbox");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".lightbox", { hidden: true });
+  if (!(await page.$(".card-dialog"))) problems.push("lightbox: Escape closed the card as well");
 
   /** Drops a small text file on the textarea like the browser does (dragover on the dialog, dragover and drop on the field) and says whether the dialog's drop outline stayed. */
   const dropTextFile = (textareaSelector, filename) =>

@@ -101,5 +101,6 @@ export const steps = [
   linkPreviews.linkPreviewCache,
   admin.serverSettingsDark,
   offline.reconnect,
+  profile.storage,
   offline.logoutOffline,
 ];
