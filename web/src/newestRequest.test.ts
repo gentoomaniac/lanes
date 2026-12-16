@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newestRequestGuard } from "./newestRequest.ts";
+import { newestRequestGuard, newestRequestPerKeyGuard } from "./newestRequest.ts";
 
 test("only the newest request is current", () => {
   const begin = newestRequestGuard();
@@ -17,4 +17,14 @@ test("guards are independent", () => {
   const boardRequest = board();
   card();
   assert.equal(boardRequest(), true);
+});
+
+test("a newer request outdates older ones of its key only", () => {
+  const begin = newestRequestPerKeyGuard();
+  const firstOfA = begin("a");
+  const firstOfB = begin("b");
+  const secondOfA = begin("a");
+  assert.equal(firstOfA(), false);
+  assert.equal(secondOfA(), true);
+  assert.equal(firstOfB(), true);
 });

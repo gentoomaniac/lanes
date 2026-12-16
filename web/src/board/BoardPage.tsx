@@ -90,6 +90,7 @@ export function BoardPage() {
 
   useEffect(() => {
     setView(null);
+    setLoadError(null);
     setArchiveOrigin(null);
     setIsActivityOpen(false);
     void reload();
@@ -114,7 +115,9 @@ export function BoardPage() {
     const isNewest = beginBoardRequest();
     try {
       const loaded = await api.get<BoardView>(`/boards/${boardId}`);
-      if (isNewest()) setView(loaded);
+      if (!isNewest()) return;
+      setView(loaded);
+      setLoadError(null);
     } catch (e) {
       if (!isNewest()) return;
       // The board is gone or no longer visible to this user. Other failures keep the current view,

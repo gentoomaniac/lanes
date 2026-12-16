@@ -25,6 +25,7 @@ export function ThreadView({ channel, parentId }: { channel: ChatChannel; parent
         api.get<MessagePage>(`/chat/messages/${parentId}/replies`),
       ]);
       if (!isNewest()) return;
+      setError("");
       setParent(loadedParent);
       // Older replies the user already loaded stay in front of the newest page.
       setThread((current) => {
