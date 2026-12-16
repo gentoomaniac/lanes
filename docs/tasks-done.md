@@ -177,3 +177,10 @@
    written at most every 5 minutes per user on authenticated requests (session or API token).
    The admin Users tab shows it next to the last login, sorts by name, last login or last
    active, and filters "inactive for more than N days".
+44. **Backup, restore and upgrades** (2026-12-16, architecture review). `make backup` writes the
+   database dump and the file store with a manifest and checksums; `make restore` verifies it,
+   stages files and loads a temporary database before swapping both, and leaves the old data
+   intact on failure. `make up` backs up first (`SKIP_BACKUP=1` skips), also for a stopped pod
+   with guards against a second Postgres on the volume. Uploads get 507 below
+   `MIN_FREE_DISK_MB`; `lanes files [--delete]` finds orphan files; compose pins
+   `LANES_VERSION`. See docs/operations.md.
