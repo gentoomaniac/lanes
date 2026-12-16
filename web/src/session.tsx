@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, BackendDownError, api, errorMessage, setUnauthorizedHandler } from "./api";
+import { api, errorMessage, setUnauthorizedHandler } from "./api";
+import { ApiError } from "./httpResult";
 import { dropSavedBoardsWithoutAccess, syncWorker } from "./offlineSaving";
 import { useOnline } from "./online";
+import { retryDelayMs } from "./retryDelay";
 import { isLogoutPending, LOGGING_OUT_ERROR, onLogoutPendingChange, setLogoutPending } from "./pendingLogout";
 import { DEFAULT_THEME, applyResolvedTheme, parseTheme, resolveTheme, themeString, usableTheme, type ThemeSpec } from "./theme/engine";
 import { forgetThemeInAddress, themeFromAddress } from "./theme/share";
@@ -110,8 +112,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [changeUser]);
 
   // Asked again when the connection is back after a read failed; with a user known the answer
-  // only refreshes it (or ends the login on a 401).
+  // only refreshes it (or ends the login on a 401). While nothing is known about the login (no
+  // answer or an error answer, and no user) it is also asked again after a growing pause: a JSON
+  // 500 leaves the connection looking fine, so no reconnect would ask.
   const { isOffline, connectionEpoch } = useOnline();
+  const [retryAttempt, setRetryAttempt] = useState(0);
+  useEffect(() => {
+    if (!isUnreachable) {
+      setRetryAttempt(0);
+      return;
+    }
+    const timer = setTimeout(() => setRetryAttempt((attempt) => attempt + 1), retryDelayMs(retryAttempt));
+    return () => clearTimeout(timer);
+  }, [isUnreachable, retryAttempt]);
   useEffect(() => {
     if (isLogoutPending()) {
       // The last logout never reached the server; the session cookie may still be valid.
@@ -134,14 +147,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // with it has just invalidated this request.
         if (errorMessage(error) === LOGGING_OUT_ERROR && !isLogoutPending()) void setLogoutPending(true).then(finishPendingLogout);
         if (!isCurrent()) return;
-        // Without an answer from the backend nothing is known about the login, so it is not
-        // treated as ended; with a user known the page keeps working with it.
-        const isNoAnswer = !(error instanceof ApiError) || error instanceof BackendDownError;
-        setIsUnreachable(isNoAnswer && !userRef.current);
-        if (!isNoAnswer) setUser(null);
+        // Only a confirmed 401 ends the login. Any other failure, an error answer included, says
+        // nothing about it: with a user known the page keeps working with it.
+        const isUnauthorized = error instanceof ApiError && error.status === 401;
+        setIsUnreachable(!isUnauthorized && !userRef.current);
+        if (isUnauthorized) setUser(null);
       })
       .finally(() => isCurrent() && setIsLoading(false));
-  }, [connectionEpoch]);
+  }, [connectionEpoch, retryAttempt]);
 
   // The worker learns who is logged in, once /me has answered (before that nobody is known).
   const userId = user?.id ?? null;

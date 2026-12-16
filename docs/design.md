@@ -2943,7 +2943,8 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   every 5 seconds. A muted amber "Offline" pill in the top bar shows it; its tooltip says when the
   saved data is from and that changes are off. A `502`, `503` or `504` answer that is
   not JSON (the web server's error page: it is up, the backend is not, as in a deploy) counts as
-  a failed request too (`BackendDownError` in `api.ts`, as is a body cut off after its headers arrived); the app's own `502`/`503` always carry
+  a failed request too (`BackendDownError`, as is a rejected request or a body cut off after its
+  headers arrived); the app's own `502`/`503` always carry
   `{error}` and are ordinary errors, which neither probe nor retry anything. When the probe
   succeeds again after it had failed (an outage), the page reloads if it showed saved data (it
   has nothing else to go by) or if `/` now names another entry script than the one it runs (a new
@@ -2959,10 +2960,13 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   and no page needs a retry of its own. A read that fails while the server is reachable bumps
   nothing, so a page whose read keeps failing is not read in a loop. The live stream reconnects
   and resyncs by itself.
-- **`/me` without an answer** is not a logout. A page started while the server cannot be reached
-  (a reload during a deploy) knows nothing about the login: `isUnreachable` of the session shows
+- **`/me` without an answer** is not a logout, and neither is an error answer. A page started while
+  the server cannot be reached (a reload during a deploy, or a JSON 500) knows nothing about the
+  login: `isUnreachable` of the session shows
   "The server can't be reached" in place of the login page, and `/me` is asked again when the
-  connection is back. With a user already known the retry only refreshes it and never shows the
+  connection is back and, for as long as the message shows, after 2, 4, 8 ... up to 30 seconds
+  (`retryDelayMs`; a JSON 500 or an error page of the web server does not look like an outage to
+  the connectivity probe, so nothing else would ask). With a user already known the retry only refreshes it and never shows the
   message. Only a real `401` ends the login; then the app shows the login page and returns to the
   page the user was on after the login (`RequireLogin`). Every change of who is logged in (login,
   logout, 401, another tab's logout, a profile update, a newer `/me` request) bumps a version in
@@ -2971,6 +2975,12 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   cannot bring a logged-out user back or republish that identity to the worker. The worker's "Logging out" refusal is taken
   up as a pending logout even when it invalidated its own request, and a `401` whose check of `/me`
   meets the web server's error page leaves the login unknown, not ended.
+  `web/src/httpResult.ts` is the one place that decides what an answer means, for `fetch` and for
+  the upload's `XMLHttpRequest` alike: success, `unauthorized` (a 401), `unavailable` (no answer)
+  or `failure` (an error answer, or a success whose body cannot be read), and the errors thrown
+  for them. Only a confirmed 401 ends the login (`/me` answering a JSON 500 leaves the user and
+  what the device saved as they are); nothing is replayed. `httpResult.test.ts` runs the same
+  scenarios (401, JSON 500, HTML 502, truncated body, refused connection) against both transports.
 - **Read-only.** While offline the board context turns `canEdit`, `isOwner` and `canWatch` off, so
   dragging, adding, editing, comments and uploads disappear like for a reader, the chat composer
   is disabled ("Offline") and Create is hidden. `api.ts` refuses writes offline with one error

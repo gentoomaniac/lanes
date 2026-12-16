@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { api, ApiError, errorMessage } from "../../api";
+import { api, errorMessage } from "../../api";
+import { ApiError } from "../../httpResult";
 import { newestRequestGuard } from "../../newestRequest";
 import { Avatar, AvatarStack } from "../../components/Avatar";
 import { Dialog } from "../../components/Dialog";
