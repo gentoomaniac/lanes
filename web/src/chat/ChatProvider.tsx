@@ -96,6 +96,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         emit(event);
       } else if (event.type === "channels.changed") {
         refreshChannels();
+      } else if (event.type === "typing") {
+        emit(event);
       } else if (event.client_id !== clientId) {
         refreshChannels();
         emit(event);

@@ -73,4 +73,6 @@ export interface ChatEvent {
   channel_id?: string;
   message_id?: string;
   parent_id?: string;
+  /** Who is typing, in a typing event. */
+  user_id?: string;
 }

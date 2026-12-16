@@ -5,6 +5,7 @@ import { ChatComposer } from "./ChatComposer";
 import { useChatEvents } from "./ChatProvider";
 import { MessageItem } from "./MessageItem";
 import { MessageScroller } from "./MessageScroller";
+import { announceTyping, TypingIndicator } from "./TypingIndicator";
 import type { ChatChannel, ChatMember, ChatMessage } from "./types";
 import { useMessageHistory } from "./useMessageHistory";
 
@@ -62,9 +63,11 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
           />
         )}
       />
+      <TypingIndicator key={channel.id} channelId={channel.id} members={members} newestMessage={messages.at(-1)} />
       {channel.can_write ? (
         <ChatComposer
           channelId={channel.id}
+          onTyping={() => announceTyping(channel.id)}
           members={members}
           placeholder={`Message ${channel.name}`}
           onSubmit={async (body, fileIds) => {

@@ -468,3 +468,14 @@ a.chat-file-chip:hover {
 .chat-composer-files {
   margin: 6px 0 0;
 }
+
+/* Who is typing; the line is always there so that the messages do not jump */
+.chat-typing {
+  flex: none;
+  min-height: 18px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}

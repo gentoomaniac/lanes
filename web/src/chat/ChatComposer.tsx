@@ -8,6 +8,7 @@ import type { SearchResult } from "../types";
 import { ComposerFiles, MAX_FILES_PER_MESSAGE, type UploadingFile } from "./ChatFiles";
 import { MemberPicker } from "./MemberPicker";
 import { buildChip, cardToken, splitBody, userToken } from "./refs";
+import { isTypingAnnouncementDue } from "./typing";
 import type { ChatFile, ChatMember, ChatRefs } from "./types";
 
 /**
@@ -101,6 +102,8 @@ interface ChatComposerProps {
    * reload) must not throw, or the files would be taken for unsent ones.
    */
   onSubmit: (body: string, fileIds: string[]) => Promise<void>;
+  /** Called while the user types, at most every few seconds. */
+  onTyping?: () => void;
   /** Called when a file the edited message already had was removed from it (that is done at once). */
   onFileRemoved?: (file: ChatFile) => void;
   /** Shows a cancel button and makes Escape cancel. */
@@ -114,7 +117,7 @@ interface ChatComposerProps {
  * Files (button, paste, drop) are uploaded as drafts at once and belong to the message when it
  * is sent.
  */
-export function ChatComposer({ channelId, members, placeholder, initial, autoFocus, onSubmit, onFileRemoved, onCancel }: ChatComposerProps) {
+export function ChatComposer({ channelId, members, placeholder, initial, autoFocus, onSubmit, onTyping, onFileRemoved, onCancel }: ChatComposerProps) {
   const { user } = useSession();
   const meId = user?.id ?? "";
   const editorRef = useRef<HTMLDivElement>(null);
@@ -161,10 +164,21 @@ export function ChatComposer({ channelId, members, placeholder, initial, autoFoc
     // Only the first render sets the text up; later changes belong to the user.
   }, []);
 
+  const lastTypingAnnouncementMs = useRef<number | null>(null);
+
   const updateState = () => {
     const editor = editorRef.current!;
     setIsEmpty(serialize(editor).trim() === "");
     setTrigger(findTrigger(editor));
+  };
+
+  const onInput = () => {
+    updateState();
+    const isTyping = serialize(editorRef.current!).trim() !== "";
+    if (onTyping && isTyping && isTypingAnnouncementDue(lastTypingAnnouncementMs.current, Date.now())) {
+      lastTypingAnnouncementMs.current = Date.now();
+      onTyping();
+    }
   };
 
   const insertChip = (part: Parameters<typeof buildChip>[0], refs: ChatRefs) => {
@@ -324,7 +338,7 @@ export function ChatComposer({ channelId, members, placeholder, initial, autoFoc
         aria-multiline="true"
         aria-label={placeholder}
         data-placeholder={isOffline ? "Offline" : placeholder}
-        onInput={updateState}
+        onInput={onInput}
         onKeyUp={(event) => event.key.startsWith("Arrow") && updateState()}
         onClick={updateState}
         onKeyDown={onKeyDown}

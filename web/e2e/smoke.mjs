@@ -1607,6 +1607,18 @@ try {
   if (await page.$(".chat-composer-files")) problems.push("chat: the sent file stays in the composer");
   if (await page.$eval(".chat-panel", (el) => el.scrollWidth > el.clientWidth)) problems.push("chat: a long file name makes the panel scroll sideways");
   await shot("14b-chat-image");
+
+  step("chat: typing shows to the other user and goes away again");
+  await otherPage.click(".chat-editor");
+  await otherPage.keyboard.type("hold on, I am wri");
+  try {
+    await page.waitForFunction(() => document.querySelector(".chat-typing")?.textContent === "Olive Observer is typing…", { timeout: 5000 });
+    await shot("14c-chat-typing");
+    await page.waitForFunction(() => document.querySelector(".chat-typing")?.textContent === "", { timeout: 10000 });
+  } catch {
+    problems.push("chat: the typing notice did not show or did not go away");
+  }
+  if ((await otherPage.$eval(".chat-typing", (el) => el.textContent)) !== "") problems.push("chat: the typer sees their own typing notice");
   await closeChat(otherPage);
 
   step("reactions: a card, a comment and a chat message; chips toggle, the second user sees them live");

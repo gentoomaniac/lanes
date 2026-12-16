@@ -1850,12 +1850,17 @@ Ephemeral and without a table (user, 2026-12-16; defaults taken by the coordinat
   logged-in stream except the typer's own (all their tabs, so it is never echoed), and each stream
   forwards it only if its user can read the channel, rechecked per event like every chat event;
   the event carries no text, only who and where.
-- **Frontend.** The composer sends the announcement while the text changes, at most once per 3
-  seconds per channel or thread (it sends nothing for an empty composer). The panel keeps, per
-  channel or thread, who typed and when (`typing.ts`, a pure state with the clock passed in): an
-  entry expires 6 seconds after its last event and is removed when a message of that user arrives
-  in that channel or thread. Under the messages it shows "Name is typing…", "A and B are typing…"
-  or "Several people are typing…" (three or more); names come from the channel's members.
+- **Frontend.** The composer announces typing while the text changes (not for an empty
+  composer, not when editing), at most once per 3 seconds (`isTypingAnnouncementDue`).
+  `TypingIndicator` sits between the messages and the composer of a channel or thread, keeps who
+  announced typing there and when (`typing.ts`: pure functions with the clock passed in, unit
+  tested) and shows "Name is typing…", "A and B are typing…" or "Several people are typing…" (three
+  or more); names come from the channel's members ("Someone" until they are loaded). A notice
+  expires 6 seconds after the last event of that person (a timer prunes it, since nothing arrives
+  when somebody stops) and is removed when the newest message of that channel or thread is by
+  them, which is how "their message arrived" is known without putting the author in the events. A
+  resync clears them. `ChatProvider` passes typing events on without reloading the channel list,
+  and `ThreadView` ignores them (they carry the thread's `parent_id` like a reply does).
 
 Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for logged-in users):
 
