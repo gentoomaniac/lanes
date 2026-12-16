@@ -185,8 +185,7 @@ func TestArchivedCardsSayWhetherTheViewerWatchesThem(t *testing.T) {
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+other, obj{"archived": true})
 
 	page := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived?kind=cards", nil)
-	for _, c := range objsOf(t, page, "cards") {
-		card := c
+	for _, card := range objsOf(t, page, "cards") {
 		if want := id(card) == watched; card["watching"] != want {
 			t.Errorf("archived card %v: watching %v, want %v", card["title"], card["watching"], want)
 		}

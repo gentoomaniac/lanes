@@ -319,8 +319,7 @@ func TestAvatarURLAppearsWhereverUsersDo(t *testing.T) {
 		t.Errorf("comment: %v", got)
 	}
 	view := f.bob.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	for _, m := range objsOf(t, view, "members") {
-		member := m
+	for _, member := range objsOf(t, view, "members") {
 		if (member["avatar_url"] == avatarURL) != (member["user_id"] == f.owner.id) {
 			t.Errorf("board member %v: avatar_url %v", member["name"], member["avatar_url"])
 		}
