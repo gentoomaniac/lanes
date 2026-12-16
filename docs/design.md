@@ -1851,7 +1851,8 @@ Ephemeral and without a table (user, 2026-12-16; defaults taken by the coordinat
   forwards it only if its user can read the channel, rechecked per event like every chat event;
   the event carries no text, only who and where.
 - **Frontend.** The composer announces typing while the text changes (not for an empty
-  composer, not when editing), at most once per 3 seconds (`isTypingAnnouncementDue`).
+  composer, not when editing), at most once per 4 seconds (`isTypingAnnouncementDue`: more than the server's 3 seconds, so that
+  jitter cannot get one dropped, less than the 6 seconds a notice lasts).
   `TypingIndicator` sits between the messages and the composer of a channel or thread, keeps who
   announced typing there and when (`typing.ts`: pure functions with the clock passed in, unit
   tested) and shows "Name is typing…", "A and B are typing…" or "Several people are typing…" (three
