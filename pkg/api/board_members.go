@@ -13,6 +13,17 @@ const (
 	memberSourceTeam  = "team"
 )
 
+// boardMemberIDsSQL is the people with a role on the board `b` of the enclosing query: its
+// owner, the explicit members, the people of the owning team and those of the member teams.
+// The member lists and the admin member counts both read it, so that a count always describes
+// the people the list shows.
+const boardMemberIDsSQL = `
+	SELECT b.owner_user_id AS user_id
+	UNION SELECT user_id FROM board_members WHERE board_id = b.id
+	UNION SELECT user_id FROM team_members WHERE team_id = b.owner_team_id
+	UNION SELECT tm.user_id FROM board_member_teams bt JOIN team_members tm ON tm.team_id = bt.team_id
+	      WHERE bt.board_id = b.id`
+
 // boardMembersSQL lists the people with a role on the board $1 (all of them, or only user $2):
 // the owner, explicit members, and the members of the owning team and of member teams. The role
 // is the effective one, the strongest of all sources; explicit_role is the row the board's
@@ -23,11 +34,7 @@ var boardMembersSQL = `
 	            WHEN bm.role IS NOT NULL THEN '` + memberSourceBoard + `'
 	            ELSE '` + memberSourceTeam + `' END, bm.role
 	FROM boards b
-	JOIN users u ON u.id = b.owner_user_id
-	             OR u.id IN (SELECT user_id FROM board_members WHERE board_id = b.id)
-	             OR u.id IN (SELECT user_id FROM team_members WHERE team_id = b.owner_team_id)
-	             OR u.id IN (SELECT tm.user_id FROM board_member_teams bt JOIN team_members tm ON tm.team_id = bt.team_id
-	                         WHERE bt.board_id = b.id)
+	JOIN users u ON u.id IN (` + boardMemberIDsSQL + `)
 	CROSS JOIN LATERAL (SELECT board_access_level(b.id, u.id) AS level) a
 	LEFT JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = u.id
 	WHERE b.id = $1 AND ($2::uuid IS NULL OR u.id = $2)

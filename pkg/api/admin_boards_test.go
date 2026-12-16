@@ -59,6 +59,37 @@ func TestAdminBoardEndpointsAreAdminOnly(t *testing.T) {
 	}
 }
 
+func TestAdminMemberCountMatchesTheMembersOfTheBoard(t *testing.T) {
+	t.Parallel()
+	f := newAdminBoardsFixture(t)
+	cy := f.e.register("cy")
+	owningTeam := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Owners"}))
+	f.bob.expect(http.StatusCreated, "POST", "/api/teams/"+owningTeam+"/members", obj{"user_id": f.eve.id, "role": "member"})
+	memberTeam := id(cy.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Guests"}))
+	cy.expect(http.StatusCreated, "POST", "/api/teams/"+memberTeam+"/members", obj{"user_id": f.ada.id, "role": "member"})
+	teamBoard := createBoard(f.bob, obj{"title": "Shared", "owner_team_id": owningTeam})
+	// Ada is both an explicit member and in the member team: counted once.
+	f.bob.expect(http.StatusCreated, "POST", "/api/boards/"+teamBoard+"/members", obj{"user_id": f.ada.id, "role": "viewer"})
+	if _, err := f.e.pool.Exec(t.Context(),
+		`INSERT INTO board_member_teams (board_id, team_id, role) VALUES ($1, $2, 'viewer')`, teamBoard, memberTeam); err != nil {
+		t.Fatal(err)
+	}
+
+	counts := map[string]float64{}
+	for _, board := range f.listed("") {
+		counts[board.(obj)["id"].(string)] = board.(obj)["member_count"].(float64)
+	}
+	for _, boardID := range []string{f.boardID, teamBoard} {
+		members := f.bob.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)["members"].([]any)
+		if float64(len(members)) != counts[boardID] {
+			t.Errorf("board %s: %d members listed, count %v", boardID, len(members), counts[boardID])
+		}
+	}
+	if counts[teamBoard] != 4 {
+		t.Errorf("shared board count: %v, want 4 (bob, eve, ada, cy)", counts[teamBoard])
+	}
+}
+
 func TestDemotedAdminLosesTheBoardEndpoints(t *testing.T) {
 	t.Parallel()
 	f := newAdminBoardsFixture(t)

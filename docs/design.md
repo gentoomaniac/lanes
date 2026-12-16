@@ -1568,8 +1568,9 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
   implicit read access, so that looking at a board leaves a trace.
 - **One query.** Counts and the last activity are scalar subqueries in a single statement, not a
   query per board. `member_count` counts the people with a role on the board: the owner, explicit
-  members and the people of the owning and member teams. `last_activity` is the newest of the board's creation, its activity rows
-  and its cards' `updated_at`; `card_count` ignores archived cards. Pages hold 50 boards ordered
+  members and the people of the owning and member teams, from the same SQL (`boardMemberIDsSQL`)
+  as the board's member list, so the count always describes that list. `last_activity` is the
+  newest of the board's creation, its activity rows and its cards' `updated_at`; `card_count` ignores archived cards. Pages hold 50 boards ordered
   by `(last_activity, id)` descending; `next_cursor` is `<last_activity in microseconds>.<id>`.
   Filters: `q` (title substring), `owner_team_id` (an id, or `personal` for boards owned by an
   account), `visibility` (`members`, `instance`, `world`), `archived`, `user_id` (boards where
