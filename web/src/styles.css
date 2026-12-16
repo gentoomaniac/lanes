@@ -889,10 +889,38 @@ label input {
   width: 100%;
 }
 
-.user-results {
-  list-style: none;
+/* A list of completions floating under a field: the anchor wraps the field, nothing below it moves. */
+.completion-anchor {
+  position: relative;
+}
+
+.completion-popover {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 240px;
+  overflow-y: auto;
   margin: 4px 0 0;
-  padding: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-raised);
+}
+
+.completion-popover:empty {
+  display: none;
+}
+
+.completion-popover .menu-item {
+  cursor: pointer;
+}
+
+.completion-popover .menu-item.active {
+  background: var(--surface-hover);
 }
 
 /* Rows of archived items and boards: title, then restore/delete buttons */

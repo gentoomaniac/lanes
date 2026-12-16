@@ -1,5 +1,12 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 
+/** Where an arrow key moves the highlight in a list of `count` items, wrapping around; null for other keys. */
+export function movedSelection(key: string, activeIndex: number, count: number): number | null {
+  if (key === "ArrowDown") return (activeIndex + 1) % count;
+  if (key === "ArrowUp") return (activeIndex + count - 1) % count;
+  return null;
+}
+
 /**
  * Keyboard selection for a list that belongs to a text field (autocomplete): arrows move the
  * highlight, Enter picks. Feed it the field's key presses through handleKeyDown, which returns
@@ -12,10 +19,9 @@ export function useListSelection<T>(items: T[] | null, onPick: (item: T) => void
 
   const handleKeyDown = (event: KeyboardEvent): boolean => {
     if (!items?.length) return false;
-    if (event.key === "ArrowDown") {
-      setActiveIndex((index) => (index + 1) % items.length);
-    } else if (event.key === "ArrowUp") {
-      setActiveIndex((index) => (index + items.length - 1) % items.length);
+    const movedIndex = movedSelection(event.key, activeIndex, items.length);
+    if (movedIndex !== null) {
+      setActiveIndex(movedIndex);
     } else if (event.key === "Enter") {
       onPick(items[activeIndex]);
     } else {
