@@ -173,3 +173,22 @@ func TestArchivedWithoutKindReturnsEverythingAsBefore(t *testing.T) {
 		}
 	}
 }
+
+func TestArchivedCardsSayWhetherTheViewerWatchesThem(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	watched, other := f.addCard(f.todo, "watched"), f.addCard(f.todo, "other")
+	// Creating a card watches it by default.
+	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/cards/"+other+"/watch", nil)
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+watched, obj{"archived": true})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+other, obj{"archived": true})
+
+	page := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived?kind=cards", nil)
+	for _, c := range page["cards"].([]any) {
+		card := c.(obj)
+		if want := id(card) == watched; card["watching"] != want {
+			t.Errorf("archived card %v: watching %v, want %v", card["title"], card["watching"], want)
+		}
+	}
+}

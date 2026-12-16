@@ -387,16 +387,13 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return err
 	}
 	if me != nil {
-		var watchedLists, watchedCards map[string]bool
-		view.Watching, watchedLists, watchedCards, err = s.watchedByMe(r.Context(), me.ID, boardID)
+		var watchedLists map[string]bool
+		view.Watching, watchedLists, err = s.watchedByMe(r.Context(), me.ID, boardID)
 		if err != nil {
 			return err
 		}
 		for i := range view.Lists {
 			view.Lists[i].Watching = watchedLists[view.Lists[i].ID]
-		}
-		for i := range view.Cards {
-			view.Cards[i].Watching = watchedCards[view.Cards[i].ID]
 		}
 	}
 	writeJSON(w, http.StatusOK, view)

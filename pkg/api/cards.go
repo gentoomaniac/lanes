@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,9 +41,9 @@ type cardSummary struct {
 	// LinkPreview is the first preview of the addresses in the title and description, if one was fetched.
 	LinkPreview *linkPreview `json:"link_preview"`
 	UpdatedAt   time.Time    `json:"updated_at"`
-	// Watching tells whether the viewer watches the card itself; the board and card detail
-	// responses set it, queryCards does not know the viewer.
-	Watching bool `json:"watching" db:"-"`
+	// Watching tells whether the viewer (the logged-in user of the request) watches the card
+	// itself; false for a visitor.
+	Watching bool `json:"watching"`
 }
 
 // requireRoomForOpenCard answers 400 when the board shows as many cards as it may.
@@ -52,10 +54,13 @@ func (s *Server) requireRoomForOpenCard(ctx context.Context, tx pgx.Tx, boardID 
 }
 
 // queryCards returns card summaries ordered by position. where is a constant SQL condition on
-// c (cards) and l (their lists) with the arguments as $1... Blocked and blocking count linked
-// cards whether or not the viewer can read them (user decision 2026-12-15): the flags do reveal
-// when a hidden blocker is done, which is accepted.
+// c (cards) and l (their lists) with the arguments as $1... The viewer (the request's user, for
+// Watching) takes the placeholder after the last argument, so where must not use it.
+// Blocked and blocking count linked cards whether or not the viewer can read them (user decision
+// 2026-12-15): the flags do reveal when a hidden blocker is done, which is accepted.
 func queryCards(ctx context.Context, db querier, where string, args ...any) ([]cardSummary, error) {
+	viewerPlaceholder := "$" + strconv.Itoa(len(args)+1)
+	queryArgs := append(slices.Clone(args), viewerOf(ctx))
 	rows, err := db.Query(ctx,
 		`SELECT c.id, c.list_id, c.title, c.position, c.description <> '', c.due_at, c.due_complete, c.start_at,
 		        c.cover_color, c.archived,
@@ -77,9 +82,11 @@ func queryCards(ctx context.Context, db querier, where string, args ...any) ([]c
 		                WHERE k.from_card_id = c.id AND NOT `+cardIsDone("oc", "ol")+`),
 		        (SELECT count(*) FROM card_links k WHERE k.from_card_id = c.id)
 		          + (SELECT count(*) FROM card_links k WHERE k.to_card_id = c.id),
-		        `+firstLinkPreviewSQL+`, c.updated_at
+		        `+firstLinkPreviewSQL+`, c.updated_at,
+		        EXISTS (SELECT 1 FROM watches w WHERE w.user_id = `+viewerPlaceholder+`::uuid
+		                AND w.object_kind = 'card' AND w.object_id = c.id)
 		 FROM cards c JOIN lists l ON l.id = c.list_id
-		 WHERE `+where+` ORDER BY c.position`, args...)
+		 WHERE `+where+` ORDER BY c.position`, queryArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -299,17 +306,7 @@ func loadCardDetail(ctx context.Context, db querier, me *user, cardID string) (c
 	if card.LinkPreviews, err = cardLinkPreviews(ctx, db, cardID, card.Title); err != nil {
 		return cardDetail{}, err
 	}
-	userID := ""
-	if me != nil {
-		userID = me.ID
-		err := db.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM watches WHERE user_id = $1 AND object_kind = 'card' AND object_id = $2)`,
-			me.ID, cardID).Scan(&card.Watching)
-		if err != nil {
-			return cardDetail{}, err
-		}
-	}
-	role, err := boardRoleOf(ctx, db, userID, card.BoardID)
+	role, err := boardRoleOf(ctx, db, userIDOf(me), card.BoardID)
 	if err != nil {
 		return cardDetail{}, err
 	}

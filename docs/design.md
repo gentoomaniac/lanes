@@ -2496,7 +2496,8 @@ cards you create. Built as part of the activity log task. Defaults taken:
   1 to 50, default 20). Marking someone else's notification gives `404`.
 - **Watching.** `PUT/DELETE .../watch` on a card, list or board. A board response has `watching`
   (the board) and each list and card in it has `watching` (a direct watch of that object); the
-  card detail has `watching` too. Inherited watching (a card in a watched list) is not shown on
+  card detail and the archived cards have `watching` too (all card summaries get it from `queryCards`,
+  for the logged-in viewer). Inherited watching (a card in a watched list) is not shown on
   the card. Unwatching a card does not stop notifications that come from a watched list or board.
 - **Auto-watch.** Creating a board or a card, and being added to a card, add a watch in the same
   transaction if the user's setting is on and they are a member of the board.
