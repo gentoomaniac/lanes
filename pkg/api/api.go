@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
@@ -493,19 +492,18 @@ func badRequest(message string) *apiError {
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var apiErr *apiError
-	var pgErr *pgconn.PgError
-	switch {
+	switch code := pgErrorCode(err); {
 	case errors.As(err, &apiErr):
 	case errors.Is(err, pgx.ErrNoRows):
 		apiErr = errNotFound
 	case errors.Is(err, storage.ErrInsufficientStorage):
 		apiErr = newError(http.StatusInsufficientStorage, "the server is low on disk space and cannot store more files; tell an administrator")
-	case errors.As(err, &pgErr) && pgErr.Code == "23503":
+	case code == pgForeignKeyViolation:
 		// A row this request refers to was deleted while it ran.
 		apiErr = errNotFound
-	case errors.As(err, &pgErr) && pgErr.Code == "23505":
+	case code == pgUniqueViolation:
 		apiErr = newError(http.StatusConflict, "already exists")
-	case errors.As(err, &pgErr) && isBusyCode(pgErr.Code):
+	case isBusy(err):
 		apiErr = newError(http.StatusServiceUnavailable, "busy, try again")
 	default:
 		// The route pattern, not the path: paths can hold secrets (invite tokens).
@@ -520,12 +518,6 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(apiErr.retryAfter.Seconds()))))
 	}
 	writeJSON(w, apiErr.status, body)
-}
-
-// isBusyCode is true for Postgres errors that a retry usually cures: a deadlock Postgres broke up
-// (40P01) and a lock or statement timeout (55P03, 57014).
-func isBusyCode(code string) bool {
-	return code == "40P01" || code == "55P03" || code == "57014"
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
