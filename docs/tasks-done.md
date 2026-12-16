@@ -169,3 +169,7 @@
    notification jobs run without a leader lock; Trello imports lose their owner, heartbeat and
    reaping. At startup an import still queued or running is failed with "The import was
    interrupted by a server restart. Start it again."; batching and the deadline stay.
+42. **E2e start** (2026-12-16). `make e2e` takes its ports from the kernel, waits (bounded,
+   with liveness checks and log tails on failure) until the API answers through the web
+   server, and two runs from different worktrees no longer collide. The smoke test waits for
+   the register form and excuses only late disconnect messages right after the offline step.
