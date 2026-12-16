@@ -54,6 +54,38 @@ func TestTextsAreLimitedOnEveryWritePath(t *testing.T) {
 	}
 }
 
+func TestColorsAreCheckedOnEveryWritePath(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	card := f.addCard(f.todo, "card")
+	label := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/labels", obj{"name": "bug", "color": "red"}))
+
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/labels", obj{"color": "#A1b2c3"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+card, obj{"cover_color": "sky"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+card, obj{"cover_color": nil})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"background": "gradient:ocean"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/me", obj{"avatar_color": "#17714b"})
+
+	huge := strings.Repeat("x", 100_000)
+	for _, tc := range []struct {
+		method, path string
+		body         obj
+	}{
+		{"POST", "/api/boards/" + f.boardID + "/labels", obj{"color": huge}},
+		{"POST", "/api/boards/" + f.boardID + "/labels", obj{"color": "url(x)"}},
+		{"PATCH", "/api/labels/" + label, obj{"color": huge}},
+		{"PATCH", "/api/cards/" + card, obj{"cover_color": huge}},
+		{"PATCH", "/api/cards/" + card, obj{"cover_color": "red;x"}},
+		{"POST", "/api/boards", obj{"title": "b", "background": "color:" + huge}},
+		{"PATCH", "/api/boards/" + f.boardID, obj{"background": "color:" + huge}},
+		{"PATCH", "/api/boards/" + f.boardID, obj{"background": "javascript:alert(1)"}},
+		{"PATCH", "/api/me", obj{"avatar_color": huge}},
+	} {
+		f.owner.expect(http.StatusBadRequest, tc.method, tc.path, tc.body)
+	}
+}
+
 func TestEmailAddressesAreLimited(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
