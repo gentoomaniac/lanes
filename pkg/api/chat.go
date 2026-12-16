@@ -390,19 +390,9 @@ func (s *Server) listChatMessages(w http.ResponseWriter, r *http.Request, me *us
 	if err := s.requireChannel(r.Context(), me, channelID, false); err != nil {
 		return err
 	}
-	limit := defaultChatPage
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if limit, err = strconv.Atoi(raw); err != nil || limit < 1 || limit > maxChatPage {
-			return badRequest("limit must be between 1 and " + strconv.Itoa(maxChatPage))
-		}
-	}
-	var before *string
-	if raw := r.URL.Query().Get("before"); raw != "" {
-		var parsed pgtype.UUID
-		if err := parsed.Scan(raw); err != nil {
-			return badRequest("before must be a message id")
-		}
-		before = &raw
+	limit, before, err := pageParams(r, defaultChatPage, maxChatPage)
+	if err != nil {
+		return err
 	}
 	messages, err := s.queryChatMessages(r.Context(), me.ID,
 		`WHERE m.channel_id = $1 AND m.parent_id IS NULL
@@ -610,8 +600,8 @@ func (s *Server) getChatMessage(w http.ResponseWriter, r *http.Request, me *user
 	return s.writeChatMessage(w, r, http.StatusOK, me, messageID)
 }
 
-// listChatReplies returns all replies of a message, oldest first; threads are short enough
-// not to be paged.
+// listChatReplies returns the newest replies of a message, or the ones before the reply with id
+// `before`, like listChatMessages.
 func (s *Server) listChatReplies(w http.ResponseWriter, r *http.Request, me *user) error {
 	messageID, err := pathID(r, "id")
 	if err != nil {
@@ -624,15 +614,25 @@ func (s *Server) listChatReplies(w http.ResponseWriter, r *http.Request, me *use
 	if err := s.requireChannel(r.Context(), me, row.channelID, false); err != nil {
 		return err
 	}
-	replies, err := s.queryChatMessages(r.Context(), me.ID,
-		`WHERE m.parent_id = $1 ORDER BY m.created_at, m.id`, messageID)
+	limit, before, err := pageParams(r, defaultChatPage, maxChatPage)
 	if err != nil {
 		return err
 	}
-	if replies == nil {
-		replies = []chatMessage{}
+	replies, err := s.queryChatMessages(r.Context(), me.ID,
+		`WHERE m.parent_id = $1
+		   AND ($2::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM chat_messages b
+		                                         WHERE b.id = $2 AND b.parent_id = $1))
+		 ORDER BY m.created_at DESC, m.id DESC LIMIT $3`, messageID, before, limit+1)
+	if err != nil {
+		return err
 	}
-	writeJSON(w, http.StatusOK, replies)
+	page := messagePage{HasMore: len(replies) > limit}
+	if page.HasMore {
+		replies = replies[:limit]
+	}
+	slices.Reverse(replies)
+	page.Messages = replies
+	writeJSON(w, http.StatusOK, page)
 	return nil
 }
 

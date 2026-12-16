@@ -187,6 +187,12 @@ export interface Comment {
   edited_at: string | null;
 }
 
+/** A page of comments, oldest first; `has_more` says that older ones exist. */
+export interface CommentPage {
+  comments: Comment[];
+  has_more: boolean;
+}
+
 export interface Attachment {
   id: string;
   card_id: string | null;

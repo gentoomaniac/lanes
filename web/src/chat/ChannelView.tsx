@@ -4,12 +4,7 @@ import { ChatComposer } from "./ChatComposer";
 import { useChatEvents } from "./ChatProvider";
 import { MessageItem } from "./MessageItem";
 import { MessageScroller } from "./MessageScroller";
-import type { ChatChannel, ChatMember, ChatMessage } from "./types";
-
-interface Page {
-  messages: ChatMessage[];
-  has_more: boolean;
-}
+import type { ChatChannel, ChatMember, ChatMessage, MessagePage } from "./types";
 
 /** Replaces the message with the same id; appends it if `append` and it is not there yet. */
 function upsert(messages: ChatMessage[], message: ChatMessage, append: boolean): ChatMessage[] {
@@ -31,7 +26,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
     // A slow answer for the channel or state we left must not replace the current one.
     let isStale = false;
     setError("");
-    api.get<Page>(`/chat/channels/${channel.id}/messages`).then(
+    api.get<MessagePage>(`/chat/channels/${channel.id}/messages`).then(
       (page) => {
         if (isStale) return;
         setMessages(page.messages);
@@ -67,7 +62,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
   const loadOlder = async () => {
     const oldest = messages?.[0];
     if (!oldest) return;
-    const page = await api.get<Page>(`/chat/channels/${channel.id}/messages?before=${oldest.id}`);
+    const page = await api.get<MessagePage>(`/chat/channels/${channel.id}/messages?before=${oldest.id}`);
     setMessages((current) => [...page.messages, ...(current ?? [])]);
     setHasMore(page.has_more);
   };

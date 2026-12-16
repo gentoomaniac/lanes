@@ -51,7 +51,7 @@ export function toSummary(detail: CardDetail): CardSummary {
     member_ids: detail.members.map((member) => member.user_id),
     checklist_total: detail.checklists.reduce((sum, checklist) => sum + checklist.items.length, 0),
     checklist_done: detail.checklists.reduce((sum, checklist) => sum + checklist.items.filter((item) => item.done).length, 0),
-    comment_count: detail.comments.length,
+    comment_count: detail.comment_count,
     attachment_count: detail.attachments.length,
     cover_attachment_id: detail.cover_attachment_id,
     blocked: detail.blocked,

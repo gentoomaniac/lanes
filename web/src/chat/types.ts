@@ -20,6 +20,12 @@ export interface ChatRefs {
   users: Record<string, { name: string; avatar_color: string; avatar_url: string | null }>;
 }
 
+/** A page of messages or replies, oldest first; `has_more` says that older ones exist. */
+export interface MessagePage {
+  messages: ChatMessage[];
+  has_more: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   channel_id: string;

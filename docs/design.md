@@ -195,6 +195,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/cards/{id}/checklists`, `PATCH/DELETE /api/checklists/{id}` | checklists |
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
+| `GET /api/cards/{id}/comments?before=&limit=` | older comments: `{comments, has_more}`, at most 50, oldest first, those before the comment `before`; the card dialog's "Show older comments" |
 | `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
 | `GET /api/cards/{id}/link-preview-image?url=&kind=image\|favicon` | the stored picture or icon of a link preview of the card (reader of its board); see "Link previews" |
@@ -305,7 +306,8 @@ respace all siblings; refetch the board then. Target list must be on the same bo
 created_by, created_at, updated_at`, `labels: [{id, name, color}]`,
 `members: [{user_id, name, email, avatar_color, avatar_url}]`,
 `checklists: [{id, title, position, items: [{id, text, done, position}]}]` and
-`comments: [{id, user_id, user_name, avatar_color, avatar_url, body, created_at, edited_at}]` (oldest first).
+`comments: [{id, user_id, user_name, avatar_color, avatar_url, body, created_at, edited_at}]` (oldest first;
+only the newest 50, `comment_count` says how many there are).
 Checklist create/PATCH return the checklist (with items), item create/PATCH the item, comment
 create/PATCH the comment. `PATCH /api/cards/{id}` accepts `null` for `due_at`, `start_at` and
 `cover_color` to clear them. Adding a label needs a label of the card's board; adding a member
@@ -1111,7 +1113,7 @@ API (all under `/api/chat`, all need a login):
 | `GET /channels/{id}/members` | `[{id, name, avatar_color, avatar_url}]`, the people the `@` picker offers (team members, or the people with a role on the board) |
 | `PUT /channels/{id}/read` | marks everything as read; `204` |
 | `GET /messages/{id}` | one message (the client fetches it when an event arrives, so that refs are resolved for it) |
-| `GET /messages/{id}/replies` | all replies of a message, oldest first (threads are not paged) |
+| `GET /messages/{id}/replies?before=&limit=` | the newest replies of a message, like the messages of a channel: `{messages, has_more}`, oldest first, at most 50; `before` pages back |
 | `PATCH /messages/{id}` / `DELETE /messages/{id}` | `{body}` / soft delete, own messages only |
 
 A message is `{id, channel_id, parent_id, user_id, user_name, avatar_color, avatar_url, body, created_at,
