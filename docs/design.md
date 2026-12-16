@@ -2608,7 +2608,20 @@ fetches the pages, so the browser never contacts the third-party site.
   high), the page title and the site with its icon; a title that is only that address (`is_title`)
   is not repeated. The card dialog has a "Links" section with up to three large previews: picture
   beside the text (above it on phones), description, and a link out (`target="_blank"`,
-  `rel="noopener noreferrer"`). Without a picture the text block stands alone. The admin switch
+  `rel="noopener noreferrer"`). Without a picture the text block stands alone. Editors get a
+  cross on each large preview (`POST .../dismissed-link-previews`) and on each placeholder of an
+  address the server still has to fetch (`pending_link_previews`, "Loading preview…"; the card
+  dialog refetches on the board event the worker sends, so the placeholder turns into the
+  preview). The description editor shows one placeholder for each address the text will get a
+  preview for (`linkPreviewUrls.ts`, which repeats the server's extraction, the dismissed
+  addresses and the limit of three included, and is unit-tested); the cross marks it as
+  dismissed and the save sends `dismiss_link_previews`, so the address is never fetched. The
+  title editor has no placeholders: its preview appears after the save and has its own cross.
+  A "Show previews" button (title: show the removed link previews again) in the card's quick actions (only when the card has
+  dismissals) restores them. The apps read `user.show_link_previews`: when it is off the card
+  front and dialog draw no preview or placeholder and so request no picture, and the title is
+  shown even when it is just the address. The board option is a "Link previews" section of the
+  board settings (editors), the user option a checkbox on the Settings page. The admin switch
   is a checkbox on the General tab of the server settings. `make e2e` serves two pages from a
   local server (the e2e build of the server may fetch from exactly that address), checks that previews appear, that
   the browser never requests that server, and that the switch hides them again.

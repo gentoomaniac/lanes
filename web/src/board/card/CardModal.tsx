@@ -19,7 +19,7 @@ import { CardLinks } from "./CardLinks";
 import { CardMeta } from "./CardMeta";
 import "./card.css";
 import { useConfirm } from "../../components/Confirm";
-import { LinkPreview } from "../LinkPreview";
+import { LinkPreview, LinkPreviewPlaceholder, useShowsLinkPreviews } from "../LinkPreview";
 import { ReactionBar } from "../../reactions/ReactionBar";
 import { CardQuickActions } from "./CardQuickActions";
 
@@ -47,6 +47,7 @@ export function CardModal() {
   const beginCardRequest = useMemo(newestRequestGuard, []);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const showsLinkPreviews = useShowsLinkPreviews();
   const { uploads, uploadFiles, uploadFile } = useAttachmentUploads(card, (update) => setCard((current) => current && update(current)));
 
   const { search } = useLocation();
@@ -132,6 +133,13 @@ export function CardModal() {
       if (isNewest()) setCard(saved);
       if ("archived" in patch) archiveChanged();
       if (card.link_count > 0) await reload();
+    });
+
+  const dismissLinkPreview = (url: string) =>
+    attempt(async () => {
+      const isNewest = beginCardRequest();
+      const saved = await api.post<CardDetail>(`/cards/${card.id}/dismissed-link-previews`, { url });
+      if (isNewest()) setCard(saved);
     });
 
   const moveToList = (listId: string) =>
@@ -246,14 +254,22 @@ export function CardModal() {
             />
 
             <Section icon="description" title="Description">
-              <CardDescription description={card.description} canEdit={canEdit} uploadFile={uploadFile} onSave={(description) => patchCard({ description })} />
+              <CardDescription
+                card={card}
+                canEdit={canEdit}
+                uploadFile={uploadFile}
+                onSave={(description, dismissLinkPreviews) => patchCard({ description, ...(dismissLinkPreviews.length > 0 && { dismiss_link_previews: dismissLinkPreviews }) })}
+              />
             </Section>
 
-            {card.link_previews.length > 0 && (
+            {showsLinkPreviews && card.link_previews.length + card.pending_link_previews.length > 0 && (
               <Section icon="link" title="Links">
                 <div className="link-previews">
                   {card.link_previews.map((preview) => (
-                    <LinkPreview key={preview.url} cardId={card.id} preview={preview} variant="large" />
+                    <LinkPreview key={preview.url} cardId={card.id} preview={preview} variant="large" onRemove={canEdit ? () => void dismissLinkPreview(preview.url) : undefined} />
+                  ))}
+                  {card.pending_link_previews.map((url) => (
+                    <LinkPreviewPlaceholder key={url} url={url} status="Loading preview…" onRemove={canEdit ? () => void dismissLinkPreview(url) : undefined} />
                   ))}
                 </div>
               </Section>

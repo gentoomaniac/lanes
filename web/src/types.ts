@@ -346,6 +346,10 @@ export interface CardDetail extends CardSummary {
   reactions: Reaction[];
   attachments: Attachment[];
   link_previews: LinkPreview[];
+  /** Addresses whose preview is still to be fetched. */
+  pending_link_previews: string[];
+  /** Addresses an editor removed the preview of. */
+  dismissed_link_previews: string[];
 }
 
 export interface MoveResult {

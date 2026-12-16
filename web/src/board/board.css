@@ -608,6 +608,29 @@
   background: var(--surface);
 }
 
+.link-preview-frame {
+  position: relative;
+}
+
+.link-preview-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.link-preview.placeholder {
+  min-height: 56px;
+  align-items: center;
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.link-preview.placeholder .link-preview-text {
+  padding-right: 40px;
+}
+
 .link-preview.large:hover {
   border-color: var(--focus);
 }

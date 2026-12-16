@@ -58,6 +58,11 @@ export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onCho
       setCard((current) => ({ ...current, watching: !card.watching }));
     });
 
+  const showLinkPreviewsAgain = () =>
+    attempt(async () => {
+      setCard(await api.delete<CardDetail>(`/cards/${card.id}/dismissed-link-previews`));
+    });
+
   return (
     <div className="card-quick-actions">
       {canEdit && (
@@ -163,6 +168,11 @@ export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onCho
           onClick={() => void patchCard({ is_template: !card.is_template })}
         >
           Template
+        </button>
+      )}
+      {canEdit && card.dismissed_link_previews.length > 0 && (
+        <button className="button quick-action" title="Show the link previews that were removed from this card again" onClick={() => void showLinkPreviewsAgain()}>
+          <Icon name="link" size={16} /> Show previews
         </button>
       )}
       {canEdit && (
