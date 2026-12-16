@@ -24,6 +24,10 @@ var operationDocs = map[string]operationDoc{
 		ID: "streamEvents", Desc: "Open a Server-Sent Events stream of live changes: board events for ?board=<id>, new notifications and chat events. The stream ends when the token or session is revoked.",
 		Query: []queryParam{{"board", "string", "Also stream the changes of this board (id)."}}, RawContentType: "text/event-stream",
 	},
+	"GET /api/me/board-access": {
+		ID: "getBoardAccess", Desc: "Tell which of the given boards the user can still open. The app uses it to delete saved copies of boards it lost access to.",
+		Query: []queryParam{{"boards", "string", "Comma-separated board ids, at most 200."}}, Response: boardAccessResponse{},
+	},
 	"GET /api/me/notification-settings":   {ID: "getNotificationSettings", Desc: "Get which things the user watches automatically and which events their browser shows as desktop notifications.", Response: notificationSettings{}},
 	"PATCH /api/me/notification-settings": {ID: "updateNotificationSettings", Desc: "Change the watching and desktop notification switches; absent fields stay as they are.", Body: patchNotificationSettingsRequest{}, Response: notificationSettings{}},
 

@@ -74,6 +74,8 @@ func (c *client) openStream(boardID string) (*eventStream, int) {
 			// Every board event names its board, every notification frame carries the entry.
 			wantName := "chat"
 			switch {
+			case e["type"] == "access.revoked":
+				wantName = "access"
 			case e["board_id"] != nil:
 				wantName = "board"
 			case e["notification"] != nil:
@@ -128,6 +130,17 @@ func (s *eventStream) expectClosed() {
 	}
 }
 
+// expectAccessRevoked reads the one frame a stream sends when its subscriber lost access, then
+// checks that the stream ended and nothing else came.
+func (s *eventStream) expectAccessRevoked(boardID string) {
+	s.t.Helper()
+	if e := s.next(); e["type"] != "access.revoked" || e["board_id"] != boardID {
+		s.t.Fatalf("got %v, want access.revoked for %s", e, boardID)
+	}
+	s.expectClosed()
+	s.expectNoEvent()
+}
+
 // notifyBoard sends an event the way the handlers do, without going through one.
 func (e *env) notifyBoard(boardID, eventType string) {
 	e.t.Helper()
@@ -168,8 +181,7 @@ func TestStreamEndsWhenTheBoardIsDeleted(t *testing.T) {
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID, nil)
 
 	// The board is gone when the event arrives, so the access check ends the stream first.
-	stream.expectClosed()
-	stream.expectNoEvent()
+	stream.expectAccessRevoked(boardID)
 }
 
 func TestBoardDeletedIsNotSentToWhoLostAccessUnnoticed(t *testing.T) {
@@ -187,8 +199,7 @@ func TestBoardDeletedIsNotSentToWhoLostAccessUnnoticed(t *testing.T) {
 	}
 	e.notifyBoard(boardID, "board.deleted")
 
-	stream.expectClosed()
-	stream.expectNoEvent()
+	stream.expectAccessRevoked(boardID)
 }
 
 func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
@@ -202,8 +213,26 @@ func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
 
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/members/"+bob.id, nil)
 
-	stream.expectClosed()
-	stream.expectNoEvent()
+	stream.expectAccessRevoked(boardID)
+}
+
+func TestARemovedMembersStreamGetsNoFurtherUpdates(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada := e.register("ada")
+	bob := e.register("bob")
+	boardID := createBoard(ada, obj{"title": "Shared"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": bob.id, "role": "editor"})
+	stream := bob.mustOpenStream(boardID)
+
+	// Behind the stream's back, so that the next ordinary event is what finds out.
+	if _, err := e.pool.Exec(t.Context(), `DELETE FROM board_members WHERE user_id = $1`, bob.id); err != nil {
+		t.Fatal(err)
+	}
+	e.notifyBoard(boardID, "card.updated")
+	e.notifyBoard(boardID, "list.created")
+
+	stream.expectAccessRevoked(boardID)
 }
 
 func TestStreamsNeedALoginEvenForWorldBoards(t *testing.T) {
@@ -326,7 +355,7 @@ func TestRemovingATeamMemberEndsTheirStreamOnTeamBoards(t *testing.T) {
 
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+teamID+"/members/"+bob.id, nil)
 
-	stream.expectClosed()
+	stream.expectAccessRevoked(boardID)
 }
 
 func TestStreamsOpenedWhileListenIsDownEndWhenItIsBack(t *testing.T) {
