@@ -46,14 +46,16 @@ func parseMemberRole(name string) boardRole {
 // errOwnerOnly is what an editor gets for what only the board's owner may do.
 var errOwnerOnly = newError(http.StatusForbidden, "Only the board owner can change this")
 
-// rowQuerier is satisfied by both the pool and a transaction.
-type rowQuerier interface {
+// querier is satisfied by both the pool and a transaction. A read that takes it runs on either: in
+// the transaction of a mutation, to answer from what it committed, or on the pool.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // boardRoleOf is the effective role of the user on the board (see "Board ownership and access" in
 // docs/design.md). userID is empty for logged-out visitors; an unknown board gives roleNone.
-func boardRoleOf(ctx context.Context, db rowQuerier, userID, boardID string) (boardRole, error) {
+func boardRoleOf(ctx context.Context, db querier, userID, boardID string) (boardRole, error) {
 	var userParam *string
 	if userID != "" {
 		userParam = &userID

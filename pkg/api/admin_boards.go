@@ -79,7 +79,7 @@ func scanAdminBoard(row pgx.Row) (adminBoard, error) {
 	return b, err
 }
 
-func loadAdminBoard(ctx context.Context, q rowQuerier, adminID, boardID string) (adminBoard, error) {
+func loadAdminBoard(ctx context.Context, q querier, adminID, boardID string) (adminBoard, error) {
 	return scanAdminBoard(q.QueryRow(ctx, adminBoardSelect+` WHERE b.id = $2`, adminID, boardID))
 }
 

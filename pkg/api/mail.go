@@ -53,7 +53,7 @@ func (m mailSettings) isEnabled() bool {
 	return m.Host != "" && m.FromAddress != "" && m.PublicURL != ""
 }
 
-func (s *Server) loadMailSettings(ctx context.Context, q rowQuerier) (mailSettings, error) {
+func (s *Server) loadMailSettings(ctx context.Context, q querier) (mailSettings, error) {
 	var m mailSettings
 	var err error
 	for _, field := range []struct {

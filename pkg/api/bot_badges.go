@@ -36,12 +36,12 @@ const (
 // botBadgesOf returns the badges of the bots among userIDs, by user id, as the viewer (nil for a
 // visitor who is not logged in) may know them. It is one query however many ids
 // there are, so the lists that carry summaries of users stay without a query per row.
-func (s *Server) botBadgesOf(ctx context.Context, viewer *string, userIDs []string) (map[string]*botBadge, error) {
+func botBadgesOf(ctx context.Context, db querier, viewer *string, userIDs []string) (map[string]*botBadge, error) {
 	badges := map[string]*botBadge{}
 	if len(userIDs) == 0 {
 		return badges, nil
 	}
-	rows, err := s.db.Query(ctx, `
+	rows, err := db.Query(ctx, `
 		SELECT u.id, u.bot_owner_team_id IS NOT NULL, o.id, o.name, o.avatar_color, `+avatarURLColumn("o.")+`, t.name
 		FROM users u
 		LEFT JOIN users o ON o.id = u.bot_owner_user_id AND $2::uuid IS NOT NULL
@@ -73,14 +73,14 @@ func (s *Server) botBadgesOf(ctx context.Context, viewer *string, userIDs []stri
 
 // attachBotBadges sets the badge of every item whose user is a bot. userOf returns the id of the
 // user an item shows (empty for none, then the slot is not used) and where to put the badge.
-func attachBotBadges[T any](ctx context.Context, s *Server, viewer *string, items []T, userOf func(*T) (userID string, badge **botBadge)) error {
+func attachBotBadges[T any](ctx context.Context, db querier, viewer *string, items []T, userOf func(*T) (userID string, badge **botBadge)) error {
 	userIDs := map[string]bool{}
 	for i := range items {
 		if userID, _ := userOf(&items[i]); userID != "" {
 			userIDs[userID] = true
 		}
 	}
-	badges, err := s.botBadgesOf(ctx, viewer, slices.Collect(maps.Keys(userIDs)))
+	badges, err := botBadgesOf(ctx, db, viewer, slices.Collect(maps.Keys(userIDs)))
 	if err != nil {
 		return err
 	}

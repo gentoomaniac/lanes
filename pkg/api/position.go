@@ -108,7 +108,7 @@ func renumberSiblings(ctx context.Context, tx pgx.Tx, table string, siblings []p
 // nextPosition is the position after the last row (archived ones included) of a parent. Inside
 // a transaction that holds a lock, pass the transaction: a pool query can wait for a free
 // connection while all of them wait for the lock.
-func nextPosition(ctx context.Context, q rowQuerier, table, parentColumn, parentID string) (float64, error) {
+func nextPosition(ctx context.Context, q querier, table, parentColumn, parentID string) (float64, error) {
 	var position float64
 	err := q.QueryRow(ctx,
 		`SELECT coalesce(max(position), 0) + $2 FROM `+table+` WHERE `+parentColumn+` = $1`,

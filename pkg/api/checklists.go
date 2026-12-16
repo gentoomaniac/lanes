@@ -32,8 +32,8 @@ func (s *Server) registerChecklistRoutes() {
 }
 
 // cardChecklists loads the checklists of a card with their items, both ordered by position.
-func (s *Server) cardChecklists(ctx context.Context, cardID string) ([]checklist, error) {
-	rows, err := s.db.Query(ctx,
+func cardChecklists(ctx context.Context, db querier, cardID string) ([]checklist, error) {
+	rows, err := db.Query(ctx,
 		`SELECT id, title, position FROM checklists WHERE card_id = $1 ORDER BY position`, cardID)
 	if err != nil {
 		return nil, err
@@ -50,7 +50,7 @@ func (s *Server) cardChecklists(ctx context.Context, cardID string) ([]checklist
 		checklists = []checklist{}
 	}
 
-	rows, err = s.db.Query(ctx,
+	rows, err = db.Query(ctx,
 		`SELECT ci.checklist_id, ci.id, ci.text, ci.done, ci.position
 		 FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
 		 WHERE cl.card_id = $1 ORDER BY ci.position`, cardID)
@@ -144,29 +144,34 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	if err := checkTitle("title", title); err != nil {
 		return err
 	}
-	var cardID string
+	var saved checklist
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		var cardID string
 		err := tx.QueryRow(r.Context(), `UPDATE checklists SET title = $2 WHERE id = $1 RETURNING card_id`,
 			checklistID, title).Scan(&cardID)
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
+		if err := notify(r, tx, event{BoardID: boardID, Type: "card.detail"}); err != nil {
+			return err
+		}
+		checklists, err := cardChecklists(r.Context(), tx, cardID)
+		if err != nil {
+			return err
+		}
+		for _, c := range checklists {
+			if c.ID == checklistID {
+				saved = c
+				return nil
+			}
+		}
+		return errNotFound
 	})
 	if err != nil {
 		return err
 	}
-	checklists, err := s.cardChecklists(r.Context(), cardID)
-	if err != nil {
-		return err
-	}
-	for _, c := range checklists {
-		if c.ID == checklistID {
-			writeJSON(w, http.StatusOK, c)
-			return nil
-		}
-	}
-	return errNotFound
+	writeJSON(w, http.StatusOK, saved)
+	return nil
 }
 
 func (s *Server) deleteChecklist(w http.ResponseWriter, r *http.Request, me *user) error {

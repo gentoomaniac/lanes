@@ -141,7 +141,7 @@ func (s *Server) listBoardActivity(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
-	err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), items, func(item *boardActivityItem) (string, **botBadge) {
+	err = attachBotBadges(r.Context(), s.db, viewerOf(r.Context()), items, func(item *boardActivityItem) (string, **botBadge) {
 		return deref(item.UserID), &item.Bot
 	})
 	if err != nil {

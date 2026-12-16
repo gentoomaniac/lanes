@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -35,8 +34,8 @@ var boardMembersSQL = `
 	ORDER BY lower(u.name), u.id`
 
 // boardMembers lists the people with a role on the board, or only onlyUserID when given.
-func (s *Server) boardMembers(ctx context.Context, boardID string, onlyUserID *string) ([]boardMember, error) {
-	rows, err := s.db.Query(ctx, boardMembersSQL, boardID, onlyUserID, viewerOf(ctx))
+func boardMembers(ctx context.Context, db querier, boardID string, onlyUserID *string) ([]boardMember, error) {
+	rows, err := db.Query(ctx, boardMembersSQL, boardID, onlyUserID, viewerOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -53,15 +52,15 @@ func (s *Server) boardMembers(ctx context.Context, boardID string, onlyUserID *s
 	if err != nil {
 		return nil, err
 	}
-	err = attachBotBadges(ctx, s, viewerOf(ctx), members, func(m *boardMember) (string, **botBadge) {
+	err = attachBotBadges(ctx, db, viewerOf(ctx), members, func(m *boardMember) (string, **botBadge) {
 		return m.UserID, &m.Bot
 	})
 	return members, err
 }
 
 // boardTeams lists the teams that own the board or are members of it.
-func (s *Server) boardTeams(ctx context.Context, boardID string) ([]boardTeam, error) {
-	rows, err := s.db.Query(ctx,
+func boardTeams(ctx context.Context, db querier, boardID string) ([]boardTeam, error) {
+	rows, err := db.Query(ctx,
 		`SELECT id, name, role, source FROM (
 		   SELECT t.id, t.name, 'editor' AS role, '`+memberSourceOwner+`' AS source
 		   FROM boards b JOIN teams t ON t.id = b.owner_team_id WHERE b.id = $1
@@ -107,6 +106,7 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
+	var saved boardMember
 	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockKeyShare, userID: lockShare}, Boards: []string{boardID}}, func(tx pgx.Tx) error {
 		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
 			return err
@@ -132,12 +132,17 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 		if err != nil {
 			return err
 		}
-		return notifyMembersChanged(r, tx, boardID, userID)
+		if err := notifyMembersChanged(r, tx, boardID, userID); err != nil {
+			return err
+		}
+		saved, err = loadBoardMember(r.Context(), tx, boardID, userID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeBoardMember(w, http.StatusCreated, r, boardID, userID)
+	writeJSON(w, http.StatusCreated, saved)
+	return nil
 }
 
 type patchBoardMemberRequest struct {
@@ -163,6 +168,7 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 	if parseMemberRole(body.Role) == roleNone {
 		return badRequest("role must be editor or viewer")
 	}
+	var saved boardMember
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if err := requireNotOwner(r.Context(), tx, boardID, targetID); err != nil {
 			return err
@@ -183,12 +189,17 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 		if err != nil {
 			return err
 		}
-		return notifyMembersChanged(r, tx, boardID, targetID)
+		if err := notifyMembersChanged(r, tx, boardID, targetID); err != nil {
+			return err
+		}
+		saved, err = loadBoardMember(r.Context(), tx, boardID, targetID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeBoardMember(w, http.StatusOK, r, boardID, targetID)
+	writeJSON(w, http.StatusOK, saved)
+	return nil
 }
 
 // deleteBoardMember removes a member; members may remove themselves (leave the board).
@@ -270,6 +281,7 @@ func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) 
 	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleMember); err != nil {
 		return err
 	}
+	var saved boardTeam
 	err = s.inTxPlanned(r.Context(), txPlan{Teams: rowLocks{teamID: lockShare}, Boards: []string{boardID}}, func(tx pgx.Tx) error {
 		if _, err := requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleMember); err != nil {
 			return err
@@ -293,12 +305,17 @@ func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) 
 		if err != nil {
 			return err
 		}
-		return notifyMembersChanged(r, tx, boardID, "")
+		if err := notifyMembersChanged(r, tx, boardID, ""); err != nil {
+			return err
+		}
+		saved, err = loadBoardTeam(r.Context(), tx, boardID, teamID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeBoardTeam(w, http.StatusCreated, r, boardID, teamID)
+	writeJSON(w, http.StatusCreated, saved)
+	return nil
 }
 
 func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -320,6 +337,7 @@ func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user
 	if parseMemberRole(body.Role) == roleNone {
 		return badRequest("role must be editor or viewer")
 	}
+	var saved boardTeam
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var wasRole string
 		err := tx.QueryRow(r.Context(), `SELECT role FROM board_member_teams WHERE board_id = $1 AND team_id = $2`, boardID, teamID).Scan(&wasRole)
@@ -336,12 +354,17 @@ func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user
 		if err != nil {
 			return err
 		}
-		return notifyMembersChanged(r, tx, boardID, "")
+		if err := notifyMembersChanged(r, tx, boardID, ""); err != nil {
+			return err
+		}
+		saved, err = loadBoardTeam(r.Context(), tx, boardID, teamID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeBoardTeam(w, http.StatusOK, r, boardID, teamID)
+	writeJSON(w, http.StatusOK, saved)
+	return nil
 }
 
 // deleteBoardTeam removes a member team. Its people lose their access unless they have it by
@@ -383,18 +406,18 @@ func (s *Server) deleteBoardTeam(w http.ResponseWriter, r *http.Request, me *use
 	return nil
 }
 
-func (s *Server) writeBoardTeam(w http.ResponseWriter, status int, r *http.Request, boardID, teamID string) error {
-	teams, err := s.boardTeams(r.Context(), boardID)
+// loadBoardTeam reads one member team of the board, from a transaction that checked the access (see loadCardDetail).
+func loadBoardTeam(ctx context.Context, db querier, boardID, teamID string) (boardTeam, error) {
+	teams, err := boardTeams(ctx, db, boardID)
 	if err != nil {
-		return err
+		return boardTeam{}, err
 	}
 	for _, t := range teams {
-		if strings.EqualFold(t.TeamID, teamID) {
-			writeJSON(w, status, t)
-			return nil
+		if t.TeamID == teamID {
+			return t, nil
 		}
 	}
-	return errNotFound
+	return boardTeam{}, errNotFound
 }
 
 // errIsOwner answers a change to the owning account, who is a member that cannot be added to,
@@ -414,14 +437,14 @@ func requireNotOwner(ctx context.Context, tx pgx.Tx, boardID, userID string) err
 	return nil
 }
 
-func (s *Server) writeBoardMember(w http.ResponseWriter, status int, r *http.Request, boardID, userID string) error {
-	members, err := s.boardMembers(r.Context(), boardID, &userID)
+// loadBoardMember reads one member of the board, from a transaction that checked the access (see loadCardDetail).
+func loadBoardMember(ctx context.Context, db querier, boardID, userID string) (boardMember, error) {
+	members, err := boardMembers(ctx, db, boardID, &userID)
 	if err != nil {
-		return err
+		return boardMember{}, err
 	}
 	if len(members) == 0 {
-		return errNotFound
+		return boardMember{}, errNotFound
 	}
-	writeJSON(w, status, members[0])
-	return nil
+	return members[0], nil
 }

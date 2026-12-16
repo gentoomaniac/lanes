@@ -33,6 +33,6 @@ func normalizeColorTheme(raw string) (string, error) {
 }
 
 // defaultColorTheme is the instance's theme for people who picked none ("" is the built-in one).
-func (s *Server) defaultColorTheme(ctx context.Context, q rowQuerier) (string, error) {
+func (s *Server) defaultColorTheme(ctx context.Context, q querier) (string, error) {
 	return getSetting(ctx, q, settingColorTheme, "")
 }

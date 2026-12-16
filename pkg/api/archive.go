@@ -157,7 +157,7 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 		return nil, nil, err
 	}
 
-	err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), cards, func(card *archivedCard) (string, **botBadge) {
+	err = attachBotBadges(r.Context(), s.db, viewerOf(r.Context()), cards, func(card *archivedCard) (string, **botBadge) {
 		if card.ArchivedBy == nil {
 			return "", nil
 		}
@@ -178,7 +178,7 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 	for i, card := range cards {
 		ids[i] = card.ID
 	}
-	summaries, err := s.queryCards(r.Context(), `c.id::text = ANY($1)`, ids)
+	summaries, err := queryCards(r.Context(), s.db, `c.id::text = ANY($1)`, ids)
 	if err != nil {
 		return nil, nil, err
 	}

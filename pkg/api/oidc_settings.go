@@ -55,7 +55,7 @@ func callbackURL(publicURL string) string {
 	return publicURL + oidcCallbackPath
 }
 
-func (s *Server) loadOIDCSettings(ctx context.Context, q rowQuerier) (oidcSettings, error) {
+func (s *Server) loadOIDCSettings(ctx context.Context, q querier) (oidcSettings, error) {
 	var o oidcSettings
 	var err error
 	o.EnvFields, err = loadProviderFields(ctx, q, []loadedField{

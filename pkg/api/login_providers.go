@@ -99,7 +99,7 @@ func (p providerSettings) isOIDC() bool { return p.ID != githubProviderID }
 func (p providerSettings) canConfirmIdentity() bool { return p.isOIDC() }
 
 // providerSettings returns the settings of a provider; id must be one of loginProviderIDs.
-func (s *Server) providerSettings(ctx context.Context, q rowQuerier, id string) (providerSettings, error) {
+func (s *Server) providerSettings(ctx context.Context, q querier, id string) (providerSettings, error) {
 	switch id {
 	case oidcProviderID:
 		o, err := s.loadOIDCSettings(ctx, q)
@@ -116,7 +116,7 @@ func (s *Server) providerSettings(ctx context.Context, q rowQuerier, id string) 
 
 // loadClientProvider reads the client settings of Google or GitHub once and returns them both as
 // the provider's settings and as they are stored, with the fields the environment fixes.
-func (s *Server) loadClientProvider(ctx context.Context, q rowQuerier, id string) (providerSettings, clientSettings, error) {
+func (s *Server) loadClientProvider(ctx context.Context, q querier, id string) (providerSettings, clientSettings, error) {
 	if id == googleProviderID {
 		c, err := s.loadClientSettings(ctx, q, id, s.cfg.GoogleClientID, s.cfg.GoogleClientSecret)
 		return providerSettings{
@@ -172,7 +172,7 @@ type loginProvider struct {
 }
 
 // loginProviders lists the providers people can sign in with.
-func (s *Server) loginProviders(ctx context.Context, q rowQuerier) ([]loginProvider, error) {
+func (s *Server) loginProviders(ctx context.Context, q querier) ([]loginProvider, error) {
 	providers := []loginProvider{}
 	for _, id := range loginProviderIDs {
 		settings, err := s.providerSettings(ctx, q, id)
@@ -216,7 +216,7 @@ type clientSettings struct {
 
 // loadClientSettings reads the client id and secret of a provider with a fixed issuer: the keys of
 // the server_settings table are "<provider>_client_id" and "<provider>_client_secret".
-func (s *Server) loadClientSettings(ctx context.Context, q rowQuerier, provider, envID, envSecret string) (clientSettings, error) {
+func (s *Server) loadClientSettings(ctx context.Context, q querier, provider, envID, envSecret string) (clientSettings, error) {
 	var c clientSettings
 	var err error
 	c.EnvFields, err = loadProviderFields(ctx, q, []loadedField{

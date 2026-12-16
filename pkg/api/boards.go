@@ -364,10 +364,10 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return err
 	}
 	view.CanSeeActivity = view.Board.ActivityVisibility.shownTo(role)
-	if view.Members, err = s.boardMembers(r.Context(), boardID, nil); err != nil {
+	if view.Members, err = boardMembers(r.Context(), s.db, boardID, nil); err != nil {
 		return err
 	}
-	if view.Teams, err = s.boardTeams(r.Context(), boardID); err != nil {
+	if view.Teams, err = boardTeams(r.Context(), s.db, boardID); err != nil {
 		return err
 	}
 	// Only members see e-mail addresses, not those who merely read a public board.
@@ -382,7 +382,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if view.Lists, err = s.boardLists(r.Context(), boardID, false); err != nil {
 		return err
 	}
-	view.Cards, err = s.queryCards(r.Context(), `c.board_id = $1 AND NOT c.archived AND NOT l.archived`, boardID)
+	view.Cards, err = queryCards(r.Context(), s.db, `c.board_id = $1 AND NOT c.archived AND NOT l.archived`, boardID)
 	if err != nil {
 		return err
 	}
