@@ -1,0 +1,440 @@
+{
+  "after_patch": {
+    "audit_retention_days": 30,
+    "commit": "",
+    "default_color_theme": "",
+    "github_client_id": "github-id",
+    "github_client_secret_set": true,
+    "github_enabled": true,
+    "github_env_fields": [],
+    "google_client_id": "google-id",
+    "google_client_secret_set": true,
+    "google_enabled": true,
+    "google_env_fields": [],
+    "link_preview_cache_mb": 64,
+    "link_previews_enabled": false,
+    "mail_enabled": true,
+    "max_upload_mb": 7,
+    "oidc_client_id": "lanes",
+    "oidc_client_secret_set": true,
+    "oidc_enabled": true,
+    "oidc_env_fields": [],
+    "oidc_issuer": "https://id.example.com/",
+    "oidc_name": "Our SSO",
+    "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
+    "oidc_scopes": "openid email",
+    "public_url": "https://lanes.example.com",
+    "registration_mode": "open",
+    "smtp_from_address": "lanes@example.com",
+    "smtp_from_name": "Lanes",
+    "smtp_host": "mail.example.com",
+    "smtp_password_set": true,
+    "smtp_port": 2525,
+    "smtp_tls": "tls",
+    "smtp_username": "mailer",
+    "storage_limit_mb": 50,
+    "trello_api_key": "stored-key",
+    "version": ""
+  },
+  "audit": [
+    {
+      "details": {
+        "new": "open",
+        "old": null
+      },
+      "target": "registration_mode"
+    },
+    {
+      "details": {
+        "new": 7,
+        "old": null
+      },
+      "target": "max_upload_mb"
+    },
+    {
+      "details": {
+        "new": 50,
+        "old": null
+      },
+      "target": "storage_limit_mb"
+    },
+    {
+      "details": {
+        "new": "stored-key",
+        "old": null
+      },
+      "target": "trello_api_key"
+    },
+    {
+      "details": {
+        "new": false,
+        "old": null
+      },
+      "target": "link_previews_enabled"
+    },
+    {
+      "details": {
+        "new": "",
+        "old": null
+      },
+      "target": "default_color_theme"
+    },
+    {
+      "details": {
+        "new": 30,
+        "old": null
+      },
+      "target": "audit_retention_days"
+    },
+    {
+      "details": {
+        "new": 64,
+        "old": null
+      },
+      "target": "link_preview_cache_mb"
+    },
+    {
+      "details": {
+        "new": "mail.example.com",
+        "old": null
+      },
+      "target": "smtp_host"
+    },
+    {
+      "details": {
+        "new": 2525,
+        "old": null
+      },
+      "target": "smtp_port"
+    },
+    {
+      "details": {
+        "new": "mailer",
+        "old": null
+      },
+      "target": "smtp_username"
+    },
+    {
+      "details": {
+        "changed": true
+      },
+      "target": "smtp_password"
+    },
+    {
+      "details": {
+        "new": "lanes@example.com",
+        "old": null
+      },
+      "target": "smtp_from_address"
+    },
+    {
+      "details": {
+        "new": "Lanes",
+        "old": null
+      },
+      "target": "smtp_from_name"
+    },
+    {
+      "details": {
+        "new": "tls",
+        "old": null
+      },
+      "target": "smtp_tls"
+    },
+    {
+      "details": {
+        "new": "https://lanes.example.com",
+        "old": null
+      },
+      "target": "public_url"
+    },
+    {
+      "details": {
+        "new": "https://id.example.com/",
+        "old": null
+      },
+      "target": "oidc_issuer"
+    },
+    {
+      "details": {
+        "new": "lanes",
+        "old": null
+      },
+      "target": "oidc_client_id"
+    },
+    {
+      "details": {
+        "changed": true
+      },
+      "target": "oidc_client_secret"
+    },
+    {
+      "details": {
+        "new": "Our SSO",
+        "old": null
+      },
+      "target": "oidc_name"
+    },
+    {
+      "details": {
+        "new": "openid email",
+        "old": null
+      },
+      "target": "oidc_scopes"
+    },
+    {
+      "details": {
+        "new": "google-id",
+        "old": null
+      },
+      "target": "google_client_id"
+    },
+    {
+      "details": {
+        "changed": true
+      },
+      "target": "google_client_secret"
+    },
+    {
+      "details": {
+        "new": "github-id",
+        "old": null
+      },
+      "target": "github_client_id"
+    },
+    {
+      "details": {
+        "changed": true
+      },
+      "target": "github_client_secret"
+    },
+    {
+      "details": {
+        "new": 31,
+        "old": 30
+      },
+      "target": "audit_retention_days"
+    },
+    {
+      "details": {
+        "new": "",
+        "old": "mail.example.com"
+      },
+      "target": "smtp_host"
+    },
+    {
+      "details": {
+        "changed": true
+      },
+      "target": "oidc_client_secret"
+    },
+    {
+      "details": {
+        "new": "",
+        "old": "github-id"
+      },
+      "target": "github_client_id"
+    }
+  ],
+  "emptied": {
+    "audit_retention_days": 31,
+    "commit": "",
+    "default_color_theme": "",
+    "github_client_id": "",
+    "github_client_secret_set": true,
+    "github_enabled": false,
+    "github_env_fields": [],
+    "google_client_id": "google-id",
+    "google_client_secret_set": true,
+    "google_enabled": true,
+    "google_env_fields": [],
+    "link_preview_cache_mb": 64,
+    "link_previews_enabled": false,
+    "mail_enabled": false,
+    "max_upload_mb": 7,
+    "oidc_client_id": "lanes",
+    "oidc_client_secret_set": false,
+    "oidc_enabled": true,
+    "oidc_env_fields": [],
+    "oidc_issuer": "https://id.example.com/",
+    "oidc_name": "Our SSO",
+    "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
+    "oidc_scopes": "openid email",
+    "public_url": "https://lanes.example.com",
+    "registration_mode": "open",
+    "smtp_from_address": "lanes@example.com",
+    "smtp_from_name": "Lanes",
+    "smtp_host": "",
+    "smtp_password_set": true,
+    "smtp_port": 2525,
+    "smtp_tls": "tls",
+    "smtp_username": "mailer",
+    "storage_limit_mb": 50,
+    "trello_api_key": "stored-key",
+    "version": ""
+  },
+  "initial": {
+    "audit_retention_days": 365,
+    "commit": "",
+    "default_color_theme": "",
+    "github_client_id": "",
+    "github_client_secret_set": false,
+    "github_enabled": false,
+    "github_env_fields": [],
+    "google_client_id": "",
+    "google_client_secret_set": false,
+    "google_enabled": false,
+    "google_env_fields": [],
+    "link_preview_cache_mb": 1024,
+    "link_previews_enabled": true,
+    "mail_enabled": false,
+    "max_upload_mb": 3,
+    "oidc_client_id": "",
+    "oidc_client_secret_set": false,
+    "oidc_enabled": false,
+    "oidc_env_fields": [],
+    "oidc_issuer": "",
+    "oidc_name": "SSO",
+    "oidc_redirect_url": "",
+    "oidc_scopes": "openid email profile",
+    "public_url": "",
+    "registration_mode": "invite",
+    "smtp_from_address": "",
+    "smtp_from_name": "",
+    "smtp_host": "",
+    "smtp_password_set": false,
+    "smtp_port": 587,
+    "smtp_tls": "starttls",
+    "smtp_username": "",
+    "storage_limit_mb": 0,
+    "trello_api_key": "env-key",
+    "version": ""
+  },
+  "patched": {
+    "audit_retention_days": 30,
+    "commit": "",
+    "default_color_theme": "",
+    "github_client_id": "github-id",
+    "github_client_secret_set": true,
+    "github_enabled": true,
+    "github_env_fields": [],
+    "google_client_id": "google-id",
+    "google_client_secret_set": true,
+    "google_enabled": true,
+    "google_env_fields": [],
+    "link_preview_cache_mb": 64,
+    "link_previews_enabled": false,
+    "mail_enabled": true,
+    "max_upload_mb": 7,
+    "oidc_client_id": "lanes",
+    "oidc_client_secret_set": true,
+    "oidc_enabled": true,
+    "oidc_env_fields": [],
+    "oidc_issuer": "https://id.example.com/",
+    "oidc_name": "Our SSO",
+    "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
+    "oidc_scopes": "openid email",
+    "public_url": "https://lanes.example.com",
+    "registration_mode": "open",
+    "smtp_from_address": "lanes@example.com",
+    "smtp_from_name": "Lanes",
+    "smtp_host": "mail.example.com",
+    "smtp_password_set": true,
+    "smtp_port": 2525,
+    "smtp_tls": "tls",
+    "smtp_username": "mailer",
+    "storage_limit_mb": 50,
+    "trello_api_key": "stored-key",
+    "version": ""
+  },
+  "refused": {
+    "audit_retention_days": {
+      "error": "audit_retention_days must be between 0 and 3650"
+    },
+    "default_color_theme": {
+      "error": "color_theme must be a preset id (lanes, violet, ollert, ocean, forest, ember, contrast) or two or three #rrggbb colours separated by commas"
+    },
+    "github_client_secret": {
+      "error": "github settings must be short and contain no control characters"
+    },
+    "google_client_id": {
+      "error": "google settings must be short and contain no control characters"
+    },
+    "link_preview_cache": {
+      "error": "link_preview_cache_mb must be between 1 and 1048576"
+    },
+    "max_upload_mb": {
+      "error": "max_upload_mb must be between 1 and 1024"
+    },
+    "oidc_issuer": {
+      "error": "oidc_issuer must be an http or https address such as https://id.example.com"
+    },
+    "oidc_name": {
+      "error": "oidc_name must be at most 40 characters"
+    },
+    "oidc_scopes": {
+      "error": "oidc_scopes must include openid"
+    },
+    "public_url": {
+      "error": "public_url must be an http or https address such as https://lanes.example.com"
+    },
+    "registration_mode": {
+      "error": "registration_mode must be open, invite or admin"
+    },
+    "smtp_from_address": {
+      "error": "smtp_from_address is not a valid email address"
+    },
+    "smtp_host": {
+      "error": "smtp_host must be a host name or address"
+    },
+    "smtp_port": {
+      "error": "smtp_port must be between 1 and 65535"
+    },
+    "smtp_tls": {
+      "error": "smtp_tls must be none, starttls or tls"
+    },
+    "storage_limit_mb": {
+      "error": "storage_limit_mb must be between 0 and 100000000"
+    },
+    "trello_api_key": {
+      "error": "the Trello API key is not valid"
+    }
+  },
+  "unchanged_patch": {
+    "audit_retention_days": 31,
+    "commit": "",
+    "default_color_theme": "",
+    "github_client_id": "github-id",
+    "github_client_secret_set": true,
+    "github_enabled": true,
+    "github_env_fields": [],
+    "google_client_id": "google-id",
+    "google_client_secret_set": true,
+    "google_enabled": true,
+    "google_env_fields": [],
+    "link_preview_cache_mb": 64,
+    "link_previews_enabled": false,
+    "mail_enabled": true,
+    "max_upload_mb": 7,
+    "oidc_client_id": "lanes",
+    "oidc_client_secret_set": true,
+    "oidc_enabled": true,
+    "oidc_env_fields": [],
+    "oidc_issuer": "https://id.example.com/",
+    "oidc_name": "Our SSO",
+    "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
+    "oidc_scopes": "openid email",
+    "public_url": "https://lanes.example.com",
+    "registration_mode": "open",
+    "smtp_from_address": "lanes@example.com",
+    "smtp_from_name": "Lanes",
+    "smtp_host": "mail.example.com",
+    "smtp_password_set": true,
+    "smtp_port": 2525,
+    "smtp_tls": "tls",
+    "smtp_username": "mailer",
+    "storage_limit_mb": 50,
+    "trello_api_key": "stored-key",
+    "version": ""
+  }
+}
