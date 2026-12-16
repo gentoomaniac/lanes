@@ -715,7 +715,7 @@ func (s *Server) newAccount(ctx context.Context, email, name, password string) (
 	if err != nil {
 		return account{}, err
 	}
-	if !strings.Contains(email, "@") {
+	if !strings.Contains(email, "@") || len(email) > maxEmailBytes {
 		return account{}, badRequest("email is not valid")
 	}
 	if err := checkPassword(password); err != nil {

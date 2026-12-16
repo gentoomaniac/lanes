@@ -376,3 +376,24 @@ func TestProviderErrorsNeverReachTheLogOrTheBrowser(t *testing.T) {
 		t.Errorf("the failure was not logged with its reason: %s", logged)
 	}
 }
+
+// An address longer than any mail system accepts is dropped from the claims: it creates nothing,
+// but a linked account still signs in.
+func TestGitHubDropsAnOverlongEmailInsteadOfRefusingTheLogin(t *testing.T) {
+	t.Parallel()
+	e := newGitHubEnv(t, config.Config{})
+	e.register("admin")
+	b := e.browser()
+	me := e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{}))
+
+	long := strings.Repeat("a", 250) + "@example.com"
+	again := e.browser()
+	linked := &githubUser{ID: 4242, Login: "octocat", Emails: []githubEmail{{Email: long, Primary: true, Verified: true}}}
+	if got := e.expectSignedIn(t, again, e.signIn(t, again, loginOptions{githubUser: linked})); got["id"] != me["id"] {
+		t.Fatalf("signed in as %v", got)
+	}
+	newcomer := e.browser()
+	if got := e.signIn(t, newcomer, loginOptions{githubUser: &githubUser{ID: 5, Login: "n", Emails: linked.Emails}}); got != "/login?oidc_error=unverified" {
+		t.Fatalf("a new person with an overlong email: %q", got)
+	}
+}

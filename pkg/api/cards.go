@@ -44,6 +44,13 @@ type cardSummary struct {
 	Watching bool `json:"watching" db:"-"`
 }
 
+// requireRoomForOpenCard answers 400 when the board shows as many cards as it may.
+func (s *Server) requireRoomForOpenCard(ctx context.Context, tx pgx.Tx, boardID string) error {
+	return requireRoom(ctx, tx, "open cards", s.budgets.OpenCardsPerBoard,
+		`SELECT count(*) FROM cards c JOIN lists l ON l.id = c.list_id
+		  WHERE c.board_id = $1 AND NOT c.archived AND NOT l.archived`, boardID)
+}
+
 // queryCards returns card summaries ordered by position. where is a constant SQL condition on
 // c (cards) and l (their lists) with the arguments as $1... Blocked and blocking count linked
 // cards whether or not the viewer can read them (user decision 2026-12-15): the flags do reveal
@@ -159,6 +166,9 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if title == "" {
 		return badRequest("title is required")
 	}
+	if err := checkTitle("title", title); err != nil {
+		return err
+	}
 	var cardID string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		// Lock the board before the insert takes its foreign key locks on list and board;
@@ -172,6 +182,9 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		}
 		if listArchived {
 			return badRequest("the list is archived")
+		}
+		if err := s.requireRoomForOpenCard(r.Context(), tx, boardID); err != nil {
+			return err
 		}
 		position, err := nextPosition(r.Context(), tx, "cards", "list_id", listID)
 		if err != nil {
@@ -327,6 +340,12 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if body.Title != nil && strings.TrimSpace(*body.Title) == "" {
 		return badRequest("title must not be empty")
 	}
+	if err := checkOptionalTitle("title", body.Title); err != nil {
+		return err
+	}
+	if err := checkOptionalText("description", body.Description); err != nil {
+		return err
+	}
 	// Under the board lock like attachment deletion, which would otherwise lock attachment and
 	// card in the opposite order.
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
@@ -356,6 +375,9 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 			return err
 		}
 		if before.archived && body.Archived != nil && !*body.Archived {
+			if err := s.requireRoomForOpenCard(r.Context(), tx, boardID); err != nil {
+				return err
+			}
 			if err := leaveArchivedList(r.Context(), tx, boardID, cardID); err != nil {
 				return err
 			}
@@ -515,10 +537,19 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(r.Context(), `SELECT list_id FROM cards WHERE id = $1`, cardID).Scan(&fromListID); err != nil {
+		var isCardArchived, isFromListArchived bool
+		err := tx.QueryRow(r.Context(),
+			`SELECT c.list_id, c.archived, l.archived FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, cardID).
+			Scan(&fromListID, &isCardArchived, &isFromListArchived)
+		if err != nil {
 			return err
 		}
-		var err error
+		// The card was hidden in an archived list and shows up in the open one.
+		if isFromListArchived && !isCardArchived {
+			if err := s.requireRoomForOpenCard(r.Context(), tx, boardID); err != nil {
+				return err
+			}
+		}
 		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "cards", "list_id", body.ListID, cardID, body.Index)
 		if err != nil {
 			return err

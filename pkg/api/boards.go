@@ -253,6 +253,9 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if title == "" {
 		return badRequest("title is required")
 	}
+	if err := checkTitle("title", title); err != nil {
+		return err
+	}
 	if body.Visibility == "" {
 		body.Visibility = visibilityMembers
 	}
@@ -458,6 +461,9 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 	}
 	if body.Title != nil && strings.TrimSpace(*body.Title) == "" {
 		return badRequest("title must not be empty")
+	}
+	if err := checkOptionalTitle("title", body.Title); err != nil {
+		return err
 	}
 	if body.Visibility != nil {
 		if err := checkVisibility(*body.Visibility); err != nil {

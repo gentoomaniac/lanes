@@ -283,6 +283,9 @@ func readCommentRequest(r *http.Request) (commentRequest, error) {
 	if strings.TrimSpace(request.Body) == "" {
 		return commentRequest{}, badRequest("body is required")
 	}
+	if err := checkText("body", request.Body); err != nil {
+		return commentRequest{}, err
+	}
 	if len(request.AttachmentIDs) > maxCommentAttachmentsPerSave {
 		return commentRequest{}, badRequest("too many attachment_ids")
 	}

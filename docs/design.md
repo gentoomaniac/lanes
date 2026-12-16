@@ -3196,6 +3196,39 @@ counted by `Server.clientIP`, see "Client address" below.
   /api/auth/register`, counted before validation and hashing, answering `429`. The limiter keeps live
   keys like the login ones. Admins creating accounts are not limited this way.
 
+## Content limits
+
+Added 2026-12-16 (security audit: stored content could amplify one board read into an out-of-memory
+kill). The values live in pkg/budgets; they are not settings. A request over a limit gets `400`.
+
+- **Text lengths**, in characters (not bytes), on every create and PATCH path: titles and names
+  (board, list, card, label, checklist, checklist item, team) 512; descriptions (cards, teams) and
+  comments 65,536. Chat messages keep their older limit of 4,000. Titles are checked after trimming.
+  Migration 00037 cuts what was stored longer and adds `CHECK (char_length(..) <= ..)` to the
+  columns as a backstop, so a path that forgets the check fails loudly instead of storing a bomb.
+- **Counts** (`budgets.Counts`, checked under the board lock, so parallel requests cannot both take
+  the last place; a per-server option in tests): 5,000 open cards per board (not archived, in a
+  list that is not archived; Trello's own limit; creating, unarchiving a card and unarchiving a
+  list count them, and so does moving a card that was hidden in an archived list into an open
+  one; archived cards are only read in pages), 1,000 lists and 1,000 labels per board, 50 labels
+  and 100 members on a card, 50 checklists, 1,000 checklist items (all checklists together) and
+  100 attachments per card (the files listed on the card; unsent drafts and the files of comments
+  are not counted, drafts are limited to 20 per uploader and card). With these and the text limits the worst board view is about 45 MB
+  of JSON (Go escapes `<`, `>` and `&` as six bytes) and 60-80 MB of heap (5,000 cards with maximal titles and id lists); the other
+  collections it reads (members, labels, lists) are bounded by the counts or by the number of
+  accounts.
+- **Email addresses** are limited to 254 bytes: sign-up and admin-created accounts get `400`; an
+  address in the claims of a login provider (OIDC or GitHub, `providerClaims`) that is longer is
+  dropped (no email, not verified) instead of refused, so a linked account can still sign in.
+  CHECKs on `users` and `external_identities`; the migration refuses to run when a user email is
+  longer (cutting it would change the address and could collide on the unique index) and blanks
+  such an identity's email, which is only shown. Display names are limited elsewhere and not
+  repeated here.
+- **Trello import** cuts texts (as before, in bytes, so always within the limits above) and now also
+  drops what exceeds the counts, with a warning: open cards beyond 5,000, labels and members
+  beyond the per-card budgets, checklists and items beyond theirs. Lists and labels were limited to 1,000 by the parser already.
+  Attachments of the account import are bounded by its download budgets, not per card.
+
 ## Client address
 
 `Server.clientIP` (pkg/api/client_ip.go) is the one place that decides which address a request
