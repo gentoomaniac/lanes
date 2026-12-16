@@ -2555,6 +2555,28 @@ try {
   await page.click(".settings-close");
   await page.waitForFunction(() => !location.pathname.startsWith("/admin"));
 
+  step("settings shell: personal, server and board settings look alike, light and dark, desktop and phone");
+  const shellPages = [
+    ["personal", "/settings/preferences"],
+    ["server", "/admin/general"],
+    ["board", `/b/${boardId}/settings/people`],
+  ];
+  const shootShellPages = async (size) => {
+    for (const [name, path] of shellPages) {
+      await page.goto(`${baseUrl}${path}`);
+      await page.waitForSelector(".settings-page h1");
+      for (const theme of ["light", "dark"]) {
+        await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+        await shot(`17-settings-shell-${name}-${theme}-${size}`);
+      }
+      await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+    }
+  };
+  await shootShellPages("desktop");
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await shootShellPages("phone");
+  await switchViewport({ width: 1280, height: 800 });
+
   step("admin boards tab: find a board, archive and restore it, join it");
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".settings-nav");
