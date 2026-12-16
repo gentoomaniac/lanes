@@ -3,16 +3,16 @@
 Asked while building; each has the default taken so work isn't blocked. Answered questions move
 to "User decisions" in [docs/design.md](docs/design.md).
 
-## Password reset: also unlink external logins and end personal bot tokens? (2026-12-16)
+## oxlint instead of ESLint (2026-12-16)
 
-An audit found that someone could register your email first (Lanes doesn't verify it), link their
-own Google/GitHub account and keep signing in through it after you reset the password by mail.
+The code-quality review asked for ESLint with the React hooks rules. typescript-eslint does not
+support TypeScript 7 yet (the web app uses it), so ESLint cannot parse the code.
 
-**Default taken:** a reset through the mailed link (which proves the mailbox) also unlinks every
-external login of the account, revokes its personal bots' API tokens and the invite links it
-created (sessions and own API tokens were already revoked). The reset page and mail say so; you
-link your providers again in the profile. Alternatives: unlink only providers whose email differs,
-or verify emails at registration. Decisions card on the Lanes Tasks board.
+**Default taken:** oxlint (`web/.oxlintrc.json`) with the correctness rules and the React hooks
+rules, in `make check` and the CI `web` job; TypeScript 7 stays. The four React Compiler rules
+(setting state in effects, refs during render, purity, useMemo form) are off: their 44 findings
+are refactoring work, not bugs. Alternatives: go back to TypeScript 6 and use ESLint, or switch
+to ESLint once typescript-eslint supports TypeScript 7.
 
 ## Defaults for chat files, typing indicators and templates (2026-12-16)
 

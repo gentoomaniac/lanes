@@ -614,6 +614,10 @@ Later on 2026-12-15:
 - **External images in Markdown stay** (user, 2026-12-16): an image from another site tells
   that site a reader's address and the time, but only people trusted to write on a board can
   post one (no anonymous edits, only views), so there is no image proxy.
+- **Password reset unlinks external logins** (user, 2026-12-16, on the decisions card): the
+  default stays (a reset through the mailed link also unlinks every external login and revokes
+  personal bot tokens and invite links); "if someone registers my email first it is not my
+  email", so email verification at registration is not needed.
 - **Sign out everywhere** (user, 2026-12-16, on the password reset decision: "a good point to add
   a button that logs out all devices and sessions for a breach case"). The profile has a
   "Sign out everywhere" section with a confirmation dialog that says what happens and an
