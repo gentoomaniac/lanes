@@ -2464,7 +2464,7 @@ fetches the pages, so the browser never contacts the third-party site.
   another board's snapshot of it); the pages are public ones, fetched without credentials, so a
   preview shows what any visitor of the page would see. The pictures are in the file store
   (`image_key`, `favicon_key`). A fetched page lives 7 days, a failed one (the `error` column)
-  1 day; entries past `expires_at` are not shown, neither their text nor their pictures, until
+  1 day (its `error` text is cut to 300 characters); entries past `expires_at` are not shown, neither their text nor their pictures, until
   they are refreshed. A failed fetch clears the old content (and deletes its files), so that
   retries cannot keep stale content alive. After the change is committed, `queueCardPreviews` queues the
   card's addresses that have no fresh entry. Two workers take jobs from a bounded queue (256;
