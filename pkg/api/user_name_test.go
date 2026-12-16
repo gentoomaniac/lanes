@@ -45,7 +45,7 @@ func TestOIDCNamesAreCutNotRefused(t *testing.T) {
 	b := e.browser()
 	me := e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"name": strings.Repeat("ü", 5000)}}))
 	if me["name"] != strings.Repeat("ü", 100) {
-		t.Errorf("name of %d characters", len([]rune(me["name"].(string))))
+		t.Errorf("name of %d characters", len([]rune(strOf(t, me, "name"))))
 	}
 }
 

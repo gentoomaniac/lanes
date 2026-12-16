@@ -21,7 +21,7 @@ func TestTeamLifecycleAndRoles(t *testing.T) {
 	owner.expect(http.StatusCreated, "POST", teamPath+"/members", obj{"email": "member@example.com", "role": "member"})
 	owner.expect(http.StatusConflict, "POST", teamPath+"/members", obj{"user_id": member.id, "role": "member"})
 
-	if got := len(member.expect(http.StatusOK, "GET", teamPath, nil)["members"].([]any)); got != 2 {
+	if got := len(listOf(t, member.expect(http.StatusOK, "GET", teamPath, nil), "members")); got != 2 {
 		t.Fatalf("want 2 members, got %d", got)
 	}
 	outsider.expect(http.StatusNotFound, "GET", teamPath, nil)

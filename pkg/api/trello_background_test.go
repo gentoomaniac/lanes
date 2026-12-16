@@ -34,7 +34,7 @@ func backgroundOf(t *testing.T, e *env, boardID any) (background string, photos 
 func importOneBoard(t *testing.T, ada *client) obj {
 	t.Helper()
 	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}, "mapping": obj{}})
-	return waitForImport(t, ada)["boards"].([]any)[0].(obj)
+	return objsOf(t, waitForImport(t, ada), "boards")[0]
 }
 
 func TestAccountImportCopiesThePhotoBackground(t *testing.T) {
@@ -106,7 +106,7 @@ func TestFileImportCopiesThePublicPhotoBackground(t *testing.T) {
 
 	export := photoBoard(fakeBoardOne, fake.server.URL+"/photos/small.png", fake.server.URL+"/photos/big.png")
 	status, board, warnings := ada.importTrelloFile(jsonOf(t, export), nil)
-	if status != http.StatusCreated || !strings.HasPrefix(board["background"].(string), "image:") {
+	if status != http.StatusCreated || !strings.HasPrefix(strOf(t, board, "background"), "image:") {
 		t.Fatalf("import: %d, background %v", status, board["background"])
 	}
 	if strings.Contains(strings.Join(warnings, "\n"), "photo") {

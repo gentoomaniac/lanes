@@ -14,7 +14,7 @@ func TestReadTokenCannotChangeAnything(t *testing.T) {
 	if created["scope"] != "read" {
 		t.Fatalf("scope in the response: %v", created)
 	}
-	token := created["token"].(string)
+	token := strOf(t, created, "token")
 
 	if status, _ := e.withToken(token, "GET", "/api/boards/"+id(board), nil); status != http.StatusOK {
 		t.Fatalf("a read token reads: %d", status)

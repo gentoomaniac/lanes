@@ -86,7 +86,7 @@ func TestVisitorsCannotChangeAnything(t *testing.T) {
 	}
 	// Whatever was tried, the board is as it was.
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	if view["board"].(obj)["title"] != "Work" || len(view["cards"].([]any)) != 1 {
+	if objOf(t, view, "board")["title"] != "Work" || len(listOf(t, view, "cards")) != 1 {
 		t.Errorf("the board changed: %v", view["board"])
 	}
 }
@@ -120,7 +120,7 @@ func TestLoggedInStrangersReadInstanceBoardsOnly(t *testing.T) {
 		t.Errorf("stranger sees the channel %v", channel["name"])
 	}
 	listing := stranger.expect(http.StatusOK, "GET", "/api/boards", nil)
-	if len(listing["shared"].([]any)) != 0 || len(listing["personal"].([]any)) != 0 {
+	if len(listOf(t, listing, "shared")) != 0 || len(listOf(t, listing, "personal")) != 0 {
 		t.Errorf("boards that are only read are not on the home page: %v", listing)
 	}
 }

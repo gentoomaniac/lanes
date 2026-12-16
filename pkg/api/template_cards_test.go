@@ -22,7 +22,7 @@ func TestEditorsMarkCardsAsTemplatesAndViewersCannot(t *testing.T) {
 	if marked["is_template"] != true {
 		t.Fatalf("not marked: %v", marked)
 	}
-	for _, c := range f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any) {
+	for _, c := range listOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "cards") {
 		if c.(obj)["is_template"] != true {
 			t.Fatalf("the board view lacks the mark: %v", c)
 		}

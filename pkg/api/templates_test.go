@@ -10,7 +10,7 @@ func boardTitlesIn(c *client, group string) []string {
 	c.t.Helper()
 	titles := []string{}
 	for _, b := range c.expect(http.StatusOK, "GET", "/api/boards", nil)[group].([]any) {
-		titles = append(titles, b.(obj)["title"].(string))
+		titles = append(titles, strOf(c.t, b.(obj), "title"))
 	}
 	return titles
 }

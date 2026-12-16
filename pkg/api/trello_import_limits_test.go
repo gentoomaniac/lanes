@@ -19,7 +19,7 @@ func blockingBoard(t *testing.T, fake *fakeTrello, board obj) (waitForBoardReque
 	t.Helper()
 	gate := make(chan struct{})
 	boardRequested := make(chan struct{}, 1)
-	fake.handle("/1/boards/"+board["id"].(string), func(w http.ResponseWriter, r *http.Request) {
+	fake.handle("/1/boards/"+strOf(t, board, "id"), func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case boardRequested <- struct{}{}:
 		default:
@@ -124,7 +124,7 @@ func TestRunningImportStopsAfterTheBoardWhenCancelled(t *testing.T) {
 	release()
 
 	view := waitForImport(t, ada)
-	boards := view["boards"].([]any)
+	boards := listOf(t, view, "boards")
 	if view["status"] != "cancelled" || boards[0].(obj)["state"] != "done" || boards[1].(obj)["state"] != "pending" {
 		t.Fatalf("cancelled import: %v", view)
 	}
@@ -148,8 +148,8 @@ func TestImportStopsWhenTheConnectionEnds(t *testing.T) {
 	release()
 
 	view := waitForImport(t, ada)
-	boards := view["boards"].([]any)
-	if view["status"] != "failed" || !strings.Contains(view["error"].(string), "connection ended") || boards[1].(obj)["state"] != "pending" {
+	boards := listOf(t, view, "boards")
+	if view["status"] != "failed" || !strings.Contains(strOf(t, view, "error"), "connection ended") || boards[1].(obj)["state"] != "pending" {
 		t.Fatalf("import after a disconnect: %v", view)
 	}
 	if fake.served("/1/boards/"+fakeBoardTwo) != 0 {
@@ -264,7 +264,7 @@ func TestQueuedImportFailsWhenItsConnectionExpiredWhileWaiting(t *testing.T) {
 	}
 	release()
 	view := waitForImport(t, cy)
-	if view["status"] != "failed" || !strings.Contains(view["error"].(string), "while the import was waiting") {
+	if view["status"] != "failed" || !strings.Contains(strOf(t, view, "error"), "while the import was waiting") {
 		t.Fatalf("queued import with an expired connection: %v", view)
 	}
 }
@@ -295,7 +295,7 @@ func TestFilesOfABoardThatFailsAreDeleted(t *testing.T) {
 	// Ada is not in the team, so the board fails after its files were downloaded.
 	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne, "team_id": bobsTeam}}})
 	view := waitForImport(t, ada)
-	if view["status"] != "failed" || view["boards"].([]any)[0].(obj)["state"] != "failed" {
+	if view["status"] != "failed" || objsOf(t, view, "boards")[0]["state"] != "failed" {
 		t.Fatalf("import: %v", view)
 	}
 	if storedFiles(e) != 0 {
