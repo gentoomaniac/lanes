@@ -638,8 +638,8 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   the boards: the lock order stays users, teams, boards.
 - **Board settings for everyone** (user, 2026-12-15: "board settings should allow visibility;
   members can see owner only options but not change them"): the board settings panel shows
-  visibility, owner, transfer and delete to every member (activity visibility comes with the
-  activity view); for anyone but the owner these are shown read-only (disabled, with "Only the
+  visibility, owner, transfer and delete to every member, and the activity visibility switches
+  ("Board activity view"); for anyone but the owner these are shown read-only (disabled, with "Only the
   board owner can change this").
 - **Defaults taken:** new boards are `members`; creating a team board needs team membership;
   a team member may add other people (guests) to a team board; instance admins still join a
@@ -731,8 +731,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
 - **Admin panel.** The list shows `owner_user` or `owner_team` and `created_by`; filters
   `owner_team_id` (a team, or `personal`) and `user_id` with `relation`; `PATCH` takes `visibility`,
   `owner_user_id` or `owner_team_id`; joining makes the admin an editor.
-- **Not built.** "Activity visibility" (owner-only) does not exist yet, because the activity view
-  is not built; the settings panel shows owner, visibility, transfer and delete.
+- **Activity visibility** (owner-only) is built, see "Board activity view".
 - **Tokens and MCP.** An API token acts as its user: it goes through the same `requireBoardRole`
   and the same transactional rechecks, so a demotion reaches a token at once (tested). Tokens may
   open the event stream; logged-out visitors may not. `/mcp` calls the API in-process and
@@ -1128,8 +1127,7 @@ Asked by the user on 2026-12-15.
   default (a server setting).
 - **Board activity view.** A board shows its activity (the `activity` table from
   notifications): who did what, newest first, paged, filterable by card
-  (`GET /api/boards/{id}/activity`, see the API table). Built in two steps: the setting and the
-  endpoint, then the panel.
+  (`GET /api/boards/{id}/activity`, see the API table).
   - **Setting** (user, 2026-12-15: "the board owner can set what is shown to whom"): three
     switches on the board, `activity_visibility: {editors, viewers, readers}`, stored as the
     columns `boards.activity_editors` (default on), `activity_viewers` and `activity_readers`
@@ -1159,6 +1157,21 @@ Asked by the user on 2026-12-15.
     /api/boards/{id}/archived`) keeps its cards for every reader but gives `archived_by` null
     to those the setting excludes, and `archived_at` then falls back to the card's last change
     instead of the archive activity (the paging cursor stays valid).ives `archived_by` null
+  - **Panel** (`ActivityPanel`, on the `SidePanel` shell of the archive panel): opened with "Open
+    activity" in the board settings (the board menu), shown only when `can_see_activity`; it takes
+    the place of the archive panel, so opening one closes the other. Entries read "Name moved a
+    card from To do to Done" with the card's title as a link that opens the card, and the time;
+    "Show older" pages back; a select filters by one card (the board's open cards). It refetches
+    the newest page, keeping the older ones loaded, on every live event of the board (debounced,
+    the same events that refresh the card feed), so a change made elsewhere appears while the panel
+    is open. The three switches are in the settings' "Activity" section for everyone on the
+    board, disabled for all but the owner ("Only the board owner can change this").
+  - **Offline.** The board activity is not saved for offline reading: it is unbounded and
+    paged, and a filter and a cursor make every request different, so a kept copy would be a
+    stale page nobody could continue from (the card feed saves only its plain first page for the
+    same reason). The service worker's allowlist does not name it, and the panel says "The
+    activity is not available offline." The card feed's saved first page follows the existing
+    rule (what the user could read stays readable offline).
 
 ## Email
 
@@ -2331,7 +2344,7 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   itself on a logout or 401, and saves nothing after a login until the worker answers). A login
   also reads `/me` through the worker, so that the first offline start knows who the user is.
 - **What is kept** is an allowlist of GET reads (`sw.template.js`): `/api/me`, the board list and
-  archived boards, a board and its archived items, a card, its links and the first page of its activity (only the plain URL, no query: a variant such as `only=comments` would outlive the refresh after a role change; the kept page can still hold changes from before a downgrade from editor until the plain URL is fetched again online, which the user's offline rule allows: what someone could read before stays readable offline, only no updates arrive), teams, the first page of
+  archived boards, a board and its archived items, a card, its links and the first page of its activity (only the plain URL, no query: a variant such as `only=comments` would outlive the refresh after a role change; the kept page can still hold changes from before a downgrade from editor, or before the owner switched the activity setting off for the viewer, until the plain URL is fetched again online, which the user's offline rule allows: what someone could read before stays readable offline, only no updates arrive), teams, the first page of
   the notifications. **Text first**: this JSON (descriptions, checklists, comments are in the
   card) is in the cache `lanes-data` with no size cap. Pictures (avatars, background photos,
   link-preview pictures, attachments that turn out to be images) are best effort in

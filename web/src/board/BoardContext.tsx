@@ -30,6 +30,9 @@ export interface BoardContextValue {
   /** Bumps when archived cards or lists came or went in this tab (not told by the live stream); the archive lane and panel refetch. */
   archiveVersion: number;
   archiveChanged: () => void;
+  /** Whether the activity side panel is open; it and the archive panel take the same place, so opening one closes the other. */
+  isActivityOpen: boolean;
+  setActivityOpen: (isOpen: boolean) => void;
   /** Calls listener with every live event (and resyncs) until the returned function is called. */
   subscribe: (listener: (event: BoardEvent) => void) => () => void;
 }

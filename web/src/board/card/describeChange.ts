@@ -1,0 +1,50 @@
+import type { BoardView } from "../../types";
+import { formatDateTime } from "../dates";
+
+/** The part of a card or board activity item that says what happened. */
+interface RecordedChange {
+  kind: string;
+  user_id: string | null;
+  data: Record<string, unknown> | null;
+}
+
+/**
+ * What a recorded change says after the name of whoever made it. `card` is how the sentence
+ * refers to the card: "this card" in the card's own feed, "a card" on the board, which names
+ * the card on a line of its own.
+ */
+export function describeChange(item: RecordedChange, view: BoardView, card = "this card"): string {
+  const data = (item.data ?? {}) as Record<string, string | null>;
+  const listTitle = (listId: string | null) => view.lists.find((list) => list.id === listId)?.title ?? "another list";
+  const memberName = (userId: string | null) => view.members.find((member) => member.user_id === userId)?.name ?? "someone";
+  switch (item.kind) {
+    case "card_created":
+      return `added ${card} to ${listTitle(data.list_id)}`;
+    case "card_moved":
+      return `moved ${card} from ${listTitle(data.from_list_id)} to ${listTitle(data.to_list_id)}`;
+    case "card_archived":
+      return `archived ${card}`;
+    case "card_restored":
+      return `restored ${card}`;
+    case "card_due_changed":
+      return data.to ? `set the due date to ${formatDateTime(data.to)}` : "removed the due date";
+    case "card_description_changed":
+      return "changed the description";
+    case "checklist_item_done":
+      return `completed "${data.text}"`;
+    case "attachment_added":
+      return `attached ${data.filename}`;
+    case "card_member_added":
+      return data.user_id === item.user_id ? `joined ${card}` : `added ${memberName(data.user_id)} to ${card}`;
+    case "comment_added":
+      return `commented on ${card}`;
+    case "list_created":
+      return `added the list "${data.title}"`;
+    case "board_member_added":
+      return `added ${memberName(data.user_id)} to the board`;
+    case "board_transferred":
+      return "transferred the board";
+    default:
+      return item.kind.replaceAll("_", " ");
+  }
+}

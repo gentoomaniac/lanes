@@ -4,43 +4,16 @@ import { Avatar } from "../../components/Avatar";
 import { Markdown } from "../../components/Markdown";
 import { newestRequestGuard } from "../../newestRequest";
 import { useSession } from "../../session";
-import type { ActivityItem, ActivityPage, BoardView, CardDetail, Comment } from "../../types";
+import type { ActivityItem, ActivityPage, CardDetail, Comment } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
 import { useConfirm } from "../../components/Confirm";
 import { olderFeed, refreshedFeed } from "./activityFeed";
+import { describeChange } from "./describeChange";
 
 interface CardActivityProps {
   card: CardDetail;
   setCard: (update: (card: CardDetail) => CardDetail) => void;
-}
-
-/** What a recorded change says after the name of whoever made it. */
-function describeChange(item: ActivityItem, view: BoardView): string {
-  const data = (item.data ?? {}) as Record<string, string | null>;
-  const listTitle = (listId: string | null) => view.lists.find((list) => list.id === listId)?.title ?? "another list";
-  switch (item.kind) {
-    case "card_created":
-      return `added this card to ${listTitle(data.list_id)}`;
-    case "card_moved":
-      return `moved this card from ${listTitle(data.from_list_id)} to ${listTitle(data.to_list_id)}`;
-    case "card_archived":
-      return "archived this card";
-    case "card_restored":
-      return "restored this card";
-    case "card_due_changed":
-      return data.to ? `set the due date to ${formatDateTime(data.to)}` : "removed the due date";
-    case "card_description_changed":
-      return "changed the description";
-    case "checklist_item_done":
-      return `completed "${data.text}"`;
-    case "attachment_added":
-      return `attached ${data.filename}`;
-    case "card_member_added":
-      return data.user_id === item.user_id ? "joined this card" : `added ${view.members.find((member) => member.user_id === data.user_id)?.name ?? "someone"} to this card`;
-    default:
-      return item.kind.replaceAll("_", " ");
-  }
 }
 
 /** The card's comments and recorded changes, newest first, with the comment composer on top. */

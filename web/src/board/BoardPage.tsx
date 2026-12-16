@@ -11,6 +11,7 @@ import type { BoardView, CardSummary, List, MoveResult } from "../types";
 import { BoardContext, type BoardContextValue } from "./BoardContext";
 import { BoardHeader } from "./BoardHeader";
 import { ArchiveLane } from "./ArchiveLane";
+import { ActivityPanel } from "./ActivityPanel";
 import { ArchivePanel } from "./ArchivePanel";
 import { ListColumn } from "./ListColumn";
 import { filterToParams, isFilterActive, matchesFilter, parseFilter, type CardFilter } from "./filter";
@@ -34,6 +35,7 @@ export function BoardPage() {
   const [toast, setToast] = useState("");
   const [settings, setSettings] = useState<BoardContextValue["settings"]>(null);
   const [archiveOrigin, setArchiveOrigin] = useState<BoardContextValue["archiveOrigin"]>(null);
+  const [isActivityOpen, setIsActivityOpen] = useState(false);
   const [archiveVersion, setArchiveVersion] = useState(0);
   const archiveChanged = useCallback(() => setArchiveVersion((version) => version + 1), []);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -60,6 +62,7 @@ export function BoardPage() {
   useEffect(() => {
     setView(null);
     setArchiveOrigin(null);
+    setIsActivityOpen(false);
     void reload();
   }, [reload, user?.id]);
 
@@ -131,7 +134,15 @@ export function BoardPage() {
       settings,
       setSettings,
       archiveOrigin,
-      setArchiveOrigin,
+      setArchiveOrigin: (origin) => {
+        setArchiveOrigin(origin);
+        if (origin) setIsActivityOpen(false);
+      },
+      isActivityOpen,
+      setActivityOpen: (isOpen) => {
+        setIsActivityOpen(isOpen);
+        if (isOpen) setArchiveOrigin(null);
+      },
       archiveVersion,
       archiveChanged,
       filter,
@@ -139,7 +150,7 @@ export function BoardPage() {
       isFiltering,
       isCardShown: (card: CardSummary) => !isFiltering || matchesFilter(card, filter, filterContext),
     };
-  }, [view, reload, subscribe, settings, archiveOrigin, archiveVersion, archiveChanged, filter, setFilter, user?.id, isOffline]);
+  }, [view, reload, subscribe, settings, archiveOrigin, isActivityOpen, archiveVersion, archiveChanged, filter, setFilter, user?.id, isOffline]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;
@@ -219,6 +230,7 @@ export function BoardPage() {
           </Droppable>
         </DragDropContext>
         {archiveOrigin && <ArchivePanel />}
+        {isActivityOpen && view.can_see_activity && <ActivityPanel />}
         {!isLive && !isOffline && <div className="live-status">Reconnecting…</div>}
         {toast && (
           <div className="toast" role="alert">

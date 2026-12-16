@@ -11,13 +11,19 @@ import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { UserSearch } from "../components/UserSearch";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
 import { useSession } from "../session";
-import type { BackgroundPhoto, Board, BoardTeam, MemberRole, Team, Visibility } from "../types";
+import type { ActivityVisibility, BackgroundPhoto, Board, BoardTeam, MemberRole, Team, Visibility } from "../types";
 import { useAttempt, useBoard } from "./BoardContext";
 import { LabelList } from "./LabelList";
 import { TransferBoardDialog } from "./TransferBoardDialog";
 import "./board-settings.css";
 
 const ROLES: MemberRole[] = ["editor", "viewer"];
+
+const ACTIVITY_VISIBILITY_SWITCHES: { key: keyof ActivityVisibility; label: string }[] = [
+  { key: "editors", label: "Editors" },
+  { key: "viewers", label: "Viewers" },
+  { key: "readers", label: "Everybody else who can read the board (instance and public boards)" },
+];
 
 function Section({ title, sectionRef, children }: { title: string; sectionRef?: RefObject<HTMLElement>; children: ReactNode }) {
   return (
@@ -30,7 +36,7 @@ function Section({ title, sectionRef, children }: { title: string; sectionRef?: 
 
 /** `section` names the part to scroll to when the dialog opens. */
 export function BoardSettings({ section, onClose }: { section?: "people"; onClose: () => void }) {
-  const { view, isOwner, canEdit, setView, reload, setArchiveOrigin } = useBoard();
+  const { view, isOwner, canEdit, setView, reload, setArchiveOrigin, setActivityOpen } = useBoard();
   const { user } = useSession();
   const attempt = useAttempt();
   const confirm = useConfirm();
@@ -80,6 +86,12 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
   const changeArchiveLane = (showArchiveLane: boolean) =>
     attempt(async () => {
       const updated = await api.patch<Board>(`/boards/${boardId}`, { show_archive_lane: showArchiveLane });
+      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+    });
+
+  const changeActivityVisibility = (change: Partial<ActivityVisibility>) =>
+    attempt(async () => {
+      const updated = await api.patch<Board>(`/boards/${boardId}`, { activity_visibility: change });
       setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
     });
 
@@ -338,6 +350,40 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
               Open archive
             </button>
           </div>
+        </Section>
+
+        <Section title="Activity">
+          <p className="hint">Who sees the changes made on this board (moves, new cards, members, due dates…), in the activity panel and on each card. The owner always does. Comments are not affected.</p>
+          {ACTIVITY_VISIBILITY_SWITCHES.map(({ key, label }) => (
+            <label key={key} className="switch-row">
+              <input
+                type="checkbox"
+                checked={view.board.activity_visibility[key]}
+                disabled={!isOwner}
+                aria-describedby={isOwner ? undefined : "owner-only-activity-note"}
+                onChange={(e) => void changeActivityVisibility({ [key]: e.target.checked })}
+              />
+              {label}
+            </label>
+          ))}
+          {!isOwner && (
+            <p id="owner-only-activity-note" className="hint">
+              {OWNER_ONLY_NOTE}
+            </p>
+          )}
+          {view.can_see_activity && (
+            <div className="row">
+              <button
+                className="button"
+                onClick={() => {
+                  setActivityOpen(true);
+                  onClose();
+                }}
+              >
+                Open activity
+              </button>
+            </div>
+          )}
         </Section>
 
         {view.my_role !== "reader" && (

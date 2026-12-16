@@ -1084,6 +1084,21 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForSelector(".side-panel", { hidden: true });
 
+  step("activity panel: shows the changes made, follows new ones live");
+  await openBoardMenu();
+  await clickText(".settings-dialog button", "Open activity");
+  await page.waitForSelector(".side-panel .archive-item");
+  await page.waitForFunction(() => [...document.querySelectorAll(".side-panel .archive-item")].some((item) => item.textContent.includes("moved") || item.textContent.includes("added a card")));
+  await clickText(".side-panel .archive-item-title", "Archive me");
+  await page.waitForSelector(".card-dialog");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".card-dialog", { hidden: true });
+  await apiSend("POST", `/lists/${firstListId}/cards`, { title: "Live activity" });
+  await page.waitForFunction(() => [...document.querySelectorAll(".side-panel .archive-item-title")].some((title) => title.textContent === "Live activity"));
+  await shot("05f2-activity-panel");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".side-panel", { hidden: true });
+
   // Back to a board without the lane for the steps that follow.
   await openBoardMenu();
   await page.waitForSelector(".settings-dialog");
