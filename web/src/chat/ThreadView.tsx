@@ -5,6 +5,7 @@ import { ChatComposer } from "./ChatComposer";
 import { useChatEvents } from "./ChatProvider";
 import { MessageItem } from "./MessageItem";
 import { MessageScroller } from "./MessageScroller";
+import { announceTyping, TypingIndicator } from "./TypingIndicator";
 import type { ChatChannel, ChatMember, ChatMessage } from "./types";
 import { useMessageHistory } from "./useMessageHistory";
 
@@ -41,6 +42,7 @@ export function ThreadView({ channel, parentId }: { channel: ChatChannel; parent
   }, [channel.id]);
 
   useChatEvents((event) => {
+    if (event.type === "typing") return;
     if (event.type === "resync" || (event.channel_id === channel.id && (event.parent_id === parentId || event.message_id === parentId))) {
       void reload(event.type === "resync");
     }
@@ -66,9 +68,11 @@ export function ThreadView({ channel, parentId }: { channel: ChatChannel; parent
           <MessageItem message={message} members={members} canWrite={channel.can_write} onChanged={replaceMessage} />
         )}
       />
+      <TypingIndicator key={parentId} channelId={channel.id} parentId={parentId} members={members} newestMessage={replies.at(-1)} />
       {channel.can_write && !parent.deleted ? (
         <ChatComposer
           channelId={channel.id}
+          onTyping={() => announceTyping(channel.id, parentId)}
           members={members}
           placeholder="Reply"
           autoFocus
