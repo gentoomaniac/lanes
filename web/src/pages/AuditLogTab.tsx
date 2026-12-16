@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage } from "../api";
-import type { AdminUser, AuditEntry, AuditPage } from "../types";
+import { useState } from "react";
+import type { AdminUser, AuditPage } from "../types";
+import { useCursorListing } from "./useCursorListing";
 import { UserFilter } from "./UserFilter";
-
-const FILTER_DEBOUNCE_MS = 250;
 
 /** The kind families of the server's audit log; a family ends with its dot. */
 const KIND_FAMILIES: { value: string; label: string }[] = [
@@ -41,53 +39,26 @@ function describeDetails(details: Record<string, unknown>): string {
     .join(", ");
 }
 
+const entriesOf = (page: AuditPage) => page.entries;
+
 /** What happened on the server, newest first: logins, admin actions and setting changes. */
 export function AuditLogTab() {
-  const [entries, setEntries] = useState<AuditEntry[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [actor, setActor] = useState<AdminUser | null>(null);
   const [kind, setKind] = useState("");
   const [targetType, setTargetType] = useState("");
   const [targetId, setTargetId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
-  // Only the newest request may fill the table, or a slow answer to an older filter would win.
-  const latestRequest = useRef(0);
 
-  const load = useCallback(
-    async (cursor: string | null) => {
-      const request = ++latestRequest.current;
-      const params = new URLSearchParams();
-      if (actor) params.set("actor", actor.id);
-      if (kind) params.set("kind", kind);
-      if (targetType) params.set("target_type", targetType);
-      if (targetId.trim()) params.set("target_id", targetId.trim());
-      // The inputs are local times; the server wants an absolute time.
-      if (from) params.set("from", new Date(from).toISOString());
-      if (to) params.set("to", new Date(to).toISOString());
-      if (cursor) params.set("cursor", cursor);
-      setIsLoading(true);
-      try {
-        const page = await api.get<AuditPage>(`/admin/audit-log?${params}`);
-        if (request !== latestRequest.current) return;
-        setEntries((current) => (cursor ? [...current, ...page.entries] : page.entries));
-        setNextCursor(page.next_cursor);
-        setError("");
-      } catch (e) {
-        if (request === latestRequest.current) setError(errorMessage(e));
-      } finally {
-        if (request === latestRequest.current) setIsLoading(false);
-      }
-    },
-    [actor, kind, targetType, targetId, from, to],
-  );
-
-  useEffect(() => {
-    const timer = setTimeout(() => void load(null), FILTER_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [load]);
+  const params = new URLSearchParams();
+  if (actor) params.set("actor", actor.id);
+  if (kind) params.set("kind", kind);
+  if (targetType) params.set("target_type", targetType);
+  if (targetId.trim()) params.set("target_id", targetId.trim());
+  // The inputs are local times; the server wants an absolute time.
+  if (from) params.set("from", new Date(from).toISOString());
+  if (to) params.set("to", new Date(to).toISOString());
+  const { items: entries, nextCursor, error, isLoading, loadMore } = useCursorListing(`/admin/audit-log?${params}`, entriesOf);
 
   return (
     <section className="admin-section admin-boards-section stack">
@@ -168,7 +139,7 @@ export function AuditLogTab() {
       {!isLoading && entries.length === 0 && <p className="hint">No entries match.</p>}
       {isLoading && <p className="hint">Loading…</p>}
       {nextCursor && !isLoading && (
-        <button className="button" onClick={() => void load(nextCursor)}>
+        <button className="button" onClick={loadMore}>
           Load more
         </button>
       )}

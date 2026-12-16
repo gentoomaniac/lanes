@@ -1616,6 +1616,10 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
   role), visibility and archived filters, "Load more" paging and a row menu (open, join,
   archive/restore, visibility, transfer to a team, transfer to a person, delete). Join and delete confirm in a dialog
   (join says it is recorded; delete asks for the board title). On a phone the rows stack.
+  The board table and the audit log share `useCursorListing`: the first page loads 250 ms after
+  the filters stopped changing, only the newest request fills the list, and a change of the
+  filters outdates the old answer and hides "Load more" at once (its cursor belongs to the old
+  filters).
 
 ## Chat
 
