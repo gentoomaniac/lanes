@@ -18,6 +18,8 @@ interface Session {
   isUnreachable: boolean;
   setUser: (user: User | null) => void;
   logout: () => Promise<void>;
+  /** Ends every session of the user on the server, this one too, and shows the login page. Throws when the server refused. */
+  signOutEverywhere: (unlinkProviders: boolean) => Promise<void>;
   /** Set when a logout could not be made durable; the login page shows it. */
   logoutNotice: string;
   /** The colour theme of the instance, for people who picked none ("" is the built-in one). */
@@ -188,6 +190,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     else if (!isStored) setLogoutNotice(LOGOUT_NOTICE);
   }, [changeUser]);
 
-  const session = useMemo(() => ({ user, isLoading, isUnreachable, setUser: changeUser, logout, logoutNotice, instanceColorTheme, setInstanceColorTheme, previewTheme, setPreviewTheme }), [user, isLoading, isUnreachable, changeUser, logout, logoutNotice, instanceColorTheme, previewTheme]);
+  // The server ended the session and cleared the cookie, so there is nothing left to finish
+  // later; the device only forgets what it saved, like after a 401.
+  const signOutEverywhere = useCallback(
+    async (unlinkProviders: boolean) => {
+      await api.post("/me/sign-out-everywhere", { unlink_providers: unlinkProviders });
+      void syncWorker(null);
+      changeUser(null);
+    },
+    [changeUser],
+  );
+
+  const session = useMemo(() => ({ user, isLoading, isUnreachable, setUser: changeUser, logout, signOutEverywhere, logoutNotice, instanceColorTheme, setInstanceColorTheme, previewTheme, setPreviewTheme }), [user, isLoading, isUnreachable, changeUser, logout, signOutEverywhere, logoutNotice, instanceColorTheme, previewTheme]);
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }
