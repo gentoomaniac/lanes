@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { api, errorMessage } from "../api";
 import { useRegistrationInfo } from "../registration";
 import type { Invite, Team } from "../types";
+import { onSubmitShortcut } from "./submitShortcut";
 
 const EXPIRY_CHOICES = [
   { hours: 24, label: "1 day" },
@@ -107,7 +108,13 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
         {canMail && (
           <label>
             Send the link to (optional, up to 20 addresses)
-            <textarea rows={2} value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="ann@example.com, bob@example.com" />
+            <textarea
+              rows={2}
+              value={emails}
+              onChange={(e) => setEmails(e.target.value)}
+              onKeyDown={onSubmitShortcut((event) => event.currentTarget.form?.requestSubmit())}
+              placeholder="ann@example.com, bob@example.com"
+            />
           </label>
         )}
         <button className="button primary">{emails.trim() ? "Create link and send" : "Create link"}</button>

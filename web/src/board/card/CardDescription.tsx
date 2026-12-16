@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Markdown } from "../../components/Markdown";
+import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
 
 interface CardDescriptionProps {
   description: string;
@@ -35,6 +36,7 @@ export function CardDescription({ description, canEdit, onSave }: CardDescriptio
     setIsPreview(false);
   };
 
+  const submitOnShortcut = onSubmitShortcut(() => void save());
   return (
     <div className="stack">
       <div className="segmented">
@@ -56,6 +58,7 @@ export function CardDescription({ description, canEdit, onSave }: CardDescriptio
           placeholder="Markdown is supported"
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
+            submitOnShortcut(event);
             if (event.key === "Escape") {
               event.stopPropagation();
               setDraft(null);
@@ -64,7 +67,7 @@ export function CardDescription({ description, canEdit, onSave }: CardDescriptio
         />
       )}
       <div className="row">
-        <button className="button primary" onClick={() => void save()}>
+        <button className="button primary" title={withSubmitShortcut("Save")} onClick={() => void save()}>
           Save
         </button>
         <button

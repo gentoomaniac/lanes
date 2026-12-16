@@ -8,6 +8,7 @@ import type { ActivityItem, ActivityPage, CardDetail, Comment } from "../../type
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
 import { useConfirm } from "../../components/Confirm";
+import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
 import { olderFeed, refreshedFeed } from "./activityFeed";
 import { describeChange } from "./describeChange";
 
@@ -121,10 +122,19 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
         <div className="comment-new">
           <Avatar name={user.name} color={user.avatar_color} url={user.avatar_url} />
           <div className="stack grow">
-            <textarea aria-label="Write a comment" placeholder="Write a comment…" rows={2} value={newBody} onChange={(e) => setNewBody(e.target.value)} />
+            <textarea
+              aria-label="Write a comment"
+              placeholder="Write a comment…"
+              rows={2}
+              value={newBody}
+              onChange={(e) => setNewBody(e.target.value)}
+              onKeyDown={onSubmitShortcut(() => {
+                if (newBody.trim()) void add();
+              })}
+            />
             {newBody.trim() && (
               <div>
-                <button className="button primary" onClick={() => void add()}>
+                <button className="button primary" title={withSubmitShortcut("Save")} onClick={() => void add()}>
                   Save
                 </button>
               </div>
@@ -162,9 +172,18 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
               </div>
               {editingId === item.id ? (
                 <div className="stack">
-                  <textarea aria-label="Edit comment" rows={3} value={editBody} autoFocus onChange={(e) => setEditBody(e.target.value)} />
+                  <textarea
+                    aria-label="Edit comment"
+                    rows={3}
+                    value={editBody}
+                    autoFocus
+                    onChange={(e) => setEditBody(e.target.value)}
+                    onKeyDown={onSubmitShortcut(() => {
+                      if (editBody.trim()) void saveEdit(item);
+                    })}
+                  />
                   <div className="row">
-                    <button className="button primary" disabled={!editBody.trim()} onClick={() => void saveEdit(item)}>
+                    <button className="button primary" title={withSubmitShortcut("Save")} disabled={!editBody.trim()} onClick={() => void saveEdit(item)}>
                       Save
                     </button>
                     <button className="button" onClick={() => setEditingId(null)}>
