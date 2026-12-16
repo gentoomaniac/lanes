@@ -63,10 +63,11 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
    separate counters for existing accounts after the lookup and before bcrypt, so made-up
    emails can't use up their room; weigh the enumeration trade-off.
-15. **Flaky e2e start** (2026-12-16). `make e2e` sometimes fails at once with
-   ERR_CONNECTION_REFUSED or ERR_INTERNET_DISCONNECTED on the e2e web port (seen three times by
-   workers, a rerun passes). Wait for the web container to answer before the first page load,
-   and make sure parallel e2e runs get their own ports.
+15. **Flaky tests under load** (2026-12-16). Under parallel worker load the browser smoke test
+   still times out in a few waits (the `.card-front` wait after the phone-emulation steps, the
+   "five tabs" 10 s waits), and two Go tests fail now and then
+   (`TestRunningImportStopsAfterTheBoardWhenCancelled`, `TestShutdownEndsALiveEventStream`).
+   Make the waits condition-based and the tests independent of timing.
 
 ## Later
 
