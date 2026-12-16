@@ -61,7 +61,7 @@ func (s *Server) registerAttachmentRoutes() {
 
 // maxUploadBytes is the current upload limit: the server setting, or MAX_UPLOAD_MB until one is stored.
 func (s *Server) maxUploadBytes(ctx context.Context, q querier) (int64, error) {
-	megabytes, err := getSetting(ctx, q, settingMaxUploadMB, s.cfg.MaxUploadMB)
+	megabytes, err := readSetting[int](ctx, s, q, settingMaxUploadMB)
 	return int64(megabytes) << 20, err
 }
 

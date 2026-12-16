@@ -127,11 +127,11 @@ func (s *Server) loadSettings(ctx context.Context, q querier) (serverSettings, e
 
 // trelloAPIKey is the key the Trello import uses: the stored setting, or TRELLO_API_KEY.
 func (s *Server) trelloAPIKey(ctx context.Context, q querier) (string, error) {
-	return getSetting(ctx, q, settingTrelloAPIKey, s.cfg.TrelloAPIKey)
+	return readSetting[string](ctx, s, q, settingTrelloAPIKey)
 }
 
 func (s *Server) registrationMode(ctx context.Context, q querier) (string, error) {
-	return getSetting(ctx, q, settingRegistrationMode, s.cfg.InitialRegistrationMode())
+	return readSetting[string](ctx, s, q, settingRegistrationMode)
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, me *user) error {

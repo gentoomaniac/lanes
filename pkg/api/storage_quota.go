@@ -22,6 +22,9 @@ func uploadedBytesSQL(prefix string) string {
 	      + (SELECT coalesce(sum(size_bytes), 0) FROM background_photos WHERE uploaded_by = ` + prefix + `id)`
 }
 
+// defaultStorageLimitMB is the server-wide quota until one is stored: none.
+const defaultStorageLimitMB = 0
+
 // storageLimitMB is the quota of the user in MiB, 0 for none: their own override, or the server
 // setting. A bot has its own row and so its own usage and override, with the same server default.
 func storageLimitMB(ctx context.Context, q querier, userID string) (int, error) {
@@ -32,7 +35,7 @@ func storageLimitMB(ctx context.Context, q querier, userID string) (int, error) 
 	if override != nil {
 		return *override, nil
 	}
-	return getSetting(ctx, q, settingStorageLimitMB, 0)
+	return getSetting(ctx, q, settingStorageLimitMB, defaultStorageLimitMB)
 }
 
 // storageUsage returns the bytes the user uploaded and their quota in MiB (0 for none).

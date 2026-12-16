@@ -159,7 +159,7 @@ func (s *Server) cleanUpAuditLog(ctx context.Context) {
 
 // deleteExpiredAuditRows deletes the rows older than the retention setting and returns how many.
 func (s *Server) deleteExpiredAuditRows(ctx context.Context) (int64, error) {
-	days, err := getSetting(ctx, s.db, settingAuditRetentionDays, defaultAuditRetentionDays)
+	days, err := readSetting[int](ctx, s, s.db, settingAuditRetentionDays)
 	if err != nil || days <= 0 {
 		return 0, err
 	}
