@@ -165,7 +165,7 @@ lanes files --delete   # also remove the orphan files
 ```
 
 It needs `DATABASE_URL` and `ATTACHMENTS_DIR` like the server (the same flags or variables) and
-does not migrate the database. The list holds files in the store that no attachment, board
+does not migrate the database. The list holds files in the store that no attachment, chat file, board
 photo, avatar, link preview or staged import file refers to (including leftover uploads in
 `tmp/`), and database rows that refer to a file that is not in the store. Rows are only
 reported, never changed; a missing file usually means that the file store and the database come

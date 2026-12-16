@@ -32,7 +32,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 **Storage quota.** Instance admins can limit what each user keeps uploaded (server setting
 `storage_limit_mb`, in MiB, on the General tab; 0, the default, is unlimited) and give single users
 their own limit in the Users tab (0 for unlimited, empty to follow the server setting). It counts
-the attachments and board background photos the user uploaded; avatars and link preview pictures
+the attachments, chat files and board background photos the user uploaded; avatars and link preview pictures
 do not count. An upload over the limit is refused with `403`, existing files stay. A bot has its
 own usage and limit (the server setting unless an admin gave it one). People see their usage in
 their profile. The free disk space check (`MIN_FREE_DISK_MB`) applies in addition.

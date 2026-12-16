@@ -372,6 +372,13 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
+		// The team's channel and those of its boards go with them.
+		chatKeys, err := deleteChatFileRows(r.Context(), tx,
+			`channel_id IN (SELECT id FROM chat_channels WHERE team_id = $1 OR board_id IN (SELECT id FROM boards WHERE owner_team_id = $1))`, teamID)
+		if err != nil {
+			return err
+		}
+		keys = append(keys, chatKeys...)
 		photoKeys, err := deletePhotoRows(r.Context(), tx, `owner_team_id = $1`, teamID)
 		if err != nil {
 			return err

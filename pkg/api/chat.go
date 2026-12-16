@@ -71,6 +71,8 @@ type chatMessage struct {
 	// Refs resolves the ids in Body for the reader who asked.
 	Refs      chatRefs        `json:"refs" db:"-"`
 	Reactions []reactionGroup `json:"reactions" db:"-"`
+	// Files are the images and files of the message, downloaded from /api/chat/files/<id>.
+	Files []chatFile `json:"files" db:"-"`
 }
 
 // chatRefs holds what the reader may know about the cards and users a message mentions.
@@ -113,6 +115,7 @@ func (s *Server) registerChatRoutes() {
 	s.routeAuthed("GET /api/chat/messages/{id}/replies", s.listChatReplies)
 	s.routeAuthed("PATCH /api/chat/messages/{id}", s.patchChatMessage)
 	s.routeAuthed("DELETE /api/chat/messages/{id}", s.deleteChatMessage)
+	s.registerChatFileRoutes()
 }
 
 // channelAccessOf says whether the user may read and write the channel. It asks the same
@@ -141,15 +144,22 @@ func (s *Server) inChannelTx(ctx context.Context, me *user, channelID string, ne
 // inChannelTxMentioning is inChannelTx for a message that mentions people: they are locked
 // with the author first, see inTxLockingUsers.
 func (s *Server) inChannelTxMentioning(ctx context.Context, me *user, channelID string, needWrite bool, mentioned []string, fn func(tx pgx.Tx) error) error {
+	users := rowLocks{}
+	for _, id := range append([]string{me.ID}, mentioned...) {
+		users.raise(id, lockKeyShare)
+	}
+	return s.inChannelTxLocking(ctx, me, channelID, needWrite, users, fn)
+}
+
+// inChannelTxLocking is inChannelTx with the user locks given, for a request that locks the
+// author harder than the others do (an upload, see requireStorageFor).
+func (s *Server) inChannelTxLocking(ctx context.Context, me *user, channelID string, needWrite bool, users rowLocks, fn func(tx pgx.Tx) error) error {
 	var teamID, boardID *string
 	err := s.db.QueryRow(ctx, `SELECT team_id, board_id FROM chat_channels WHERE id = $1`, channelID).Scan(&teamID, &boardID)
 	if err != nil {
 		return err
 	}
-	plan := txPlan{Users: rowLocks{}, Teams: rowLocks{}}
-	for _, id := range append([]string{me.ID}, mentioned...) {
-		plan.Users.raise(id, lockKeyShare)
-	}
+	plan := txPlan{Users: users, Teams: rowLocks{}}
 	if teamID != nil {
 		plan.Teams.raise(*teamID, lockShare)
 	} else {
@@ -317,6 +327,9 @@ func (s *Server) queryChatMessages(ctx context.Context, db querier, readerID, cl
 		return nil, err
 	}
 	if err := s.resolveChatRefs(ctx, db, readerID, messages); err != nil {
+		return nil, err
+	}
+	if err := fillChatFiles(ctx, db, messages); err != nil {
 		return nil, err
 	}
 	err = fillReactions(ctx, db, onChatMessage, readerID, messages,
@@ -499,18 +512,24 @@ func (s *Server) listChatMembers(w http.ResponseWriter, r *http.Request, me *use
 type chatMessageRequest struct {
 	Body     string  `json:"body"`
 	ParentID *string `json:"parent_id"`
+	// FileIDs are drafts the author uploaded to this channel; they become files of the message.
+	FileIDs []string `json:"file_ids"`
 }
 
 // readChatBody decodes the request and checks the body; the body is stored as sent (Markdown
-// with #card:<id> and @user:<id>), only surrounding whitespace is trimmed.
+// with #card:<id> and @user:<id>), only surrounding whitespace is trimmed. A message may have no
+// text when it has files; whether it does is for the handler to check.
 func readChatBody(r *http.Request) (chatMessageRequest, error) {
 	var req chatMessageRequest
 	if err := readJSON(r, &req); err != nil {
 		return req, err
 	}
 	req.Body = strings.TrimSpace(req.Body)
-	if req.Body == "" {
-		return req, badRequest("body is required")
+	if req.Body == "" && len(req.FileIDs) == 0 {
+		return req, badRequest("body or file_ids is required")
+	}
+	if len(req.FileIDs) > maxChatFilesPerMessage {
+		return req, badRequest("a message has at most " + strconv.Itoa(maxChatFilesPerMessage) + " files")
 	}
 	if utf8.RuneCountInString(req.Body) > maxChatBodyRunes {
 		return req, badRequest("body is longer than " + strconv.Itoa(maxChatBodyRunes) + " characters")
@@ -560,6 +579,9 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		if err != nil {
 			return err
 		}
+		if err := claimChatFiles(r.Context(), tx, messageID, channelID, me.ID, req.FileIDs); err != nil {
+			return err
+		}
 		var boardID, teamID *string
 		err = tx.QueryRow(r.Context(), `SELECT board_id, team_id FROM chat_channels WHERE id = $1`, channelID).
 			Scan(&boardID, &teamID)
@@ -570,6 +592,7 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		if err != nil {
 			return err
 		}
+		excerpt = cmp.Or(excerpt, "(file)")
 		data := map[string]any{"channel_id": channelID, "excerpt": excerpt}
 		mentioned := mentionedUserIDs(req.Body)
 		if len(mentioned) > 0 {
@@ -798,9 +821,24 @@ func (s *Server) patchChatMessage(w http.ResponseWriter, r *http.Request, me *us
 	}
 	var saved chatMessage
 	err = s.inChannelTx(r.Context(), me, row.channelID, true, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = $2, edited_at = now() WHERE id = $1`, messageID, req.Body)
+		// Deleted meanwhile (another tab): nothing may be added to it.
+		edited, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = $2, edited_at = now() WHERE id = $1 AND deleted_at IS NULL`, messageID, req.Body)
 		if err != nil {
 			return err
+		}
+		if edited.RowsAffected() == 0 {
+			return errNotFound
+		}
+		if err := claimChatFiles(r.Context(), tx, messageID, row.channelID, me.ID, req.FileIDs); err != nil {
+			return err
+		}
+		var hasFiles bool
+		err = tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM chat_files WHERE message_id = $1)`, messageID).Scan(&hasFiles)
+		if err != nil {
+			return err
+		}
+		if req.Body == "" && !hasFiles {
+			return badRequest("body is required")
 		}
 		if err := notifyChat(r, tx, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)}); err != nil {
 			return err
@@ -816,7 +854,7 @@ func (s *Server) patchChatMessage(w http.ResponseWriter, r *http.Request, me *us
 }
 
 // deleteChatMessage keeps the row, so that the thread of a deleted message stays readable,
-// but drops the body.
+// but drops the body and the files.
 func (s *Server) deleteChatMessage(w http.ResponseWriter, r *http.Request, me *user) error {
 	messageID, err := pathID(r, "id")
 	if err != nil {
@@ -826,9 +864,14 @@ func (s *Server) deleteChatMessage(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
+	var keys []string
 	err = s.inChannelTx(r.Context(), me, row.channelID, true, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = '', deleted_at = now() WHERE id = $1`, messageID)
 		if err != nil {
+			return err
+		}
+		// The row stays, so its files go by hand; the stored ones after the commit.
+		if keys, err = deleteChatFileRows(r.Context(), tx, `message_id = $1`, messageID); err != nil {
 			return err
 		}
 		// The row stays for the thread, so the cascade does not clear its reactions.
@@ -841,6 +884,7 @@ func (s *Server) deleteChatMessage(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
+	s.removeFiles(r.Context(), keys)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

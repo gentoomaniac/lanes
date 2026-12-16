@@ -382,7 +382,7 @@ func (s *Server) cleanUpDraftAttachments(ctx context.Context) {
 	}
 }
 
-// deleteExpiredDrafts removes the drafts older than draftLifetime. It does not take the board
+// deleteExpiredDrafts removes the drafts, of comments and of chat messages, older than draftLifetime. It does not take the board
 // lock: claiming and deleting a row serialise on the row itself, and a draft has no parent
 // deletion to race with (a card's deletion removes its rows and files by itself).
 func (s *Server) deleteExpiredDrafts(ctx context.Context) error {
@@ -390,6 +390,11 @@ func (s *Server) deleteExpiredDrafts(ctx context.Context) error {
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		keys, err = deleteAttachmentRows(ctx, tx, `is_draft AND created_at < now() - make_interval(secs => $1)`, draftLifetime.Seconds())
+		if err != nil {
+			return err
+		}
+		chatKeys, err := deleteChatFileRows(ctx, tx, `message_id IS NULL AND created_at < now() - make_interval(secs => $1)`, draftLifetime.Seconds())
+		keys = append(keys, chatKeys...)
 		return err
 	})
 	if err != nil {

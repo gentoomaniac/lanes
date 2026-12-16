@@ -14,10 +14,11 @@ import (
 const maxStorageLimitMB = 100_000_000
 
 // uploadedBytesSQL is a SQL expression for the bytes the user (the users row of the query,
-// aliased by prefix) uploaded: attachments and background photos. Avatars have a fixed small
+// aliased by prefix) uploaded: attachments, chat files and background photos. Avatars have a fixed small
 // size and link preview pictures are fetched by the server, so neither counts.
 func uploadedBytesSQL(prefix string) string {
 	return `(SELECT coalesce(sum(size_bytes), 0) FROM attachments WHERE uploaded_by = ` + prefix + `id)
+	      + (SELECT coalesce(sum(size_bytes), 0) FROM chat_files WHERE uploaded_by = ` + prefix + `id)
 	      + (SELECT coalesce(sum(size_bytes), 0) FROM background_photos WHERE uploaded_by = ` + prefix + `id)`
 }
 
