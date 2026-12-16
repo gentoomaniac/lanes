@@ -1592,6 +1592,9 @@ try {
   await page.select('select[aria-label="Preset theme"]', "ocean");
   await waitForTopbar("rgb(15, 61, 76)");
   if ((await api("/admin/settings")).default_color_theme !== "ocean") problems.push("admin: the default colour theme was not saved");
+  await clickText(".admin-tabs button", "Overview");
+  await page.waitForSelector(".overview-list");
+  if (!(await page.$eval(".overview-list", (el) => el.textContent)).includes("deactivated")) problems.push("admin: the overview does not show the users");
   await clickText(".admin-tabs button", "Invites");
   await page.waitForSelector(".invite-form select");
   await page.select(".invite-form select", (await api("/teams"))[0].id);

@@ -232,3 +232,22 @@
 .user-filter-results .menu-item.active {
   background: var(--surface-hover);
 }
+
+.overview-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 24px;
+  margin: 0;
+}
+
+.overview-list > div {
+  display: contents;
+}
+
+.overview-list dt {
+  color: var(--text-muted);
+}
+
+.overview-list dd {
+  margin: 0;
+}
