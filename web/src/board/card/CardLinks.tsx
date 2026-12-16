@@ -138,17 +138,21 @@ function AddLink({ card, onAdded }: { card: CardDetail; onAdded: () => void }) {
           ))}
         </select>
       </label>
-      <label>
-        …this card
-        <input
-          autoFocus
-          placeholder="Search cards by title"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => pickerRef.current?.handleKeyDown(event)}
-        />
-      </label>
-      <CardPicker ref={pickerRef} query={query} onPick={(picked) => void add(picked.id)} />
+      <div className="completion-anchor">
+        <label>
+          …this card
+          <input
+            autoFocus
+            placeholder="Search cards by title"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => pickerRef.current?.handleKeyDown(event)}
+          />
+        </label>
+        <div className="completion-popover">
+          <CardPicker ref={pickerRef} query={query} onPick={(picked) => void add(picked.id)} />
+        </div>
+      </div>
     </div>
   );
 }
