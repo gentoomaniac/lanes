@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api, errorMessage } from "../api";
 import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
@@ -7,9 +7,9 @@ import { Popover } from "../components/Popover";
 import { UserSearch } from "../components/UserSearch";
 import { VISIBILITIES, VISIBILITY_NAMES } from "../components/visibility";
 import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User, Visibility } from "../types";
+import { useCursorListing } from "./useCursorListing";
 import { UserFilter } from "./UserFilter";
 
-const FILTER_DEBOUNCE_MS = 250;
 const PERSONAL = "personal";
 
 /** What the admin is doing to a board in a dialog; the other row actions need no dialog. */
@@ -21,10 +21,10 @@ interface OpenDialog {
   visibility?: Visibility;
 }
 
+const boardsOf = (page: AdminBoardPage) => page.boards;
+
 /** All boards of the server, metadata only. Reading one needs "Join as editor", which is recorded. */
 export function BoardsTab() {
-  const [boards, setBoards] = useState<AdminBoard[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [teams, setTeams] = useState<NamedRef[]>([]);
   const [search, setSearch] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
@@ -32,49 +32,22 @@ export function BoardsTab() {
   const [relationFilter, setRelationFilter] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState("");
   const [archivedFilter, setArchivedFilter] = useState("");
-  const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
-  // Only the newest request may fill the table, or a slow answer to an older filter would win.
-  const latestRequest = useRef(0);
+
+  const params = new URLSearchParams();
+  if (search.trim()) params.set("q", search.trim());
+  if (ownerFilter) params.set("owner_team_id", ownerFilter);
+  if (userFilter) params.set("user_id", userFilter.id);
+  if (userFilter && relationFilter) params.set("relation", relationFilter);
+  if (visibilityFilter) params.set("visibility", visibilityFilter);
+  if (archivedFilter) params.set("archived", archivedFilter);
+  const { items: boards, nextCursor, error, setError, isLoading, loadMore, update } = useCursorListing(`/admin/boards?${params}`, boardsOf);
 
   useEffect(() => {
     api.get<NamedRef[]>("/admin/teams").then(setTeams, (e) => setError(errorMessage(e)));
   }, []);
 
-  const load = useCallback(
-    async (cursor: string | null) => {
-      const request = ++latestRequest.current;
-      const params = new URLSearchParams();
-      if (search.trim()) params.set("q", search.trim());
-      if (ownerFilter) params.set("owner_team_id", ownerFilter);
-      if (userFilter) params.set("user_id", userFilter.id);
-      if (userFilter && relationFilter) params.set("relation", relationFilter);
-      if (visibilityFilter) params.set("visibility", visibilityFilter);
-      if (archivedFilter) params.set("archived", archivedFilter);
-      if (cursor) params.set("cursor", cursor);
-      setIsLoading(true);
-      try {
-        const page = await api.get<AdminBoardPage>(`/admin/boards?${params}`);
-        if (request !== latestRequest.current) return;
-        setBoards((current) => (cursor ? [...current, ...page.boards] : page.boards));
-        setNextCursor(page.next_cursor);
-        setError("");
-      } catch (e) {
-        if (request === latestRequest.current) setError(errorMessage(e));
-      } finally {
-        if (request === latestRequest.current) setIsLoading(false);
-      }
-    },
-    [search, ownerFilter, userFilter, relationFilter, visibilityFilter, archivedFilter],
-  );
-
-  useEffect(() => {
-    const timer = setTimeout(() => void load(null), FILTER_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [load]);
-
-  const replaceBoard = (updated: AdminBoard) => setBoards((current) => current.map((board) => (board.id === updated.id ? updated : board)));
+  const replaceBoard = (updated: AdminBoard) => update((current) => current.map((board) => (board.id === updated.id ? updated : board)));
 
   /** Changes a board; the response is the board as it is now. Throws when the server refuses. */
   const change = async (board: AdminBoard, body: object) => {
@@ -175,7 +148,7 @@ export function BoardsTab() {
       {!isLoading && boards.length === 0 && <p className="hint">No boards match.</p>}
       {isLoading && <p className="hint">Loading…</p>}
       {nextCursor && !isLoading && (
-        <button className="button" onClick={() => void load(nextCursor)}>
+        <button className="button" onClick={loadMore}>
           Load more
         </button>
       )}
@@ -195,7 +168,7 @@ export function BoardsTab() {
           board={dialog.board}
           onClose={() => setDialog(null)}
           onDeleted={() => {
-            setBoards((current) => current.filter((board) => board.id !== dialog.board.id));
+            update((current) => current.filter((board) => board.id !== dialog.board.id));
             setDialog(null);
           }}
         />
