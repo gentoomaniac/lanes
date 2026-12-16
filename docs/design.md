@@ -1095,9 +1095,10 @@ Decisions:
 - `REGISTRATION_OPEN=false` stays as an alias of `REGISTRATION_MODE=admin`.
 - Frontend: "Server settings" (`/admin`, avatar menu, instance admins) opens on the Overview
   tab (user, 2026-12-16: "Overview should be the first tab"), then General (registration mode,
-  upload limit and the other server settings), Email, Single sign-on, Users, Boards, Invites,
-  Link types and Audit log. The Invites tab offers the whole server or the admin's
-  own teams (there is no endpoint listing all teams). Team admins find "Invite links" on the team
+  upload limit and the other server settings), Email, Single sign-on, Users, Boards, Link types
+  and Audit log. Invite links sit in the Users tab next to "Create a user", since they are the
+  other way to make an account (user, 2026-12-16). A link is for the whole server or one of the
+  admin's own teams (there is no endpoint listing all teams). Team admins find "Invite links" on the team
   page. `/register?invite=<token>` shows the team; in `invite` or `admin` mode without a valid link
   the register page explains that registration is closed. A user with `must_change_password`
   sees only the "Choose a new password" screen, whatever the URL.

@@ -2214,7 +2214,7 @@ try {
   await clickText(".admin-tabs button", "Overview");
   await page.waitForSelector(".overview-list");
   if (!(await page.$eval(".overview-list", (el) => el.textContent)).includes("deactivated")) problems.push("admin: the overview does not show the users");
-  await clickText(".admin-tabs button", "Invites");
+  await clickText(".admin-tabs button", "Users");
   await page.waitForSelector(".invite-form select");
   await page.select(".invite-form select", (await api("/teams"))[0].id);
   await clickText(".invite-form button", "Create link");
@@ -2705,7 +2705,7 @@ try {
   await page.waitForSelector(".admin-boards tbody tr");
   await filterBoardsByUser("Ines", "08h-admin-boards-picker-dark");
   await shot("08g-admin-boards-dark");
-  await clickText(".admin-tabs button", "Invites");
+  await clickText(".admin-tabs button", "Users");
   await page.waitForSelector(".member-row");
   await shot("08e-admin-invites-dark");
   await clickText(".admin-tabs button", "Link types");

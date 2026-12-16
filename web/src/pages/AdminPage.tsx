@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { DEFAULT_PRESET_ID, PRESETS, findPreset } from "../theme/presets";
-import { InviteLinks } from "../components/InviteLinks";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { useSession } from "../session";
-import type { RegistrationMode, ServerSettings, Team } from "../types";
+import type { RegistrationMode, ServerSettings } from "../types";
 import { AuditLogTab } from "./AuditLogTab";
 import { BoardsTab } from "./BoardsTab";
 import { MailSettings } from "./MailSettings";
@@ -13,7 +12,7 @@ import { OverviewTab } from "./OverviewTab";
 import { UsersTab } from "./UsersTab";
 import "./admin.css";
 
-const TABS = ["Overview", "General", "Email", "Single sign-on", "Users", "Boards", "Invites", "Link types", "Audit log"] as const;
+const TABS = ["Overview", "General", "Email", "Single sign-on", "Users", "Boards", "Link types", "Audit log"] as const;
 type Tab = (typeof TABS)[number];
 
 const MODES: { value: RegistrationMode; label: string; help: string }[] = [
@@ -44,7 +43,6 @@ export function AdminPage() {
       {tab === "Single sign-on" && <OidcSettings />}
       {tab === "Users" && <UsersTab />}
       {tab === "Boards" && <BoardsTab />}
-      {tab === "Invites" && <InvitesTab />}
       {tab === "Link types" && <LinkTypesTab />}
       {tab === "Audit log" && <AuditLogTab />}
     </main>
@@ -206,20 +204,6 @@ function MegabytesForm({ label, min = 1, max, megabytes, onSave }: { label: stri
         Save
       </button>
     </form>
-  );
-}
-
-function InvitesTab() {
-  const [teams, setTeams] = useState<Team[]>([]);
-  useEffect(() => {
-    api.get<Team[]>("/teams").then(setTeams, () => setTeams([]));
-  }, []);
-  return (
-    <section className="admin-section">
-      <h2>Invite links</h2>
-      <p className="hint">Links for the whole server, or for one of your teams (the new user joins it).</p>
-      <InviteLinks teams={teams} />
-    </section>
   );
 }
 

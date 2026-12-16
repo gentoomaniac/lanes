@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { Avatar } from "../components/Avatar";
+import { InviteLinks } from "../components/InviteLinks";
 import { formatBytes } from "../formatBytes";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
-import type { AdminUser } from "../types";
+import type { AdminUser, Team } from "../types";
 import { inactiveFor, sortUsers, type UserSortKey } from "../userList";
 
 /** The storage a user uses and their own limit; an empty field follows the server setting. */
@@ -41,6 +42,11 @@ function StorageLimitForm({ target, onSave }: { target: AdminUser; onSave: (limi
 export function UsersTab() {
   const { user: me } = useSession();
   const [users, setUsers] = useState<AdminUser[]>([]);
+  // The invite links offer the whole server or one of the admin's own teams.
+  const [teams, setTeams] = useState<Team[]>([]);
+  useEffect(() => {
+    api.get<Team[]>("/teams").then(setTeams, () => setTeams([]));
+  }, []);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -119,6 +125,10 @@ export function UsersTab() {
       <p className="hint">The user has to choose a new password at the first login.</p>
       {error && <p className="form-error">{error}</p>}
       {notice && <p className="hint">{notice}</p>}
+
+      <h2>Invite links</h2>
+      <p className="hint">Links for the whole server, or for one of your teams (the new user joins it).</p>
+      <InviteLinks teams={teams} />
 
       <h2>
         Users ({shownUsers.length === users.length ? users.length : `${shownUsers.length} of ${users.length}`})
