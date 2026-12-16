@@ -44,46 +44,21 @@ func (s *Server) signOutEverywhere(w http.ResponseWriter, r *http.Request, me *u
 		if err != nil {
 			return err
 		}
-		details := map[string]any{"tokens_revoked": true, "bot_tokens_revoked": true}
+		if body.UnlinkProviders && !hasPassword {
+			return newError(http.StatusConflict, "set a password first, or you could not log in any more")
+		}
+		ended, err := endAllAccess(r.Context(), tx, me.ID, body.UnlinkProviders)
+		if err != nil {
+			return err
+		}
+		details := map[string]any{
+			"tokens_revoked": true, "bot_tokens_revoked": true,
+			"sessions_ended": ended.sessions, "invites_revoked": ended.invites,
+		}
 		if body.UnlinkProviders {
-			if !hasPassword {
-				return newError(http.StatusConflict, "set a password first, or you could not log in any more")
-			}
-			unlinked, err := tx.Query(r.Context(), `DELETE FROM external_identities WHERE user_id = $1 RETURNING provider`, me.ID)
-			if err != nil {
-				return err
-			}
-			details["identities_unlinked"], err = pgx.CollectRows(unlinked, pgx.RowTo[string])
-			if err != nil {
-				return err
-			}
+			details["identities_unlinked"] = ended.unlinkedProviders
 		}
-		sessions, err := tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, me.ID)
-		if err != nil {
-			return err
-		}
-		details["sessions_ended"] = sessions.RowsAffected()
-		if err := revokeAPITokens(r.Context(), tx, me.ID); err != nil {
-			return err
-		}
-		if err := revokeBotTokensOf(r.Context(), tx, me.ID); err != nil {
-			return err
-		}
-		invites, err := tx.Exec(r.Context(), `UPDATE invites SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`, me.ID)
-		if err != nil {
-			return err
-		}
-		details["invites_revoked"] = invites.RowsAffected()
-		// A reset link issued earlier would let whoever holds it set a new password: a redemption
-		// rechecks its token under the user lock, so it fails once this commits. Links mailed
-		// afterwards are the way back in.
-		if _, err := tx.Exec(r.Context(), `DELETE FROM password_resets WHERE user_id = $1`, me.ID); err != nil {
-			return err
-		}
-		if err := recordAudit(r.Context(), tx, auditEntry{Kind: auditSignedOutEverywhere, TargetType: auditTargetUser, TargetID: me.ID, Details: details}); err != nil {
-			return err
-		}
-		return notifyUserRevoked(r.Context(), tx, me.ID)
+		return recordAudit(r.Context(), tx, auditEntry{Kind: auditSignedOutEverywhere, TargetType: auditTargetUser, TargetID: me.ID, Details: details})
 	})
 	if err != nil {
 		return err

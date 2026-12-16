@@ -223,41 +223,20 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, userID); err != nil {
-			return err
-		}
-		if err := revokeAPITokens(r.Context(), tx, userID); err != nil {
-			return err
-		}
 		// The link proved the mailbox, not who registered the account: someone who signed up
-		// with this address first may have linked a login of their own or made a bot.
-		unlinked, err := tx.Query(r.Context(), `DELETE FROM external_identities WHERE user_id = $1 RETURNING provider`, userID)
+		// with this address first may have linked a login of their own, made a bot or issued
+		// invite links their friends could register with later.
+		ended, err := endAllAccess(r.Context(), tx, userID, true)
 		if err != nil {
 			return err
 		}
-		unlinkedProviders, err := pgx.CollectRows(unlinked, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		if err := revokeBotTokensOf(r.Context(), tx, userID); err != nil {
-			return err
-		}
-		// Invite links the squatter made would otherwise let their friends register later.
-		invites, err := tx.Exec(r.Context(), `UPDATE invites SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`, userID)
-		if err != nil {
-			return err
-		}
-		err = recordAudit(r.Context(), tx, auditEntry{
+		return recordAudit(r.Context(), tx, auditEntry{
 			ActorID: userID, Kind: auditPasswordReset, TargetType: auditTargetUser, TargetID: userID,
 			Details: map[string]any{
 				"sessions_revoked": true, "tokens_revoked": true, "bot_tokens_revoked": true,
-				"identities_unlinked": unlinkedProviders, "invites_revoked": invites.RowsAffected(),
+				"identities_unlinked": ended.unlinkedProviders, "invites_revoked": ended.invites,
 			},
 		})
-		if err != nil {
-			return err
-		}
-		return notifyUserRevoked(r.Context(), tx, userID)
 	})
 	if err != nil {
 		return err
