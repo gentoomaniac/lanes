@@ -556,6 +556,11 @@ Later on 2026-12-15:
   may stay on the device, since they could have saved it anyway; what matters is that no
   updates arrive after the revocation, and the app drops boards it lost access to once it is
   back online.
+- **Linking a login provider to an existing account** (user, 2026-12-16): no silent linking by
+  email. After an SSO login that hits an existing account with a password, the login page asks
+  for that password and leads to the profile, where the provider is linked (or linked any time
+  under Profile, Linked accounts). New SSO users with a verified email still get an account per
+  registration mode; accounts made by SSO match by issuer and subject.
 
 ## Board ownership and access
 
