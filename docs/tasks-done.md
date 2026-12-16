@@ -378,3 +378,6 @@
    share one feed controller (each failure is reported), one copy button works over plain HTTP,
    and the admin boards and audit log share one filtered cursor list. Reviewed by Sonnet (two
    rounds).
+75. **Invite links in the Users tab** (2026-12-16, user: "Invites should be in the users section
+   as they're sort of a user creation variant"). The server settings show the invite links next
+   to "Create a user"; the separate Invites tab is gone. Reviewed by Haiku.
