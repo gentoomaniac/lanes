@@ -39,15 +39,17 @@ func (s *Server) registerAdminAuditRoutes() {
 	s.routeAuthed("GET /api/admin/audit-log", s.listAuditLog)
 }
 
-// parseAuditCursor reads "<time in microseconds>.<row id>" as the list returns it.
+// parseAuditCursor reads the cursor as the list returns it: the time and the row id of the last entry.
 func parseAuditCursor(cursor string) (time.Time, int64, error) {
-	micros, rowID, found := strings.Cut(cursor, ".")
-	at, atErr := strconv.ParseInt(micros, 10, 64)
+	at, rowID, err := parseTimeCursor(cursor)
+	if err != nil {
+		return time.Time{}, 0, err
+	}
 	id, idErr := strconv.ParseInt(rowID, 10, 64)
-	if !found || atErr != nil || idErr != nil {
+	if idErr != nil {
 		return time.Time{}, 0, badRequest("invalid cursor")
 	}
-	return time.UnixMicro(at), id, nil
+	return at, id, nil
 }
 
 // listAuditLog pages through the audit log, newest first. Filters: actor (a user id), kind (a
@@ -140,14 +142,14 @@ func (s *Server) listAuditLog(w http.ResponseWriter, r *http.Request, me *user) 
 		rows = []auditRow{}
 	}
 
+	entries, hasMore := trimPage(rows, limit)
 	page := struct {
 		Entries    []auditRow `json:"entries"`
 		NextCursor *string    `json:"next_cursor"`
-	}{Entries: rows}
-	if len(rows) > limit {
-		page.Entries = rows[:limit]
+	}{Entries: entries}
+	if hasMore {
 		last := page.Entries[limit-1]
-		cursor := fmt.Sprintf("%d.%d", last.At.UnixMicro(), last.ID)
+		cursor := formatTimeCursor(last.At, strconv.FormatInt(last.ID, 10))
 		page.NextCursor = &cursor
 	}
 	writeJSON(w, http.StatusOK, page)
