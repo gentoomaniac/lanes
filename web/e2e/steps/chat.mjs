@@ -17,7 +17,10 @@ export const chat = defineStep("chat", "chat: two users talk in the board channe
   };
   const send = async (target, typeSteps) => {
     await target.click(".chat-editor");
+    await target.waitForFunction(() => document.activeElement?.closest(".chat-editor"));
     for (const text of typeSteps) await target.keyboard.type(text);
+    // The composer is replaced when the view switches (to a thread); what was typed into the old one would be lost.
+    await target.waitForFunction((typed) => document.querySelector(".chat-editor")?.textContent.includes(typed), {}, typeSteps.join(""));
     await target.keyboard.press("Enter");
   };
   await otherPage.reload();
