@@ -385,6 +385,12 @@ knows nothing about it.
 - **Shortcuts** (`useShortcut`): `/` focuses the search box, `f` opens the filter panel, `Esc`
   closes the panel, the search dropdown or a dialog. They do not fire while typing in an input,
   textarea or select, with modifier keys, or while a dialog is open.
+- **Ctrl+Enter saves** (`components/submitShortcut.ts`, user card 2026-12-16): in every textarea
+  where Enter inserts a line break (card description, new and edited comments, the team
+  description, the invite e-mail addresses) Ctrl+Enter, or Cmd+Enter on macOS, saves or submits
+  like the button; not while an IME composes. Enter itself is unchanged. The Save buttons say
+  so in their tooltip ("Save (Ctrl+Enter)", platform-aware). Where Enter already saves (inline
+  edits, composers, the chat composer) Ctrl+Enter does the same without extra code.
 
 ### Live updates
 

@@ -499,7 +499,13 @@ try {
   await page.type(".card-dialog textarea", "Some **bold** text\n\n- one\n- two");
   await clickText(".card-dialog .segmented button", "Preview");
   if (!(await page.$(".description-preview strong"))) problems.push("description preview did not render Markdown");
-  await clickText(".card-dialog button", "Save");
+  step("Ctrl+Enter saves the description");
+  await clickText(".card-dialog .segmented button", "Write");
+  await page.focus('.card-dialog textarea[aria-label="Description"]');
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Enter");
+  await page.keyboard.up("Control");
+  await page.waitForSelector(".card-dialog .description-view strong");
   await sleep(300);
   await clickText(".quick-action", "Labels");
   await page.click(".popover .label-row:nth-child(1) input");
@@ -533,7 +539,10 @@ try {
   await page.keyboard.press("Escape");
   await page.click(".checklist-item input");
   await page.type('.card-dialog textarea[aria-label="Write a comment"]', "Looks *good* to me");
-  await clickText(".card-dialog button.primary", "Save");
+  step("Ctrl+Enter saves the comment");
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Enter");
+  await page.keyboard.up("Control");
   await page.waitForSelector(".comment");
   await sleep(300);
   await shot("04-card-light");
