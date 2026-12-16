@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError, errorMessage } from "../../api";
 import { newestRequestGuard } from "../../newestRequest";
-import { withOlderKept } from "../../olderKept";
 import { Avatar, AvatarStack } from "../../components/Avatar";
 import { Dialog } from "../../components/Dialog";
 import { Icon, type IconName } from "../../components/Icon";
@@ -17,7 +16,7 @@ import { setWatching } from "../watching";
 import type { CardDetail, Label, MoveResult } from "../../types";
 import { CardAttachments, useAttachmentUploads } from "./CardAttachments";
 import { CardChecklists } from "./CardChecklists";
-import { CardComments } from "./CardComments";
+import { CardActivity } from "./CardActivity";
 import { CardDescription } from "./CardDescription";
 import { CardLinks } from "./CardLinks";
 import "./card.css";
@@ -97,7 +96,7 @@ export function CardModal() {
           (fresh) => {
             if (!isNewest()) return;
             if (fresh.archived && !isArchived.current) closeWithNotice("This card was archived.");
-            else setCard((current) => (current ? { ...fresh, comments: withOlderKept(current.comments, fresh.comments) } : fresh));
+            else setCard(fresh);
           },
           (e) => {
             if (!isNewest()) return;
@@ -300,8 +299,8 @@ export function CardModal() {
 
               <CardLinks card={card} />
 
-              <Section icon="comment" title="Comments">
-                <CardComments card={card} setCard={setLoadedCard} />
+              <Section icon="comment" title="Activity">
+                <CardActivity card={card} setCard={setLoadedCard} />
               </Section>
             </div>
 

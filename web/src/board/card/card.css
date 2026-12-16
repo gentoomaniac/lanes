@@ -342,9 +342,25 @@ h4 {
 }
 
 .comment-new,
-.comment {
+.comment,
+.activity-entry {
   display: flex;
   gap: 10px;
+}
+
+.activity-entry {
+  font-size: 13px;
+  align-items: center;
+}
+
+.activity-filter {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .comment-body {
