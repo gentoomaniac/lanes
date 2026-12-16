@@ -3085,6 +3085,11 @@ Design notes behind them:
   as a template): in the pod everything shares localhost, in compose the server is its own host.
   nginx resolves the name once at start, so `web` needs a restart after `server` is recreated.
   The SSE location (`/api/me/events`) has buffering off and a one hour read timeout.
+- nginx has its own access log format (`lanes`): path without query string, no referrer, and
+  `/api/invites/<token>` as `REDACTED`, because the default format would put reset and invite
+  secrets into container logs (security audit 2026-12). Pages send `Referrer-Policy:
+  same-origin`. The server logs link preview failures with the host, not the address (it can
+  carry a signed query).
 - The SPA's pages (`location /`) carry a content security policy: `default-src 'self'`,
   `script-src 'self'` (no inline script: the theme paint script is a file), `style-src 'self'
   'unsafe-inline'` (`@hello-pangea/dnd` writes `<style>` elements and `offline.html` has one, so

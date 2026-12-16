@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -377,7 +378,7 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 			           coalesce((SELECT o.favicon_key FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), '')`,
 			job.BoardID, job.URL, time.Now().Add(linkPreviewFailureTTL), truncate(err.Error(), 300)).Scan(&imageKey, &faviconKey)
 		if err != nil {
-			log.Error().Err(err).Str("url", job.URL).Msg("record failed link preview")
+			log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("record failed link preview")
 		}
 		s.removeFiles(ctx, nonEmpty([]string{imageKey, faviconKey}))
 		return
@@ -389,7 +390,7 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 	err = s.db.QueryRow(ctx, `SELECT image_key, favicon_key FROM link_previews WHERE board_id = $1 AND url = $2`, job.BoardID, job.URL).
 		Scan(&oldImageKey, &oldFaviconKey)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		log.Error().Err(err).Str("url", job.URL).Msg("read link preview")
+		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("read link preview")
 	}
 	_, err = s.db.Exec(ctx,
 		`INSERT INTO link_previews (board_id, url, expires_at, title, description, site_name, image_key, favicon_key, size_bytes)
@@ -399,7 +400,7 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 		job.BoardID, job.URL, time.Now().Add(linkPreviewTTL), preview.Title, preview.Description, preview.SiteName,
 		imageKey, faviconKey, imageSize+faviconSize)
 	if err != nil {
-		log.Error().Err(err).Str("url", job.URL).Msg("store link preview")
+		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("store link preview")
 		s.removeFiles(ctx, nonEmpty([]string{deref(imageKey), deref(faviconKey)}))
 		return
 	}
@@ -532,4 +533,14 @@ func (s *Server) linkPreviewImage(w http.ResponseWriter, r *http.Request, me *us
 	header.Set("Cache-Control", "private, no-cache")
 	http.ServeContent(w, r, "", file.ModTime(), file)
 	return nil
+}
+
+// hostOf is what the logs say about a link: its address can carry a signed query or a secret
+// path, and the host is enough to tell which site misbehaves.
+func hostOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }

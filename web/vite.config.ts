@@ -40,5 +40,5 @@ function nginxContentSecurityPolicy(): string {
 export default defineConfig(({ isPreview }) => ({
   plugins: [react(), serviceWorker()],
   server: { proxy: apiProxy },
-  preview: { proxy: apiProxy, headers: isPreview ? { "Content-Security-Policy": nginxContentSecurityPolicy() } : {} },
+  preview: { proxy: apiProxy, headers: isPreview ? { "Content-Security-Policy": nginxContentSecurityPolicy(), "Referrer-Policy": "same-origin" } : {} },
 }));
