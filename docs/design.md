@@ -1094,8 +1094,8 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   2. else the ID token needs an email with `email_verified` (else `unverified`). A local user
      with that email (case-insensitive) that has a password (any hash but `!`, so admin-created
      accounts with a temporary password count) is never linked silently: the login is refused
-     with `link_required` and the page tells the person to sign in with the password and link
-     the provider in the profile. Local sign-up does not verify email addresses, so otherwise
+     with `link_required` and the login page tells the person to log in with the password (the form
+     is right there) and then link the provider in the profile (see "Linking after `link_required`"). Local sign-up does not verify email addresses, so otherwise
      anybody could register a victim's address first, wait for the victim's first single
      sign-on and keep the password, sessions, tokens and bots of the account (account
      pre-hijacking). An account without a password (made by a provider login, `!`) is linked by
@@ -1107,6 +1107,21 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
      link's team); `admin` refuses (`closed`). Invites have no email address, so an "invite for
      that email" does not exist; the link is the invite. A new account needs a verified email
      too, so that nobody takes an address they do not own.
+  **Linking after `link_required`.** The refusal redirects to
+  `/login?oidc_error=link_required&oidc_provider=<id>` (the id only when it is a known login
+  provider; the page also checks it against the configured providers). The page names the
+  provider, and after a successful password login it goes to
+  `/settings/profile?link=<id>#linked-accounts`, where that provider's row is highlighted and
+  scrolled into view; the person presses Link there, which needs sudo mode like any link. Lanes
+  deliberately does not link the pending provider identity by itself after the password login:
+  that would need the verified provider claims kept on the server between two requests (a new
+  table, expiry, binding to the browser, matching of the email) for a one-time convenience, while
+  the profile flow already proves both accounts in the same session with fresh checks (sudo
+  window, the binding cookie). A person who logs in as a different
+  account than the one the provider's email names simply links the provider to the account they
+  are logged in to, as from the profile.
+  The profile shows "Linked accounts" at the top (the provider marks, the name, Link or Unlink;
+  errors of loading it, of the login provider list and of Link and Unlink show inside the section, not swallowed or off-screen at the page bottom).
   Linking from the profile (the `link` purpose) does not look at the email: the person is logged
   in and signs in at the provider, which proves both accounts; a subject that is linked to
   somebody else is refused (`already_linked`).
