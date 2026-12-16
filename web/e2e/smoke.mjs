@@ -2717,6 +2717,21 @@ try {
   await page.waitForSelector(".home-section", { timeout: 20000 });
   if (new URL(page.url()).pathname !== "/") problems.push(`reconnect: the page moved to ${page.url()}`);
 
+  // A /me that answers a JSON 500 is neither a logout nor a dead end: the page asks again by itself.
+  // The page's own fetch is wrapped: the service worker's requests are out of reach of request interception.
+  await page.evaluateOnNewDocument(() => {
+    const realFetch = window.fetch;
+    window.fetch = (input, init) =>
+      localStorage.getItem("e2e-me-broken") && new URL(new Request(input).url).pathname === "/api/me"
+        ? Promise.resolve(new Response('{"error":"internal error"}', { status: 500, headers: { "Content-Type": "application/json" } }))
+        : realFetch(input, init);
+  });
+  await page.evaluate(() => localStorage.setItem("e2e-me-broken", "1"));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".page-message")?.textContent.includes("can't be reached"), { timeout: 10000 });
+  await page.evaluate(() => localStorage.removeItem("e2e-me-broken"));
+  await page.waitForSelector(".home-section", { timeout: 20000 });
+
   // The session ended while the connection was down: the login page, and back to where the user was afterwards.
   await page.goto(`${baseUrl}/settings/profile`);
   await page.waitForSelector(".settings-page");

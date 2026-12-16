@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { api, ApiError, errorMessage } from "../api";
+import { api, errorMessage } from "../api";
+import { ApiError } from "../httpResult";
 import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
 import type { Team, TrelloAccount, TrelloBoard, TrelloImport, TrelloImportBoard, TrelloMember } from "../types";
 import { trelloAuthorizeUrl, trelloManualTokenUrl } from "./TrelloConnectPage";

@@ -1,7 +1,8 @@
 import { DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, ApiError, errorMessage } from "../api";
+import { api, errorMessage } from "../api";
+import { ApiError } from "../httpResult";
 import { backgroundStyle } from "../backgrounds";
 import { parseViewKind, rememberedViewKind, rememberViewKind, type BoardViewKind } from "../cardviews/viewKind";
 import { Composer } from "../components/Composer";
