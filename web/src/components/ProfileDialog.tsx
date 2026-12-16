@@ -8,6 +8,7 @@ import type { Theme, User } from "../types";
 import { NotificationSettingsSection } from "../notifications/NotificationSettingsSection";
 import { ApiTokensSection } from "./ApiTokensSection";
 import { BotsSection } from "./BotsSection";
+import { StorageSection } from "./StorageSection";
 import { Avatar } from "./Avatar";
 import { Dialog, DialogHeader } from "./Dialog";
 
@@ -166,6 +167,8 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
         <ApiTokensSection />
 
         <BotsSection />
+
+        <StorageSection />
 
         <form className="stack" onSubmit={savePassword}>
           <h3>Change password</h3>

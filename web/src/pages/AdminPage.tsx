@@ -87,6 +87,15 @@ function GeneralTab() {
       <DefaultThemeForm key={settings.default_color_theme} theme={settings.default_color_theme} onSave={(theme) => save({ default_color_theme: theme })} />
       <h2>Uploads</h2>
       <MegabytesForm label="Largest file (MB)" max={1024} key={settings.max_upload_mb} megabytes={settings.max_upload_mb} onSave={(megabytes) => save({ max_upload_mb: megabytes })} />
+      <MegabytesForm
+        label="Storage per user (MiB, 0 is unlimited)"
+        min={0}
+        max={100000000}
+        key={settings.storage_limit_mb}
+        megabytes={settings.storage_limit_mb}
+        onSave={(megabytes) => save({ storage_limit_mb: megabytes })}
+      />
+      <p className="hint">What each user may keep uploaded: attachments and board background photos. Single users can get their own limit in the Users tab.</p>
       <h2>Link previews</h2>
       <label className="row checkbox-label">
         <input type="checkbox" checked={settings.link_previews_enabled} onChange={(e) => void save({ link_previews_enabled: e.target.checked })} />
@@ -165,7 +174,7 @@ function TrelloKeyForm({ apiKey, onSave }: { apiKey: string; onSave: (apiKey: st
   );
 }
 
-function MegabytesForm({ label, max, megabytes, onSave }: { label: string; max: number; megabytes: number; onSave: (megabytes: number) => Promise<void> }) {
+function MegabytesForm({ label, min = 1, max, megabytes, onSave }: { label: string; min?: number; max: number; megabytes: number; onSave: (megabytes: number) => Promise<void> }) {
   const [value, setValue] = useState(String(megabytes));
   return (
     <form
@@ -177,7 +186,7 @@ function MegabytesForm({ label, max, megabytes, onSave }: { label: string; max: 
     >
       <label>
         {label}
-        <input type="number" min={1} max={max} required value={value} onChange={(e) => setValue(e.target.value)} />
+        <input type="number" min={min} max={max} required value={value} onChange={(e) => setValue(e.target.value)} />
       </label>
       <button type="submit" className="button primary" disabled={Number(value) === megabytes}>
         Save
