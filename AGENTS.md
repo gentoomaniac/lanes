@@ -29,18 +29,18 @@ project specifics.
   `GIT_SSH_COMMAND="ssh -i /home/marco/git/trello/deploy_key -o IdentitiesOnly=yes" git push ...`.
   Workers never push; worker branches stay local until the coordinator opens their PR.
 - Changes reach `main` through pull requests on GitHub (user, 2026-12-16: tests run on PRs, not
-  on every push or at release; see docs/ci.md). After review and the local checks the
-  coordinator adds the bookkeeping commit (TASKS.md, docs/tasks-done.md) to the branch, pushes it
-  to `github` as `claude/<task>`, opens the PR with `gh pr create`, waits for "Run Tests" to go
-  green (`gh pr checks --watch`), then fast-forwards `main` to
-  the PR head locally and pushes `main` to **both** remotes (user: "always push to both"):
-  `for r in origin github; do GIT_SSH_COMMAND=... git push $r main; done`. GitHub marks the PR
-  merged; delete the remote branch afterwards. A red PR run is fixed on the branch.
+  on every push or at release; see docs/ci.md). A ruleset protects `main`: a PR is required
+  (rebase merge only), the checks `tests` and `web` must pass on a branch that is up to date,
+  no force pushes. After review and the local checks the coordinator adds the bookkeeping
+  commit (TASKS.md, docs/tasks-done.md) to the branch, pushes it to `github` as `claude/<task>`,
+  opens the PR with `gh pr create`, waits for the checks (`gh pr checks --watch`), merges with
+  `gh pr merge --rebase --delete-branch`, then `git fetch github && git merge --ff-only
+  github/main` locally and pushes `main` to `origin` (user: "always push to both"). A red PR run
+  is fixed on the branch.
 - When `main` moved under an open PR, it is rebased so the tested head is what lands. Never
   force-push, PR branches included: push the rebased branch under a new name
   (`claude/<task>-2`), open a new PR and close the old one with a link to it.
 - Local checks before a PR: `make check` and `make e2e` on the tip. The PR run covers the race
   tests (`go test -race`), so the local race run is only needed when the change is about
   concurrency.
-- `main` is protected (user, 2026-12-16): the checks `tests` and `web` must pass, so every
-  change, docs-only ones included, goes through a PR (docs-only PRs skip the tests in a minute).
+- Every change goes through a PR, docs-only ones included (their checks are skipped in a minute).
