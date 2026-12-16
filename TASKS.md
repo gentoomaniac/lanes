@@ -18,4 +18,4 @@ The queue is empty; the next tasks come from the user or the "Later" ideas.
   back from GitHub. Same sync engine as linked Trello boards.
 - Board and card templates
 - Personal inbox, automation rules
-- Chat reactions, chat attachments, typing indicators (user wants them, 2026-12-15)
+- Chat attachments, typing indicators (user wants them, 2026-12-15; chat reactions came with the emoji reactions)
