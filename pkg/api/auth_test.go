@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
@@ -120,4 +123,21 @@ func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
 
 	laptop.expect(http.StatusOK, "GET", "/api/me", nil)
 	phone.expect(http.StatusUnauthorized, "GET", "/api/me", nil)
+}
+
+// The other tests hash with bcrypt.MinCost to stay fast; this one keeps the production cost covered.
+func TestPasswordsAreHashedWithTheProductionCost(t *testing.T) {
+	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen}, api.Options{})
+	c := e.newClient()
+	c.expect(http.StatusCreated, "POST", "/api/auth/register",
+		obj{"email": "ada@example.com", "name": "Ada", "password": "correct horse"})
+
+	var hash string
+	if err := e.pool.QueryRow(t.Context(), `SELECT password_hash FROM users`).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if cost, err := bcrypt.Cost([]byte(hash)); err != nil || cost != bcrypt.DefaultCost {
+		t.Fatalf("cost %d, err %v; want %d", cost, err, bcrypt.DefaultCost)
+	}
+	c.expect(http.StatusOK, "POST", "/api/auth/login", obj{"email": "ada@example.com", "password": "correct horse"})
 }

@@ -62,3 +62,8 @@ Agents use the same tokens through MCP: [mcp.md](mcp.md); the code is `pkg/mcp`.
 Integration tests get their database from `pkg/dbtest`: it migrates once per test binary into a
 template database and each test clones it (`CREATE DATABASE ... TEMPLATE`). A package that uses
 `dbtest.New` needs `func TestMain(m *testing.M) { dbtest.Run(m) }`, which drops the template.
+
+Test environments (`newEnv` in `pkg/api/helpers_test.go`) hash passwords with `bcrypt.MinCost`
+through `api.Options` (see `export_test.go`): at the production cost bcrypt under the race
+detector took most of the 15 minutes the `pkg/api` suite needed. One test keeps the production
+cost covered. `go test -race ./pkg/api` now takes about 1.5 minutes.

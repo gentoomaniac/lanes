@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
 )
@@ -20,10 +22,11 @@ func limitsOf(change func(*api.Limits)) api.Limits {
 }
 
 func TestBusyHashingAnswersQuicklyWith503(t *testing.T) {
-	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) {
+	// At the production cost, so that a hash holds its slot long enough for the others to find it taken.
+	e := newEnvWithOptions(t, openRegistration, api.Options{PasswordCost: bcrypt.DefaultCost, Limits: limitsOf(func(l *api.Limits) {
 		l.HashSlots = 1
 		l.HashSlotWait = time.Millisecond
-	}))
+	})})
 	e.register("ada")
 
 	const attempts = 12

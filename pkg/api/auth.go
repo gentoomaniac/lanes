@@ -310,7 +310,7 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 			return err
 		}
 		defer release()
-		hash, err := bcrypt.GenerateFromPassword([]byte(*body.Password), bcrypt.DefaultCost)
+		hash, err := bcrypt.GenerateFromPassword([]byte(*body.Password), s.passwordCost)
 		if err != nil {
 			return err
 		}

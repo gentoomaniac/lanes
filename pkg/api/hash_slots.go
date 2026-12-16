@@ -37,6 +37,6 @@ func (s *Server) hashPassword(ctx context.Context, password string) (string, err
 		return "", err
 	}
 	defer release()
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.passwordCost)
 	return string(hash), err
 }

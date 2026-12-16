@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/linkpreview"
@@ -86,16 +87,38 @@ type Server struct {
 	previews *linkPreviewJobs
 	// instanceID names this server process in the rows of the jobs it runs.
 	instanceID string
+	// passwordCost is the bcrypt cost of new password hashes.
+	passwordCost int
 }
 
 // New returns the API handler. Live updates (see events.go) run until ctx is done.
 func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
-	return newHandler(ctx, pool, cfg, store, linkpreview.New(fetcherOptions...), defaultLimits())
+	return newHandler(ctx, pool, cfg, store, options{})
 }
 
-// newHandler is New with the fetcher for link previews given; the tests give one that can reach
-// their local servers, and the limits given, which the tests shrink.
-func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, fetcher *linkpreview.Fetcher, lim limits) http.Handler {
+// options are the settings that only tests change (see export_test.go); the zero value of a field
+// means the production setting.
+type options struct {
+	// Fetcher fetches link previews; tests give one that can reach their local servers.
+	Fetcher *linkpreview.Fetcher
+	// Limits are the abuse limits, which tests shrink for one server.
+	Limits limits
+	// PasswordCost is the bcrypt cost of new password hashes; tests lower it, because bcrypt under
+	// the race detector dominated the run time of the suite.
+	PasswordCost int
+}
+
+func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts options) http.Handler {
+	if opts.Fetcher == nil {
+		opts.Fetcher = linkpreview.New(fetcherOptions...)
+	}
+	if opts.Limits == (limits{}) {
+		opts.Limits = defaultLimits()
+	}
+	if opts.PasswordCost == 0 {
+		opts.PasswordCost = bcrypt.DefaultCost
+	}
+	lim := opts.Limits
 	s := &Server{
 		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
 		mailLimit:              newRateLimiter(mailsPerUserPerHour, rateWindow),
@@ -119,8 +142,9 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		trelloStartLimit:       newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
 		instanceID:             rand.Text(),
 		trustedProxies:         cfg.TrustedProxies,
+		passwordCost:           opts.PasswordCost,
 	}
-	s.previews = newLinkPreviewJobs(fetcher)
+	s.previews = newLinkPreviewJobs(opts.Fetcher)
 	go s.hub.listen(ctx, pool)
 	go runNotificationJobs(ctx, pool)
 	s.startTrelloImportWorkers(ctx)

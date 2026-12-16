@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
@@ -44,23 +45,18 @@ func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
 // newEnvWithFetcher is newEnvWithConfig with the link preview fetcher given (nil: the server's own).
 func newEnvWithFetcher(t *testing.T, cfg config.Config, fetcher *linkpreview.Fetcher) *env {
 	t.Helper()
-	return newEnvWithHandler(t, func(pool *pgxpool.Pool, store storage.Store) http.Handler {
-		if fetcher != nil {
-			return api.NewWithFetcher(t.Context(), pool, cfg, store, fetcher)
-		}
-		return api.New(t.Context(), pool, cfg, store)
-	})
+	return newEnvWithOptions(t, cfg, api.Options{Fetcher: fetcher, PasswordCost: bcrypt.MinCost})
 }
 
 // newEnvWithLimits is newEnvWithConfig with the abuse limits given.
 func newEnvWithLimits(t *testing.T, cfg config.Config, lim api.Limits) *env {
 	t.Helper()
-	return newEnvWithHandler(t, func(pool *pgxpool.Pool, store storage.Store) http.Handler {
-		return api.NewWithLimits(t.Context(), pool, cfg, store, lim)
-	})
+	return newEnvWithOptions(t, cfg, api.Options{Limits: lim, PasswordCost: bcrypt.MinCost})
 }
 
-func newEnvWithHandler(t *testing.T, newHandler func(*pgxpool.Pool, storage.Store) http.Handler) *env {
+// newEnvWithOptions is newEnvWithConfig with exactly the options given: a zero PasswordCost is
+// the production cost, unlike in the other helpers, which make the fixtures cheap.
+func newEnvWithOptions(t *testing.T, cfg config.Config, opts api.Options) *env {
 	t.Helper()
 	pool := dbtest.New(t)
 	filesDir := t.TempDir()
@@ -68,7 +64,7 @@ func newEnvWithHandler(t *testing.T, newHandler func(*pgxpool.Pool, storage.Stor
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(newHandler(pool, store))
+	server := httptest.NewServer(api.NewWithOptions(t.Context(), pool, cfg, store, opts))
 	t.Cleanup(server.Close)
 	return &env{t: t, url: server.URL, pool: pool, filesDir: filesDir}
 }
