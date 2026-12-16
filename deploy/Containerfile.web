@@ -1,5 +1,7 @@
 # Build context: the repository root.
-FROM docker.io/library/node:24-alpine AS build
+# The built app is the same files on every platform, so the build stage runs on the builder's own
+# platform (no emulation in a multi-platform build); the nginx stage only copies them.
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine AS build
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci

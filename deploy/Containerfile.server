@@ -1,5 +1,8 @@
 # Build context: the repository root.
-FROM docker.io/library/golang:1.27.3 AS build
+# The build stage runs on the builder's own platform and cross-compiles for the target one, so a
+# multi-platform build needs no emulation; the final stage only copies files.
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.3 AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -8,7 +11,7 @@ COPY pkg pkg
 # Set by the release workflow and `make images`; main.version and main.commit show in the server settings.
 ARG VERSION=dev
 ARG COMMIT=unknown
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$VERSION -X main.commit=$COMMIT" -o /lanes ./cmd/lanes
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=$VERSION -X main.commit=$COMMIT" -o /lanes ./cmd/lanes
 RUN mkdir /files
 
 # The binary is static and the schema migrations are embedded, so nothing else is needed.
