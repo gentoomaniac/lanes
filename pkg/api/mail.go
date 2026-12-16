@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,9 +135,31 @@ type mailPatch struct {
 	PublicURL   *string `json:"public_url"`
 }
 
+// patchedMailField is one mail setting of a PATCH; value is the pointer of the field, nil when
+// the field is absent.
+type patchedMailField struct {
+	key   string
+	value any
+	isSet bool
+}
+
+// fields lists the mail settings in the order they are stored in.
+func (p mailPatch) fields() []patchedMailField {
+	return []patchedMailField{
+		{settingSMTPHost, p.Host, p.Host != nil},
+		{settingSMTPPort, p.Port, p.Port != nil},
+		{settingSMTPUsername, p.Username, p.Username != nil},
+		{settingSMTPPassword, p.Password, p.Password != nil},
+		{settingSMTPFromAddress, p.FromAddress, p.FromAddress != nil},
+		{settingSMTPFromName, p.FromName, p.FromName != nil},
+		{settingSMTPTLS, p.TLS, p.TLS != nil},
+		{settingPublicURL, p.PublicURL, p.PublicURL != nil},
+	}
+}
+
 // isChanging tells whether the patch touches any mail setting.
 func (p mailPatch) isChanging() bool {
-	return p.Host != nil || p.Port != nil || p.Username != nil || p.Password != nil || p.FromAddress != nil || p.FromName != nil || p.TLS != nil || p.PublicURL != nil
+	return slices.ContainsFunc(p.fields(), func(field patchedMailField) bool { return field.isSet })
 }
 
 // validate checks the fields and normalizes them in place (trimmed, no trailing slash).
@@ -175,20 +198,7 @@ func (p *mailPatch) validate() error {
 
 // store writes the fields that are set.
 func (p mailPatch) store(ctx context.Context, tx pgx.Tx, userID string) error {
-	for _, field := range []struct {
-		key   string
-		value any
-		isSet bool
-	}{
-		{settingSMTPHost, p.Host, p.Host != nil},
-		{settingSMTPPort, p.Port, p.Port != nil},
-		{settingSMTPUsername, p.Username, p.Username != nil},
-		{settingSMTPPassword, p.Password, p.Password != nil},
-		{settingSMTPFromAddress, p.FromAddress, p.FromAddress != nil},
-		{settingSMTPFromName, p.FromName, p.FromName != nil},
-		{settingSMTPTLS, p.TLS, p.TLS != nil},
-		{settingPublicURL, p.PublicURL, p.PublicURL != nil},
-	} {
+	for _, field := range p.fields() {
 		if !field.isSet {
 			continue
 		}

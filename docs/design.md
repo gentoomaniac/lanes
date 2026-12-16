@@ -1502,7 +1502,16 @@ log should also contain setting changes, not only board activity".
     `oidc_client_secret`, only `{"changed": true}`). `setSetting` writes it, so every server
     setting that goes through it is covered: registration, uploads, storage limit, link previews,
     colour theme, Trello key, audit retention, mail (the public URL too) and OIDC. A value equal
-    to the stored one records nothing. Metrics have no setting (the token is `METRICS_TOKEN`, an
+    to the stored one records nothing. Every key is defined once in `settingDefs`
+    (`setting_defs.go`) with a visibility that has no default, `plain` or `secret`, and `setSetting`
+    refuses a key that is not in it, so a new secret cannot reach the audit log by being forgotten
+    in a list; tests check that every definition chooses, that anything named like a secret is
+    one, and that the GET and PATCH bodies have a field for each key (a secret only as `<key>_set`).
+    The single-valued settings (registration to audit retention) are rows of `scalarSettings`
+    (default, validation, sudo requirement, field of the response and of the request), which read,
+    validate and store them in that order; mail and the login providers keep their groups of fields.
+    A snapshot test (`testdata/settings_snapshot.json`) pins the responses, refusals and audit
+    entries. Metrics have no setting (the token is `METRICS_TOKEN`, an
     environment variable);
   - `user.created` (admin), `user.updated` (admin: `is_admin`, `deactivated`, `storage_limit_mb`
     as old and new, `password_set`, and `sessions_revoked`/`tokens_revoked` when the change ended

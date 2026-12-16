@@ -7,15 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
-// Keys of the server_settings table. A setting that is not stored has the default given where
-// it is read, so a fresh database needs no seed rows.
+// Keys of the server_settings table, see setting_defs.go.
 const (
 	settingRegistrationMode = "registration_mode"
 	settingMaxUploadMB      = "max_upload_mb"
@@ -27,17 +23,8 @@ const (
 	settingLinkPreviewCacheMB = "link_preview_cache_mb"
 )
 
-// maxTrelloAPIKeyBytes is generous: Trello keys have 32 characters.
-const maxTrelloAPIKeyBytes = 128
-
-// Range of the upload limit setting. nginx has to allow the maximum, see deploy/nginx.conf.
-const (
-	minUploadMB = 1
-	maxUploadMB = 1024
-)
-
-// serverSettings is what GET/PATCH /api/admin/settings exchange. New settings (OIDC, SMTP, ...)
-// become more fields here, each with its key and default in loadSettings and patchSettings.
+// serverSettings is what GET/PATCH /api/admin/settings answer. A new setting is a field here and
+// in settingsPatch, see setting_defs.go.
 type serverSettings struct {
 	RegistrationMode string `json:"registration_mode"`
 	MaxUploadMB      int    `json:"max_upload_mb"`
@@ -101,37 +88,11 @@ func requireInstanceAdmin(me *user) error {
 }
 
 func (s *Server) loadSettings(ctx context.Context, q querier) (serverSettings, error) {
-	mode, err := s.registrationMode(ctx, q)
-	if err != nil {
-		return serverSettings{}, err
-	}
-	maxUploadMB, err := getSetting(ctx, q, settingMaxUploadMB, s.cfg.MaxUploadMB)
-	if err != nil {
-		return serverSettings{}, err
-	}
-	storageLimit, err := getSetting(ctx, q, settingStorageLimitMB, 0)
-	if err != nil {
-		return serverSettings{}, err
-	}
-	trelloAPIKey, err := s.trelloAPIKey(ctx, q)
-	if err != nil {
-		return serverSettings{}, err
-	}
-	linkPreviews, err := getSetting(ctx, q, settingLinkPreviews, true)
-	if err != nil {
-		return serverSettings{}, err
-	}
-	cacheMB, err := getSetting(ctx, q, settingLinkPreviewCacheMB, defaultLinkPreviewCacheMB)
-	if err != nil {
-		return serverSettings{}, err
-	}
-	defaultColorTheme, err := s.defaultColorTheme(ctx, q)
-	if err != nil {
-		return serverSettings{}, err
-	}
-	auditRetentionDays, err := getSetting(ctx, q, settingAuditRetentionDays, defaultAuditRetentionDays)
-	if err != nil {
-		return serverSettings{}, err
+	settings := serverSettings{Version: s.cfg.BuildVersion, Commit: s.cfg.BuildCommit}
+	for _, field := range scalarSettings {
+		if err := field.load(ctx, s, q, &settings); err != nil {
+			return serverSettings{}, err
+		}
 	}
 	mailConfig, err := s.loadMailSettings(ctx, q)
 	if err != nil {
@@ -146,34 +107,22 @@ func (s *Server) loadSettings(ctx context.Context, q querier) (serverSettings, e
 		return serverSettings{}, err
 	}
 	github, githubClient, err := s.loadClientProvider(ctx, q, githubProviderID)
-	return serverSettings{
-		Version:             s.cfg.BuildVersion,
-		Commit:              s.cfg.BuildCommit,
-		DefaultColorTheme:   defaultColorTheme,
-		AuditRetentionDays:  auditRetentionDays,
-		LinkPreviewsEnabled: linkPreviews,
-		LinkPreviewCacheMB:  cacheMB,
-		TrelloAPIKey:        trelloAPIKey,
-		RegistrationMode:    mode,
-		MaxUploadMB:         maxUploadMB,
-		StorageLimitMB:      storageLimit,
-		mailSettings:        mailConfig,
-		SMTPPasswordSet:     mailConfig.Password != "",
-		MailEnabled:         mailConfig.isEnabled(),
-		oidcSettings:        oidcConfig,
-		OIDCClientSecretSet: oidcConfig.ClientSecret != "",
-		OIDCRedirectURL:     oidcConfig.redirectURL(),
-		OIDCEnabled:         oidcConfig.isEnabled(),
-
-		GoogleClientID:        googleClient.ClientID,
-		GoogleClientSecretSet: googleClient.ClientSecret != "",
-		GoogleEnvFields:       googleClient.EnvFields,
-		GoogleEnabled:         google.isEnabled(),
-		GitHubClientID:        githubClient.ClientID,
-		GitHubClientSecretSet: githubClient.ClientSecret != "",
-		GitHubEnvFields:       githubClient.EnvFields,
-		GitHubEnabled:         github.isEnabled(),
-	}, err
+	settings.mailSettings = mailConfig
+	settings.SMTPPasswordSet = mailConfig.Password != ""
+	settings.MailEnabled = mailConfig.isEnabled()
+	settings.oidcSettings = oidcConfig
+	settings.OIDCClientSecretSet = oidcConfig.ClientSecret != ""
+	settings.OIDCRedirectURL = oidcConfig.redirectURL()
+	settings.OIDCEnabled = oidcConfig.isEnabled()
+	settings.GoogleClientID = googleClient.ClientID
+	settings.GoogleClientSecretSet = googleClient.ClientSecret != ""
+	settings.GoogleEnvFields = googleClient.EnvFields
+	settings.GoogleEnabled = google.isEnabled()
+	settings.GitHubClientID = githubClient.ClientID
+	settings.GitHubClientSecretSet = githubClient.ClientSecret != ""
+	settings.GitHubEnvFields = githubClient.EnvFields
+	settings.GitHubEnabled = github.isEnabled()
+	return settings, err
 }
 
 // trelloAPIKey is the key the Trello import uses: the stored setting, or TRELLO_API_KEY.
@@ -197,53 +146,33 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, me *user) e
 	return nil
 }
 
+// settingsPatch is the body of PATCH /api/admin/settings; nil fields stay as they are.
+type settingsPatch struct {
+	RegistrationMode    *string `json:"registration_mode"`
+	MaxUploadMB         *int    `json:"max_upload_mb"`
+	StorageLimitMB      *int    `json:"storage_limit_mb"`
+	TrelloAPIKey        *string `json:"trello_api_key"`
+	LinkPreviewsEnabled *bool   `json:"link_previews_enabled"`
+	LinkPreviewCacheMB  *int    `json:"link_preview_cache_mb"`
+	DefaultColorTheme   *string `json:"default_color_theme"`
+	AuditRetentionDays  *int    `json:"audit_retention_days"`
+	mailPatch
+	oidcPatch
+	googlePatch
+	githubPatch
+}
+
 func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user) error {
 	if err := requireInstanceAdmin(me); err != nil {
 		return err
 	}
-	var body struct {
-		RegistrationMode  *string `json:"registration_mode"`
-		MaxUploadMB       *int    `json:"max_upload_mb"`
-		StorageLimitMB    *int    `json:"storage_limit_mb"`
-		TrelloAPIKey      *string `json:"trello_api_key"`
-		LinkPreviews      *bool   `json:"link_previews_enabled"`
-		LinkPreviewCache  *int    `json:"link_preview_cache_mb"`
-		DefaultColorTheme *string `json:"default_color_theme"`
-		AuditRetention    *int    `json:"audit_retention_days"`
-		mailPatch
-		oidcPatch
-		googlePatch
-		githubPatch
-	}
+	var body settingsPatch
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	if m := body.RegistrationMode; m != nil && *m != config.RegistrationOpen && *m != config.RegistrationInvite && *m != config.RegistrationAdmin {
-		return badRequest("registration_mode must be open, invite or admin")
-	}
-	if mb := body.MaxUploadMB; mb != nil && (*mb < minUploadMB || *mb > maxUploadMB) {
-		return badRequest(fmt.Sprintf("max_upload_mb must be between %d and %d", minUploadMB, maxUploadMB))
-	}
-	if mb := body.StorageLimitMB; mb != nil && (*mb < 0 || *mb > maxStorageLimitMB) {
-		return badRequest(fmt.Sprintf("storage_limit_mb must be between 0 and %d", maxStorageLimitMB))
-	}
-	if mb := body.LinkPreviewCache; mb != nil && (*mb < minLinkPreviewCacheMB || *mb > maxLinkPreviewCacheMB) {
-		return badRequest(fmt.Sprintf("link_preview_cache_mb must be between %d and %d", minLinkPreviewCacheMB, maxLinkPreviewCacheMB))
-	}
-	if days := body.AuditRetention; days != nil && (*days < 0 || *days > maxAuditRetentionDays) {
-		return badRequest(fmt.Sprintf("audit_retention_days must be between 0 and %d", maxAuditRetentionDays))
-	}
-	if body.DefaultColorTheme != nil {
-		colorTheme, err := normalizeColorTheme(*body.DefaultColorTheme)
-		if err != nil {
+	for _, field := range scalarSettings {
+		if err := field.validate(&body); err != nil {
 			return err
-		}
-		body.DefaultColorTheme = &colorTheme
-	}
-	if key := body.TrelloAPIKey; key != nil {
-		*key = strings.TrimSpace(*key)
-		if len(*key) > maxTrelloAPIKeyBytes || strings.ContainsAny(*key, "\r\n\"") {
-			return badRequest("the Trello API key is not valid")
 		}
 	}
 	if err := body.mailPatch.validate(); err != nil {
@@ -274,7 +203,11 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		// may join: a stolen admin cookie must not change them without the password.
 		// The OIDC provider decides who gets in, so it needs the password as well, and so does
 		// the retention of the audit log, which a thief would shorten to erase their traces.
-		if body.RegistrationMode != nil || body.AuditRetention != nil || body.mailPatch.isChanging() || oidc.isChanging() || areClientsChanging {
+		isSudoChange := body.mailPatch.isChanging() || oidc.isChanging() || areClientsChanging
+		for _, field := range scalarSettings {
+			isSudoChange = isSudoChange || field.isSudoChange(&body)
+		}
+		if isSudoChange {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
@@ -292,43 +225,8 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 				return err
 			}
 		}
-		if body.RegistrationMode != nil {
-			if err := setSetting(r.Context(), tx, settingRegistrationMode, *body.RegistrationMode, me.ID); err != nil {
-				return err
-			}
-		}
-		if body.MaxUploadMB != nil {
-			if err := setSetting(r.Context(), tx, settingMaxUploadMB, *body.MaxUploadMB, me.ID); err != nil {
-				return err
-			}
-		}
-		if body.StorageLimitMB != nil {
-			if err := setSetting(r.Context(), tx, settingStorageLimitMB, *body.StorageLimitMB, me.ID); err != nil {
-				return err
-			}
-		}
-		if body.TrelloAPIKey != nil {
-			if err := setSetting(r.Context(), tx, settingTrelloAPIKey, *body.TrelloAPIKey, me.ID); err != nil {
-				return err
-			}
-		}
-		if body.LinkPreviews != nil {
-			if err := setSetting(r.Context(), tx, settingLinkPreviews, *body.LinkPreviews, me.ID); err != nil {
-				return err
-			}
-		}
-		if body.DefaultColorTheme != nil {
-			if err := setSetting(r.Context(), tx, settingColorTheme, *body.DefaultColorTheme, me.ID); err != nil {
-				return err
-			}
-		}
-		if body.AuditRetention != nil {
-			if err := setSetting(r.Context(), tx, settingAuditRetentionDays, *body.AuditRetention, me.ID); err != nil {
-				return err
-			}
-		}
-		if body.LinkPreviewCache != nil {
-			if err := setSetting(r.Context(), tx, settingLinkPreviewCacheMB, *body.LinkPreviewCache, me.ID); err != nil {
+		for _, field := range scalarSettings {
+			if err := field.store(r.Context(), tx, &body, me.ID); err != nil {
 				return err
 			}
 		}
@@ -382,13 +280,14 @@ func getSetting[T any](ctx context.Context, q querier, key string, fallback T) (
 	return value, err
 }
 
-// secretSettings are the settings whose value the audit log never keeps, only that it changed.
-var secretSettings = map[string]bool{settingSMTPPassword: true, settingOIDCClientSecret: true, clientSettingKey(googleProviderID, "client_secret"): true, clientSettingKey(githubProviderID, "client_secret"): true}
-
 // setSetting stores a setting and records the change, with the old and the new value, in the
 // audit log. A setting that was never stored has no old value (null), the default applies then.
 // Storing the value it already has records nothing.
 func setSetting(ctx context.Context, tx pgx.Tx, key string, value any, userID string) error {
+	def, isDefined := settingDefsByKey[key]
+	if !isDefined {
+		return fmt.Errorf("setting %q has no definition in settingDefs", key)
+	}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -422,7 +321,7 @@ func setSetting(ctx context.Context, tx pgx.Tx, key string, value any, userID st
 		return nil
 	}
 	details := auditChange(oldValue, newValue)
-	if secretSettings[key] {
+	if def.visibility == settingSecret {
 		details = auditSecretChanged()
 	}
 	return recordAudit(ctx, tx, auditEntry{Kind: auditSettingChanged, TargetType: auditTargetSetting, TargetID: key, Details: details})
