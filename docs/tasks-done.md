@@ -324,3 +324,9 @@
    reset by mail also unlinks external logins and ends personal bot tokens and the account's invite
    links (default taken, see QUESTIONS.md). Lock order is users, then sessions, then teams and
    boards. Reviewed by Sonnet, GPT 6.1 Sol and Claude Opus (two rounds, standing in for Sol).
+67. **Web hardening from the content and access audits** (2026-12-16, GPT 6.1 Sol audits).
+   Markdown goes through an allowlist sanitizer (raw HTML isn't rendered, `data:` images are
+   dropped), the app pages carry a content security policy and `Referrer-Policy: same-origin`
+   (also on the copy the service worker serves offline), the access log leaves out query strings,
+   referrers and invite tokens, link previews log the host only, and MCP calls carry the caller's
+   real address. Reviewed by Sonnet and Claude Opus (standing in for Sol).
