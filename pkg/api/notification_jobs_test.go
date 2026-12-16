@@ -35,11 +35,11 @@ func TestDueSoonNotifiesCardMembersOncePerDueDate(t *testing.T) {
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+later, obj{"due_at": dueIn(48 * time.Hour)})
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+complete, obj{"due_at": dueIn(2 * time.Hour), "due_complete": true})
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+past, obj{"due_at": dueIn(-2 * time.Hour)})
-	before := len(e.notificationKinds(bob.id))
+	before := len(e.notificationKindsInDB(bob.id))
 
 	e.runJobs()
 	e.runJobs()
-	kinds := e.notificationKinds(bob.id)
+	kinds := e.notificationKindsInDB(bob.id)
 	if got := kinds[before:]; !slices.Equal(got, []string{"card_due_soon"}) {
 		t.Fatalf("new notifications after two runs: %v", got)
 	}
@@ -48,7 +48,7 @@ func TestDueSoonNotifiesCardMembersOncePerDueDate(t *testing.T) {
 		t.Fatalf("due-soon entry: %v", entry)
 	}
 	// Only the card's members hear about it, not the owner who is merely watching.
-	if got := e.notificationKinds(f.owner.id); slices.Contains(got, "card_due_soon") {
+	if got := e.notificationKindsInDB(f.owner.id); slices.Contains(got, "card_due_soon") {
 		t.Fatalf("owner is no member of the card: %v", got)
 	}
 
@@ -57,19 +57,9 @@ func TestDueSoonNotifiesCardMembersOncePerDueDate(t *testing.T) {
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+soon, obj{"due_at": dueIn(5 * time.Hour)})
 	e.runJobs()
 	e.runJobs()
-	if got := e.notificationKinds(bob.id)[before:]; !slices.Equal(got, []string{"card_due_changed", "card_due_soon"}) {
+	if got := e.notificationKindsInDB(bob.id)[before:]; !slices.Equal(got, []string{"card_due_changed", "card_due_soon"}) {
 		t.Fatalf("after changing the due date: %v", got)
 	}
-}
-
-func countKind(kinds []string, kind string) int {
-	count := 0
-	for _, k := range kinds {
-		if k == kind {
-			count++
-		}
-	}
-	return count
 }
 
 func TestDueSoonSkipsMembersWhoCannotReadTheBoard(t *testing.T) {
@@ -84,7 +74,7 @@ func TestDueSoonSkipsMembersWhoCannotReadTheBoard(t *testing.T) {
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+f.boardID+"/members/"+bob.id, nil)
 
 	e.runJobs()
-	if countKind(e.notificationKinds(bob.id), "card_due_soon") != 0 {
+	if countKind(e.notificationKindsInDB(bob.id), "card_due_soon") != 0 {
 		t.Fatal("a user without access was reminded")
 	}
 }
@@ -105,11 +95,11 @@ func TestCleanupDeletesNotificationsOlderThanNinetyDays(t *testing.T) {
 		 SELECT $1, id, now() - interval '91 days' FROM activity ORDER BY id OFFSET 1 LIMIT 1`, bob.id); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(e.notificationKinds(bob.id)); got != 3 {
+	if got := len(e.notificationKindsInDB(bob.id)); got != 3 {
 		t.Fatalf("setup: %d notifications", got)
 	}
 	e.runJobs()
-	if got := len(e.notificationKinds(bob.id)); got != 2 {
+	if got := len(e.notificationKindsInDB(bob.id)); got != 2 {
 		t.Fatalf("after cleanup: %d notifications, want 2", got)
 	}
 }
@@ -128,7 +118,7 @@ func TestDueSoonRemindsOncePerDueDateEvenWhenItComesBack(t *testing.T) {
 		f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+card, obj{"due_at": due})
 		e.runJobs()
 	}
-	if got := countKind(e.notificationKinds(bob.id), "card_due_soon"); got != 2 {
+	if got := countKind(e.notificationKindsInDB(bob.id), "card_due_soon"); got != 2 {
 		t.Fatalf("%d due-soon notifications for two due dates", got)
 	}
 }

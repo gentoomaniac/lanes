@@ -144,14 +144,6 @@ func TestCardActivityFollowsTheBoardSetting(t *testing.T) {
 	check(f.owner, "owner", "[comment card_created]", true)
 }
 
-func notificationKinds(c *client) []string {
-	kinds := []string{}
-	for _, n := range notificationsOf(c, "") {
-		kinds = append(kinds, n["kind"].(string))
-	}
-	return kinds
-}
-
 func TestNotificationsOfChangesFollowTheActivitySetting(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -167,18 +159,18 @@ func TestNotificationsOfChangesFollowTheActivitySetting(t *testing.T) {
 	// The viewer may not see changes: the move makes no notification, the mention still arrives.
 	f.owner.expect(http.StatusOK, "POST", "/api/cards/"+cardID+"/move", obj{"list_id": f.done, "index": 0})
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+cardID+"/comments", obj{"body": "hi @user:" + viewer.id})
-	if got := fmt.Sprint(notificationKinds(viewer)); got != "[comment_added board_member_added]" || unreadCount(viewer) != 2 {
+	if got := fmt.Sprint(notificationKindsShownTo(viewer)); got != "[comment_added board_member_added]" || unreadCount(viewer) != 2 {
 		t.Errorf("viewer excluded: %s, unread %v", got, unreadCount(viewer))
 	}
 
 	// Switched on, new changes arrive; switched off again, the stored ones are hidden too.
 	setViewers(true)
 	f.owner.expect(http.StatusOK, "POST", "/api/cards/"+cardID+"/move", obj{"list_id": f.todo, "index": 0})
-	if got := fmt.Sprint(notificationKinds(viewer)); got != "[card_moved comment_added board_member_added]" || unreadCount(viewer) != 3 {
+	if got := fmt.Sprint(notificationKindsShownTo(viewer)); got != "[card_moved comment_added board_member_added]" || unreadCount(viewer) != 3 {
 		t.Errorf("viewer included: %s, unread %v", got, unreadCount(viewer))
 	}
 	setViewers(false)
-	if got := fmt.Sprint(notificationKinds(viewer)); got != "[comment_added board_member_added]" || unreadCount(viewer) != 2 {
+	if got := fmt.Sprint(notificationKindsShownTo(viewer)); got != "[comment_added board_member_added]" || unreadCount(viewer) != 2 {
 		t.Errorf("viewer excluded again: %s, unread %v", got, unreadCount(viewer))
 	}
 }
@@ -219,7 +211,7 @@ func TestMentionWithAnUpperCaseUserIDIsNotAMention(t *testing.T) {
 	cardID := f.addCard(f.todo, "Busy")
 
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+cardID+"/comments", obj{"body": "hi @user:" + strings.ToUpper(viewer.id)})
-	if got := fmt.Sprint(notificationKinds(viewer)); strings.Contains(got, "comment_added") {
+	if got := fmt.Sprint(notificationKindsShownTo(viewer)); strings.Contains(got, "comment_added") {
 		t.Errorf("an upper-case token is plain text, but the viewer got %s", got)
 	}
 }

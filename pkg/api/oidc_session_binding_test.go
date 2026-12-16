@@ -11,14 +11,6 @@ import (
 // A link or re-authentication belongs to the session that started it: when that session ends and
 // the same person logs in again, the pending provider login must not finish in the new session.
 
-func (e *env) count(query string) (n int) {
-	e.t.Helper()
-	if err := e.pool.QueryRow(e.t.Context(), query).Scan(&n); err != nil {
-		e.t.Fatal(err)
-	}
-	return n
-}
-
 // finishLinkAfterEndingTheSession starts linking Google as alice, ends her session with end, logs
 // her in again and returns where the callback of the old link sends her.
 func (e *oidcEnv) finishLinkAfterEndingTheSession(t *testing.T, alice *client, end func()) string {

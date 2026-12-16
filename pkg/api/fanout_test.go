@@ -7,33 +7,12 @@ import (
 	"testing"
 )
 
-// notificationKinds returns the activity kinds of the user's notifications, oldest first.
-func (e *env) notificationKinds(userID string) []string {
-	e.t.Helper()
-	rows, err := e.pool.Query(e.t.Context(),
-		`SELECT a.kind FROM notifications n JOIN activity a ON a.id = n.activity_id
-		 WHERE n.user_id = $1 ORDER BY n.id`, userID)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer rows.Close()
-	kinds := []string{}
-	for rows.Next() {
-		var kind string
-		if err := rows.Scan(&kind); err != nil {
-			e.t.Fatal(err)
-		}
-		kinds = append(kinds, kind)
-	}
-	return kinds
-}
-
 func (e *env) expectKinds(user *client, want ...string) {
 	e.t.Helper()
 	if want == nil {
 		want = []string{}
 	}
-	if got := e.notificationKinds(user.id); !slices.Equal(got, want) {
+	if got := e.notificationKindsInDB(user.id); !slices.Equal(got, want) {
 		e.t.Fatalf("notifications of user %s: %v, want %v", user.id, got, want)
 	}
 }

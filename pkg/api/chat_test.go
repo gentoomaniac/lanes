@@ -30,15 +30,6 @@ func (c *client) reply(channelID, parentID, body string) obj {
 		obj{"body": body, "parent_id": parentID})
 }
 
-// bodies returns the bodies of a page of messages, oldest first.
-func bodies(page obj) []string {
-	var out []string
-	for _, m := range page["messages"].([]any) {
-		out = append(out, m.(obj)["body"].(string))
-	}
-	return out
-}
-
 func unreadOf(c *client, channelName string) (unread, mentions float64) {
 	c.t.Helper()
 	for _, channel := range c.expectList(http.StatusOK, "GET", "/api/chat/channels", nil) {
@@ -188,7 +179,7 @@ func TestChatArchivedBoardChannelIsReadOnlyAndUnlisted(t *testing.T) {
 		}
 	}
 	page := f.ada.expect(http.StatusOK, "GET", "/api/chat/channels/"+channel+"/messages", nil)
-	if got := fmt.Sprint(bodies(page)); got != "[history]" {
+	if got := fmt.Sprint(bodiesOf(page, "messages")); got != "[history]" {
 		t.Errorf("history: %s", got)
 	}
 	f.ada.expectStatus(http.StatusForbidden, "POST", "/api/chat/channels/"+channel+"/messages", obj{"body": "more"})
@@ -266,16 +257,16 @@ func TestChatPagingReturnsOldestFirstAndWalksBack(t *testing.T) {
 	base := "/api/chat/channels/" + f.teamChannel + "/messages"
 
 	newest := f.bob.expect(http.StatusOK, "GET", base+"?limit=3", nil)
-	if got := fmt.Sprint(bodies(newest)); got != "[m5 m6 m7]" || newest["has_more"] != true {
+	if got := fmt.Sprint(bodiesOf(newest, "messages")); got != "[m5 m6 m7]" || newest["has_more"] != true {
 		t.Fatalf("newest page: %s has_more=%v", got, newest["has_more"])
 	}
 	oldestOfPage := id(newest["messages"].([]any)[0].(obj))
 	older := f.bob.expect(http.StatusOK, "GET", base+"?limit=3&before="+oldestOfPage, nil)
-	if got := fmt.Sprint(bodies(older)); got != "[m2 m3 m4]" || older["has_more"] != true {
+	if got := fmt.Sprint(bodiesOf(older, "messages")); got != "[m2 m3 m4]" || older["has_more"] != true {
 		t.Fatalf("older page: %s has_more=%v", got, older["has_more"])
 	}
 	last := f.bob.expect(http.StatusOK, "GET", base+"?limit=3&before="+id(older["messages"].([]any)[0].(obj)), nil)
-	if got := fmt.Sprint(bodies(last)); got != "[m1]" || last["has_more"] != false {
+	if got := fmt.Sprint(bodiesOf(last, "messages")); got != "[m1]" || last["has_more"] != false {
 		t.Fatalf("last page: %s has_more=%v", got, last["has_more"])
 	}
 
@@ -297,7 +288,7 @@ func TestChatThreadsKeepRepliesOutOfTheChannel(t *testing.T) {
 	second := f.ada.reply(f.teamChannel, parent, "answer 2")
 
 	page := f.bob.expect(http.StatusOK, "GET", "/api/chat/channels/"+f.teamChannel+"/messages", nil)
-	if got := fmt.Sprint(bodies(page)); got != "[question unrelated]" {
+	if got := fmt.Sprint(bodiesOf(page, "messages")); got != "[question unrelated]" {
 		t.Errorf("channel shows %s", got)
 	}
 	shown := page["messages"].([]any)[0].(obj)

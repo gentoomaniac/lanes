@@ -289,7 +289,7 @@ func TestLosingBoardAccessDropsWatchesAndHidesNotifications(t *testing.T) {
 	}
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/comments", obj{"body": "after"})
 	f.addBoardMember(bob, "editor")
-	if got := e.notificationKinds(bob.id); !slices.Equal(got, []string{"board_member_added", "comment_added", "board_member_added"}) {
+	if got := e.notificationKindsInDB(bob.id); !slices.Equal(got, []string{"board_member_added", "comment_added", "board_member_added"}) {
 		t.Fatalf("notifications after rejoining: %v", got)
 	}
 }

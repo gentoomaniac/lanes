@@ -7,15 +7,6 @@ import (
 	"testing"
 )
 
-// commentBodies returns the bodies of a page of comments, oldest first.
-func commentBodies(page obj) []string {
-	var out []string
-	for _, c := range page["comments"].([]any) {
-		out = append(out, c.(obj)["body"].(string))
-	}
-	return out
-}
-
 func TestCardShowsTheNewestCommentsAndPagesBack(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -36,12 +27,12 @@ func TestCardShowsTheNewestCommentsAndPagesBack(t *testing.T) {
 	}
 
 	older := f.owner.expect(http.StatusOK, "GET", "/api/cards/"+cardID+"/comments?"+olderThan(shown[0].(obj)), nil)
-	if got := fmt.Sprint(commentBodies(older)); got != "[c1 c2 c3 c4 c5]" || older["has_more"] != false {
+	if got := fmt.Sprint(bodiesOf(older, "comments")); got != "[c1 c2 c3 c4 c5]" || older["has_more"] != false {
 		t.Errorf("older comments %s, has_more %v", got, older["has_more"])
 	}
 
 	small := f.owner.expect(http.StatusOK, "GET", "/api/cards/"+cardID+"/comments?limit=2", nil)
-	if got := fmt.Sprint(commentBodies(small)); got != "[c54 c55]" || small["has_more"] != true {
+	if got := fmt.Sprint(bodiesOf(small, "comments")); got != "[c54 c55]" || small["has_more"] != true {
 		t.Errorf("newest two comments %s, has_more %v", got, small["has_more"])
 	}
 	f.owner.expectStatus(http.StatusBadRequest, "GET", "/api/cards/"+cardID+"/comments?limit=51", nil)
@@ -68,7 +59,7 @@ func TestCommentPageBeforeADeletedCommentIsNotEmpty(t *testing.T) {
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/comments/"+id(newest), nil)
 
 	older := f.owner.expect(http.StatusOK, "GET", "/api/cards/"+cardID+"/comments?"+olderThan(newest), nil)
-	if got := fmt.Sprint(commentBodies(older)); got != "[c1 c2]" {
+	if got := fmt.Sprint(bodiesOf(older, "comments")); got != "[c1 c2]" {
 		t.Errorf("comments before the deleted one: %s", got)
 	}
 }
@@ -92,12 +83,12 @@ func TestChatRepliesArePagedLikeMessages(t *testing.T) {
 	}
 
 	newest := f.bob.expect(http.StatusOK, "GET", "/api/chat/messages/"+parent+"/replies?limit=2", nil)
-	if got := fmt.Sprint(bodies(newest)); got != "[r2 r3]" || newest["has_more"] != true {
+	if got := fmt.Sprint(bodiesOf(newest, "messages")); got != "[r2 r3]" || newest["has_more"] != true {
 		t.Fatalf("newest replies %s, has_more %v", got, newest["has_more"])
 	}
 	first := newest["messages"].([]any)[0].(obj)
 	older := f.bob.expect(http.StatusOK, "GET", "/api/chat/messages/"+parent+"/replies?before="+id(first), nil)
-	if got := fmt.Sprint(bodies(older)); got != "[r1]" || older["has_more"] != false {
+	if got := fmt.Sprint(bodiesOf(older, "messages")); got != "[r1]" || older["has_more"] != false {
 		t.Errorf("older replies %s, has_more %v", got, older["has_more"])
 	}
 }
