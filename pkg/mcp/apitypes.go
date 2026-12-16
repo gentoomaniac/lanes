@@ -88,11 +88,20 @@ type apiChecklist struct {
 	} `json:"items"`
 }
 
+type apiReaction struct {
+	Emoji string `json:"emoji"`
+	Count int    `json:"count"`
+	Users []struct {
+		Name string `json:"name"`
+	} `json:"users"`
+}
+
 type apiCardDetail struct {
 	apiCardSummary
-	BoardID     string     `json:"board_id"`
-	Description string     `json:"description"`
-	Labels      []apiLabel `json:"labels"`
+	Reactions   []apiReaction `json:"reactions"`
+	BoardID     string        `json:"board_id"`
+	Description string        `json:"description"`
+	Labels      []apiLabel    `json:"labels"`
 	Members     []struct {
 		UserID string `json:"user_id"`
 		Name   string `json:"name"`
@@ -105,6 +114,7 @@ type apiCardDetail struct {
 		CreatedAt string `json:"created_at"`
 		// Attachments are the files added through the comment box.
 		Attachments []attachmentOut `json:"attachments"`
+		Reactions   []apiReaction   `json:"reactions"`
 	} `json:"comments"`
 	Attachments []struct {
 		ID          string `json:"id"`

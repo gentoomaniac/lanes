@@ -68,11 +68,12 @@ is an error that asks for the id). Cards are addressed by id, which `get_board` 
 | `create_label`, `update_label` | Labels of a board: name and colour (green, yellow, orange, red, purple, blue, sky, lime, pink, gray) |
 | `search_cards` | Cards by words in title or description, optionally on one board |
 | `list_due_cards` | Open cards due in a date range (`from` inclusive, `to` exclusive) across all your boards, optionally only those assigned to you; at most 500, earliest first |
-| `get_card` | One card in full: description, checklists, latest comments (up to 50; `comments_total` is the card's `comment_count`; a comment lists the `attachments` added through its box), links, attachment metadata of the card |
+| `get_card` | One card in full: description, checklists, latest comments (up to 50; `comments_total` is the card's `comment_count`; a comment lists the `attachments` added through its box), reactions, links, attachment metadata of the card |
 | `create_card` | Card at the bottom of a list, with description, labels, due date, members |
 | `update_card` | Title, description, due date, labels and members (add/remove), archive |
 | `move_card` | To another list of the same board, at the top, bottom or an index |
 | `add_comment` | Comment on a card |
+| `react` | Add or remove your emoji reaction on a card, a comment or a chat message (`get_card` shows the reactions) |
 | `create_list`, `rename_list`, `archive_list` | List management |
 | `add_checklist`, `set_checklist_item` | Checklists; check, uncheck or add an item |
 | `list_link_types`, `link_cards` | Relations such as "blocks" between cards |

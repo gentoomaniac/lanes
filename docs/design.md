@@ -1704,6 +1704,9 @@ Emoji reactions to cards, card comments and chat messages (user, 2026-12-16).
 - **Offline reading.** The saved card and its first activity page carry the reactions, so saved
   boards show them. Offline nothing can be changed, `api.ts` refuses the write like any other.
   Chat is not saved, so neither are the reactions of messages.
+- **MCP.** The `react` tool adds or removes a reaction on a card, comment or chat message (the
+  caller's token decides, as everywhere); `get_card` lists the reactions of the card and its
+  comments (docs/mcp.md).
 
 ## Card links
 
