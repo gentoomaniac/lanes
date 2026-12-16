@@ -261,3 +261,8 @@
    card feed, watcher change notifications and the archive's "archived by" follow the setting;
    comments, mentions and notifications about you don't. Not kept offline. Reviewed by Sonnet
    and GPT 6.1 Sol (two rounds).
+57. **Settings pages with a sidebar** (2026-12-16, the user's screenshot of a settings sidebar).
+   `/settings/...` replaces the profile dialog and the team page: Personal (Profile, Activity,
+   Cards, Settings, Applications) and per team Boards, Members, Settings; a phone menu at narrow
+   widths; old team links redirect. New `GET /api/me/activity` and `GET /api/me/cards` follow
+   board access and the activity setting. Reviewed by Sonnet and GPT 6.1 Sol (endpoints).
