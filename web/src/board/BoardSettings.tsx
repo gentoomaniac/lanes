@@ -37,7 +37,7 @@ function Section({ title, sectionRef, children }: { title: string; sectionRef?: 
 
 /** `section` names the part to scroll to when the dialog opens. */
 export function BoardSettings({ section, onClose }: { section?: "people"; onClose: () => void }) {
-  const { view, isOwner, canEdit, setView, reload, setArchiveOrigin, setActivityOpen } = useBoard();
+  const { view, isOwner, canEdit, setView, patchBoard, reload, setArchiveOrigin, setActivityOpen } = useBoard();
   const { user } = useSession();
   const attempt = useAttempt();
   const confirm = useConfirm();
@@ -57,8 +57,7 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
 
   const changeBackground = (background: string) =>
     attempt(async () => {
-      const updated = await api.patch<Board>(`/boards/${boardId}`, { background });
-      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+      await patchBoard({ background });
       await loadPhotos(); // which photo is in use decides what can be deleted
     });
 
@@ -77,26 +76,16 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
     });
 
   const changeArchiveLane = (showArchiveLane: boolean) =>
-    attempt(async () => {
-      const updated = await api.patch<Board>(`/boards/${boardId}`, { show_archive_lane: showArchiveLane });
-      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
-    });
+    attempt(() => patchBoard({ show_archive_lane: showArchiveLane }));
 
   const changeTemplate = (isTemplate: boolean) =>
-    attempt(async () => {
-      const updated = await api.patch<Board>(`/boards/${boardId}`, { is_template: isTemplate });
-      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
-    });
+    attempt(() => patchBoard({ is_template: isTemplate }));
 
   const changeActivityVisibility = (change: Partial<ActivityVisibility>) =>
-    attempt(async () => {
-      const updated = await api.patch<Board>(`/boards/${boardId}`, { activity_visibility: change });
-      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
-    });
+    attempt(() => patchBoard({ activity_visibility: change }));
 
   const changeVisibility = async (visibility: Visibility) => {
-    const updated = await api.patch<Board>(`/boards/${boardId}`, { visibility });
-    setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+    await patchBoard({ visibility });
     setPendingVisibility(null);
   };
 

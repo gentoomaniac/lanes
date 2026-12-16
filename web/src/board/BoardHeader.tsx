@@ -7,29 +7,21 @@ import { InlineEdit } from "../components/InlineEdit";
 import { Popover } from "../components/Popover";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_ICONS, VISIBILITY_LABELS, VISIBILITY_NAMES } from "../components/visibility";
 import { useSession } from "../session";
-import type { Board, Visibility } from "../types";
-import { useBoard } from "./BoardContext";
+import type { Visibility } from "../types";
+import { useAttempt, useBoard } from "./BoardContext";
 import { setWatching } from "./watching";
 import { BoardFilter } from "./BoardFilter";
 import { BoardMembers } from "./BoardMembers";
 import { BoardSettings } from "./BoardSettings";
 
 export function BoardHeader() {
-  const { view, canEdit, isOwner, canWatch, setView, showError, settings, setSettings, viewKind, setViewKind } = useBoard();
+  const { view, canEdit, isOwner, canWatch, setView, patchBoard, showError, settings, setSettings, viewKind, setViewKind } = useBoard();
   const { user } = useSession();
+  const attempt = useAttempt();
   const { board } = view;
 
   // The visibility waiting for the owner's confirmation.
   const [pendingVisibility, setPendingVisibility] = useState<Visibility | null>(null);
-
-  const patchBoard = async (patch: Partial<Pick<Board, "title">>) => {
-    try {
-      const updated = await api.patch<Board>(`/boards/${board.id}`, patch);
-      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
-    } catch (e) {
-      showError(errorMessage(e));
-    }
-  };
 
   const toggleStar = async () => {
     setView((current) => ({ ...current, board: { ...current.board, starred: !board.starred } }));
@@ -61,7 +53,7 @@ export function BoardHeader() {
   return (
     <header className="board-header">
       <h1 className="board-title">
-        <InlineEdit label="board title" value={board.title} isReadOnly={!canEdit} onSave={(title) => void patchBoard({ title })} />
+        <InlineEdit label="board title" value={board.title} isReadOnly={!canEdit} onSave={(title) => void attempt(() => patchBoard({ title }))} />
       </h1>
       {board.is_template && (
         <span className="board-template-badge" title="New boards can be made from this board">
@@ -140,8 +132,7 @@ export function BoardHeader() {
           next={pendingVisibility}
           onCancel={() => setPendingVisibility(null)}
           onConfirm={async () => {
-            const updated = await api.patch<Board>(`/boards/${board.id}`, { visibility: pendingVisibility });
-            setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+            await patchBoard({ visibility: pendingVisibility });
             setPendingVisibility(null);
           }}
         />
