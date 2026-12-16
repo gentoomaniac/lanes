@@ -334,13 +334,6 @@ func (s *Server) workOutCardLinks(ctx context.Context) bool {
 	}
 }
 
-func truncate(text string, maxBytes int) string {
-	if len(text) > maxBytes {
-		return text[:maxBytes]
-	}
-	return text
-}
-
 func nonEmpty(values []string) []string {
 	kept := values[:0]
 	for _, value := range values {
@@ -418,7 +411,7 @@ func (s *Server) recordFailedLinkPreview(ctx context.Context, job previewJob, fe
 			 RETURNING coalesce((SELECT o.image_key FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), ''),
 			           coalesce((SELECT o.favicon_key FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), ''),
 			           coalesce((SELECT o.error IS NULL FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), false)`,
-			job.BoardID, job.URL, time.Now().Add(linkPreviewFailureTTL), truncate(fetchErr.Error(), 300)).Scan(&imageKey, &faviconKey, &wasShowing)
+			job.BoardID, job.URL, time.Now().Add(linkPreviewFailureTTL), clipText(fetchErr.Error(), 300)).Scan(&imageKey, &faviconKey, &wasShowing)
 		if err != nil || !wasShowing {
 			return err
 		}
