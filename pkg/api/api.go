@@ -247,6 +247,7 @@ func (s *Server) registerRoutes() {
 	s.registerChecklistRoutes()
 	s.registerCommentRoutes()
 	s.registerCardActivityRoutes()
+	s.registerBoardActivityRoutes()
 	s.registerAttachmentRoutes()
 	s.registerAvatarRoutes()
 	s.registerLinkPreviewRoutes()

@@ -40,7 +40,8 @@ func (s *Server) registerCardActivityRoutes() {
 }
 
 // listCardActivity merges the card's comments with its recorded changes, read like comments
-// (anyone who can read the card), except that the changes are for editors only. The comment_added
+// (anyone who can read the card), except that the changes are for those the board's activity
+// setting lets see them. The comment_added
 // activity rows are left out: the comment itself is in the feed, and it follows edits and deletes.
 func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *user) error {
 	cardID, err := pathID(r, "id")
@@ -55,22 +56,9 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	// The cursor is the oldest item the client has: its id (a comment's is a uuid, a recorded
-	// change's a number) and its time. Carrying the time keeps the paging going when that
-	// item has been deleted meanwhile.
-	before := r.URL.Query().Get("before")
-	var beforeAt *time.Time
-	if before != "" {
-		if _, numberErr := strconv.ParseInt(before, 10, 64); numberErr != nil {
-			if uuidErr := (&pgtype.UUID{}).Scan(before); uuidErr != nil {
-				return badRequest("before must be an id")
-			}
-		}
-		at, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("before_at"))
-		if err != nil {
-			return badRequest("before_at must be the RFC 3339 time of the item before points to")
-		}
-		beforeAt = &at
+	before, beforeAt, err := activityCursor(r)
+	if err != nil {
+		return err
 	}
 	userID := ""
 	if me != nil {
@@ -80,9 +68,11 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	// Until the board owner can set who sees the activity, the planned default holds: editors
-	// and above see the changes, everyone else only the comments.
-	onlyComments := r.URL.Query().Get("only") == "comments" || role < roleEditor
+	maySeeChanges, err := s.canSeeBoardActivity(r.Context(), boardID, role)
+	if err != nil {
+		return err
+	}
+	onlyComments := r.URL.Query().Get("only") == "comments" || !maySeeChanges
 	rows, err := s.db.Query(r.Context(), `
 		WITH feed AS (
 		  SELECT co.id::text, 'comment' AS kind, co.user_id, co.created_at, co.body, co.edited_at, NULL::jsonb AS data
@@ -108,4 +98,24 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	}
 	writeJSON(w, http.StatusOK, page)
 	return nil
+}
+
+// activityCursor reads the position a page continues from: the oldest item the client has, by
+// its id (a comment's is a uuid, a recorded change's a number) and its time. Carrying the time
+// keeps the paging going when that item has been deleted meanwhile. Both are empty or both given.
+func activityCursor(r *http.Request) (before string, beforeAt *time.Time, err error) {
+	before = r.URL.Query().Get("before")
+	if before == "" {
+		return "", nil, nil
+	}
+	if _, numberErr := strconv.ParseInt(before, 10, 64); numberErr != nil {
+		if uuidErr := (&pgtype.UUID{}).Scan(before); uuidErr != nil {
+			return "", nil, badRequest("before must be an id")
+		}
+	}
+	at, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("before_at"))
+	if err != nil {
+		return "", nil, badRequest("before_at must be the RFC 3339 time of the item before points to")
+	}
+	return before, &at, nil
 }

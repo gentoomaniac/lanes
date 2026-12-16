@@ -53,7 +53,7 @@ var dueSoonSQL = `
 	  INSERT INTO activity (board_id, card_id, kind, data)
 	  SELECT c.board_id, d.card_id, 'card_due_soon', jsonb_build_object('due_at', d.due_at)
 	  FROM due d JOIN cards c ON c.id = d.card_id
-	  RETURNING id, board_id, team_id, card_id, chat_message_id, user_id
+	  RETURNING id, board_id, team_id, card_id, chat_message_id, user_id, kind
 	), inserted AS (
 	  INSERT INTO notifications (user_id, activity_id)
 	  SELECT cm.user_id, a.id FROM a JOIN card_members cm ON cm.card_id = a.card_id

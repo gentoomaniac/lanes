@@ -28,7 +28,8 @@ type archivedBy struct {
 type archivedCard struct {
 	cardSummary
 	ListTitle string `json:"list_title"`
-	// ArchivedAt is the time of the last card_archived activity, else of the last change.
+	// ArchivedAt is the time of the last card_archived activity, else of the last change; the
+	// activity is only read for those the board's activity setting lets see it.
 	ArchivedAt time.Time `json:"archived_at"`
 	// ArchivedBy is null when the activity log has no entry or its user is gone.
 	ArchivedBy *archivedBy `json:"archived_by"`
@@ -63,7 +64,12 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {
+	role, err := s.requireBoardRole(r.Context(), me, boardID, roleReader)
+	if err != nil {
+		return err
+	}
+	showsArchiver, err := s.canSeeBoardActivity(r.Context(), boardID, role)
+	if err != nil {
 		return err
 	}
 	query := r.URL.Query()
@@ -79,13 +85,13 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 	page := archivedPage{Lists: []archivedList{}, Cards: []archivedCard{}}
 	switch query.Get("kind") {
 	case "cards":
-		page.Cards, page.Next, err = s.archivedCards(r, boardID, titlePattern, before, limit, false)
+		page.Cards, page.Next, err = s.archivedCards(r, boardID, titlePattern, before, limit, false, showsArchiver)
 	case "lists":
 		page.Lists, page.Next, err = s.archivedLists(r, boardID, titlePattern, before, limit)
 	case "":
 		var moreLists, moreCards *string
 		if page.Lists, moreLists, err = s.archivedLists(r, boardID, "%", "", legacyArchiveLimit); err == nil {
-			page.Cards, moreCards, err = s.archivedCards(r, boardID, "%", "", legacyArchiveLimit, true)
+			page.Cards, moreCards, err = s.archivedCards(r, boardID, "%", "", legacyArchiveLimit, true, showsArchiver)
 		}
 		page.Truncated = moreLists != nil || moreCards != nil
 	default:
@@ -99,7 +105,7 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 }
 
 // archivedCards pages by (archived_at, id); the cursor is "<archived_at>,<id>".
-func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before string, limit int, withCardsOfArchivedLists bool) ([]archivedCard, *string, error) {
+func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before string, limit int, withCardsOfArchivedLists, showsArchiver bool) ([]archivedCard, *string, error) {
 	var beforeAt *time.Time
 	var beforeID *string
 	if before != "" {
@@ -115,7 +121,8 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 		`SELECT page.id, page.list_title, page.archived_at, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`
 		 FROM (
 		   SELECT id, list_title, archived_at, archiver_id FROM (
-		     SELECT c.id, l.title AS list_title, coalesce(ar.created_at, c.updated_at) AS archived_at, ar.user_id AS archiver_id
+		     SELECT c.id, l.title AS list_title, coalesce(CASE WHEN $7 THEN ar.created_at END, c.updated_at) AS archived_at,
+		            CASE WHEN $7 THEN ar.user_id END AS archiver_id
 		     FROM cards c JOIN lists l ON l.id = c.list_id
 		     LEFT JOIN LATERAL (SELECT a.created_at, a.user_id FROM activity a
 		                        WHERE a.card_id = c.id AND a.kind = 'card_archived'
@@ -126,7 +133,7 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 		   ORDER BY archived_at DESC, id DESC LIMIT $5
 		 ) page LEFT JOIN users u ON u.id = page.archiver_id
 		 ORDER BY page.archived_at DESC, page.id DESC`,
-		boardID, titlePattern, beforeAt, beforeID, limit+1, withCardsOfArchivedLists)
+		boardID, titlePattern, beforeAt, beforeID, limit+1, withCardsOfArchivedLists, showsArchiver)
 	if err != nil {
 		return nil, nil, err
 	}

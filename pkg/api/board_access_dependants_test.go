@@ -53,6 +53,8 @@ func TestNotificationsStopWhenAMemberTeamLeavesTheBoard(t *testing.T) {
 	t.Parallel()
 	f := newTeamBoardFixture(t)
 	f.ada.expect(http.StatusCreated, "POST", f.teamsPath, obj{"team_id": f.teamID, "role": "viewer"})
+	// Viewers are notified of changes only when the board's activity setting lets them see them.
+	f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"activity_visibility": obj{"viewers": true}})
 	f.bob.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+f.boardID+"/watch", nil)
 	list := id(f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "To do"}))
 	f.ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "News"})
