@@ -298,9 +298,6 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 		}
 	}
 
-	// The answer is read with the context of the request, not with the deadline of the copy: a copy
-	// that committed just before it must not answer with an error and invite a second try.
-	answerCtx := r.Context()
 	// A template the caller cannot read is a 404; the board is share-locked, and the access checked again, in the transaction.
 	var templateID string
 	var plan txPlan
@@ -320,6 +317,7 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 		plan.SharedBoards = []string{templateID}
 	}
 	var boardID string
+	var created board
 	plan.Teams = rowLocks{}
 	if body.OwnerTeamID != nil {
 		plan.Teams.raise(*body.OwnerTeamID, lockShare)
@@ -382,15 +380,14 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 		if err := autoWatch(r.Context(), tx, settingWatchCreatedBoards, me.ID, "board", boardID, boardID); err != nil {
 			return err
 		}
+		if created, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
+			return err
+		}
 		if body.OwnerTeamID != nil {
 			return notifyChannelsChanged(r, tx, "")
 		}
 		return notifyChannelsChanged(r, tx, me.ID)
 	})
-	if err != nil {
-		return err
-	}
-	created, err := s.loadBoard(answerCtx, me.ID, boardID)
 	if err != nil {
 		return err
 	}
@@ -414,12 +411,13 @@ func checkVisibility(visibility string) error {
 }
 
 // loadBoard reads the board row; viewerID may be empty (logged out) and only affects "starred".
-func (s *Server) loadBoard(ctx context.Context, viewerID, boardID string) (board, error) {
+// A change calls it with its transaction, so that the answer is what the access check saw.
+func (s *Server) loadBoard(ctx context.Context, db querier, viewerID, boardID string) (board, error) {
 	var viewerParam *string
 	if viewerID != "" {
 		viewerParam = &viewerID
 	}
-	return scanBoard(s.db.QueryRow(ctx, `SELECT `+boardColumns+` FROM boards b WHERE b.id = $2`, viewerParam, boardID))
+	return scanBoard(db.QueryRow(ctx, `SELECT `+boardColumns+` FROM boards b WHERE b.id = $2`, viewerParam, boardID))
 }
 
 func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -436,7 +434,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 		viewerID = me.ID
 	}
 	view := boardView{MyRole: role.String()}
-	if view.Board, err = s.loadBoard(r.Context(), viewerID, boardID); err != nil {
+	if view.Board, err = s.loadBoard(r.Context(), s.db, viewerID, boardID); err != nil {
 		return err
 	}
 	view.CanSeeActivity = view.Board.ActivityVisibility.shownTo(role)
@@ -564,6 +562,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		}
 	}
 
+	var updated board
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if isPublishing {
 			if err := requireSudoTx(r, tx, me); err != nil {
@@ -607,15 +606,14 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := recordBoardSettingChanges(r.Context(), tx, boardID, before, false); err != nil {
 			return err
 		}
+		if updated, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
+			return err
+		}
 		if err := notify(r, tx, event{BoardID: boardID, Type: "board.updated"}); err != nil {
 			return err
 		}
 		return notifyChannelsChanged(r, tx, "")
 	})
-	if err != nil {
-		return err
-	}
-	updated, err := s.loadBoard(r.Context(), me.ID, boardID)
 	if err != nil {
 		return err
 	}

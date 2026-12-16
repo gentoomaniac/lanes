@@ -214,11 +214,15 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		plan.Warnings = append(plan.Warnings, backgroundWarning)
 	}
 	target := importTarget(me.ID, options.OwnerTeamID, options.Visibility)
+	var imported board
 	err = s.inTxPlanned(r.Context(), importPlan(me.ID, mappedUserIDs, options.OwnerTeamID), func(tx pgx.Tx) error {
 		if err := checkImportAccess(r.Context(), tx, me.ID, options.OwnerTeamID, mappedUserIDs); err != nil {
 			return err
 		}
 		if err := trelloimport.Import(r.Context(), tx, plan, target); err != nil {
+			return err
+		}
+		if imported, err = s.loadBoard(r.Context(), tx, me.ID, plan.BoardID); err != nil {
 			return err
 		}
 		if options.OwnerTeamID != nil || len(plan.BoardMemberIDs) > 0 {
@@ -231,10 +235,6 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 
-	imported, err := s.loadBoard(r.Context(), me.ID, plan.BoardID)
-	if err != nil {
-		return err
-	}
 	writeJSON(w, http.StatusCreated, trelloImportResult{Board: imported, Warnings: append([]string{}, plan.Warnings...)})
 	return nil
 }
