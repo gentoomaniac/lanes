@@ -56,8 +56,8 @@ func TestNotificationsStopWhenAMemberTeamLeavesTheBoard(t *testing.T) {
 	// Viewers are notified of changes only when the board's activity setting lets them see them.
 	f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"activity_visibility": obj{"viewers": true}})
 	f.bob.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+f.boardID+"/watch", nil)
-	list := id(f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "To do"}))
-	f.ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "News"})
+	list := createList(f.ada, f.boardID, "To do")
+	createCard(f.ada, list, "News")
 	f.e.expectKinds(f.bob, "team_member_added", "list_created", "card_created")
 
 	f.ada.expectStatus(http.StatusNoContent, "DELETE", f.teamsPath+"/"+f.teamID, nil)
@@ -65,7 +65,7 @@ func TestNotificationsStopWhenAMemberTeamLeavesTheBoard(t *testing.T) {
 	if shown := notificationsOf(f.bob, ""); len(shown) != 1 || shown[0]["kind"] != "team_member_added" || unreadCount(f.bob) != 1 {
 		t.Fatalf("after losing access: %v unread, %v", unreadCount(f.bob), shown)
 	}
-	f.ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "More news"})
+	createCard(f.ada, list, "More news")
 	if got := unreadCount(f.bob); got != 1 {
 		t.Fatalf("somebody without access is notified again: %v", got)
 	}

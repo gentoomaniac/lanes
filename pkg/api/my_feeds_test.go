@@ -13,7 +13,7 @@ func TestMyActivityListsOnlyMyOwnChangesAndPages(t *testing.T) {
 	editor := e.register("editor")
 	f.addBoardMember(editor, "editor")
 	ownerCard := f.addCard(f.todo, "Owner's")
-	mine := id(editor.expect(http.StatusCreated, "POST", "/api/lists/"+f.todo+"/cards", obj{"title": "Mine"}))
+	mine := createCard(editor, f.todo, "Mine")
 	editor.expect(http.StatusOK, "POST", "/api/cards/"+mine+"/move", obj{"list_id": f.done, "index": 0})
 	editor.expect(http.StatusCreated, "POST", "/api/cards/"+ownerCard+"/comments", obj{"body": "hello"})
 
@@ -53,7 +53,7 @@ func TestMyActivityFollowsAccessAndTheBoardSetting(t *testing.T) {
 	f := newBoardFixture(e)
 	editor := e.register("editor")
 	f.addBoardMember(editor, "editor")
-	editor.expect(http.StatusCreated, "POST", "/api/lists/"+f.todo+"/cards", obj{"title": "Mine"})
+	createCard(editor, f.todo, "Mine")
 	count := func() int { return len(editor.expect(http.StatusOK, "GET", "/api/me/activity", nil)["items"].([]any)) }
 	if got := count(); got != 1 {
 		t.Fatalf("editor sees %d changes by default, want 1", got)

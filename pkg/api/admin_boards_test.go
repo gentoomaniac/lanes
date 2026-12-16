@@ -31,8 +31,8 @@ func newAdminBoardsFixture(t *testing.T) adminBoardsFixture {
 	f := adminBoardsFixture{e: e, listPath: "/api/admin/boards"}
 	f.ada, f.bob, f.eve = e.register("ada"), e.register("bob"), e.register("eve")
 	f.boardID = createBoard(f.bob, obj{"title": secretBoardTitle})
-	list := id(f.bob.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "To do"}))
-	f.cardID = id(f.bob.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": secretCardTitle}))
+	list := createList(f.bob, f.boardID, "To do")
+	f.cardID = createCard(f.bob, list, secretCardTitle)
 	f.boardPath = f.listPath + "/" + f.boardID
 	return f
 }

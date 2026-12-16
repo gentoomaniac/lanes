@@ -69,7 +69,7 @@ func TestFanOutReachesWatchersThroughCardListAndBoard(t *testing.T) {
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/comments", obj{"body": "hello"})
 	f.owner.expect(http.StatusOK, "POST", "/api/cards/"+card+"/move", obj{"list_id": f.done, "index": 0})
 	f.addCard(f.todo, "another")
-	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "Later"})
+	createList(f.owner, f.boardID, "Later")
 
 	e.expectKinds(onCard, "board_member_added", "comment_added", "card_moved")
 	// The list watcher saw the comment and the new card in its list, but not the move to the

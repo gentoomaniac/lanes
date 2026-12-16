@@ -32,8 +32,8 @@ func TestBotSummariesNameTheOwnerAndTheTeamForThoseWhoMayKnow(t *testing.T) {
 	for _, member := range []string{bob.id, personalBot, teamBot} {
 		ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": member, "role": "editor"})
 	}
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "To do"}))
-	card := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "Ship"}))
+	list := createList(ada, board, "To do")
+	card := createCard(ada, list, "Ship")
 	ada.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+personalBot, nil)
 	for _, token := range []string{personalToken, teamToken} {
 		if status, out := e.withToken(token, "POST", "/api/cards/"+card+"/comments", obj{"body": "on it"}); status != http.StatusCreated {
@@ -116,8 +116,8 @@ func TestVisitorsSeeABotWithoutItsOwner(t *testing.T) {
 	board := createBoard(ada, obj{"title": "Public"})
 	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+board, ada.makeWorld())
 	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": botID, "role": "editor"})
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "To do"}))
-	card := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "Ship"}))
+	list := createList(ada, board, "To do")
+	card := createCard(ada, list, "Ship")
 	e.withToken(token, "POST", "/api/cards/"+card+"/comments", obj{"body": "hello"})
 
 	comments := e.newClient().expect(http.StatusOK, "GET", "/api/cards/"+card+"/comments", nil)["comments"].([]any)
@@ -138,9 +138,9 @@ func TestBotBadgeInBoardActivityChatNotificationsAndAdminList(t *testing.T) {
 	for _, member := range []string{bob.id, botID} {
 		ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": member, "role": "editor"})
 	}
-	todo := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "To do"}))
-	done := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "Done"}))
-	card := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+todo+"/cards", obj{"title": "Ship"}))
+	todo := createList(ada, board, "To do")
+	done := createList(ada, board, "Done")
+	card := createCard(ada, todo, "Ship")
 	bob.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/watch", nil)
 	if status, out := e.withToken(token, "POST", "/api/cards/"+card+"/move", obj{"list_id": done, "index": 0}); status != http.StatusOK {
 		t.Fatalf("bot move: %d %v", status, out)
@@ -217,8 +217,8 @@ func TestComment201OfABotCarriesItsBadge(t *testing.T) {
 	botID, token := newBot(t, e, ada, "Triage", "")
 	board := createBoard(ada, obj{"title": "Work"})
 	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": botID, "role": "editor"})
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "To do"}))
-	card := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "Ship"}))
+	list := createList(ada, board, "To do")
+	card := createCard(ada, list, "Ship")
 	status, created := e.withToken(token, "POST", "/api/cards/"+card+"/comments", obj{"body": "hi"})
 	if status != http.StatusCreated {
 		t.Fatalf("comment: %d %v", status, created)

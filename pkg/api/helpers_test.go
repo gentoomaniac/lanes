@@ -235,6 +235,24 @@ func (c *client) expectStatus(status int, method, path string, body any) {
 
 func id(o obj) string { return o["id"].(string) }
 
+// createBoard creates a board with the given fields (at least a title) and returns its id.
+func createBoard(c *client, fields obj) string {
+	c.t.Helper()
+	return id(c.expect(http.StatusCreated, "POST", "/api/boards", fields))
+}
+
+// createList adds a list to the board and returns its id.
+func createList(c *client, boardID, title string) string {
+	c.t.Helper()
+	return id(c.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/lists", obj{"title": title}))
+}
+
+// createCard adds a card to the list and returns its id.
+func createCard(c *client, listID, title string) string {
+	c.t.Helper()
+	return id(c.expect(http.StatusCreated, "POST", "/api/lists/"+listID+"/cards", obj{"title": title}))
+}
+
 func path(format string, args ...any) string { return fmt.Sprintf(format, args...) }
 
 // makeWorld is the body that makes a board public; registered clients are in sudo mode.

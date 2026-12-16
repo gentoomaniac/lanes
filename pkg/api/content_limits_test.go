@@ -104,7 +104,7 @@ func TestBoardsAndCardsHaveBudgets(t *testing.T) {
 		o.Budgets = budgets.Counts{OpenCardsPerBoard: 2, ListsPerBoard: 3, LabelsPerBoard: 7, LabelsPerCard: 1, MembersPerCard: 1, ChecklistsPerCard: 1, ChecklistItemsPerCard: 2, AttachmentsPerCard: 1}
 	}))
 	f := newBoardFixture(e) // two lists, six default labels
-	archived := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "Old"}))
+	archived := createList(f.owner, f.boardID, "Old")
 	f.owner.expect(http.StatusBadRequest, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "one too many"})
 	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/labels", obj{"name": "last", "color": "red"})
 	f.owner.expect(http.StatusBadRequest, "POST", "/api/boards/"+f.boardID+"/labels", obj{"name": "too many", "color": "red"})

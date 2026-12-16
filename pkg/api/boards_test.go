@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-func createBoard(c *client, fields obj) string {
-	c.t.Helper()
-	return id(c.expect(http.StatusCreated, "POST", "/api/boards", fields))
-}
-
 func TestNewBoardHasDefaultLabelsAndCreatorIsOwner(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

@@ -48,7 +48,7 @@ func TestArchivedSearchAndPagination(t *testing.T) {
 	}
 	f.addCard(f.todo, "still open")
 	for _, title := range []string{"Old A", "Old B", "Old C"} {
-		f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/lists", obj{"title": title})
+		createList(f.owner, f.boardID, title)
 	}
 	lists := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["lists"].([]any)
 	for _, l := range lists[2:] {

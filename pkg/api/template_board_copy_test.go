@@ -29,7 +29,7 @@ func newTemplateBoard(e *env) templateBoard {
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+t.dated+"/comments", obj{"body": "done early"})
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+f.addCard(f.done, "Dropped"), obj{"archived": true})
 
-	t.archivedList = id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "Old"}))
+	t.archivedList = createList(f.owner, f.boardID, "Old")
 	f.addCard(t.archivedList, "Hidden by its list")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+t.archivedList, obj{"archived": true})
 	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.done, obj{"is_done": true})

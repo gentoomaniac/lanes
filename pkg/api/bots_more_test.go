@@ -47,8 +47,8 @@ func TestDeletedBotKeepsWhatItWrote(t *testing.T) {
 	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": botID, "role": "member"})
 	board := id(ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Team board", "owner_team_id": team}))
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "Todo"}))
-	card := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "Card"}))
+	list := createList(ada, board, "Todo")
+	card := createCard(ada, list, "Card")
 	ada.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+botID, nil)
 
 	channel := chatChannelOfTeam(t, ada, team)
@@ -104,8 +104,8 @@ func TestDeletingATeamKeepsWhatItsBotsWrote(t *testing.T) {
 	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 	botID, token := newBot(t, e, ada, "Deploy", team)
 	board := id(ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Elsewhere"}))
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "Todo"}))
-	card := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "Card"}))
+	list := createList(ada, board, "Todo")
+	card := createCard(ada, list, "Card")
 	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": botID, "role": "editor"})
 	if status, _ := e.withToken(token, "POST", "/api/cards/"+card+"/comments", obj{"body": "deployed"}); status != http.StatusCreated {
 		t.Fatalf("bot comments: %d", status)
@@ -250,7 +250,7 @@ func TestEndedCredentialsStopRequestsThatAreStillSending(t *testing.T) {
 	ada := e.register("ada")
 	botID := id(ada.expect(http.StatusCreated, "POST", "/api/bots", obj{"name": "Writer"}))
 	board := id(ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Plans"}))
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "Todo"}))
+	list := createList(ada, board, "Todo")
 	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": botID, "role": "editor"})
 
 	tests := []struct {
@@ -332,8 +332,8 @@ func TestDeletedBotsCannotBeAddedAgain(t *testing.T) {
 	}
 	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 	board := id(ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Plans", "visibility": "instance"}))
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "Todo"}))
-	card := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "Card"}))
+	list := createList(ada, board, "Todo")
+	card := createCard(ada, list, "Card")
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/bots/"+botID, nil)
 
 	for _, who := range []obj{{"user_id": botID}, {"email": email}} {
@@ -403,7 +403,7 @@ func TestCredentialThatEndsWhileTheWriteWaitsStopsIt(t *testing.T) {
 	ada := e.register("ada")
 	botID, token := newBot(t, e, ada, "Writer", "")
 	board := id(ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Plans"}))
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "Todo"}))
+	list := createList(ada, board, "Todo")
 	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": botID, "role": "editor"})
 	// The first request of the bot writes last_active_at and last_used_at; later ones within the
 	// minute do not touch the row before the transaction.

@@ -115,8 +115,8 @@ func TestWorkspaceCardsScopeByPersonalAndTeamBoards(t *testing.T) {
 
 	addCardOn := func(owner *client, board obj, title string) {
 		boardID := createBoard(owner, board)
-		listID := id(owner.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/lists", obj{"title": "To do"}))
-		owner.expect(http.StatusCreated, "POST", "/api/lists/"+listID+"/cards", obj{"title": title})
+		listID := createList(owner, boardID, "To do")
+		createCard(owner, listID, title)
 	}
 	addCardOn(ada, obj{"title": "Mine"}, "personal card")
 	addCardOn(ada, obj{"title": "Crew board", "owner_team_id": teamID}, "crew card")

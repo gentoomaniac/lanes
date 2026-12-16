@@ -61,8 +61,8 @@ func newReactionFixture(t *testing.T) reactionFixture {
 	f.boardID = createBoard(f.ada, obj{"title": "Secret"})
 	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": f.eve.id, "role": "editor"})
 	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": f.vic.id, "role": "viewer"})
-	listID := id(f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "To do"}))
-	f.cardID = id(f.ada.expect(http.StatusCreated, "POST", "/api/lists/"+listID+"/cards", obj{"title": "Plan"}))
+	listID := createList(f.ada, f.boardID, "To do")
+	f.cardID = createCard(f.ada, listID, "Plan")
 	f.commentID = id(f.ada.expect(http.StatusCreated, "POST", "/api/cards/"+f.cardID+"/comments", obj{"body": "first"}))
 	f.boardChannel = f.ada.channelNamed("Secret")
 	f.messageID = id(f.ada.say(f.boardChannel, "hello"))
@@ -340,8 +340,8 @@ func TestReactionsDisappearWithTheirItem(t *testing.T) {
 
 	// Deleting the board and a person's account takes their reactions along.
 	secondBoard := createBoard(f.ada, obj{"title": "Second"})
-	list := id(f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+secondBoard+"/lists", obj{"title": "L"}))
-	card := id(f.ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "C"}))
+	list := createList(f.ada, secondBoard, "L")
+	card := createCard(f.ada, list, "C")
 	comment := id(f.ada.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/comments", obj{"body": "x"}))
 	f.ada.react("PUT", reactionPath("cards", card, "👍"))
 	f.ada.react("PUT", reactionPath("comments", comment, "👍"))

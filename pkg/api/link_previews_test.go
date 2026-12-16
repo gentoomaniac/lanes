@@ -320,8 +320,8 @@ func TestPreviewsAreCachedPerBoardAndHiddenWhenExpired(t *testing.T) {
 	// Another board with the same address gets a fetch of its own: nothing cached for one board
 	// is shown on another.
 	otherBoard := createBoard(f.owner, obj{"title": "Other"})
-	otherList := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+otherBoard+"/lists", obj{"title": "L"}))
-	otherCard := id(f.owner.expect(http.StatusCreated, "POST", "/api/lists/"+otherList+"/cards", obj{"title": address}))
+	otherList := createList(f.owner, otherBoard, "L")
+	otherCard := createCard(f.owner, otherList, address)
 	f.waitForPreviews(otherCard, 1)
 	var rows int
 	f.e.pool.QueryRow(t.Context(), `SELECT count(*) FROM link_previews WHERE url = $1`, address).Scan(&rows)
