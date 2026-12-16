@@ -11,5 +11,6 @@ ALTER TABLE oidc_logins ADD COLUMN session_id uuid REFERENCES sessions (id) ON D
 ALTER TABLE oidc_logins ADD CHECK ((purpose = 'login') = (session_id IS NULL));
 
 -- +goose Down
+-- Lossy: the pending links and re-authentications the Up deleted (they lived minutes) stay gone.
 ALTER TABLE oidc_logins DROP COLUMN session_id;
 ALTER TABLE sessions DROP COLUMN id;

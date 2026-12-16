@@ -11,6 +11,6 @@ CREATE INDEX activity_chat_message_created_idx ON activity (created_at) WHERE ki
 CREATE INDEX users_browser_chat_messages_idx ON users (id) WHERE browser_chat_messages;
 
 -- +goose Down
--- Only the default is restored: users who were switched off by the update above stay off.
+-- Lossy: only the default is restored: users who were switched off by the update above stay off.
 DROP INDEX users_browser_chat_messages_idx, activity_chat_message_created_idx;
 ALTER TABLE users ALTER COLUMN browser_chat_messages SET DEFAULT true;

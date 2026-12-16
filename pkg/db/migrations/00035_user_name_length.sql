@@ -5,4 +5,5 @@ UPDATE users SET name = coalesce(nullif(btrim(left(name, 100)), ''), 'User') WHE
 ALTER TABLE users ADD CONSTRAINT users_name_length CHECK (char_length(name) <= 100);
 
 -- +goose Down
+-- Lossy: only the limit goes; the names the Up cut stay cut.
 ALTER TABLE users DROP CONSTRAINT users_name_length;

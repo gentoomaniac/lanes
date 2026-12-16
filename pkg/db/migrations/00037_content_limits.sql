@@ -39,6 +39,7 @@ ALTER TABLE comments ADD CONSTRAINT comments_body_length CHECK (char_length(body
 ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_body_length CHECK (char_length(body) <= 65536);
 
 -- +goose Down
+-- Lossy: only the limits go; the texts the Up cut and the external emails it cleared stay as they are.
 ALTER TABLE users DROP CONSTRAINT users_email_length;
 ALTER TABLE external_identities DROP CONSTRAINT external_identities_email_length;
 ALTER TABLE teams DROP CONSTRAINT teams_name_length;

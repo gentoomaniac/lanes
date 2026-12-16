@@ -17,6 +17,7 @@ ALTER TABLE boards ADD CONSTRAINT boards_background_shape
 ALTER TABLE users ADD CONSTRAINT users_color_theme_length CHECK (char_length(color_theme) <= 40);
 
 -- +goose Down
+-- Lossy: only the checks go; the colors the Up replaced stay replaced.
 ALTER TABLE labels DROP CONSTRAINT labels_color_shape;
 ALTER TABLE cards DROP CONSTRAINT cards_cover_color_shape;
 ALTER TABLE users DROP CONSTRAINT users_avatar_color_shape;
