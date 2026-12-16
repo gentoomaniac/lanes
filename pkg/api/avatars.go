@@ -19,6 +19,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
+	"github.com/gentoomaniac/lanes/pkg/safeimage"
 	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
@@ -39,6 +40,10 @@ const (
 	avatarUploadsPerWindow = 10
 	avatarUploadWindow     = 10 * time.Minute
 )
+
+// avatarProcessingTimeout bounds the wait for a slot and the decode; a decode that is given up
+// on keeps its slot in safeimage until it ends.
+const avatarProcessingTimeout = 30 * time.Second
 
 // avatarUploadTimeout is how long a client has to send the whole upload. A variable for tests.
 var avatarUploadTimeout = 30 * time.Second
@@ -126,12 +131,14 @@ func (s *Server) storeUploadedAvatar(w http.ResponseWriter, r *http.Request, me 
 // reencodeAvatar decodes and scales the upload and encodes the PNG to store, holding a decoding
 // slot meanwhile. Encoding anew keeps nothing of the original, EXIF location data included.
 func (s *Server) reencodeAvatar(ctx context.Context, upload []byte) (*bytes.Buffer, error) {
+	ctx, cancel := context.WithTimeout(ctx, avatarProcessingTimeout)
+	defer cancel()
 	release, err := s.acquireAvatarSlot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	square, err := decodeAvatar(upload)
+	square, err := decodeAvatar(ctx, upload)
 	if err != nil {
 		return nil, err
 	}
@@ -246,19 +253,23 @@ func isCredentialLive(r *http.Request, q rowQuerier, userID string) (bool, error
 
 // decodeAvatar turns an uploaded picture into the square that is stored: the centre of the
 // picture, scaled to avatarSidePixels.
-func decodeAvatar(upload []byte) (*image.RGBA, error) {
+func decodeAvatar(ctx context.Context, upload []byte) (*image.RGBA, error) {
 	if isAnimatedWebP(upload) {
 		return nil, errAnimatedWebP
 	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(upload))
-	if err != nil {
+	// The pipeline shared with the link previews checks the header and the JPEG scans before decoding,
+	// and keeps its decode slot until abandoned work really ends.
+	picture, err := safeimage.Decode(ctx, upload, safeimage.DecodeLimits{MaxSide: maxAvatarSidePixels, MaxPixels: maxAvatarSidePixels * maxAvatarSidePixels})
+	switch {
+	case errors.Is(err, safeimage.ErrNotAnImage):
 		return nil, errAvatarNotAPicture
-	}
-	if config.Width > maxAvatarSidePixels || config.Height > maxAvatarSidePixels {
+	case errors.Is(err, safeimage.ErrImageTooLarge):
 		return nil, badRequest("the picture is larger than 4096 x 4096 pixels")
-	}
-	picture, _, err := image.Decode(bytes.NewReader(upload))
-	if err != nil {
+	case errors.Is(err, safeimage.ErrImageRefused):
+		return nil, badRequest("the picture is too complex to process")
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
 		return nil, badRequest("the picture is damaged")
 	}
 	bounds := picture.Bounds()

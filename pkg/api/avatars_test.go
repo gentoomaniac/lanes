@@ -379,6 +379,29 @@ func TestAvatarRefusesPicturesWhoseHeaderAndBodyDisagree(t *testing.T) {
 	}
 }
 
+// TestAvatarRefusesAJPEGWithManyScans: a small progressive JPEG with thousands of scans decodes
+// the picture over and over, like for link previews.
+func TestAvatarRefusesAJPEGWithManyScans(t *testing.T) {
+	t.Parallel()
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, solid(16, 16), nil); err != nil {
+		t.Fatal(err)
+	}
+	data := encoded.Bytes()
+	scan := data[bytes.Index(data, []byte{0xFF, 0xDA}) : len(data)-2]
+	bomb := append(append([]byte{}, data[:len(data)-2]...), bytes.Repeat(scan, 40)...)
+	bomb = append(bomb, 0xFF, 0xD9)
+
+	ada := newEnv(t).register("ada")
+	if status, out := ada.putAvatar(data); status != http.StatusOK {
+		t.Fatalf("a normal JPEG: %d %v", status, out)
+	}
+	status, out := ada.putAvatar(bomb)
+	if msg, _ := out["error"].(string); status != http.StatusBadRequest || !strings.Contains(msg, "too complex") {
+		t.Errorf("a JPEG with 41 scans: %d %q", status, msg)
+	}
+}
+
 func TestDisabledAccountsAndRevokedTokensCannotSetAnAvatar(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

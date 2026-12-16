@@ -2049,9 +2049,14 @@ Built. Members upload a picture; everywhere a person is shown, the picture repla
 
 - **Upload.** `PUT /api/me/avatar`, multipart with a `file` field, at most 5 MB (fixed, not the
   attachment limit; `413` above). PNG, JPEG, GIF (first frame) and still WebP are accepted (animated WebP is not supported: `400`) by their
-  content, not by the client's claims. The dimensions are read from the header
-  (`image.DecodeConfig`) before the picture is decoded: more than 4096 x 4096 pixels is refused
-  (`400`), so a small file cannot expand into gigabytes. The server crops the centre square,
+  content, not by the client's claims. Decoding is the pipeline of the link previews
+  (`safeimage.Decode`): the dimensions are read from the header before the picture is decoded
+  (more than 4096 x 4096 pixels is refused with `400`, so a small file cannot expand into
+  gigabytes), a JPEG is walked marker by marker first (more than 16 scans, more than four
+  components or a sampling factor above four is refused with `400`, CPU bombs), and the decode
+  runs in one of the two decode slots (`pkg/safeimage`) that previews and avatars share. The
+  wait for a slot and the decode together get 30 seconds; a decode that is given up on keeps its
+  slot until it really ends. The server crops the centre square,
   scales it to 256 x 256 (CatmullRom) and stores it as a new PNG in the attachments store;
   re-encoding drops all metadata (EXIF, GPS). 256 px stays sharp at 32 px on a 4x display.
   The response is the updated user.
