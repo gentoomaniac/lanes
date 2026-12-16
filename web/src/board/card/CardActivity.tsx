@@ -14,6 +14,7 @@ import { describeChange } from "./describeChange";
 import { AttachFilesButton, CommentFiles, isShownInText } from "./CommentFiles";
 import { CommentEditor } from "./CommentEditor";
 import { useCommentDrafts } from "./useCommentDrafts";
+import { ReactionBar } from "../../reactions/ReactionBar";
 
 interface CardActivityProps {
   card: CardDetail;
@@ -214,6 +215,12 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
                   <CommentFiles
                     attachments={(item.attachments ?? []).filter((file) => !isShownInText(item.body ?? "", file))}
                     onDelete={user?.id === item.user_id && canEdit ? (file) => void removeFile(file, () => withoutFile(item, file)) : undefined}
+                  />
+                  <ReactionBar
+                    path={`/comments/${item.id}`}
+                    reactions={item.reactions ?? []}
+                    canReact={canEdit}
+                    onChange={(reactions) => setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, reactions } : existing)))}
                   />
                   {user?.id === item.user_id && canEdit && (
                     <div className="comment-actions">

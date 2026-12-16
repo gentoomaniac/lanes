@@ -1553,6 +1553,105 @@ try {
   await otherPage.screenshot({ path: `${shotsDir}/14-chat-hidden-card.png` });
   await closeChat(otherPage);
 
+  step("reactions: a card, a comment and a chat message; chips toggle, the second user sees them live");
+  const reactCard = await apiSend("POST", `/lists/${lists[0].id}/cards`, { title: "React to me" });
+  await apiSend("POST", `/cards/${reactCard.id}/comments`, { body: "A comment to react to" });
+  const cardUrl = `${baseUrl}/b/${boardId}/c/${reactCard.id}`;
+  const chip = (target, scope, text) =>
+    target.waitForFunction(
+      (scope, text) => [...document.querySelectorAll(`${scope} .reaction-chip`)].some((chip) => chip.textContent.replace(/\s+/g, " ").trim() === text),
+      { timeout: 5000 },
+      scope,
+      text,
+    );
+  const noChip = (target, scope) => target.waitForFunction((scope) => !document.querySelector(`${scope} .reaction-chip`), { timeout: 5000 }, scope);
+  const pickEmoji = async (target, scope, name) => {
+    await target.click(`${scope} .reaction-add`);
+    await target.waitForSelector(".emoji-picker");
+    await target.click(`.emoji-curated [aria-label="${name}"]`);
+    await target.waitForSelector(".emoji-picker", { hidden: true });
+  };
+  const onCard = ".card-main > .reaction-bar";
+  const onComment = ".comment .reaction-bar";
+  await page.goto(cardUrl);
+  await page.waitForSelector(".card-dialog .comment");
+  await otherPage.goto(cardUrl);
+  await otherPage.waitForSelector(".card-dialog .comment");
+
+  // The card: the first user reacts, the second sees it live and joins, the first takes theirs back.
+  await page.click(`${onCard} .reaction-add`);
+  await page.waitForSelector(".emoji-picker .emoji-list section");
+  await shot("15-reaction-picker-light");
+  await page.click(".emoji-picker .emoji-curated button");
+  await chip(page, onCard, "👍 1");
+  await chip(otherPage, onCard, "👍 1");
+  if (await otherPage.$(`${onCard} .reaction-chip.mine`)) problems.push("reactions: the second user sees the first one's chip as theirs");
+  await otherPage.click(`${onCard} .reaction-chip`);
+  await chip(otherPage, onCard, "👍 2");
+  await chip(page, onCard, "👍 2");
+  const who = await page.$eval(`${onCard} .reaction-chip`, (el) => el.title);
+  if (!who.includes("Erin E2E") || !who.includes("Olive Observer")) problems.push(`reactions: the chip does not say who reacted ("${who}")`);
+  await page.click(`${onCard} .reaction-chip`);
+  await chip(page, onCard, "👍 1");
+  await chip(otherPage, onCard, "👍 1");
+  await otherPage.click(`${onCard} .reaction-chip`);
+  await noChip(page, onCard);
+  await noChip(otherPage, onCard);
+
+  // A comment: the picker searches the names of all emoji.
+  await page.hover(".comment");
+  await page.click(`${onComment} .reaction-add`);
+  await page.waitForSelector(".emoji-picker .emoji-list section");
+  await page.type('.emoji-picker input[type="search"]', "party");
+  await page.waitForSelector(".emoji-picker .emoji-grid .emoji-button");
+  await page.click('.emoji-picker .emoji-grid [aria-label="party popper"]');
+  await chip(page, onComment, "🎉 1");
+  await chip(otherPage, onComment, "🎉 1");
+  await page.click(`${onComment} .reaction-chip`);
+  await noChip(page, onComment);
+  await noChip(otherPage, onComment);
+  await pickEmoji(page, onComment, "party popper");
+  await chip(otherPage, onComment, "🎉 1");
+  await pickEmoji(page, onCard, "red heart");
+  await chip(otherPage, onCard, "❤️ 1");
+  await sleep(300);
+  await shot("16-reactions-card-light");
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(500);
+  await shot("17-reactions-card-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await shot("18-reactions-card-dark");
+  await page.click(`${onCard} .reaction-add`);
+  await page.waitForSelector(".emoji-picker .emoji-list section");
+  await shot("19-reaction-picker-dark");
+  await page.keyboard.press("Escape");
+  await page.emulateMediaFeatures([]);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".card-dialog", { hidden: true });
+  await otherPage.keyboard.press("Escape");
+  await otherPage.waitForSelector(".card-dialog", { hidden: true });
+
+  // A chat message: the first user reacts to the first message, the second sees and removes it.
+  const onMessage = ".chat-message .reaction-bar";
+  await openChat(page);
+  await openChat(otherPage);
+  await page.waitForSelector(".chat-message");
+  await page.hover(".chat-message");
+  await pickEmoji(page, onMessage, "thumbs up");
+  await chip(page, onMessage, "👍 1");
+  await chip(otherPage, onMessage, "👍 1");
+  await otherPage.click(`${onMessage} .reaction-chip`);
+  await chip(otherPage, onMessage, "👍 2");
+  await chip(page, onMessage, "👍 2");
+  await shot("20-reactions-chat");
+  await page.click(`${onMessage} .reaction-chip`);
+  await otherPage.click(`${onMessage} .reaction-chip`);
+  await noChip(page, onMessage);
+  await noChip(otherPage, onMessage);
+  await closeChat(otherPage);
+
   step("notifications: a watched card, the live bell, the panel and clicking through");
   const readBadge = () => otherPage.evaluate(() => document.querySelector(".bell-badge")?.textContent ?? "");
   const waitForBadge = (text) =>

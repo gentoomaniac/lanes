@@ -210,6 +210,14 @@ export interface Checklist {
   items: ChecklistItem[];
 }
 
+/** The people who reacted to an item with one emoji; `mine` says whether the user is one of them. */
+export interface Reaction {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  users: { id: string; name: string }[];
+}
+
 export interface Comment {
   id: string;
   user_id: string;
@@ -222,6 +230,7 @@ export interface Comment {
   created_at: string;
   edited_at: string | null;
   attachments: Attachment[];
+  reactions: Reaction[];
 }
 
 /** A comment (`kind` "comment", with `body`) or a recorded change (`kind` is the activity kind, `data` its details). The actor fields are null once the account is gone. */
@@ -240,6 +249,8 @@ export interface ActivityItem {
   data: Record<string, unknown> | null;
   /** The files of a comment; empty for changes. */
   attachments: Attachment[];
+  /** Of a comment; recorded changes have none. */
+  reactions?: Reaction[];
 }
 
 /** A page of a card's activity, newest first; `has_more` says that older items exist, `changes_included` that recorded changes may be among them (not for comments only, and not for people who may not see them). */
@@ -308,6 +319,7 @@ export interface CardDetail extends CardSummary {
   members: Person[];
   checklists: Checklist[];
   comments: Comment[];
+  reactions: Reaction[];
   attachments: Attachment[];
   link_previews: LinkPreview[];
 }

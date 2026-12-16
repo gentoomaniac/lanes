@@ -1,0 +1,141 @@
+/* Reactions: the chips under a card, comment or message, and the emoji picker. */
+.reaction-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.reaction-chip,
+.reaction-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  /* A long press on a touch screen shows who reacted instead of selecting or opening a menu. */
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+.reaction-chip:hover,
+.reaction-add:hover {
+  background: var(--surface-hover);
+}
+
+.reaction-chip.mine {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 16%, var(--surface));
+}
+
+.reaction-chip[aria-disabled="true"] {
+  cursor: default;
+}
+
+.reaction-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.reaction-add {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+/* In a comment or a chat message the button is there only while somebody points at the item,
+   until a reaction exists; touch screens always have it. */
+.comment .reaction-bar.is-empty .reaction-add,
+.chat-message .reaction-bar.is-empty .reaction-add {
+  opacity: 0;
+}
+
+.comment:hover .reaction-add,
+.comment:focus-within .reaction-add,
+.chat-message:hover .reaction-add,
+.chat-message:focus-within .reaction-add,
+.reaction-add[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .comment .reaction-bar.is-empty .reaction-add,
+  .chat-message .reaction-bar.is-empty .reaction-add {
+    opacity: 1;
+  }
+}
+
+.reaction-peek,
+.reaction-error {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.reaction-peek {
+  color: var(--text-muted);
+}
+
+.emoji-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(320px, calc(100vw - 32px));
+}
+
+.emoji-curated {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.emoji-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.emoji-list h4 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.emoji-list section {
+  /* Draws the groups that are in view only: the whole list is about 1900 buttons. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 200px;
+}
+
+.emoji-grid {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.emoji-button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.emoji-button:hover,
+.emoji-button:focus-visible {
+  background: var(--surface-hover);
+}

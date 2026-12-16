@@ -1704,6 +1704,20 @@ Emoji reactions to cards, card comments and chat messages (user, 2026-12-16).
 - **Offline reading.** The saved card and its first activity page carry the reactions, so saved
   boards show them. Offline nothing can be changed, `api.ts` refuses the write like any other.
   Chat is not saved, so neither are the reactions of messages.
+- **Frontend.** `ReactionBar` (`web/src/reactions/`) shows the chips under a card (below its
+  meta data), a comment and a chat message, one per emoji (`👍 3`, tinted when it is yours).
+  Clicking a chip toggles the user's own reaction, optimistically (`withReaction`): the chip
+  changes at once and the server's answer replaces the list, a failure puts the old list back
+  and shows the error. The tooltip names who reacted (the ten the server names, then "and N others"); on a touch screen a long press shows the
+  same names under the chips. The "Add reaction" button opens `EmojiPicker` in a popover: a row
+  of twelve common emoji, a search over the names of the whole list and the list by group
+  (skin tone variants are left out of it; the server accepts them). The list is a separate
+  chunk (`emoji.json`, about 170 kB, 28 kB gzipped) that loads when the first picker opens. A
+  user who may only read gets the chips without the button, and clicking does nothing
+  (`aria-disabled`); offline the board context turns `canEdit` off, so the same holds there. In
+  comments and chat the button shows on hover or focus (always on touch screens) until the
+  item has a reaction. The chat thread view replaces the message in place instead of
+  refetching, so the optimistic chip is not overwritten by an older answer.
 - **MCP.** The `react` tool adds or removes a reaction on a card, comment or chat message (the
   caller's token decides, as everywhere); `get_card` lists the reactions of the card and its
   comments (docs/mcp.md).
