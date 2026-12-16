@@ -2,7 +2,9 @@ import { useRef } from "react";
 import { deletedFileLabel } from "../../deletedFiles";
 import { formatBytes } from "../../formatBytes";
 import type { Attachment } from "../../types";
-import { IMAGE_TYPES } from "./CardAttachments";
+import { useLightbox } from "../../components/Lightbox";
+import { isPlainClick } from "../../components/lightboxNav";
+import { imageFiles, lightboxImagesOf } from "./CardAttachments";
 
 interface CommentFilesProps {
   attachments: Attachment[];
@@ -12,7 +14,9 @@ interface CommentFilesProps {
 
 /** The files of a comment: a thumbnail for an image, a chip for any other file. Both open or download like card attachments. */
 export function CommentFiles({ attachments, onDelete }: CommentFilesProps) {
+  const openImages = useLightbox();
   if (attachments.length === 0) return null;
+  const images = imageFiles(attachments);
   return (
     <ul className="comment-files">
       {attachments.map((attachment) => {
@@ -26,8 +30,19 @@ export function CommentFiles({ attachments, onDelete }: CommentFilesProps) {
         }
         return (
           <li key={attachment.id} className="comment-file">
-            {IMAGE_TYPES.includes(attachment.content_type) ? (
-              <a className="comment-file-thumb" href={url} download={attachment.filename} aria-label={`Download ${attachment.filename}`} title={attachment.filename}>
+            {images.includes(attachment) ? (
+              <a
+                className="comment-file-thumb"
+                href={url}
+                download={attachment.filename}
+                aria-label={`Open ${attachment.filename}`}
+                title={attachment.filename}
+                onClick={(event) => {
+                  if (!isPlainClick(event)) return;
+                  event.preventDefault();
+                  openImages(lightboxImagesOf(images), images.indexOf(attachment));
+                }}
+              >
                 <img src={url} alt="" loading="lazy" />
               </a>
             ) : (

@@ -2496,6 +2496,17 @@ Asked for by the user on 2026-12-16 ("how can a user clean up their files?"): th
   deleted one by one from the list, with the reset. The page offers presets (30 days, 90 days, a
   year) and a date.
 
+- **Image overlay** (user, 2026-12-17: images "open on click in an overlay not as the main
+  page"). `LightboxProvider` / `useLightbox` (`components/Lightbox.tsx`): a fixed dark layer
+  above the dialogs with the image fitted to the screen, its name and "n / m", a download link
+  and a close button; the arrow keys, the previous and next buttons and a swipe go through the
+  images of the same card's attachments, the same comment's files, the same message's files or
+  the same Markdown text; Escape (taken before the dialog underneath), the backdrop and the
+  button close it and focus goes back to what opened it. The buttons are 44 px for a phone. A
+  click with a modifier or a middle click keeps the link's own behaviour (a new tab, the
+  download), an image inside a link in the text keeps its link, and a file that is not an image
+  is still a download.
+
 ## Avatars
 
 Built. Members upload a picture; everywhere a person is shown, the picture replaces the initials.

@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router";
 import "./styles.css";
 import "./theme/theme.css";
 import { ConfirmProvider } from "./components/Confirm";
+import { LightboxProvider } from "./components/Lightbox";
 import { PasswordPromptProvider } from "./components/PasswordPrompt";
 import { App } from "./App";
 import { watchConnection } from "./online";
@@ -16,7 +17,9 @@ createRoot(document.getElementById("root")!).render(
     <BrowserRouter>
       <SessionProvider>
         <ConfirmProvider>
-          <App />
+          <LightboxProvider>
+            <App />
+          </LightboxProvider>
           <PasswordPromptProvider />
         </ConfirmProvider>
       </SessionProvider>
