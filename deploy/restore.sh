@@ -89,6 +89,7 @@ on_exit() {
     # server stopped so that nothing runs on half replaced data.
     echo "restore FAILED while replacing the data: the database $db_name and the file store $files_dir may be half replaced." >&2
     echo "The server stays stopped. The backup $backup and the unpacked files in $staging are untouched." >&2
+    echo "If the old database was already dropped, the loaded data may still be in the database $temp_db." >&2
     echo "Fix the error above and run the restore again (with --force)." >&2
     exit "$status"
   fi
