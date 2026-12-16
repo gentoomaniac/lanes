@@ -455,10 +455,8 @@ func (s *Server) listChatMessages(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	page := messagePage{HasMore: len(messages) > limit}
-	if page.HasMore {
-		messages = messages[:limit]
-	}
+	messages, hasMore := trimPage(messages, limit)
+	page := messagePage{HasMore: hasMore}
 	slices.Reverse(messages)
 	page.Messages = messages
 	writeJSON(w, http.StatusOK, page)
@@ -778,10 +776,8 @@ func (s *Server) listChatReplies(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	page := messagePage{HasMore: len(replies) > limit}
-	if page.HasMore {
-		replies = replies[:limit]
-	}
+	replies, hasMore := trimPage(replies, limit)
+	page := messagePage{HasMore: hasMore}
 	slices.Reverse(replies)
 	page.Messages = replies
 	writeJSON(w, http.StatusOK, page)

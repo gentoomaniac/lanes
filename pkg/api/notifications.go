@@ -189,12 +189,9 @@ func (s *Server) registerNotificationRoutes() {
 // id of the oldest one already loaded.
 func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *user) error {
 	query := r.URL.Query()
-	limit := defaultNotificationPage
-	if raw := query.Get("limit"); raw != "" {
-		var err error
-		if limit, err = strconv.Atoi(raw); err != nil || limit < 1 || limit > maxNotificationPage {
-			return badRequest("limit must be between 1 and " + strconv.Itoa(maxNotificationPage))
-		}
+	limit, err := pageLimit(r, defaultNotificationPage, maxNotificationPage)
+	if err != nil {
+		return err
 	}
 	before := int64(0)
 	if raw := query.Get("before"); raw != "" {
@@ -222,10 +219,8 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *u
 	if err := s.attachNotificationBots(r.Context(), me.ID, notifications); err != nil {
 		return err
 	}
-	page := notificationPage{Notifications: notifications, HasMore: len(notifications) > limit}
-	if page.HasMore {
-		page.Notifications = notifications[:limit]
-	}
+	notifications, hasMore := trimPage(notifications, limit)
+	page := notificationPage{Notifications: notifications, HasMore: hasMore}
 	writeJSON(w, http.StatusOK, page)
 	return nil
 }

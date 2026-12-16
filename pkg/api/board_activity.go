@@ -147,10 +147,8 @@ func (s *Server) listBoardActivity(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
-	page := boardActivityPage{Items: items, HasMore: len(items) > limit}
-	if page.HasMore {
-		page.Items = items[:limit]
-	}
+	items, hasMore := trimPage(items, limit)
+	page := boardActivityPage{Items: items, HasMore: hasMore}
 	writeJSON(w, http.StatusOK, page)
 	return nil
 }

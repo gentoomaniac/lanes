@@ -115,10 +115,8 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 			items[i].Attachments = []attachment{}
 		}
 	}
-	page := activityPage{Items: items, HasMore: len(items) > limit, ChangesIncluded: !onlyComments}
-	if page.HasMore {
-		page.Items = items[:limit]
-	}
+	items, hasMore := trimPage(items, limit)
+	page := activityPage{Items: items, HasMore: hasMore, ChangesIncluded: !onlyComments}
 	if err := s.fillActivityReactions(r.Context(), userIDOf(me), page.Items); err != nil {
 		return err
 	}

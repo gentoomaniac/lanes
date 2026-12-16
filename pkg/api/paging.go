@@ -33,3 +33,12 @@ func pageLimit(r *http.Request, defaultLimit, maxLimit int) (int, error) {
 	}
 	return limit, nil
 }
+
+// trimPage cuts the extra row that a list fetched beyond its limit and tells whether it was
+// there, which means there is a next page. A list asks for limit+1 rows for this.
+func trimPage[T any](rows []T, limit int) (page []T, hasMore bool) {
+	if len(rows) > limit {
+		return rows[:limit], true
+	}
+	return rows, false
+}

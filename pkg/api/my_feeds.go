@@ -58,10 +58,8 @@ func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	page := myActivityPage{Items: items, HasMore: len(items) > limit}
-	if page.HasMore {
-		page.Items = items[:limit]
-	}
+	items, hasMore := trimPage(items, limit)
+	page := myActivityPage{Items: items, HasMore: hasMore}
 	writeJSON(w, http.StatusOK, page)
 	return nil
 }
