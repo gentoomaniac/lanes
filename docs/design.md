@@ -734,7 +734,9 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   should have hidden), and a loader that is handed a transaction or `db` never reaches for `s.db`
   (a nested pool read holds a second connection while the transaction keeps the first, so
   concurrent changes can empty the pool and wait for each other). `answer_in_tx_guard_internal_test.go`
-  checks both by syntax.
+  checks both by syntax, as far as syntax reaches (a pool read inside a helper that takes no
+  database is not seen). The board that create, patch, transfer, import and background upload
+  answer with is loaded the same way, before the commit.
 - **Tables.** `boards.owner_user_id` xor `boards.owner_team_id` (a check constraint), `created_by`,
   `visibility`. The owner has no `board_members` row (a transfer deletes the new owner's row and
   adds the previous owner as an editor). Team owners get no row either: they are on the board

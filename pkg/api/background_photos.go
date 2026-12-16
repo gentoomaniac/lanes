@@ -60,6 +60,7 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 	if err != nil {
 		return err
 	}
+	var updated board
 	err = s.inBoardLibraryTx(r.Context(), me, boardID, func(tx pgx.Tx, owner boardOwner) error {
 		if err := requireStorageFor(r.Context(), tx, me.ID, upload.Size); err != nil {
 			return err
@@ -86,14 +87,13 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 		if err != nil {
 			return err
 		}
+		if updated, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
+			return err
+		}
 		return notify(r, tx, event{BoardID: boardID, Type: "board.updated"})
 	})
 	if err != nil {
 		s.removeFiles(r.Context(), []string{upload.Key})
-		return err
-	}
-	updated, err := s.loadBoard(r.Context(), me.ID, boardID)
-	if err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusCreated, updated)

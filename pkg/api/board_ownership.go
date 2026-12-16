@@ -73,6 +73,7 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 		lockedFor, err = readBoardOwner(r.Context(), s.db, boardID)
 		return transferPlan(boardID, me.ID, lockedFor, target), err
 	}
+	var updated board
 	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
 		if err := requireActiveTransferTarget(r.Context(), tx, target); err != nil {
 			return err
@@ -102,12 +103,11 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 		if err := recordActivity(r.Context(), tx, entry); err != nil {
 			return err
 		}
+		if updated, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
+			return err
+		}
 		return notifyBoardAccessChanged(r, tx, boardID)
 	})
-	if err != nil {
-		return err
-	}
-	updated, err := s.loadBoard(r.Context(), me.ID, boardID)
 	if err != nil {
 		return err
 	}

@@ -14,7 +14,7 @@ import (
 // their second argument.
 var answerLoaders = []string{
 	"loadCardDetail", "loadTeam", "loadComment", "loadChatMessage", "loadBoardMember", "loadBoardTeam",
-	"queryCards", "boardMembers", "boardTeams", "cardComments", "cardAttachments", "cardChecklists", "cardLinks",
+	"loadBoard", "queryCards", "boardMembers", "boardTeams", "cardComments", "cardAttachments", "cardChecklists", "cardLinks",
 }
 
 // readOnlyCallers are the functions that may hand a loader something other than the transaction
