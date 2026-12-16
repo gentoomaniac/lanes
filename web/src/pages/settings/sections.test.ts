@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Team } from "../../types.ts";
-import { currentSettingsItem, settingsSections, teamPath } from "./sections.ts";
+import { adminSections, currentSettingsItem, settingsSections, teamPath } from "./sections.ts";
 
 const team = { id: "t1", name: "Design" } as Team;
 
@@ -27,6 +27,12 @@ test("only instance admins get the link to the server settings", () => {
   assert.equal(settingsSections([], false).some((section) => section.id === "admin"), false);
   const admin = settingsSections([], true).at(-1);
   assert.deepEqual(admin?.items, [{ path: "/admin", label: "Server settings" }]);
+});
+
+test("the server settings have one sidebar item per page, each its own address", () => {
+  const [group] = adminSections();
+  assert.equal(group.items[0].path, "/admin/overview");
+  assert.equal(currentSettingsItem([group], "/admin/sso")?.label, "Single sign-on");
 });
 
 test("the current item is found by the address, with its group", () => {

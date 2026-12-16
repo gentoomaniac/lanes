@@ -69,7 +69,6 @@ function MailForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
 
   return (
     <form className="admin-section stack" onSubmit={save}>
-      <h2>Email</h2>
       <p className="hint">
         Email is {settings.mail_enabled ? "on" : "off"}.
         {!settings.mail_enabled && " It turns on when the server, the sender address and the public address are set."} With email on, people can reset a forgotten password and invite links can

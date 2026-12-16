@@ -32,7 +32,6 @@ export function OverviewTab() {
   ];
   return (
     <section className="admin-section">
-      <h2>Overview</h2>
       <dl className="overview-list">
         {rows.map(([label, value]) => (
           <div key={label}>

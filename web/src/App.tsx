@@ -9,10 +9,17 @@ import { CardModal } from "./board/card/CardModal";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
 import { CardsPage } from "./pages/CardsPage";
+import { AuditLogTab } from "./pages/AuditLogTab";
+import { BoardsTab } from "./pages/BoardsTab";
 import { ForcedPasswordChange } from "./pages/ForcedPasswordChange";
 import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordReset";
+import { GeneralTab } from "./pages/GeneralTab";
 import { HomePage } from "./pages/HomePage";
 import { ImportTrelloPage } from "./pages/ImportTrelloPage";
+import { LinkTypesTab } from "./pages/LinkTypesTab";
+import { MailSettings } from "./pages/MailSettings";
+import { OidcSettings } from "./pages/OidcSettings";
+import { OverviewTab } from "./pages/OverviewTab";
 import { ActivityPage } from "./pages/settings/ActivityPage";
 import { ApplicationsPage } from "./pages/settings/ApplicationsPage";
 import { NotificationsPage } from "./notifications/NotificationsPage";
@@ -20,8 +27,10 @@ import { PreferencesPage } from "./pages/settings/PreferencesPage";
 import { ProfilePage } from "./pages/settings/ProfilePage";
 import { SettingsLayout } from "./pages/settings/SettingsLayout";
 import { rememberSettingsReturn } from "./pages/settings/returnPath";
+import { ADMIN_PAGES } from "./pages/settings/sections";
 import { TeamBoardsPage, TeamLayout, TeamMembersPage, TeamRedirect, TeamSettingsPage } from "./pages/settings/TeamPages";
 import { TrelloConnectPage } from "./pages/TrelloConnectPage";
+import { UsersTab } from "./pages/UsersTab";
 import { useOnline } from "./online";
 import { useSession } from "./session";
 import { ThemeBanner } from "./theme/ThemeBanner";
@@ -96,7 +105,17 @@ export function App() {
                 <Route path="settings" element={<TeamSettingsPage />} />
               </Route>
             </Route>
-            <Route path="/admin" element={<AdminPage />} />
+            <Route path="/admin" element={<AdminPage />}>
+              <Route index element={<Navigate to={ADMIN_PAGES[0].slug} replace />} />
+              <Route path="overview" element={<OverviewTab />} />
+              <Route path="general" element={<GeneralTab />} />
+              <Route path="email" element={<MailSettings />} />
+              <Route path="sso" element={<OidcSettings />} />
+              <Route path="users" element={<UsersTab />} />
+              <Route path="boards" element={<BoardsTab />} />
+              <Route path="link-types" element={<LinkTypesTab />} />
+              <Route path="audit-log" element={<AuditLogTab />} />
+            </Route>
             <Route path="/import/trello" element={<ImportTrelloPage />} />
             <Route path="/import/trello/connect" element={<TrelloConnectPage />} />
           </Route>

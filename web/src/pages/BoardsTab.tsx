@@ -55,7 +55,6 @@ export function BoardsTab() {
 
   return (
     <section className="admin-section admin-boards-section stack">
-      <h2>Boards</h2>
       <p className="hint">Titles and numbers only. To read a board, join it as an editor, which is recorded in the board's activity log.</p>
       <div className="invite-form board-filters">
         <label>

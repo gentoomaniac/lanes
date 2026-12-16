@@ -11,6 +11,7 @@ export interface SettingsSection {
   items: SettingsItem[];
 }
 
+export const ADMIN_PATH = "/admin";
 export const PROFILE_PATH = "/settings/profile";
 export const PREFERENCES_PATH = "/settings/preferences";
 export const NOTIFICATIONS_PATH = "/settings/notifications";
@@ -42,8 +43,24 @@ export function settingsSections(teams: Team[], isAdmin: boolean): SettingsSecti
       ],
     })),
   ];
-  if (isAdmin) sections.push({ id: "admin", title: "Administration", items: [{ path: "/admin", label: "Server settings" }] });
+  if (isAdmin) sections.push({ id: "admin", title: "Administration", items: [{ path: ADMIN_PATH, label: "Server settings" }] });
   return sections;
+}
+
+/** The pages of the server settings; /admin leads to the first. */
+export const ADMIN_PAGES = [
+  { slug: "overview", label: "Overview" },
+  { slug: "general", label: "General" },
+  { slug: "email", label: "Email" },
+  { slug: "sso", label: "Single sign-on" },
+  { slug: "users", label: "Users" },
+  { slug: "boards", label: "Boards" },
+  { slug: "link-types", label: "Link types" },
+  { slug: "audit-log", label: "Audit log" },
+] as const;
+
+export function adminSections(): SettingsSection[] {
+  return [{ id: "server", title: "Server settings", items: ADMIN_PAGES.map(({ slug, label }) => ({ path: `${ADMIN_PATH}/${slug}`, label })) }];
 }
 
 /** The item whose page the address shows, if any. */
