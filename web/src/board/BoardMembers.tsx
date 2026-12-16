@@ -1,5 +1,5 @@
-import { Avatar, AvatarStack } from "../components/Avatar";
-import { BotBadge } from "../components/BotBadge";
+import { AvatarStack } from "../components/Avatar";
+import { MemberIdentity } from "../components/MemberIdentity";
 import { Popover } from "../components/Popover";
 import { useBoard } from "./BoardContext";
 
@@ -22,9 +22,7 @@ export function BoardMembers({ onManage }: { onManage: () => void }) {
           <ul className="member-list">
             {view.members.map((member) => (
               <li key={member.user_id} className="member-row">
-                <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" bot={member.bot} />
-                <span className="member-name">{member.name}</span>
-                {member.is_bot && <BotBadge owner={member.bot_owner} kind={member.bot_owner_kind} />}
+                <MemberIdentity person={member} avatarSize="sm" nameClassName="member-name" />
                 <span className="role-badge">{member.role}</span>
               </li>
             ))}

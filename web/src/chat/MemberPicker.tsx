@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useMemo } from "react";
-import { Avatar } from "../components/Avatar";
+import { Avatar, botLabel } from "../components/Avatar";
 import type { CardPickerHandle } from "../components/CardPicker";
 import { useListSelection } from "../components/useListSelection";
 import type { ChatMember } from "./types";
@@ -36,7 +36,7 @@ export const MemberPicker = forwardRef<CardPickerHandle, MemberPickerProps>(func
             }}
           >
             <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" bot={member.bot} />
-            <span className="card-picker-title">{member.name}</span>
+            <span className="card-picker-title">{botLabel(member.name, member.bot)}</span>
           </button>
         </li>
       ))}

@@ -2194,6 +2194,10 @@ Asked for by the user on 2026-12-15 ("links showed previews in trello"). A card 
 web page shows the page's picture, title, description and site, like Trello does. The server
 fetches the pages, so the browser never contacts the third-party site.
 
+- **Member rows.** `MemberIdentity` (avatar, name, "(you)", and the bot badge with its owner or
+  the email) is used by every list of people: board members and their settings, team members,
+  the card's member picker, the board filter and the user search, so a bot is marked the same
+  everywhere; the chat's `@` picker has no bot flag and prints `botLabel` instead.
 - **Fetcher** (`pkg/linkpreview`). `Fetch` downloads one page and reads `og:title`,
   `og:description`, `og:site_name`, `og:image`, the `twitter:` equivalents, `<title>`,
   `<meta name="description">` and the icon links of the head (the body is never parsed; at most

@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { BotBadge } from "./BotBadge";
+import { MemberIdentity } from "./MemberIdentity";
 import { api } from "../api";
 import type { User } from "../types";
-import { Avatar } from "./Avatar";
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -45,10 +44,7 @@ export function UserSearch({ excludedUserIds, isPeopleOnly, onPick }: UserSearch
                   setQuery("");
                 }}
               >
-                <Avatar name={user.name} color={user.avatar_color} url={user.avatar_url} size="sm" bot={user.bot} />
-                <span>
-                  {user.name} {user.is_bot ? <BotBadge owner={user.bot_owner} kind={user.bot_owner_kind} /> : <span className="hint">{user.email}</span>}
-                </span>
+                <MemberIdentity person={user} avatarSize="sm" showEmail />
               </button>
             </li>
           ))}
