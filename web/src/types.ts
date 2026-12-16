@@ -270,6 +270,9 @@ export interface InviteInfo {
 
 export interface ServerSettings {
   registration_mode: RegistrationMode;
+  /** Version and commit of the running server; "dev" or "unknown" for a build without them. */
+  version: string;
+  commit: string;
   /** Largest accepted upload in megabytes. */
   max_upload_mb: number;
   /** Whether cards show previews of the web pages they link to. */

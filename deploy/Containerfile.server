@@ -5,7 +5,10 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd cmd
 COPY pkg pkg
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lanes ./cmd/lanes
+# Set by the release workflow and `make images`; main.version and main.commit show in the server settings.
+ARG VERSION=dev
+ARG COMMIT=unknown
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$VERSION -X main.commit=$COMMIT" -o /lanes ./cmd/lanes
 RUN mkdir /files
 
 # The binary is static and the schema migrations are embedded, so nothing else is needed.

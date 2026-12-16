@@ -1,7 +1,9 @@
 package api_test
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
@@ -19,6 +21,21 @@ func TestServerSettingsAreAdminOnly(t *testing.T) {
 
 	if mode := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)["registration_mode"]; mode != "open" {
 		t.Fatalf("default mode should come from the config: %v", mode)
+	}
+}
+
+func TestServerSettingsShowTheBuildToAdminsOnly(t *testing.T) {
+	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, BuildVersion: "1.2.3", BuildCommit: "abc1234"})
+	admin := e.register("ada")
+	bob := e.register("bob")
+
+	settings := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)
+	if settings["version"] != "1.2.3" || settings["commit"] != "abc1234" {
+		t.Fatalf("build info: %v %v", settings["version"], settings["commit"])
+	}
+	bob.expect(http.StatusForbidden, "GET", "/api/admin/settings", nil)
+	if body := e.newClient().expect(http.StatusOK, "GET", "/api/healthz", nil); strings.Contains(fmt.Sprint(body), "1.2.3") {
+		t.Fatalf("the health check must not show the version: %v", body)
 	}
 }
 

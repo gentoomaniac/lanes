@@ -98,6 +98,11 @@ also serves MCP over HTTP at `/mcp` (bearer token); see [mcp.md](mcp.md).
   (added to the web container's fixed address, `10.254.77.10` in the subnet `10.254.77.0/24`,
   which `docker-compose.yml` pins so that the server trusts nginx). Set a real `POSTGRES_PASSWORD` before the first start and
   `COOKIE_SECURE=true` behind HTTPS. Data lives in the named volume `pgdata`.
+- **Version**: instance admins see the running version and commit at the bottom of the
+  General tab of the server settings (`version` and `commit` in `GET /api/admin/settings`; not
+  in the public health check). The release images and goreleaser binaries carry the tag; `make
+  images` uses `git describe`; compose builds take `LANES_VERSION` and `LANES_COMMIT` from the
+  environment; a plain `go build` reports a development build.
 - **Files volume**: the server stores uploads in `ATTACHMENTS_DIR`. The pod mounts the host
   directory `~/.local/share/lanes/files` there (`DirectoryOrCreate`). The image runs as user
   65532, which rootless podman maps to a sub-uid that cannot write to a directory owned by the

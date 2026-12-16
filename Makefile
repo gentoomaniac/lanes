@@ -77,7 +77,8 @@ check: fmt-check
 	$(MAKE) web-check
 
 images:
-	podman build -t localhost/lanes-server:latest -f deploy/Containerfile.server .
+	version=$$(git describe --tags --always --dirty); \
+	podman build -t localhost/lanes-server:latest --build-arg VERSION="$${version#v}" --build-arg COMMIT="$$(git rev-parse --short HEAD)" -f deploy/Containerfile.server .
 	podman build -t localhost/lanes-web:latest -f deploy/Containerfile.web .
 
 # The server image runs as user 65532, which rootless podman maps to a sub-uid; the files

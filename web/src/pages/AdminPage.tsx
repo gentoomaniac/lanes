@@ -100,8 +100,14 @@ function GeneralTab() {
       <h2>Integrations</h2>
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       {error && <p className="form-error">{error}</p>}
+      <p className="hint build-info">{buildLabel(settings.version, settings.commit)}</p>
     </section>
   );
+}
+
+function buildLabel(version: string, commit: string) {
+  if (!version || version === "dev" || version === "unknown") return "Lanes development build";
+  return commit === "unknown" ? `Lanes ${version}` : `Lanes ${version} (commit ${commit.slice(0, 7)})`;
 }
 
 /** The colour theme of everybody who has not picked one: a preset, or a theme string. */
