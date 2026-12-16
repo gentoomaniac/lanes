@@ -308,8 +308,8 @@ func TestChatThreadsKeepRepliesOutOfTheChannel(t *testing.T) {
 		t.Error("message without replies has a reply count")
 	}
 
-	replies := f.bob.expectList(http.StatusOK, "GET", "/api/chat/messages/"+parent+"/replies", nil)
-	if len(replies) != 2 || replies[0]["body"] != "answer 1" || replies[1]["parent_id"] != parent {
+	replies := f.bob.expect(http.StatusOK, "GET", "/api/chat/messages/"+parent+"/replies", nil)["messages"].([]any)
+	if len(replies) != 2 || replies[0].(obj)["body"] != "answer 1" || replies[1].(obj)["parent_id"] != parent {
 		t.Errorf("replies: %v", replies)
 	}
 

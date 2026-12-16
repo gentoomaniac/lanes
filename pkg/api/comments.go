@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,23 +24,64 @@ type comment struct {
 var commentQuery = `SELECT co.id, co.user_id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, co.body, co.created_at, co.edited_at
 	FROM comments co JOIN users u ON u.id = co.user_id`
 
+// commentPageSize is how many comments the card shows and listComments returns at most.
+const commentPageSize = 50
+
+// commentPage is a page of comments in reading order (oldest first). HasMore tells whether
+// there are older ones to load.
+type commentPage struct {
+	Comments []comment `json:"comments"`
+	HasMore  bool      `json:"has_more"`
+}
+
 func (s *Server) registerCommentRoutes() {
+	s.routePublicRead("GET /api/cards/{id}/comments", s.listComments)
 	s.routeAuthed("POST /api/cards/{id}/comments", s.createComment)
 	s.routeAuthed("PATCH /api/comments/{id}", s.patchComment)
 	s.routeAuthed("DELETE /api/comments/{id}", s.deleteComment)
 }
 
-// cardComments returns the comments of a card, oldest first.
-func (s *Server) cardComments(ctx context.Context, cardID string) ([]comment, error) {
-	rows, err := s.db.Query(ctx, commentQuery+` WHERE co.card_id = $1 ORDER BY co.created_at, co.id`, cardID)
+// cardComments returns up to limit comments of a card, oldest first: the newest ones, or the
+// ones before the comment with id `before`.
+func (s *Server) cardComments(ctx context.Context, cardID string, before *string, limit int) (commentPage, error) {
+	rows, err := s.db.Query(ctx, commentQuery+`
+		WHERE co.card_id = $1
+		  AND ($2::uuid IS NULL OR (co.created_at, co.id) < (SELECT b.created_at, b.id FROM comments b WHERE b.id = $2 AND b.card_id = $1))
+		ORDER BY co.created_at DESC, co.id DESC LIMIT $3`, cardID, before, limit+1)
 	if err != nil {
-		return nil, err
+		return commentPage{}, err
 	}
 	comments, err := pgx.CollectRows(rows, pgx.RowToStructByPos[comment])
-	if comments == nil {
-		comments = []comment{}
+	if err != nil {
+		return commentPage{}, err
 	}
-	return comments, err
+	page := commentPage{HasMore: len(comments) > limit}
+	if page.HasMore {
+		comments = comments[:limit]
+	}
+	slices.Reverse(comments)
+	page.Comments = comments
+	return page, nil
+}
+
+func (s *Server) listComments(w http.ResponseWriter, r *http.Request, me *user) error {
+	cardID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
+		return err
+	}
+	limit, before, err := pageParams(r, commentPageSize, commentPageSize)
+	if err != nil {
+		return err
+	}
+	page, err := s.cardComments(r.Context(), cardID, before, limit)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, page)
+	return nil
 }
 
 func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user) error {

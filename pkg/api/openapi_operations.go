@@ -83,7 +83,7 @@ var operationDocs = map[string]operationDoc{
 
 	// Cards
 	"POST /api/lists/{id}/cards":              {ID: "createCard", Desc: "Add a card at the end of a list.", Body: createCardRequest{}, Required: []string{"title"}, Response: cardDetail{}, Status: http.StatusCreated},
-	"GET /api/cards/{id}":                     {ID: "getCard", Desc: "Get a card with its description, labels, members, checklists, comments and attachments.", Response: cardDetail{}},
+	"GET /api/cards/{id}":                     {ID: "getCard", Desc: "Get a card with its description, labels, members, checklists, the newest comments (comment_count tells how many there are; page back with listComments) and attachments.", Response: cardDetail{}},
 	"PATCH /api/cards/{id}":                   {ID: "updateCard", Desc: "Change a card's title, description, dates, cover or archived state; absent fields stay as they are and null clears a nullable one. To change the list or position use moveCard.", Body: patchCardRequest{}, Response: cardDetail{}},
 	"DELETE /api/cards/{id}":                  {ID: "deleteCard", Desc: "Delete a card for good. Archive it with updateCard when unsure."},
 	"POST /api/cards/{id}/move":               {ID: "moveCard", Desc: "Move a card to another list or position; use to progress work, for example into a Done list. The index is zero-based within the target list.", Body: moveCardRequest{}, Required: []string{"list_id", "index"}, Response: moveResult{}},
@@ -107,6 +107,7 @@ var operationDocs = map[string]operationDoc{
 	"DELETE /api/checklist-items/{id}": {ID: "deleteChecklistItem", Desc: "Delete a checklist item."},
 
 	// Comments
+	"GET /api/cards/{id}/comments":  {ID: "listComments", Desc: "Read older comments of a card, which getCard shows only the newest page of; page back with before.", Query: []queryParam{{"limit", "integer", "Page size, 50 by default and at most."}, {"before", "string", "Only comments older than this comment id."}}, Response: commentPage{}},
 	"POST /api/cards/{id}/comments": {ID: "createComment", Desc: "Comment on a card (Markdown).", Body: commentRequest{}, Required: []string{"body"}, Response: comment{}, Status: http.StatusCreated},
 	"PATCH /api/comments/{id}":      {ID: "updateComment", Desc: "Edit a comment; only its author can.", Body: commentRequest{}, Required: []string{"body"}, Response: comment{}},
 	"DELETE /api/comments/{id}":     {ID: "deleteComment", Desc: "Delete a comment."},
@@ -139,7 +140,7 @@ var operationDocs = map[string]operationDoc{
 	"POST /api/chat/channels/{id}/messages": {ID: "postChatMessage", Desc: "Post a message to a channel, or a reply with parent_id. Markdown; mention cards as #card:<id> and people as @user:<id>.", Body: chatMessageRequest{}, Required: []string{"body"}, Response: chatMessage{}, Status: http.StatusCreated},
 	"PUT /api/chat/channels/{id}/read":      {ID: "markChatRead", Desc: "Mark a channel as read for the user."},
 	"GET /api/chat/messages/{id}":           {ID: "getChatMessage", Desc: "Get one chat message.", Response: chatMessage{}},
-	"GET /api/chat/messages/{id}/replies":   {ID: "listChatReplies", Desc: "List the replies in a message's thread, oldest first.", Response: []chatMessage{}},
+	"GET /api/chat/messages/{id}/replies":   {ID: "listChatReplies", Desc: "Read the newest replies in a message's thread; page back with before.", Query: []queryParam{{"limit", "integer", "Page size."}, {"before", "string", "Only replies older than this reply id."}}, Response: messagePage{}},
 	"PATCH /api/chat/messages/{id}":         {ID: "updateChatMessage", Desc: "Edit a chat message; only its author can.", Body: chatMessageRequest{}, Required: []string{"body"}, Response: chatMessage{}},
 	"DELETE /api/chat/messages/{id}":        {ID: "deleteChatMessage", Desc: "Delete a chat message."},
 

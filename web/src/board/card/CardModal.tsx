@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { useLocation, useNavigate, useParams } from "react-router";
 import { api, ApiError, errorMessage } from "../../api";
 import { newestRequestGuard } from "../../newestRequest";
+import { withOlderKept } from "../../olderKept";
 import { Avatar, AvatarStack } from "../../components/Avatar";
 import { Dialog } from "../../components/Dialog";
 import { Icon, type IconName } from "../../components/Icon";
@@ -96,7 +97,7 @@ export function CardModal() {
           (fresh) => {
             if (!isNewest()) return;
             if (fresh.archived && !isArchived.current) closeWithNotice("This card was archived.");
-            else setCard(fresh);
+            else setCard((current) => (current ? { ...fresh, comments: withOlderKept(current.comments, fresh.comments) } : fresh));
           },
           (e) => {
             if (!isNewest()) return;

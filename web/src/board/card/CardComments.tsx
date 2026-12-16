@@ -3,7 +3,7 @@ import { api } from "../../api";
 import { Avatar } from "../../components/Avatar";
 import { Markdown } from "../../components/Markdown";
 import { useSession } from "../../session";
-import type { CardDetail, Comment } from "../../types";
+import type { CardDetail, Comment, CommentPage } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
 import { useConfirm } from "../../components/Confirm";
@@ -22,12 +22,32 @@ export function CardComments({ card, setCard }: CardCommentsProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
 
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
+  const hasOlder = card.comments.length < card.comment_count;
+
   const replaceComment = (updated: Comment) => setCard((current) => ({ ...current, comments: current.comments.map((comment) => (comment.id === updated.id ? updated : comment)) }));
+
+  const loadOlder = () =>
+    attempt(async () => {
+      setIsLoadingOlder(true);
+      try {
+        const oldest = card.comments[0];
+        if (!oldest) return;
+        const page = await api.get<CommentPage>(`/cards/${card.id}/comments?before=${oldest.id}`);
+        // An event refetch meanwhile may already hold some of them.
+        setCard((current) => {
+          const known = new Set(current.comments.map((comment) => comment.id));
+          return { ...current, comments: [...page.comments.filter((comment) => !known.has(comment.id)), ...current.comments] };
+        });
+      } finally {
+        setIsLoadingOlder(false);
+      }
+    });
 
   const add = () =>
     attempt(async () => {
       const created = await api.post<Comment>(`/cards/${card.id}/comments`, { body: newBody.trim() });
-      setCard((current) => ({ ...current, comments: [...current.comments, created] }));
+      setCard((current) => ({ ...current, comments: [...current.comments, created], comment_count: current.comment_count + 1 }));
       setNewBody("");
     });
 
@@ -47,7 +67,7 @@ export function CardComments({ card, setCard }: CardCommentsProps) {
       });
       if (!confirmed) return;
       await api.delete(`/comments/${comment.id}`);
-      setCard((current) => ({ ...current, comments: current.comments.filter((existing) => existing.id !== comment.id) }));
+      setCard((current) => ({ ...current, comments: current.comments.filter((existing) => existing.id !== comment.id), comment_count: current.comment_count - 1 }));
     });
 
   return (
@@ -113,6 +133,11 @@ export function CardComments({ card, setCard }: CardCommentsProps) {
           </div>
         </div>
       ))}
+      {hasOlder && (
+        <button className="button" disabled={isLoadingOlder} onClick={() => void loadOlder()}>
+          Show older comments
+        </button>
+      )}
     </div>
   );
 }

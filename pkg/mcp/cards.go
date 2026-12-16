@@ -97,7 +97,7 @@ func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsO
 
 type getCardIn struct {
 	CardID      string `json:"card_id" jsonschema:"card id"`
-	MaxComments int    `json:"max_comments,omitempty" jsonschema:"how many of the newest comments to include (default 10)"`
+	MaxComments int    `json:"max_comments,omitempty" jsonschema:"how many of the newest comments to include (default 10, at most 50)"`
 }
 
 type getCardOut struct {
@@ -181,7 +181,7 @@ func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
 	out := getCardOut{
 		ID: card.ID, Title: card.Title, Board: view.Board.Title, BoardID: card.BoardID,
 		List: view.listTitle(card.ListID), ListID: card.ListID, Archived: card.Archived,
-		Description: card.Description, DueComplete: card.DueComplete, CommentsTotal: len(card.Comments),
+		Description: card.Description, DueComplete: card.DueComplete, CommentsTotal: card.CommentCount,
 	}
 	if card.DueAt != nil {
 		out.Due = *card.DueAt

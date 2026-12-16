@@ -252,9 +252,11 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 	if card.Checklists, err = s.cardChecklists(ctx, cardID); err != nil {
 		return err
 	}
-	if card.Comments, err = s.cardComments(ctx, cardID); err != nil {
+	commentPage, err := s.cardComments(ctx, cardID, nil, commentPageSize)
+	if err != nil {
 		return err
 	}
+	card.Comments = commentPage.Comments
 	if card.Attachments, err = s.cardAttachments(ctx, cardID); err != nil {
 		return err
 	}
