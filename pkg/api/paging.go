@@ -3,6 +3,8 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 )
 
 // pageParams reads the limit and before query parameters of a list that is paged backwards
@@ -41,4 +43,20 @@ func trimPage[T any](rows []T, limit int) (page []T, hasMore bool) {
 		return rows[:limit], true
 	}
 	return rows, false
+}
+
+// formatTimeCursor writes the opaque cursor of a list that is paged by a time and a key:
+// "<time in microseconds>.<key>".
+func formatTimeCursor(at time.Time, key string) string {
+	return strconv.FormatInt(at.UnixMicro(), 10) + "." + key
+}
+
+// parseTimeCursor splits what formatTimeCursor wrote; the caller checks the key.
+func parseTimeCursor(cursor string) (at time.Time, key string, err error) {
+	micros, key, found := strings.Cut(cursor, ".")
+	n, parseErr := strconv.ParseInt(micros, 10, 64)
+	if !found || parseErr != nil {
+		return time.Time{}, "", badRequest("invalid cursor")
+	}
+	return time.UnixMicro(n), key, nil
 }

@@ -124,15 +124,17 @@ func (f *adminBoardsFilter) add(condition string, arg any) {
 	f.conditions = append(f.conditions, strings.ReplaceAll(condition, "?", "$"+strconv.Itoa(len(f.args)+1)))
 }
 
-// parseAdminBoardsCursor reads "<last activity in microseconds>.<board id>" as the list returns it.
+// parseAdminBoardsCursor reads the cursor as the list returns it: the last activity and the id of the last board.
 func parseAdminBoardsCursor(cursor string) (time.Time, string, error) {
-	micros, boardID, found := strings.Cut(cursor, ".")
-	n, err := strconv.ParseInt(micros, 10, 64)
-	boardID, idErr := parseID(boardID)
-	if !found || err != nil || idErr != nil {
+	lastActivity, rawID, err := parseTimeCursor(cursor)
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	boardID, idErr := parseID(rawID)
+	if idErr != nil {
 		return time.Time{}, "", badRequest("invalid cursor")
 	}
-	return time.UnixMicro(n), boardID, nil
+	return lastActivity, boardID, nil
 }
 
 // listAdminBoards pages through all boards, newest activity first. Filters: q (title),
@@ -224,14 +226,14 @@ func (s *Server) listAdminBoards(w http.ResponseWriter, r *http.Request, me *use
 		return err
 	}
 
+	pageBoards, hasMore := trimPage(boards, adminBoardsPageSize)
 	page := struct {
 		Boards     []adminBoard `json:"boards"`
 		NextCursor *string      `json:"next_cursor"`
-	}{Boards: boards}
-	if len(boards) > adminBoardsPageSize {
-		page.Boards = boards[:adminBoardsPageSize]
+	}{Boards: pageBoards}
+	if hasMore {
 		last := page.Boards[adminBoardsPageSize-1]
-		cursor := fmt.Sprintf("%d.%s", last.LastActivity.UnixMicro(), last.ID)
+		cursor := formatTimeCursor(last.LastActivity, last.ID)
 		page.NextCursor = &cursor
 	}
 	writeJSON(w, http.StatusOK, page)
