@@ -264,7 +264,7 @@ func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, providerID, p
 	}
 	endpoint, err := s.providerEndpoint(r.Context(), settings)
 	if err != nil {
-		log.Warn().Err(err).Str("provider", providerID).Str("issuer", settings.Issuer).Msg("OIDC discovery failed")
+		providerFailure(log.Warn(), err).Str("provider", providerID).Msg("OIDC discovery failed")
 		return "", oidcUnavailable
 	}
 
@@ -392,7 +392,7 @@ func verifiedOIDCClaims(ctx context.Context, settings providerSettings, provider
 	}
 	rawIDToken, _ := token.Extra("id_token").(string)
 	if rawIDToken == "" {
-		return oidcClaims{}, errors.New("the token response has no id_token")
+		return oidcClaims{}, claimsRefusal("the token response has no id_token")
 	}
 	idToken, err := provider.Verifier(&oidc.Config{ClientID: settings.ClientID}).Verify(ctx, rawIDToken)
 	if err != nil {
@@ -403,13 +403,13 @@ func verifiedOIDCClaims(ctx context.Context, settings providerSettings, provider
 		return oidcClaims{}, err
 	}
 	if subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(pending.nonce)) != 1 {
-		return oidcClaims{}, errors.New("the nonce of the ID token is not the one of this login")
+		return oidcClaims{}, claimsRefusal("the nonce of the ID token is not the one of this login")
 	}
 	if claims.Subject == "" {
-		return oidcClaims{}, errors.New("the ID token has no subject")
+		return oidcClaims{}, claimsRefusal("the ID token has no subject")
 	}
 	if pending.purpose == purposeReauth && !claims.isFreshSignIn() {
-		return oidcClaims{}, errors.New("the sign-in at the provider is not recent")
+		return oidcClaims{}, claimsRefusal("the sign-in at the provider is not recent")
 	}
 	claims.Email = normalizeEmail(claims.Email)
 	return claims, nil
@@ -434,7 +434,7 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		s.failOIDCLogin(w, r, pending.provider, pending.purpose, pending.nextPath, failure)
 	}
 	if providerError := query.Get("error"); providerError != "" {
-		log.Warn().Str("error", providerError).Str("description", query.Get("error_description")).Msg("OIDC provider refused the login")
+		log.Warn().Str("provider", pending.provider).Str("oauth_error", allowlistedOAuthError(providerError)).Msg("OIDC provider refused the login")
 		fail(oidcFailed)
 		return nil
 	}
@@ -454,12 +454,12 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 	}
 	claims, err := s.providerClaims(r.Context(), settings, pending, query.Get("code"))
 	if errors.Is(err, errProviderUnavailable) {
-		log.Warn().Err(err).Str("provider", settings.ID).Msg("OIDC discovery failed")
+		providerFailure(log.Warn(), err).Str("provider", settings.ID).Msg("OIDC discovery failed")
 		fail(oidcUnavailable)
 		return nil
 	}
 	if err != nil {
-		log.Warn().Err(err).Str("provider", settings.ID).Msg("OIDC login refused")
+		providerFailure(log.Warn(), err).Str("provider", settings.ID).Msg("OIDC login refused")
 		fail(oidcFailed)
 		return nil
 	}
