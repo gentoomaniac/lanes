@@ -219,3 +219,9 @@
    next tab takes over when it closes. Texts come from the server-filtered notification rows or
    an access-checked message fetch; clicking opens the card, board or chat. Needs HTTPS or
    localhost. Sonnet review approved.
+51. **New card view** (2026-12-16, asked by the user after a screenshot of a mobile card view).
+   The card dialog is one column with a compact header and a row of quick actions; comments and
+   card changes share one activity section, newest first, paged with a time-and-id cursor that
+   keeps working when the anchor is deleted. Changes are shown to editors and above only (until
+   the board activity setting exists); "Comments only" hides them. The first page is kept for
+   offline reading (plain URL only). Reviewed by Sonnet and GPT 6.1 Sol (three rounds).
