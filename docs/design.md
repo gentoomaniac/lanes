@@ -168,6 +168,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/register` | `{email, name, password, invite_token?}` → user, sets cookie |
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
+| `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
 | `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
@@ -611,6 +612,28 @@ Later on 2026-12-15:
 - **External images in Markdown stay** (user, 2026-12-16): an image from another site tells
   that site a reader's address and the time, but only people trusted to write on a board can
   post one (no anonymous edits, only views), so there is no image proxy.
+- **Sign out everywhere** (user, 2026-12-16, on the password reset decision: "a good point to add
+  a button that logs out all devices and sessions for a breach case"). The profile has a
+  "Sign out everywhere" section with a confirmation dialog that says what happens and an
+  optional checkbox, off by default, "Also unlink Google, GitHub and single sign-on".
+  `POST /api/me/sign-out-everywhere {unlink_providers?}` ends every session of the user (this
+  one too: the cookie is cleared and the app shows the login page), revokes their API tokens,
+  the tokens of their personal bots and the invite links they made, and unlinks the external
+  logins only when asked: a password reset without the new password. It needs sudo mode (a
+  stolen session cannot lock the owner out and hide the thief's traces; an account without a
+  password confirms through its provider), is session only (no API token, and no MCP tool: a
+  bot must not sign its owner out), and refuses `unlink_providers` with 409 for an account
+  without a password, like unlinking one by one. One transaction takes the user row FOR NO KEY
+  UPDATE and the own session FOR UPDATE (`withSessionWrite`, as the session is deleted), records
+  `auth.signed_out_everywhere` and sends `user.revoked`, so the user's other open tabs lose
+  their event stream and drop to the login page through the usual 401 handling. While mail is
+  on, the user gets the mail "Signed out everywhere" afterwards (best effort, a failure is only
+  logged; at most 3 mails per user and hour, the sign-out itself is never limited). It also
+  deletes the user's pending password reset rows (a link issued before would let its holder set
+  a password after the sign-out; redemption rechecks the token under the user lock, so a
+  redemption in flight fails; links mailed afterwards are the way back in). Pending provider
+  links and re-authentications end with the sessions (see "Purposes" in "Login with OIDC").
+  Nothing for admins in this change.
 
 ## Board ownership and access
 
@@ -928,7 +951,7 @@ contract. Plan, in three steps:
      mail) also revokes all the user's tokens, so reactivation does not bring old tokens back.
      A password change by the user does not touch tokens (they are revoked one by one).
    - **Not available with a token** (403): `/api/me/tokens*` (a stolen token must not mint
-     more, and a session mints only in sudo mode), `POST /api/me/sudo`, `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
+     more, and a session mints only in sudo mode), `POST /api/me/sudo`, `POST /api/me/sign-out-everywhere`, `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
      under `/api/admin/` (decision: admins' tokens may not use admin routes; use a session).
      Everything else works with the token's user rights, including `GET /api/me/events`; revoking
      a token sends `token.revoked` on `user_events`, which ends the streams opened with it (each
@@ -1451,7 +1474,8 @@ log should also contain setting changes, not only board activity".
   `{"changed": true}`. Details of a change are `{"old": ..., "new": ...}`.
 - **Kinds** (the prefix before the dot is the family the tab filters by):
   - `auth.login` (`method` password or oidc), `auth.login_failed`, `auth.login_throttled`,
-    `auth.logout`, `auth.sudo` (`method`), `auth.sudo_failed`, `auth.oidc_failed` (`purpose`,
+    `auth.logout`, `auth.signed_out_everywhere` (`sessions_ended`, `invites_revoked`,
+    `identities_unlinked` when asked), `auth.sudo` (`method`), `auth.sudo_failed`, `auth.oidc_failed` (`purpose`,
     `reason`);
   - `account.registered` (`method`, `first_account`, `invite_id`);
   - `password.changed` (the user's own change; their other sessions end), `password.reset_requested`
@@ -1557,7 +1581,7 @@ Built: the mailer and settings, invite mails, password reset links.
   button label come from the Go code, are escaped by `html/template`, and `html/template` also drops
   links that are not http(s). The plain text version is the same words wrapped at 72 columns, with
   the button's link on a line of its own. Mails: password reset (also the admin reset link; it warns that using it unlinks external logins),
-  invite (to the instance or a team) and the SMTP test mail; a new mail is a function in
+  invite (to the instance or a team), "signed out everywhere" (to the user themselves, see "Sign out everywhere") and the SMTP test mail; a new mail is a function in
   `mails.go`. `make mail-preview` writes all of them with sample data. The layout and voice are in
   [brand.md](brand.md#mails).
 - **Settings** (server settings, instance admins; keys in `server_settings`): `smtp_host`,

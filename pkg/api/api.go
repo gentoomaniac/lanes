@@ -60,6 +60,8 @@ type Server struct {
 	trustedProxies config.TrustedProxies
 	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
 	mailLimit *rateLimiter
+	// signOutMails caps the "signed out everywhere" mails per user, see sign_out_everywhere.go.
+	signOutMails *rateLimiter
 	// tokenLimit caps the requests of one API token, see api_tokens.go.
 	tokenLimit *rateLimiter
 	// resetByUser and resetByIP cap the "forgot password" requests, see password_reset.go.
@@ -215,6 +217,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	s := &Server{
 		db: pool, cfg: cfg, budgets: opts.Budgets, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(), metrics: newMetrics(cfg), startedAt: time.Now(),
 		mailLimit:                 newRateLimiter(mailsPerUserPerHour, rateWindow),
+		signOutMails:              newRateLimiter(signOutMailsPerUserPerHour, rateWindow),
 		tokenLimit:                newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:               newRateLimiter(resetMailsPerUserPerHour, rateWindow),
 		resetByIP:                 newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
@@ -288,6 +291,7 @@ func (s *Server) registerRoutes() {
 	s.registerAPITokenRoutes()
 	s.registerBotRoutes()
 	s.registerSudoRoutes()
+	s.registerSignOutEverywhereRoutes()
 	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
 	s.registerAdminOverviewRoutes()
