@@ -42,6 +42,15 @@ type limits struct {
 	FileImportWait                   time.Duration
 	FileImportsPerUserPerHour        int
 	FileImportDeadline               time.Duration
+	// The copies of template boards are gated like the file imports: BoardCopySlots at once, up to
+	// BoardCopyQueue more wait BoardCopyWait, a user has one at a time and starts at most
+	// BoardCopiesPerUserPerHour, and each must finish within BoardCopyDeadline.
+	BoardCopySlots, BoardCopyQueue int
+	BoardCopyWait                  time.Duration
+	BoardCopiesPerUserPerHour      int
+	BoardCopyDeadline              time.Duration
+	// CardCopiesPerUserPerHour bounds the cards a user makes from template cards.
+	CardCopiesPerUserPerHour int
 }
 
 func defaultLimits() limits {
@@ -63,5 +72,11 @@ func defaultLimits() limits {
 		FileImportWait:                    30 * time.Second,
 		FileImportsPerUserPerHour:         30,
 		FileImportDeadline:                5 * time.Minute,
+		BoardCopySlots:                    2,
+		BoardCopyQueue:                    4,
+		BoardCopyWait:                     10 * time.Second,
+		BoardCopiesPerUserPerHour:         20,
+		BoardCopyDeadline:                 time.Minute,
+		CardCopiesPerUserPerHour:          200,
 	}
 }
