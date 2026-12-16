@@ -1279,8 +1279,9 @@ Built. Files of cards and photos for board backgrounds.
   never turned into a path. Uploads are written to `<root>/tmp` and renamed into place, so
   readers never see partial files. `Put` also keeps `MIN_FREE_DISK_MB` (512 by default) of the
   filesystem free: it checks before writing and again after the temp file is written, and
-  fails with `ErrInsufficientStorage`, which every route answers as `507` with a message that
-  names the disk space. `lanes files` (`pkg/orphans`, run with the server stopped) lists files
+  fails with `ErrInsufficientStorage`. `writeError` answers it as `507` with a message that names
+  the disk space, which is what uploads, board photos and avatars return; link preview fetches log
+  it and skip the picture, and a Trello import records it as its error. `lanes files` (`pkg/orphans`, run with the server stopped) lists files
   that no row refers to (the keys in `attachments`, `background_photos`, `users.avatar_key`,
   `link_previews` and `trello_imports.staged_keys`) and rows whose file is missing, and with
   `--delete` removes the orphans; a new table that holds keys has to be added to `pkg/orphans`.

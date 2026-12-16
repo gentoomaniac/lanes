@@ -8,7 +8,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `LISTEN_ADDR` | `:8000` | Address the HTTP server listens on |
 | `COOKIE_SECURE` | `false` | Mark the session cookie Secure (set `true` behind HTTPS) |
 | `ATTACHMENTS_DIR` | `/var/lib/lanes/files` | Directory where uploaded files are stored |
-| `MIN_FREE_DISK_MB` | `512` | Free space that uploads must leave on the filesystem of `ATTACHMENTS_DIR`. A file that would leave less is refused with `507 Insufficient Storage` ("the server is low on disk space ..."); `0` turns the check off. Applies to every write to the file store (attachments, photos, avatars, link preview pictures, Trello imports) |
+| `MIN_FREE_DISK_MB` | `512` | Free space that uploads must leave on the filesystem of `ATTACHMENTS_DIR`. A file that would leave less is refused with `507 Insufficient Storage` ("the server is low on disk space ..."); `0` turns the check off. Applies to every write to the file store; uploads, photos and avatars get the 507, link previews are skipped and a Trello import records the error |
 | `MAX_UPLOAD_MB` | `25` | Initial largest accepted upload in megabytes. Instance admins change it (1 to 1024) in the server settings, and the stored value wins |
 | `REGISTRATION_MODE` | `open` | Initial registration mode: `open`, `invite` or `admin`. Instance admins change it later in the server settings, and the stored value wins. The first account can always register |
 | `REGISTRATION_OPEN` | `true` | Deprecated: `false` means `REGISTRATION_MODE=admin`; `REGISTRATION_MODE` wins when both are set |
@@ -92,7 +92,7 @@ also serves MCP over HTTP at `/mcp` (bearer token); see [mcp.md](mcp.md).
 - **podman pod** (`make up`): `deploy/pod.yaml` runs Postgres, the server and nginx in one pod;
   only nginx publishes port 8080. Data lives in the podman volume `lanes-pgdata`. Backup, restore and upgrades: [operations.md](operations.md).
 - **compose**: `docker compose up -d` pulls `ghcr.io/gentoomaniac/lanes-{server,web}:${LANES_VERSION}`
-  (see [ci.md](ci.md)); the default is the release the checkout belongs to, and one
+  (see [ci.md](ci.md)); the default is the latest release, and one
   `LANES_VERSION` value pins both images (upgrades: [operations.md](operations.md)).
   `docker compose up -d --build` builds them from the checkout. Settings
   come from the environment or an `.env` file: `LANES_VERSION`, `LANES_PORT` (default 8080),

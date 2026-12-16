@@ -49,7 +49,7 @@ func freeDiskBytes(dir string) (uint64, error) {
 	if err := syscall.Statfs(dir, &stat); err != nil {
 		return 0, err
 	}
-	return stat.Bavail * uint64(stat.Bsize), nil
+	return stat.Bavail * uint64(stat.Frsize), nil
 }
 
 // checkFreeSpace fails with ErrInsufficientStorage when less than the minimum is free.
