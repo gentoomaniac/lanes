@@ -167,6 +167,32 @@ func TestShutdownGivesUpAtTheDeadlineWhenARequestHangs(t *testing.T) {
 	}
 }
 
+// TestShutdownClosesAConnectionThatSentNoRequest covers the spare connection a browser opens
+// ahead of need: http.Server.Shutdown alone waits 5 seconds for it.
+func TestShutdownClosesAConnectionThatSentNoRequest(t *testing.T) {
+	t.Parallel()
+	s := start(t, lifecycle{
+		cancelJobs:  func() {},
+		waitForJobs: func(context.Context) []string { return nil },
+		closePool:   func() {},
+		timeout:     time.Second,
+	}, http.NotFoundHandler())
+	spare, err := net.Dial("tcp", strings.TrimPrefix(s.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spare.Close()
+	// Accepting is asynchronous: once the server has answered a request, it has seen the spare.
+	if _, err := http.Get(s.url); err != nil {
+		t.Fatal(err)
+	}
+
+	s.stop()
+	if err := s.result(t); err != nil {
+		t.Fatalf("stop returned %v", err)
+	}
+}
+
 // TestShutdownEndsALiveEventStream runs the real API: the browser's event stream must not hold
 // the stop until the deadline.
 func TestShutdownEndsALiveEventStream(t *testing.T) {
