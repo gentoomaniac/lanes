@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -30,6 +32,8 @@ var (
 	date    = "unknown"
 )
 
+// shutdownTimeout is the whole stop: it matches podman's default stop timeout, after which
+// podman kills the container anyway.
 const shutdownTimeout = 10 * time.Second
 
 var args struct {
@@ -87,29 +91,33 @@ func main() {
 	default:
 		store, err := storage.NewFilesystem(args.AttachmentsDir)
 		ctx.FatalIfErrorf(err)
-		ctx.FatalIfErrorf(serve(runCtx, pool, store))
+		err = serve(runCtx, pool, store)
+		if errors.Is(err, errShutdownDeadline) {
+			os.Exit(1) // already logged
+		}
+		ctx.FatalIfErrorf(err)
 	}
 }
 
-// serve runs the HTTP server until the context is cancelled, then lets requests finish.
-func serve(ctx context.Context, pool *pgxpool.Pool, store storage.Store) error {
-	server := &http.Server{
-		Addr:              args.ListenAddr,
-		Handler:           api.New(ctx, pool, args.Config, store),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			log.Error().Err(err).Msg("shutdown")
-		}
-	}()
-
-	log.Info().Str("addr", args.ListenAddr).Msg("listening")
-	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+// serve runs the HTTP server until the process is asked to stop, then shuts down (lifecycle.go).
+func serve(stopped context.Context, pool *pgxpool.Pool, store storage.Store) error {
+	// The jobs get a context of their own so that the shutdown, not the signal, decides when they
+	// are cancelled.
+	jobsCtx, cancelJobs := context.WithCancel(context.WithoutCancel(stopped))
+	defer cancelJobs()
+	app := api.New(jobsCtx, pool, args.Config, store)
+	listener, err := net.Listen("tcp", args.ListenAddr)
+	if err != nil {
 		return err
 	}
-	return nil
+
+	log.Info().Str("addr", args.ListenAddr).Msg("listening")
+	return lifecycle{
+		server:      &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second},
+		stopped:     stopped,
+		cancelJobs:  cancelJobs,
+		waitForJobs: app.Wait,
+		closePool:   pool.Close,
+		timeout:     shutdownTimeout,
+	}.runUntilStopped(listener)
 }

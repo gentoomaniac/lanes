@@ -14,6 +14,28 @@ process is fine and needs no Redis or broker; no sharding, no horizontal scaling
 queries must stay fast at that size (indexes, paging, no per-request scans of all boards), and
 simplicity and easy operation win over throughput beyond it.
 
+## Shutdown
+
+On SIGINT or SIGTERM the server stops in one sequence (`cmd/lanes/lifecycle.go`):
+
+1. `http.Server.Shutdown` closes the listener, so no new connections arrive.
+2. The one jobs context, which `api.New` was given, is cancelled. It ends the live event streams
+   and every background job: event listener, notification jobs, link preview fetch and sweep,
+   Trello import workers, heartbeat and cleanup, and the mails of password resets.
+3. The server waits for the HTTP drain and for the jobs (`App.Wait`; the jobs are a named
+   registry owned by the `Server`, not global state), both within **one deadline of 10 seconds**.
+   That is podman's default stop timeout, after which it kills the container anyway; the
+   deadline is a constant, not a setting, and a longer one needs `stop_grace_period` or
+   `--stop-timeout` to match.
+4. PostgreSQL's pool is closed last, once nothing can hold a connection.
+5. What did not finish (the drain error, the names of the jobs) is logged, and the exit code
+   says it: 0 for a clean stop, 1 when the deadline passed. The pool is not closed then, because
+   a stuck job may hold a connection and closing waits for it; the process exit drops it.
+
+A Trello import that is stopped records "The server stopped during the import." (with its
+deadline of 5 seconds, `importFinishTimeout`). If the process dies before that, the next start
+fails the abandoned import in `reapAbandonedTrelloImports`, as after a crash.
+
 ## Architecture
 
 ```
