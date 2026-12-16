@@ -41,7 +41,7 @@ func (s *Server) addCardLabel(w http.ResponseWriter, r *http.Request, me *user) 
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 	})
 	if err != nil {
 		return err
@@ -64,7 +64,7 @@ func (s *Server) removeCardLabel(w http.ResponseWriter, r *http.Request, me *use
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 	})
 	if err != nil {
 		return err
@@ -112,7 +112,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 	})
 	if err != nil {
 		return err
@@ -135,7 +135,7 @@ func (s *Server) removeCardMember(w http.ResponseWriter, r *http.Request, me *us
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 	})
 	if err != nil {
 		return err

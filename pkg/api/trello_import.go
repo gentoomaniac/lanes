@@ -604,9 +604,9 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 			return err
 		}
 		if board.TeamID != nil || len(plan.BoardMemberIDs) > 0 {
-			return sendChatEvent(ctx, tx, "", chatEvent{Type: "channels.changed"})
+			return sendChatEvent(ctx, tx, "", chatEvent{Type: eventChannelsChanged})
 		}
-		return sendChatEvent(ctx, tx, "", chatEvent{Type: "channels.changed", UserID: j.userID})
+		return sendChatEvent(ctx, tx, "", chatEvent{Type: eventChannelsChanged, UserID: j.userID})
 	})
 	if err != nil {
 		j.dropStaged(context.WithoutCancel(ctx), files)

@@ -68,7 +68,7 @@ func (s *Server) announceTyping(w http.ResponseWriter, r *http.Request, me *user
 	// In the channel transaction, which finds again that the caller may still write here: access
 	// that ended after the first check announces nothing.
 	err = s.inChannelTx(r.Context(), me, channelID, true, func(tx pgx.Tx) error {
-		return sendChatEvent(r.Context(), tx, clientID(r), chatEvent{Type: typingEvent, ChannelID: channelID, ParentID: parentID, UserID: me.ID})
+		return sendChatEvent(r.Context(), tx, clientID(r), chatEvent{Type: eventTyping, ChannelID: channelID, ParentID: parentID, UserID: me.ID})
 	})
 	if err != nil {
 		return err

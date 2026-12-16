@@ -177,7 +177,7 @@ func (s *Server) reactToCard(adding bool) handler {
 			lockItem: `SELECT 1 FROM cards WHERE id = $1 AND board_id = $2 FOR UPDATE`, lockArgs: []any{cardID, boardID},
 			run: func(fn func(tx pgx.Tx) error) error { return s.inBoardTx(r.Context(), boardID, fn) },
 			announce: func(tx pgx.Tx) error {
-				return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+				return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 			},
 		})
 	}
@@ -202,7 +202,7 @@ func (s *Server) reactToComment(adding bool) handler {
 			lockItem: `SELECT 1 FROM comments co JOIN cards c ON c.id = co.card_id WHERE co.id = $1 AND c.board_id = $2 FOR UPDATE OF co`, lockArgs: []any{commentID, boardID},
 			run: func(fn func(tx pgx.Tx) error) error { return s.inBoardTx(r.Context(), boardID, fn) },
 			announce: func(tx pgx.Tx) error {
-				return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+				return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 			},
 		})
 	}
@@ -229,7 +229,7 @@ func (s *Server) reactToChatMessage(adding bool) handler {
 				return s.inChannelTx(r.Context(), me, row.channelID, true, fn)
 			},
 			announce: func(tx pgx.Tx) error {
-				return notifyChat(r, tx, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
+				return notifyChat(r, tx, chatEvent{Type: eventMessageUpdated, ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
 			},
 		})
 	}

@@ -181,7 +181,7 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 	})
 	if err != nil {
 		s.removeFiles(r.Context(), []string{upload.Key})
@@ -329,7 +329,7 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 	})
 	if err != nil {
 		return err

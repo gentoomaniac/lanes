@@ -16,18 +16,18 @@ func TestTypingEventsAreQueuedOnlyForReadersAndNeverCostAStream(t *testing.T) {
 	}
 	typer.setReadableChannels(map[string]bool{"mine": true})
 
-	h.publishChat(chatEvent{Type: typingEvent, ChannelID: "elsewhere", UserID: "typer"})
+	h.publishChat(chatEvent{Type: eventTyping, ChannelID: "elsewhere", UserID: "typer"})
 	if got := len(reader.events); got != 0 {
 		t.Fatalf("a typing event of a channel the reader cannot read was queued (%d)", got)
 	}
-	h.publishChat(chatEvent{Type: typingEvent, ChannelID: "mine", UserID: "typer"})
+	h.publishChat(chatEvent{Type: eventTyping, ChannelID: "mine", UserID: "typer"})
 	if got, own := len(reader.events), len(typer.events); got != 1 || own != 0 {
 		t.Fatalf("reader has %d, typer %d queued events, want 1 and 0", got, own)
 	}
 
 	// A flood fills no more than half of the buffer and does not drop the stream.
 	for range 10 * subscriberBuffer {
-		h.publishChat(chatEvent{Type: typingEvent, ChannelID: "mine", UserID: "typer"})
+		h.publishChat(chatEvent{Type: eventTyping, ChannelID: "mine", UserID: "typer"})
 	}
 	select {
 	case <-reader.done:
@@ -39,7 +39,7 @@ func TestTypingEventsAreQueuedOnlyForReadersAndNeverCostAStream(t *testing.T) {
 	}
 	// Room is left for the events that matter.
 	for range subscriberBuffer / 2 {
-		h.publishChat(chatEvent{Type: "message.created", ChannelID: "mine"})
+		h.publishChat(chatEvent{Type: eventMessageCreated, ChannelID: "mine"})
 	}
 	select {
 	case <-reader.done:

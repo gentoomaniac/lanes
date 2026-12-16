@@ -70,7 +70,7 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "list.created", ListID: created.ID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventListCreated, ListID: created.ID})
 	})
 	if err != nil {
 		return err
@@ -127,7 +127,7 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "list.updated", ListID: listID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventListUpdated, ListID: listID})
 	})
 	if err != nil {
 		return err
@@ -160,7 +160,7 @@ func (s *Server) deleteList(w http.ResponseWriter, r *http.Request, me *user) er
 		if tag.RowsAffected() == 0 {
 			return newError(http.StatusConflict, "only archived lists can be deleted")
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "list.deleted", ListID: listID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventListDeleted, ListID: listID})
 	})
 	if err != nil {
 		return err
@@ -195,7 +195,7 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "list.moved", ListID: listID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventListMoved, ListID: listID})
 	})
 	if err != nil {
 		return err

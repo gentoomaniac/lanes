@@ -111,7 +111,7 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
 	})
 	if err != nil {
 		return err
@@ -152,7 +152,7 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 		if err != nil {
 			return err
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "card.detail"}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardDetail}); err != nil {
 			return err
 		}
 		checklists, err := cardChecklists(r.Context(), tx, cardID)
@@ -188,7 +188,7 @@ func (s *Server) deleteChecklist(w http.ResponseWriter, r *http.Request, me *use
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail})
 	})
 	if err != nil {
 		return err
@@ -238,7 +238,7 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail})
 	})
 	if err != nil {
 		return err
@@ -297,7 +297,7 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 				return err
 			}
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail})
 	})
 	if err != nil {
 		return err
@@ -320,7 +320,7 @@ func (s *Server) deleteChecklistItem(w http.ResponseWriter, r *http.Request, me 
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail})
 	})
 	if err != nil {
 		return err

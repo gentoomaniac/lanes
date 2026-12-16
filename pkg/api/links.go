@@ -310,7 +310,7 @@ func notifyCardLinks(r *http.Request, tx pgx.Tx, cardIDs ...string) error {
 		if err != nil {
 			return err
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "card.links", CardID: cardID}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardLinks, CardID: cardID}); err != nil {
 			return err
 		}
 	}

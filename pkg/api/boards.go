@@ -609,7 +609,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		if updated, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
 			return err
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "board.updated"}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventBoardUpdated}); err != nil {
 			return err
 		}
 		return notifyChannelsChanged(r, tx, "")
@@ -673,7 +673,7 @@ func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(
 		if err != nil {
 			return err
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "board.deleted"}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventBoardDeleted}); err != nil {
 			return err
 		}
 		return notifyChannelsChanged(r, tx, "")

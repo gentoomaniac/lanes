@@ -37,14 +37,14 @@ func TestDroppedStreamIsDoneWithEventsStillQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.publish(event{BoardID: "board", Type: "card.created"})
+	h.publish(event{BoardID: "board", Type: eventCardCreated})
 
 	h.revokeUser("ada")
 
 	if !sub.isDropped() || len(sub.events) != 1 {
 		t.Fatalf("dropped %v with %d queued events, want dropped with the one event still queued", sub.isDropped(), len(sub.events))
 	}
-	h.publish(event{BoardID: "board", Type: "card.moved"})
+	h.publish(event{BoardID: "board", Type: eventCardMoved})
 	if len(sub.events) != 1 {
 		t.Fatal("a dropped stream still gets events")
 	}
@@ -56,8 +56,8 @@ func TestBoardEventsReachOnlyStreamsOfThatBoard(t *testing.T) {
 	onBoard, _ := h.subscribe("ada", "", "board")
 	offBoard, _ := h.subscribe("ada", "", "")
 
-	h.publish(event{BoardID: "board", Type: "card.created"})
-	h.publish(event{Type: "card.created"})
+	h.publish(event{BoardID: "board", Type: eventCardCreated})
+	h.publish(event{Type: eventCardCreated})
 
 	if len(onBoard.events) != 1 || len(offBoard.events) != 0 {
 		t.Fatalf("queued on the board %d, off the board %d; want 1 and 0", len(onBoard.events), len(offBoard.events))
