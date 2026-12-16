@@ -51,6 +51,9 @@ type limits struct {
 	BoardCopyDeadline              time.Duration
 	// CardCopiesPerUserPerHour bounds the cards a user makes from template cards.
 	CardCopiesPerUserPerHour int
+	// TypingInterval is how often one user's typing in one place (a channel or one of its threads) is announced; the requests in
+	// between are answered and dropped.
+	TypingInterval time.Duration
 }
 
 func defaultLimits() limits {
@@ -78,5 +81,6 @@ func defaultLimits() limits {
 		BoardCopiesPerUserPerHour:         20,
 		BoardCopyDeadline:                 time.Minute,
 		CardCopiesPerUserPerHour:          200,
+		TypingInterval:                    3 * time.Second,
 	}
 }

@@ -110,6 +110,11 @@ type Server struct {
 	avatarSlots    chan struct{}
 	avatarSlotWait time.Duration
 	avatarLimit    *rateLimiter
+	// typingByUserAndPlace lets one typing event per TypingInterval through for a user and place: the channel itself or one of its threads.
+	typingByUserAndPlace *rateLimiter
+	// typingByUser caps the typing events of one user over all places, so that many threads do not
+	// add up to a flood.
+	typingByUser *rateLimiter
 	// trelloQueue holds the account imports that wait for a worker, see trello_import.go.
 	trelloQueue chan *trelloImportJob
 	// trelloStartLimit caps how often one user can start account imports.
@@ -240,6 +245,8 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		avatarSlots:            make(chan struct{}, maxConcurrentAvatarUploads),
 		avatarSlotWait:         avatarSlotWait,
 		avatarLimit:            newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),
+		typingByUserAndPlace:   newRateLimiter(1, lim.TypingInterval),
+		typingByUser:           newAccountRateLimiter(typingEventsPerUserPerSecond, time.Second),
 		trelloQueue:            make(chan *trelloImportJob, maxQueuedTrelloImports),
 		trelloStartLimit:       newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
 		trustedProxies:         cfg.TrustedProxies,
