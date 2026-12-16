@@ -52,12 +52,13 @@ func (s *Server) registerCommentRoutes() {
 }
 
 // cardComments returns up to limit comments of a card, oldest first: the newest ones, or the
-// ones before the comment with id `before`.
-func cardComments(ctx context.Context, db querier, cardID, readerID string, before *string, limit int) (commentPage, error) {
+// ones before the position (beforeAt, before) of the oldest comment the client has, a position
+// that stays valid when that comment is deleted meanwhile. Both are nil for the newest ones.
+func cardComments(ctx context.Context, db querier, cardID, readerID string, before *string, beforeAt *time.Time, limit int) (commentPage, error) {
 	rows, err := db.Query(ctx, commentQuery+`
 		WHERE co.card_id = $1
-		  AND ($2::uuid IS NULL OR (co.created_at, co.id) < (SELECT b.created_at, b.id FROM comments b WHERE b.id = $2 AND b.card_id = $1))
-		ORDER BY co.created_at DESC, co.id DESC LIMIT $3`, cardID, before, limit+1)
+		  AND ($2::timestamptz IS NULL OR (co.created_at, co.id) < ($2, $4::uuid))
+		ORDER BY co.created_at DESC, co.id DESC LIMIT $3`, cardID, beforeAt, limit+1, before)
 	if err != nil {
 		return commentPage{}, err
 	}
@@ -119,6 +120,20 @@ func attachmentsOfComments(ctx context.Context, db querier, commentIDs []string)
 	return byComment, err
 }
 
+// commentCursor reads the position of the oldest comment the client has, the same pair as the
+// activity feed takes: its id (before) and created_at (before_at), both or none.
+func commentCursor(r *http.Request) (before *string, beforeAt *time.Time, err error) {
+	rawBefore, beforeAt, err := activityCursor(r)
+	if err != nil || rawBefore == "" {
+		return nil, nil, err
+	}
+	id, err := parseID(rawBefore)
+	if err != nil {
+		return nil, nil, badRequest("before must be a comment id")
+	}
+	return &id, beforeAt, nil
+}
+
 func (s *Server) listComments(w http.ResponseWriter, r *http.Request, me *user) error {
 	cardID, err := pathID(r, "id")
 	if err != nil {
@@ -127,11 +142,15 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, me *user) 
 	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
 		return err
 	}
-	limit, before, err := pageParams(r, commentPageSize, commentPageSize)
+	limit, err := pageLimit(r, commentPageSize, commentPageSize)
 	if err != nil {
 		return err
 	}
-	page, err := cardComments(r.Context(), s.db, cardID, userIDOf(me), before, limit)
+	before, beforeAt, err := commentCursor(r)
+	if err != nil {
+		return err
+	}
+	page, err := cardComments(r.Context(), s.db, cardID, userIDOf(me), before, beforeAt, limit)
 	if err != nil {
 		return err
 	}
