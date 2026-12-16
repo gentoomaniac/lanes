@@ -330,3 +330,10 @@
    (also on the copy the service worker serves offline), the access log leaves out query strings,
    referrers and invite tokens, link previews log the host only, and MCP calls carry the caller's
    real address. Reviewed by Sonnet and Claude Opus (standing in for Sol).
+68. **One copy of three fixed things** (2026-12-16, GPT 6.1 Sol's history review: bugs fixed in one
+   place lived on in copies). Link previews send their board event in the transaction of the
+   preview row through the shared emitter, and a test refuses `pg_notify` outside the emitters
+   and transactions; OIDC, Google and GitHub share one settings code path, so saving one provider
+   no longer cancels the other providers' pending logins; fetch and uploads classify answers in
+   one module, so only a real 401 logs you out and a failing `/me` is retried with backoff.
+   Reviewed by Sonnet (two rounds) and Claude Opus (provider settings, standing in for Sol).
