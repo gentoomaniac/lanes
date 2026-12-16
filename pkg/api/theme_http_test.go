@@ -14,8 +14,8 @@ func TestColorThemeOfAUserAndTheInstanceDefault(t *testing.T) {
 	if got := bob.expect(http.StatusOK, "GET", "/api/me", nil)["color_theme"]; got != "" {
 		t.Fatalf("a new user has no colour theme of their own: %q", got)
 	}
-	updated := bob.expect(http.StatusOK, "PATCH", "/api/me", obj{"color_theme": " Olleet "})
-	if updated["color_theme"] != "olleet" || updated["theme"] != "system" {
+	updated := bob.expect(http.StatusOK, "PATCH", "/api/me", obj{"color_theme": " Ollert "})
+	if updated["color_theme"] != "ollert" || updated["theme"] != "system" {
 		t.Fatalf("the colour theme is stored canonical and the mode stays: %v", updated)
 	}
 	custom := bob.expect(http.StatusOK, "PATCH", "/api/me", obj{"color_theme": "#0079BF,#026AA7"})

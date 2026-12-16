@@ -2521,11 +2521,12 @@ system mode (`users.theme`), so every theme has both. Board backgrounds stay per
 never changed by a theme.
 
 - **A theme is a string** (`users.color_theme`, empty means "the default"): the id of a preset
-  (`lanes`, `violet`, `olleet`, `ocean`, `forest`, `ember`, `contrast`) or two or three
+  (`lanes`, `violet`, `ollert`, `ocean`, `forest`, `ember`, `contrast`) or two or three
   comma-separated `#rrggbb` colours: primary, top bar and optionally the page background (the Slack
   sidebar theme idea). The server only stores it and validates strictly (`pkg/api/theme.go`: known
   id or the exact colour pattern, lower-cased, at most 40 bytes, else `400`); a test keeps its list
-  of preset ids equal to `web/src/theme/presets.ts`.
+  of preset ids equal to `web/src/theme/presets.ts`. Renaming a preset is a migration of the
+  stored values (a migration renamed `olleet` to `ollert`); old shared links stop working.
 - **Engine** (`web/src/theme/`): `presets.ts` holds the presets as small palettes (primary,
   hover, top bar and its text, page, surface, text, muted text, border, focus) for light and dark;
   a custom theme gets its dark values derived from its colours. `engine.ts` derives everything else

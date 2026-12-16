@@ -44,8 +44,8 @@ export const PRESETS: Preset[] = [
     dark: { primary: "#a995ff", primaryHover: "#c2b5ff", topbar: "#16141c", topbarText: "#e8e5f0", bg: "#16141c", surface: "#211e29", text: "#e8e5f0", muted: "#a29eb3", border: "#38344a", focus: "#c2b5ff" },
   },
   {
-    id: "olleet",
-    name: "Olleet",
+    id: "ollert",
+    name: "Ollert",
     description: "Classic kanban blue, for people coming from older boards.",
     light: { primary: "#04609a", primaryHover: "#034e7c", topbar: "#0079bf", topbarText: "#ffffff", bg: "#e9eef4", surface: "#ffffff", text: "#172b4d", muted: "#4a5a73", border: "#cfd8e3", focus: "#04609a" },
     dark: { primary: "#5aaee6", primaryHover: "#85c4f0", topbar: "#0b4a73", topbarText: "#ffffff", bg: "#1b2430", surface: "#243040", text: "#d5e1ee", muted: "#9aabbe", border: "#35465a", focus: "#85c4f0" },

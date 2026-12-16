@@ -24,7 +24,7 @@ const DEFAULT_PAGE_LIGHT = "#f3f4f6";
 const MAX_THEME_STRING_LENGTH = 40;
 
 /**
- * Reads a theme string: a preset id ("olleet") or "#primary,#topbar" or "#primary,#topbar,#page",
+ * Reads a theme string: a preset id ("ollert") or "#primary,#topbar" or "#primary,#topbar,#page",
  * each colour exactly six hex digits. Anything else is rejected (null); case is ignored.
  */
 export function parseTheme(input: string): ThemeSpec | null {

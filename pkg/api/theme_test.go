@@ -13,7 +13,7 @@ func TestNormalizeColorTheme(t *testing.T) {
 	valid := map[string]string{
 		"":                        "",
 		"  ":                      "",
-		"Olleet":                  "olleet",
+		"Ollert":                  "ollert",
 		" lanes ":                 "lanes",
 		"#5C5878,#FFFFFF":         "#5c5878,#ffffff",
 		"#5c5878,#ffffff,#f3f4f6": "#5c5878,#ffffff,#f3f4f6",
@@ -27,7 +27,7 @@ func TestNormalizeColorTheme(t *testing.T) {
 	invalid := []string{
 		"nonsense", "javascript:alert(1)", "#12345", "#1234567,#ffffff", "#5c5878", "#5c5878;#ffffff",
 		"#5c5878, #ffffff", "#5c5878,#ffffff,#f3f4f6,#000000", "rgb(0,0,0),#ffffff", "#gggggg,#ffffff",
-		"olleet,olleet", strings.Repeat("a", 100), "<script>", "#5c5878,#ffffff,",
+		"ollert,ollert", "olleet", strings.Repeat("a", 100), "<script>", "#5c5878,#ffffff,",
 	}
 	for _, input := range invalid {
 		if got, err := normalizeColorTheme(input); err == nil {

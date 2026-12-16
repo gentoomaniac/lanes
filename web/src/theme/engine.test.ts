@@ -46,7 +46,7 @@ test("custom themes with any hue as primary, top bar or page stay readable", () 
 });
 
 test("theme strings are parsed strictly", () => {
-  assert.deepEqual(parseTheme(" Olleet "), { kind: "preset", id: "olleet" });
+  assert.deepEqual(parseTheme(" Ollert "), { kind: "preset", id: "ollert" });
   assert.deepEqual(parseTheme("#5C5878,#FFFFFF"), { kind: "custom", primary: "#5c5878", topbar: "#ffffff", page: null });
   assert.deepEqual(parseTheme("#5c5878,#ffffff,#f3f4f6"), { kind: "custom", primary: "#5c5878", topbar: "#ffffff", page: "#f3f4f6" });
   for (const junk of ["", "nonsense", "javascript:alert(1)", "#12345,#ffffff", "#5c5878", "#5c5878, #ffffff", "#5c5878,#ffffff,#f3f4f6,#000000", "<script>", "#gggggg,#ffffff", "olleet,olleet"]) {
