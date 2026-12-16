@@ -50,7 +50,7 @@ either fails, nothing of the instance has changed. Only then does it stop the se
 drop the old database, rename the new one into place, replace the contents of the file store
 (the directory itself stays, it is a bind mount) and start the server again. If something fails
 after the server was stopped, the script says that the data may be half replaced, names the
-backup (which is untouched) and starts the server again. A database that the server has migrated
+backup and the unpacked files (both untouched) and leaves the server stopped. A database that the server has migrated
 but that holds no users yet counts as empty, so a restore into a fresh installation needs no
 `FORCE`:
 
@@ -116,8 +116,10 @@ does nothing on a first start (no running Postgres container, or no schema yet).
 upgrade when the backup fails. `SKIP_BACKUP=1 make up` leaves it out (a restart without a new
 version, a full disk). When the pod was stopped with `make down`, its Postgres volume
 (`PG_VOLUME`, default `lanes-pgdata`) may still hold the database: the backup then starts a
-temporary Postgres container on the volume for the dump and removes it afterwards. With no
-running container and no volume it does nothing.
+temporary Postgres container (same image as the pod's) on the volume for the dump and removes it
+afterwards. It refuses, with an error, when any container that is not exited uses the volume
+(two Postgres servers on one data directory corrupt it), and it skips a volume that holds no
+database yet. With no running container and no volume it does nothing.
 
 To go back, check out the old version, `make up` (with `SKIP_BACKUP=1`) and restore the backup the
 upgrade made: `make restore BACKUP=... FORCE=1`. An older server cannot use a database that a

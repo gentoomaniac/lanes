@@ -44,7 +44,7 @@ git push github v0.1.0
 
 The release is a commit on `main` whose `docker-compose.yml` has the new version as the default
 of `LANES_VERSION` (it appears in both image names), so that the compose file of a tag pulls the
-images of that tag. Merge that change as a pull request, then tag the merge commit at once: the
+images of that tag. Merge that change as a pull request, then tag the commit that lands on `main` at once: the
 images are pushed by the tag's workflow run, so until it has finished (a few minutes) `docker
 compose pull` on `main` asks for images that do not exist yet.
 
