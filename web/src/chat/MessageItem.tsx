@@ -4,6 +4,7 @@ import { Avatar, botLabel } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { useSession } from "../session";
 import { ChatComposer } from "./ChatComposer";
+import { MessageFiles } from "./ChatFiles";
 import { MessageBody } from "./MessageBody";
 import { formatAgo, formatTime } from "./time";
 import type { ChatMember, ChatMessage } from "./types";
@@ -54,18 +55,23 @@ export function MessageItem({ message, members, canWrite, onOpenThread, onChange
           <p className="chat-message-deleted">message deleted</p>
         ) : isEditing ? (
           <ChatComposer
+            channelId={message.channel_id}
             members={members}
             placeholder="Edit message"
-            initial={{ body: message.body, refs: message.refs }}
+            initial={{ body: message.body, refs: message.refs, files: message.files ?? [] }}
             autoFocus
-            onSubmit={async (body) => {
-              onChanged(await api.patch<ChatMessage>(`/chat/messages/${message.id}`, { body }));
+            onSubmit={async (body, fileIds) => {
+              onChanged(await api.patch<ChatMessage>(`/chat/messages/${message.id}`, { body, file_ids: fileIds }));
               setIsEditing(false);
             }}
+            onFileRemoved={(removed) => onChanged({ ...message, files: (message.files ?? []).filter((file) => file.id !== removed.id) })}
             onCancel={() => setIsEditing(false)}
           />
         ) : (
-          <MessageBody body={message.body} refs={message.refs} />
+          <>
+            {message.body && <MessageBody body={message.body} refs={message.refs} />}
+            <MessageFiles files={message.files ?? []} />
+          </>
         )}
         {!message.deleted && (
           <ReactionBar path={`/chat/messages/${message.id}`} reactions={message.reactions ?? []} canReact={canWrite} onChange={(reactions) => onChanged({ ...message, reactions })} />

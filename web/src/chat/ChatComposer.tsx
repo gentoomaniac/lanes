@@ -1,12 +1,22 @@
-import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
-import { errorMessage } from "../api";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { api, errorMessage } from "../api";
 import { CardPicker, type CardPickerHandle } from "../components/CardPicker";
+import { Icon } from "../components/Icon";
 import { useOnline } from "../online";
 import { useSession } from "../session";
 import type { SearchResult } from "../types";
+import { ComposerFiles, MAX_FILES_PER_MESSAGE, type UploadingFile } from "./ChatFiles";
 import { MemberPicker } from "./MemberPicker";
 import { buildChip, cardToken, splitBody, userToken } from "./refs";
-import type { ChatMember, ChatRefs } from "./types";
+import type { ChatFile, ChatMember, ChatRefs } from "./types";
+
+/**
+ * Cleans up a file this composer uploaded. Only a draft is deleted: if a message took the file
+ * meanwhile (a send whose answer got lost), it stays.
+ */
+function deleteDraft(fileId: string) {
+  api.delete(`/chat/files/${fileId}?draft=true`).catch(() => {});
+}
 
 /** The `#` or `@` the user is typing, with the text of the editor it sits in. */
 interface Trigger {
@@ -77,13 +87,22 @@ function moveCaretToEnd(editor: HTMLElement) {
 }
 
 interface ChatComposerProps {
+  /** The channel files are uploaded to. */
+  channelId: string;
   /** The people `@` offers. */
   members: ChatMember[];
   placeholder: string;
-  /** A message to edit; refs give its chips their titles. */
-  initial?: { body: string; refs: ChatRefs };
+  /** A message to edit; refs give its chips their titles, files are the ones it already has. */
+  initial?: { body: string; refs: ChatRefs; files: ChatFile[] };
   autoFocus?: boolean;
-  onSubmit: (body: string) => Promise<void>;
+  /**
+   * Sends the text with the ids of the files uploaded meanwhile; either may be empty, not both. It
+   * rejects only when the message was not created or changed: whatever it does after that (a
+   * reload) must not throw, or the files would be taken for unsent ones.
+   */
+  onSubmit: (body: string, fileIds: string[]) => Promise<void>;
+  /** Called when a file the edited message already had was removed from it (that is done at once). */
+  onFileRemoved?: (file: ChatFile) => void;
   /** Shows a cancel button and makes Escape cancel. */
   onCancel?: () => void;
 }
@@ -92,8 +111,10 @@ interface ChatComposerProps {
  * The message editor. Enter sends and Shift+Enter starts a new line. `#` offers cards (search)
  * and `@` the members of the channel; the choice becomes a chip in the text and is stored as
  * #card:<id> / @user:<id>. It is a contenteditable element because a textarea cannot hold chips.
+ * Files (button, paste, drop) are uploaded as drafts at once and belong to the message when it
+ * is sent.
  */
-export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmit, onCancel }: ChatComposerProps) {
+export function ChatComposer({ channelId, members, placeholder, initial, autoFocus, onSubmit, onFileRemoved, onCancel }: ChatComposerProps) {
   const { user } = useSession();
   const meId = user?.id ?? "";
   const editorRef = useRef<HTMLDivElement>(null);
@@ -103,6 +124,32 @@ export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmi
   const [isSending, setIsSending] = useState(false);
   const { isOffline } = useOnline();
   const [error, setError] = useState("");
+  const [files, setFiles] = useState<ChatFile[]>(initial?.files ?? []);
+  const [uploading, setUploading] = useState<UploadingFile[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  // Files the edited message had before: they are not sent again.
+  const keptFileIds = useRef(new Set(initial?.files.map((file) => file.id)));
+  // Uploaded files no message has taken yet. Whatever is left when the composer goes away is
+  // deleted, so that abandoned drafts do not count against the quota and the limit of unsent files.
+  const unsentFileIds = useRef(new Set<string>());
+  const isMounted = useRef(true);
+  // The state the limit of files is checked against, which a second drop must not see stale.
+  const filesRef = useRef(files);
+  const uploadsInFlight = useRef(0);
+  const nextUploadId = useRef(0);
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      for (const fileId of unsentFileIds.current) deleteDraft(fileId);
+    };
+  }, []);
+
+  const changeFiles = (change: (current: ChatFile[]) => ChatFile[]) => {
+    filesRef.current = change(filesRef.current);
+    if (isMounted.current) setFiles(filesRef.current);
+  };
 
   useLayoutEffect(() => {
     const editor = editorRef.current!;
@@ -142,17 +189,72 @@ export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmi
   const pickMember = (member: ChatMember) =>
     insertChip({ kind: "user", id: member.id, token: userToken(member.id) }, { cards: {}, users: { [member.id]: { name: member.name, avatar_color: member.avatar_color, avatar_url: member.avatar_url, bot: member.bot } } });
 
+  const uploadFile = async (file: File) => {
+    const uploadId = nextUploadId.current++;
+    const setPercent = (percent: number) =>
+      isMounted.current && setUploading((current) => current.map((upload) => (upload.id === uploadId ? { ...upload, percent } : upload)));
+    uploadsInFlight.current++;
+    setUploading((current) => [...current, { id: uploadId, name: file.name, percent: 0 }]);
+    try {
+      const uploaded = await api.upload<ChatFile>(`/chat/channels/${channelId}/files`, file, (fraction) => setPercent(Math.round(fraction * 100)));
+      if (isMounted.current) {
+        unsentFileIds.current.add(uploaded.id);
+        changeFiles((current) => [...current, uploaded]);
+      } else {
+        // The composer went away while this was on its way.
+        deleteDraft(uploaded.id);
+      }
+    } catch (problem) {
+      if (isMounted.current) setError(errorMessage(problem));
+    } finally {
+      uploadsInFlight.current--;
+      if (isMounted.current) setUploading((current) => current.filter((upload) => upload.id !== uploadId));
+    }
+  };
+
+  const uploadFiles = (picked: File[]) => {
+    setError("");
+    const room = Math.max(0, MAX_FILES_PER_MESSAGE - filesRef.current.length - uploadsInFlight.current);
+    if (picked.length > room) setError(`A message has at most ${MAX_FILES_PER_MESSAGE} files.`);
+    // uploadFile counts itself in before its first await, so a second drop sees the places these take.
+    for (const file of picked.slice(0, room)) void uploadFile(file);
+  };
+
+  // Taking a file out of an edited message deletes it at once; Cancel does not bring it back.
+  const removeFile = async (file: ChatFile) => {
+    if (isSending) return;
+    setError("");
+    try {
+      // A file of the edited message is really deleted; the others only while they are drafts.
+      await api.delete(`/chat/files/${file.id}${keptFileIds.current.has(file.id) ? "" : "?draft=true"}`);
+      unsentFileIds.current.delete(file.id);
+      changeFiles((current) => current.filter((existing) => existing.id !== file.id));
+      if (keptFileIds.current.delete(file.id)) onFileRemoved?.(file);
+    } catch (problem) {
+      if (isMounted.current) setError(errorMessage(problem));
+    }
+  };
+
+  const hasContent = !isEmpty || files.length > 0;
+
   const submit = async () => {
     const editor = editorRef.current!;
     const body = serialize(editor).trim();
-    if (!body || isSending) return;
+    if (!hasContent || uploading.length > 0 || isSending) return;
     setIsSending(true);
     setError("");
+    // The request may be on its way when the composer goes away; its files are the message's from
+    // the moment it is sent, so the cleanup on unmount must not touch them.
+    const sentFileIds = files.filter((file) => !keptFileIds.current.has(file.id)).map((file) => file.id);
+    sentFileIds.forEach((fileId) => unsentFileIds.current.delete(fileId));
     try {
-      await onSubmit(body);
+      await onSubmit(body, sentFileIds);
       editor.replaceChildren();
       setIsEmpty(true);
+      changeFiles(() => []);
     } catch (problem) {
+      // The message was not created, so the files are unsent drafts again.
+      sentFileIds.forEach((fileId) => unsentFileIds.current.add(fileId));
       setError(errorMessage(problem));
     } finally {
       setIsSending(false);
@@ -183,14 +285,28 @@ export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmi
     }
   };
 
-  // Pasted formatting would bring markup into the editor that serialize does not know.
+  // Pasted formatting would bring markup into the editor that serialize does not know. Files
+  // (a screenshot) are uploaded instead.
   const onPaste = (event: ClipboardEvent) => {
     event.preventDefault();
-    document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+    // Both are taken when the clipboard has both: the text is pasted and the files uploaded.
+    const text = event.clipboardData.getData("text/plain");
+    if (text) document.execCommand("insertText", false, text);
+    if (event.clipboardData.files.length > 0) uploadFiles([...event.clipboardData.files]);
+  };
+
+  const onDragOver = (event: DragEvent) => {
+    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  };
+
+  const onDrop = (event: DragEvent) => {
+    if (event.dataTransfer.files.length === 0) return;
+    event.preventDefault();
+    uploadFiles([...event.dataTransfer.files]);
   };
 
   return (
-    <div className="chat-composer">
+    <div className="chat-composer" onDragOver={onDragOver} onDrop={onDrop}>
       {trigger && (
         <div className="chat-picker">
           {trigger.kind === "card" ? (
@@ -215,15 +331,37 @@ export function ChatComposer({ members, placeholder, initial, autoFocus, onSubmi
         onPaste={onPaste}
         suppressContentEditableWarning
       />
+      <ComposerFiles files={files} uploading={uploading} isLocked={isSending} onRemove={(file) => void removeFile(file)} />
       {error && <p className="form-error">{error}</p>}
       <div className="chat-composer-actions">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          aria-label="Upload files"
+          onChange={(event) => {
+            uploadFiles([...(event.target.files ?? [])]);
+            event.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          className="icon-button"
+          title="Attach files"
+          aria-label="Attach files"
+          disabled={isOffline || files.length + uploading.length >= MAX_FILES_PER_MESSAGE}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Icon name="attachment" />
+        </button>
         <span className="chat-composer-hint">Enter sends · Shift+Enter new line · # card · @ person</span>
         {onCancel && (
           <button type="button" className="button" onClick={onCancel}>
             Cancel
           </button>
         )}
-        <button type="button" className="button primary" disabled={isEmpty || isSending || isOffline} onClick={() => void submit()}>
+        <button type="button" className="button primary" disabled={!hasContent || uploading.length > 0 || isSending || isOffline} onClick={() => void submit()}>
           {initial ? "Save" : "Send"}
         </button>
       </div>

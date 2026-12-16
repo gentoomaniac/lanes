@@ -1584,6 +1584,29 @@ try {
   await otherPage.waitForFunction(() => document.body.textContent.includes("#hidden card"), { timeout: 5000 });
   if ((await otherPage.content()).includes("Salary talk")) problems.push("chat: the title of a hidden card reached the second user");
   await otherPage.screenshot({ path: `${shotsDir}/14-chat-hidden-card.png` });
+
+  step("chat: an image uploaded from the composer shows as a thumbnail for both users");
+  await (await page.$('.chat-composer input[aria-label="Upload files"]')).uploadFile(photoPath);
+  await page.waitForSelector(".chat-composer-files .chat-file-preview");
+  // A long name must be cut short in the narrow panel (the panel is as narrow as a phone screen).
+  const longNamePath = `${shotsDir}/${"a-very-long-file-name-".repeat(6)}.txt`;
+  writeFileSync(longNamePath, "long\n");
+  await (await page.$('.chat-composer input[aria-label="Upload files"]')).uploadFile(longNamePath);
+  await page.waitForSelector(".chat-composer-files li:nth-child(2):not(.is-uploading)");
+  await page.click(".chat-editor");
+  await page.keyboard.type("a screenshot");
+  await page.keyboard.press("Enter");
+  const thumbnailLoaded = (target) =>
+    target.waitForFunction(() => [...document.querySelectorAll(".chat-thumbnail")].some((img) => img.naturalWidth === 320), { timeout: 5000 });
+  try {
+    await thumbnailLoaded(page);
+    await thumbnailLoaded(otherPage);
+  } catch {
+    problems.push("chat: the uploaded image is not shown as a thumbnail for both users");
+  }
+  if (await page.$(".chat-composer-files")) problems.push("chat: the sent file stays in the composer");
+  if (await page.$eval(".chat-panel", (el) => el.scrollWidth > el.clientWidth)) problems.push("chat: a long file name makes the panel scroll sideways");
+  await shot("14b-chat-image");
   await closeChat(otherPage);
 
   step("reactions: a card, a comment and a chat message; chips toggle, the second user sees them live");
