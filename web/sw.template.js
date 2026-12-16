@@ -30,7 +30,7 @@ const JSON_READS = [
   /^\/api\/me$/,
   /^\/api\/boards(\/archived)?$/,
   /^\/api\/boards\/[^/]+(\/archived)?$/,
-  /^\/api\/cards\/[^/]+(\/links)?$/,
+  /^\/api\/cards\/[^/]+(\/links|\/activity)?$/,
   /^\/api\/teams(\/[^/]+)?$/,
   /^\/api\/notifications(\/unread-count)?$/,
 ];
@@ -105,6 +105,9 @@ function route(event, url, path) {
   const { request } = event;
   if (request.method !== "GET" || path === "/mcp") return null;
   if (path.startsWith("/api/")) {
+    // Only the first page of a card's activity as the dialog asks for it is kept: a variant (more or fewer
+    // items, comments only) would outlive the refresh that follows a change of the viewer's role.
+    if (path.endsWith("/activity") && url.search) return null;
     if (JSON_READS.some((pattern) => pattern.test(path))) return answerRead(event, DATA_CACHE);
     if (IMAGE_READS.some((pattern) => pattern.test(path))) return answerRead(event, IMAGE_CACHE);
     return null;
