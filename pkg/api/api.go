@@ -550,7 +550,9 @@ func (s *Server) inTxLockingUsers(ctx context.Context, userIDs []string, fn func
 type userLocks map[string]string
 
 // lockNone in userLocks leaves the row to the transaction's own locking (patchUser locks all
-// admins itself and must not hold its own row before that).
+// admins itself and must not hold its own row before that). That transaction also calls
+// recheckAuthentication itself once its user rows are locked: the session lock comes after all
+// user locks.
 const lockNone = ""
 
 // lockRank orders the row locks by strength.
@@ -593,6 +595,17 @@ func isRetryable(err error) bool {
 	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")
 }
 
+// recheckIsDeferred is true for a transaction that leaves its actor's row to its own locking
+// (lockNone) and so calls recheckAuthentication itself, after its user locks.
+func recheckIsDeferred(ctx context.Context, locks userLocks) bool {
+	actor := authOf(ctx).user
+	if actor == nil {
+		return false
+	}
+	mode, isNamed := locks[actor.ID]
+	return isNamed && mode == lockNone
+}
+
 func (s *Server) runTx(ctx context.Context, locks userLocks, fn func(tx pgx.Tx) error) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -605,8 +618,10 @@ func (s *Server) runTx(ctx context.Context, locks userLocks, fn func(tx pgx.Tx) 
 	// The access the request was granted is checked again before anything changes, also by
 	// transactions that do not lock their board (those that do check again under the lock). It
 	// cannot be after fn: a change may take away the actor's own access, like leaving a board.
-	if err := recheckAuthentication(ctx, tx); err != nil {
-		return err
+	if !recheckIsDeferred(ctx, locks) {
+		if err := recheckAuthentication(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if err := recheckAccess(ctx, tx, ""); err != nil {
 		return err
