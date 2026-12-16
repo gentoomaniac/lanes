@@ -31,8 +31,8 @@ var adminUserColumns = userColumns + `, deactivated, last_login_at, last_active_
 
 func scanAdminUser(row pgx.Row) (adminUser, error) {
 	var u adminUser
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt,
-		&u.MustChangePassword, &u.ColorTheme, &u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner, &u.StorageLimitMB, &u.StorageUsedBytes)
+	err := row.Scan(append(u.scanTargets(),
+		&u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner, &u.StorageLimitMB, &u.StorageUsedBytes)...)
 	return u, err
 }
 
