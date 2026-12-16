@@ -49,12 +49,18 @@ type user struct {
 // registrationLockID is the key of the advisory lock that serializes registrations.
 const registrationLockID = 7_368_201
 
-// userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn.
+// userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn. Scan it with user.scanTargets.
 var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme`
+
+// scanTargets are the fields userColumns selects, in its order: the one place that keeps a
+// query of userColumns and its Scan in step. Append the targets of extra columns after them.
+func (u *user) scanTargets() []any {
+	return []any{&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme}
+}
 
 func scanUser(row pgx.Row) (*user, error) {
 	var u user
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
+	err := row.Scan(u.scanTargets()...)
 	return &u, err
 }
 
@@ -270,8 +276,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		var isDeactivated bool
 		err := tx.QueryRow(r.Context(),
 			`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 AND NOT is_bot FOR NO KEY UPDATE`,
-			normalizeEmail(body.Email)).Scan(&passwordHash, &isDeactivated, &u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL,
-			&u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
+			normalizeEmail(body.Email)).Scan(append([]any{&passwordHash, &isDeactivated}, u.scanTargets()...)...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(body.Password))
 			failure = "unknown_email"
@@ -565,8 +570,7 @@ func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) er
 		defer rows.Close()
 		for rows.Next() {
 			var u userSearchResult
-			err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt,
-				&u.MustChangePassword, &u.ColorTheme, &u.BotOwnerKind, &u.BotOwner)
+			err := rows.Scan(append(u.scanTargets(), &u.BotOwnerKind, &u.BotOwner)...)
 			if err != nil {
 				return err
 			}
