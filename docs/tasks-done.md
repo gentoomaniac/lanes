@@ -148,3 +148,8 @@
    presets (Lanes, Violet, Olleet, Ocean, Forest, Ember, High contrast), custom themes with a
    contrast guard that refuses unreadable ones, sharing by theme string or preview link, stored
    per user, and an instance default for admins.
+37. **Login throttling** (2026-12-16, found in the visibility review). Failed logins are
+   limited per account (10) and per client address (30, IPv6 per /64) in 15 minutes, sign-ups to
+   10 per address and hour, and bcrypt work to 4 slots (then 503). Unknown emails answer like
+   wrong passwords (dummy compare, per-email lock against timing); a password reset lifts a
+   lockout; throttle logs are capped. Reviewed by Sonnet and three GPT 6.1 Sol rounds.
