@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { BrowserNotifier } from "./browserNotifications/BrowserNotifier";
 import { ChatDock } from "./chat/ChatDock";
@@ -21,14 +21,16 @@ import { SettingsLayout } from "./pages/settings/SettingsLayout";
 import { rememberSettingsReturn } from "./pages/settings/returnPath";
 import { TeamBoardsPage, TeamLayout, TeamMembersPage, TeamRedirect, TeamSettingsPage } from "./pages/settings/TeamPages";
 import { TrelloConnectPage } from "./pages/TrelloConnectPage";
+import { useOnline } from "./online";
 import { useSession } from "./session";
 import { ThemeBanner } from "./theme/ThemeBanner";
 
 /** Pages that need a login: logged-out visitors are sent to /login and back afterwards. */
 function RequireLogin() {
-  const { user, isLoading } = useSession();
+  const { user, isLoading, isUnreachable } = useSession();
   const location = useLocation();
   if (isLoading) return <p className="page-message">Loading…</p>;
+  if (isUnreachable) return <p className="page-message">The server can't be reached. This page loads when the connection is back.</p>;
   if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   return <Outlet />;
 }
@@ -36,6 +38,7 @@ function RequireLogin() {
 /** The top bar and page, with the chat beside them for logged-in users. */
 function AppShell() {
   const { user } = useSession();
+  const { connectionEpoch } = useOnline();
   const location = useLocation();
   // The settings pages' close button goes back to the last page outside them; an effect, because a
   // render may run twice or be thrown away.
@@ -47,7 +50,10 @@ function AppShell() {
       <div className="app-main">
         <TopBar />
         {user && <OidcNotice />}
-        <Outlet />
+        {/* A new key starts the page over when the connection is back after a read failed. */}
+        <Fragment key={connectionEpoch}>
+          <Outlet />
+        </Fragment>
       </div>
       {user && <ChatDock />}
       {user && <BrowserNotifier />}

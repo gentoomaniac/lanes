@@ -2583,9 +2583,36 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   a dropped live stream or an answer from the saved data each lead to a probe of `/api/healthz`
   after 2 seconds (so a blip does not flash); while the probe fails the app is offline and probes
   every 5 seconds. A muted amber "Offline" pill in the top bar shows it; its tooltip says when the
-  saved data is from and that changes are off. When the probe succeeds again, a page that showed
-  saved data reloads (it has nothing else to go by); any other page just turns online again, keeping
-  what the user is typing, and the live stream reconnects and resyncs by itself.
+  saved data is from and that changes are off. A `502`, `503` or `504` answer that is
+  not JSON (the web server's error page: it is up, the backend is not, as in a deploy) counts as
+  a failed request too (`BackendDownError` in `api.ts`, as is a body cut off after its headers arrived); the app's own `502`/`503` always carry
+  `{error}` and are ordinary errors, which neither probe nor retry anything. When the probe
+  succeeds again after it had failed (an outage), the page reloads if it showed saved data (it
+  has nothing else to go by) or if `/` now names another entry script than the one it runs (a new
+  build must not run against the new server). That check accepts only the app's own page (`200`,
+  `text/html`, no redirect, no cookies sent, the `lanes-app` marker; `entryScript.ts`) and
+  reloads once per build and tab (a bounded set in `sessionStorage`, stored only when the reload happens, so servers that alternate
+  between two builds cannot loop either); any failure of the check (a truncated body, no
+  storage) means no reload. It never reloads while a logout is pending, also when the logout
+  starts during the check (the page has to stay and finish it).
+  Otherwise the page keeps what the user is typing and turns online again; if a read had failed
+  during the outage (also while the build was being checked; one probe runs at a time), `connectionEpoch` goes up once, which remounts the routed page (the key of
+  the outlet in `AppShell`) and asks `/me` again, so no page stays on its error or on "Loading…"
+  and no page needs a retry of its own. A read that fails while the server is reachable bumps
+  nothing, so a page whose read keeps failing is not read in a loop. The live stream reconnects
+  and resyncs by itself.
+- **`/me` without an answer** is not a logout. A page started while the server cannot be reached
+  (a reload during a deploy) knows nothing about the login: `isUnreachable` of the session shows
+  "The server can't be reached" in place of the login page, and `/me` is asked again when the
+  connection is back. With a user already known the retry only refreshes it and never shows the
+  message. Only a real `401` ends the login; then the app shows the login page and returns to the
+  page the user was on after the login (`RequireLogin`). Every change of who is logged in (login,
+  logout, 401, another tab's logout, a profile update, a newer `/me` request) bumps a version in
+  `session.tsx`, clears `isUnreachable` and invalidates the `/me` requests on their way: an
+  answer that left earlier is dropped, and so is any answer while a logout is pending, so it
+  cannot bring a logged-out user back or republish that identity to the worker. The worker's "Logging out" refusal is taken
+  up as a pending logout even when it invalidated its own request, and a `401` whose check of `/me`
+  meets the web server's error page leaves the login unknown, not ended.
 - **Read-only.** While offline the board context turns `canEdit`, `isOwner` and `canWatch` off, so
   dragging, adding, editing, comments and uploads disappear like for a reader, the chat composer
   is disabled ("Offline") and Create is hidden. `api.ts` refuses writes offline with one error
