@@ -89,6 +89,12 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
       setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
     });
 
+  const changeTemplate = (isTemplate: boolean) =>
+    attempt(async () => {
+      const updated = await api.patch<Board>(`/boards/${boardId}`, { is_template: isTemplate });
+      setView((current) => ({ ...current, board: { ...current.board, ...updated } }));
+    });
+
   const changeActivityVisibility = (change: Partial<ActivityVisibility>) =>
     attempt(async () => {
       const updated = await api.patch<Board>(`/boards/${boardId}`, { activity_visibility: change });
@@ -244,6 +250,17 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
               Transfer ownership…
             </button>
           </div>
+          <label className="switch-row">
+            <input
+              type="checkbox"
+              checked={view.board.is_template}
+              disabled={!isOwner}
+              aria-describedby={isOwner ? undefined : "owner-only-note"}
+              onChange={(e) => void changeTemplate(e.target.checked)}
+            />
+            Use as a template
+          </label>
+          <p className="hint">Everybody who can read this board can then create a board from it: a copy of its labels, lists and cards, without members, comments or files.</p>
           {!isOwner && (
             <p id="owner-only-note" className="hint">
               {OWNER_ONLY_NOTE}

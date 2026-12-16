@@ -2758,8 +2758,14 @@ are the normal ones.
   title nor the id of the template is recorded, on purpose: the entry is read by whoever may see the new
   board's activity, who may not read the template, the data is returned as stored, and the id of a `world`
   template is the link to it. The interface shows "created this board from a template", without a link or
-  a name. A card made from a template records
-  `card_created` with `template_id` and `title` (see above).
+  a name. A card made from a template records `card_created` with `template_id` and `title`
+  (see above); the feed says "added this card to X from a template".
+- **Interface.** The home page has a "Templates" section (template boards carry a "Template" badge there and in
+  the board header). The create-board dialog has "Start from": a blank board or one of the templates; with a
+  template the background picker is gone (the copy takes the template's), the title may stay empty (it
+  shows the template's as placeholder) and "Keep the due dates of the cards" is offered. The owner marks a
+  board in its settings ("Use as a template", in "Owner and visibility"). Only the member boards of
+  `GET /api/boards` are offered, so a template one only reads through its visibility is not in the dialog.
 
 ## Trello import
 

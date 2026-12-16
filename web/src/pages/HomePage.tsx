@@ -51,6 +51,11 @@ export function HomePage() {
           <BoardTiles boards={groups.shared} onChanged={load} />
         </Section>
       )}
+      {groups.templates.length > 0 && (
+        <Section title="Templates">
+          <BoardTiles boards={groups.templates} onChanged={load} teamNames={teamNames} />
+        </Section>
+      )}
       {groups.teams.map(({ team, boards }) => (
         <Section key={team.id} title={<Link to={teamPath(team.id)}>{team.name}</Link>}>
           <BoardTiles boards={boards} onChanged={load} onCreate={() => setCreateForTeam({ id: team.id })} />

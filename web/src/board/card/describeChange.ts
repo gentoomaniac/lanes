@@ -20,8 +20,12 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
   const memberName = (userId: string | null) => view?.members.find((member) => member.user_id === userId)?.name ?? "someone";
   switch (item.kind) {
     // Without a board at hand (the lists across boards) the lists are not named.
-    case "card_created":
-      return view ? `added ${card} to ${listTitle(data.list_id)}` : `added ${card}`;
+    case "card_created": {
+      const added = view ? `added ${card} to ${listTitle(data.list_id)}` : `added ${card}`;
+      return data.template_id ? `${added} from a template` : added;
+    }
+    case "board_created_from_template":
+      return "created this board from a template";
     case "card_moved":
       return view ? `moved ${card} from ${listTitle(data.from_list_id)} to ${listTitle(data.to_list_id)}` : `moved ${card}`;
     case "card_archived":
