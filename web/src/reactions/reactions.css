@@ -75,6 +75,69 @@
   }
 }
 
+/* On a board's card: smaller chips under the card's meta data. The add button shows while the
+   card is pointed at or focused, always on touch screens. */
+.reaction-bar.on-card-front {
+  margin-top: 6px;
+}
+
+.on-card-front .reaction-chip,
+.on-card-front .reaction-add {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+.on-card-front .reaction-add {
+  width: 24px;
+  padding: 0;
+}
+
+/* A card without reactions has the bar, which is then only the button, in its meta row (see
+   CardFront), at the right end. */
+.card-footer > .card-front-reactions {
+  margin-left: auto;
+}
+
+.card-members + .card-front-reactions {
+  margin-left: 0;
+}
+
+.card-footer .reaction-bar.on-card-front {
+  margin: 0;
+}
+
+/* Where pointing reveals the button, it floats in the card's corner for as long as it is pointed
+   at, so that the cards stay as low as without it. Touch screens show it always, in the row. */
+@media (hover: hover) {
+  .card-footer:has(> .card-front-reactions:only-child) {
+    margin-top: 0;
+  }
+
+  .reaction-bar.on-card-front.is-empty {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    margin: 0;
+  }
+}
+
+.card-front .reaction-add {
+  opacity: 0;
+}
+
+.card-front:hover .reaction-add,
+.card-front:focus-within .reaction-add,
+.card-front .reaction-add[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .card-front .reaction-add {
+    opacity: 1;
+  }
+}
+
 .reaction-peek,
 .reaction-error {
   flex-basis: 100%;

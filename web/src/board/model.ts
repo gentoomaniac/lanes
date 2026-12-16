@@ -1,4 +1,4 @@
-import type { BoardView, CardDetail, CardSummary, List } from "../types";
+import type { BoardView, CardDetail, CardSummary, List, Reaction, ReactionCount } from "../types";
 
 // Pure helpers on the board view. Moves are applied locally with the same position rule as the
 // server (midpoint between neighbours), so that the optimistic state matches what the server
@@ -34,6 +34,11 @@ export function sortedLists(lists: List[]): List[] {
   return [...lists].sort((a, b) => a.position - b.position);
 }
 
+/** The reactions as the board shows them: no names. */
+export function toReactionCounts(reactions: Reaction[]): ReactionCount[] {
+  return reactions.map(({ emoji, count, mine }) => ({ emoji, count, mine }));
+}
+
 /** The board-view fields of a card detail, for keeping the board in sync with the card dialog. */
 export function toSummary(detail: CardDetail): CardSummary {
   return {
@@ -58,6 +63,7 @@ export function toSummary(detail: CardDetail): CardSummary {
     blocking: detail.blocking,
     link_count: detail.link_count,
     link_preview: detail.link_previews[0] ?? null,
+    reactions: toReactionCounts(detail.reactions),
     watching: detail.watching,
     updated_at: detail.updated_at,
   };
