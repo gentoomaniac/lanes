@@ -3,3 +3,8 @@
 bin
 web/node_modules
 web/dist
+# Never in a build context: the deploy key, and what no image needs.
+deploy_key*
+docs
+.github
+*.md
