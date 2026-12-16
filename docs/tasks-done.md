@@ -190,3 +190,8 @@
    card comments and thread replies are paged; every API request is logged at Info with route
    pattern, status and duration (no paths, so no secrets); a short `smoke` browser job runs on
    pull requests.
+46. **Reverse proxy / TLS** (2026-12-16, the user's request). The session cookie is Secure when
+   `PUBLIC_URL` is https (or `COOKIE_SECURE`, or Lanes serves TLS); docs show nginx, Caddy and
+   Traefik setups. `--tls-self-signed` serves HTTPS (and HTTP/2) with a certificate kept in the
+   file store's reserved `tls/` directory, renewed before expiry or on a host change;
+   `--tls-cert`/`--tls-key` take a real one.

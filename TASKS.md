@@ -19,10 +19,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 4. **Login via OIDC / SSO** (user, 2026-12-15). Generic OIDC issuer configured in server
    settings; local accounts as fallback; link accounts by email. Then Google, then GitHub
    (OAuth2 adapter), in that order (user, 2026-12-15).
-5. **Reverse proxy / TLS** (user, 2026-12-15). Public URL setting and secure cookies (trusted
-   proxy headers are done). With a command-line flag Lanes serves TLS itself with a self-signed certificate
-   (user, 2026-12-15), which also brings HTTP/2.
-6. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
+5. **Browser notifications** (user, 2026-12-15: "browser notifications for chat and card
    updates etc.; which notifications to send can be set in the user settings"). Desktop/system
    notifications through the browser's Notification API while Lanes is open in any tab, fed by
    the `notification` and `chat` frames of `GET /api/me/events`; one tab shows them (no
@@ -33,26 +30,26 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    (reverse proxy or the self-signed flag); the settings page says so when unavailable. Web Push
    (notifications with no tab open, service worker + VAPID keys) is a later step. After
    notifications merges.
-7. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
+6. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
    activity"). Security and admin events plus every setting change (server, board,
    team, account; old and new value), admin tab, retention setting. After the admin boards
    panel (its admin_* activity rows move here).
-8. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
+7. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
    whom"). Activity panel per board and card, visibility per editors / viewers / world set by
    the owner. After notifications and board ownership and access.
-9. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
+8. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
    Overview tab with a few numbers.
-10. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+9. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
    "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
    Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
    connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
    replacing the team page layout. Sections for unbuilt features appear when they are built.
-11. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
+10. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
    account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
    separate counters for existing accounts after the lookup and before bcrypt, so made-up
    emails can't use up their room; weigh the enumeration trade-off.
-12. **Flaky tests under load** (2026-12-16). Under parallel worker load the browser smoke test
+11. **Flaky tests under load** (2026-12-16). Under parallel worker load the browser smoke test
    still times out in a few waits (the `.card-front` wait after the phone-emulation steps, the
    "five tabs" 10 s waits), and two Go tests fail now and then
    (`TestRunningImportStopsAfterTheBoardWhenCancelled`, `TestShutdownEndsALiveEventStream`).
