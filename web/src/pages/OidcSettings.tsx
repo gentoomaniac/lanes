@@ -92,6 +92,80 @@ function RedirectAddress({ url }: { url: string }) {
   );
 }
 
+/** What a form tells about a field the server's environment fixes. */
+function FixedHint({ envFields, field }: { envFields: string[]; field: string }) {
+  return envFields.includes(field) ? <span className="hint">Set by the server's environment; change it there.</span> : null;
+}
+
+/** The client id and the write-only client secret that every login provider form has. */
+function useClientCredentials(initialClientId: string) {
+  const [clientId, setClientId] = useState(initialClientId);
+  const [secret, setSecret] = useState("");
+  const [clearSecret, setClearSecret] = useState(false);
+  return {
+    clientId,
+    setClientId,
+    secret,
+    setSecret,
+    clearSecret,
+    setClearSecret,
+    /** The settings to save as `<prefix>_client_id` and `<prefix>_client_secret`. */
+    patch(prefix: string, envFields: string[]) {
+      return {
+        // A field from the environment cannot be stored, so it is left out.
+        ...(envFields.includes("client_id") ? {} : { [`${prefix}_client_id`]: clientId }),
+        // The stored secret is never sent to the browser, so an empty field leaves it alone.
+        ...(envFields.includes("client_secret") ? {} : clearSecret ? { [`${prefix}_client_secret`]: "" } : secret ? { [`${prefix}_client_secret`]: secret } : {}),
+      };
+    },
+    /** After a save, the typed secret is gone from the form. */
+    forgetSecret() {
+      setSecret("");
+      setClearSecret(false);
+    },
+  };
+}
+
+/** The client id and secret inputs of a provider form: an empty secret keeps the stored one, the checkbox clears it. */
+function ClientCredentialFields({
+  credentials,
+  isSecretSet,
+  envFields,
+}: {
+  credentials: ReturnType<typeof useClientCredentials>;
+  isSecretSet: boolean;
+  envFields: string[];
+}) {
+  const isSecretFixed = envFields.includes("client_secret");
+  return (
+    <div className="invite-form">
+      <label>
+        Client id
+        <input value={credentials.clientId} disabled={envFields.includes("client_id")} autoComplete="off" onChange={(e) => credentials.setClientId(e.target.value)} />
+        <FixedHint envFields={envFields} field="client_id" />
+      </label>
+      <label>
+        Client secret
+        <input
+          type="password"
+          value={credentials.secret}
+          autoComplete="new-password"
+          disabled={credentials.clearSecret || isSecretFixed}
+          onChange={(e) => credentials.setSecret(e.target.value)}
+          placeholder={isSecretSet ? "set, leave empty to keep it" : "not set"}
+        />
+        <FixedHint envFields={envFields} field="client_secret" />
+      </label>
+      {isSecretSet && !isSecretFixed && (
+        <label>
+          <input type="checkbox" checked={credentials.clearSecret} onChange={(e) => credentials.setClearSecret(e.target.checked)} />
+          Remove the stored secret
+        </label>
+      )}
+    </div>
+  );
+}
+
 /** A provider whose endpoints are fixed (Google, GitHub): only the client id and secret are set. */
 function ClientForm({
   provider,
@@ -111,34 +185,23 @@ function ClientForm({
   const isSecretSet = settings[`${provider}_client_secret_set`];
   const envFields = settings[`${provider}_env_fields`];
   const isEnabled = settings[`${provider}_enabled`];
-  const [clientId, setClientId] = useState(settings[`${provider}_client_id`]);
-  const [secret, setSecret] = useState("");
-  const [clearSecret, setClearSecret] = useState(false);
+  const credentials = useClientCredentials(settings[`${provider}_client_id`]);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const isFixed = (field: string) => envFields.includes(field);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setError("");
     setStatus("");
     try {
-      const saved = await api.patch<ServerSettings>("/admin/settings", {
-        // A field from the environment cannot be stored, so it is left out.
-        ...(isFixed("client_id") ? {} : { [`${provider}_client_id`]: clientId }),
-        // The stored secret is never sent to the browser, so an empty field leaves it alone.
-        ...(isFixed("client_secret") ? {} : clearSecret ? { [`${provider}_client_secret`]: "" } : secret ? { [`${provider}_client_secret`]: secret } : {}),
-      });
-      setSecret("");
-      setClearSecret(false);
+      const saved = await api.patch<ServerSettings>("/admin/settings", credentials.patch(provider, envFields));
+      credentials.forgetSecret();
       onSaved(saved);
       setStatus("Saved.");
     } catch (e) {
       setError(errorMessage(e));
     }
   };
-
-  const fixedHint = (field: string) => isFixed(field) && <span className="hint">Set by the server's environment; change it there.</span>;
 
   return (
     <form className="admin-section stack" onSubmit={save}>
@@ -153,31 +216,7 @@ function ClientForm({
         <summary>How to set up {title}</summary>
         {guide}
       </details>
-      <div className="invite-form">
-        <label>
-          Client id
-          <input value={clientId} disabled={isFixed("client_id")} autoComplete="off" onChange={(e) => setClientId(e.target.value)} />
-          {fixedHint("client_id")}
-        </label>
-        <label>
-          Client secret
-          <input
-            type="password"
-            value={secret}
-            autoComplete="new-password"
-            disabled={clearSecret || isFixed("client_secret")}
-            onChange={(e) => setSecret(e.target.value)}
-            placeholder={isSecretSet ? "set, leave empty to keep it" : "not set"}
-          />
-          {fixedHint("client_secret")}
-        </label>
-        {isSecretSet && !isFixed("client_secret") && (
-          <label>
-            <input type="checkbox" checked={clearSecret} onChange={(e) => setClearSecret(e.target.checked)} />
-            Remove the stored secret
-          </label>
-        )}
-      </div>
+      <ClientCredentialFields credentials={credentials} isSecretSet={isSecretSet} envFields={envFields} />
       <div className="row">
         <button className="button primary">Save</button>
       </div>
@@ -189,14 +228,13 @@ function ClientForm({
 
 function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (settings: ServerSettings) => void }) {
   const [issuer, setIssuer] = useState(settings.oidc_issuer);
-  const [clientId, setClientId] = useState(settings.oidc_client_id);
-  const [secret, setSecret] = useState("");
-  const [clearSecret, setClearSecret] = useState(false);
+  const credentials = useClientCredentials(settings.oidc_client_id);
   const [name, setName] = useState(settings.oidc_name);
   const [scopes, setScopes] = useState(settings.oidc_scopes);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const isFixed = (field: string) => settings.oidc_env_fields.includes(field);
+  const envFields = settings.oidc_env_fields;
+  const isFixed = (field: string) => envFields.includes(field);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -206,22 +244,17 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
       const saved = await api.patch<ServerSettings>("/admin/settings", {
         // A field from the environment cannot be stored, so it is left out.
         ...(isFixed("issuer") ? {} : { oidc_issuer: issuer }),
-        ...(isFixed("client_id") ? {} : { oidc_client_id: clientId }),
-        // The stored secret is never sent to the browser, so an empty field leaves it alone.
-        ...(isFixed("client_secret") ? {} : clearSecret ? { oidc_client_secret: "" } : secret ? { oidc_client_secret: secret } : {}),
+        ...credentials.patch("oidc", envFields),
         ...(isFixed("name") ? {} : { oidc_name: name }),
         ...(isFixed("scopes") ? {} : { oidc_scopes: scopes }),
       });
-      setSecret("");
-      setClearSecret(false);
+      credentials.forgetSecret();
       onSaved(saved);
       setStatus("Saved.");
     } catch (e) {
       setError(errorMessage(e));
     }
   };
-
-  const fixedHint = (field: string) => isFixed(field) && <span className="hint">Set by the server's environment; change it there.</span>;
 
   return (
     <form className="admin-section stack" onSubmit={save}>
@@ -253,43 +286,19 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
       <label>
         Issuer address
         <input type="url" value={issuer} disabled={isFixed("issuer")} onChange={(e) => setIssuer(e.target.value)} placeholder="https://id.example.com/realms/main" />
-        {fixedHint("issuer")}
+        <FixedHint envFields={envFields} field="issuer" />
       </label>
-      <div className="invite-form">
-        <label>
-          Client id
-          <input value={clientId} disabled={isFixed("client_id")} autoComplete="off" onChange={(e) => setClientId(e.target.value)} />
-          {fixedHint("client_id")}
-        </label>
-        <label>
-          Client secret
-          <input
-            type="password"
-            value={secret}
-            autoComplete="new-password"
-            disabled={clearSecret || isFixed("client_secret")}
-            onChange={(e) => setSecret(e.target.value)}
-            placeholder={settings.oidc_client_secret_set ? "set, leave empty to keep it" : "not set"}
-          />
-          {fixedHint("client_secret")}
-        </label>
-        {settings.oidc_client_secret_set && !isFixed("client_secret") && (
-          <label>
-            <input type="checkbox" checked={clearSecret} onChange={(e) => setClearSecret(e.target.checked)} />
-            Remove the stored secret
-          </label>
-        )}
-      </div>
+      <ClientCredentialFields credentials={credentials} isSecretSet={settings.oidc_client_secret_set} envFields={envFields} />
       <div className="invite-form">
         <label>
           Name on the button
           <input value={name} maxLength={40} disabled={isFixed("name")} onChange={(e) => setName(e.target.value)} />
-          {fixedHint("name")}
+          <FixedHint envFields={envFields} field="name" />
         </label>
         <label>
           Scopes
           <input value={scopes} disabled={isFixed("scopes")} onChange={(e) => setScopes(e.target.value)} />
-          {fixedHint("scopes")}
+          <FixedHint envFields={envFields} field="scopes" />
         </label>
       </div>
       <div className="row">
