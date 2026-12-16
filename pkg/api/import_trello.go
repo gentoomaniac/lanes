@@ -319,6 +319,9 @@ func parseTrelloMapping(options trelloImportOptions) (mapping map[string]string,
 // take it exclusively) and then checks that the importer and every mapped user are members; for
 // a personal board it checks that the mapped users exist.
 func checkImportAccess(ctx context.Context, tx pgx.Tx, importerID string, teamID *string, mappedUserIDs []string) error {
+	if err := requireActiveImporter(ctx, tx, importerID); err != nil {
+		return err
+	}
 	if teamID == nil {
 		var existing int
 		err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE id = ANY($1::uuid[]) AND NOT is_bot`, mappedUserIDs).Scan(&existing)

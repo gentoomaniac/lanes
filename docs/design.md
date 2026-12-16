@@ -2761,6 +2761,14 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   after 2 hours. Lanes runs as one server instance: the queue and the per-user rate limit
   live in that process's memory (a restart empties the queue, see "Crashes and restarts"
   below), while the daily budget and the single active import per user are in the database.
+- **Deactivation.** Deactivating the account (`PATCH /api/admin/users/{id}`) cancels its queued
+  imports, asks its running one to stop (it ends before its next step) and deletes the stored
+  Trello connection, in the deactivation's transaction. The writing transaction of every
+  imported board, of the account import and of the file import, also checks that the importer
+  is not deactivated (`requireActiveImporter`), after the user row is locked `FOR KEY SHARE`,
+  which the deactivation's `FOR UPDATE` waits for: a board in the middle of its write finishes
+  before the deactivation commits, and nothing is written for the account after it. The
+  import then ends `failed` with the reason.
 - **Cancel, disconnect, expiry.** `POST .../imports/{id}/cancel` stops a queued import at once
   and a running one after the board it is on (the remaining boards stay pending). The job reads
   the token from the database before every request batch (a board, a download), so it stops
