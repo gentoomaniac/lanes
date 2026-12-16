@@ -23,7 +23,7 @@ func (c *client) sayWithFiles(channelID, body string, fileIDs ...string) obj {
 	return c.expect(http.StatusCreated, "POST", "/api/chat/channels/"+channelID+"/messages", obj{"body": body, "file_ids": fileIDs})
 }
 
-func filesOf(message obj) []any { return message["files"].([]any) }
+func filesOf(t testing.TB, message obj) []any { return listOf(t, message, "files") }
 
 func TestChatFilesBelongToTheirMessageAfterSending(t *testing.T) {
 	t.Parallel()
@@ -41,20 +41,20 @@ func TestChatFilesBelongToTheirMessageAfterSending(t *testing.T) {
 	}
 
 	message := f.bob.sayWithFiles(f.teamChannel, "look", draft)
-	files := filesOf(message)
+	files := filesOf(t, message)
 	if len(files) != 1 || files[0].(obj)["id"] != draft || files[0].(obj)["content_type"] != "image/png" || files[0].(obj)["filename"] != "shot.png" {
 		t.Fatalf("created message: %v", message)
 	}
 	// The same files come with a single message, a page and a thread.
 	f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(message), nil)
 	page := f.ada.expect(http.StatusOK, "GET", "/api/chat/channels/"+f.teamChannel+"/messages", nil)
-	if got := filesOf(page["messages"].([]any)[0].(obj)); len(got) != 1 {
+	if got := filesOf(t, objsOf(t, page, "messages")[0]); len(got) != 1 {
 		t.Errorf("page of messages: %v", page)
 	}
 	reply := f.bob.expect(http.StatusCreated, "POST", "/api/chat/channels/"+f.teamChannel+"/messages",
 		obj{"body": "", "parent_id": id(message), "file_ids": []string{f.bob.uploadChatFile(f.teamChannel)}})
 	replies := f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(message)+"/replies", nil)
-	if got := filesOf(replies["messages"].([]any)[0].(obj)); id(reply) != id(replies["messages"].([]any)[0].(obj)) || len(got) != 1 {
+	if got := filesOf(t, objsOf(t, replies, "messages")[0]); id(reply) != id(objsOf(t, replies, "messages")[0]) || len(got) != 1 {
 		t.Errorf("replies: %v", replies)
 	}
 
@@ -87,8 +87,8 @@ func TestChatFilesFollowTheAccessToTheChannel(t *testing.T) {
 	secret := createBoard(f.ada, obj{"title": "Secret"})
 	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+secret+"/members", obj{"user_id": f.cy.id, "role": "viewer"})
 	secretChannel := f.ada.channelNamed("Secret")
-	sent := id(filesOf(f.ada.sayWithFiles(secretChannel, "plans", f.ada.uploadChatFile(secretChannel)))[0].(obj))
-	teamFile := id(filesOf(f.ada.sayWithFiles(f.teamChannel, "hi", f.ada.uploadChatFile(f.teamChannel)))[0].(obj))
+	sent := id(filesOf(t, f.ada.sayWithFiles(secretChannel, "plans", f.ada.uploadChatFile(secretChannel)))[0].(obj))
+	teamFile := id(filesOf(t, f.ada.sayWithFiles(f.teamChannel, "hi", f.ada.uploadChatFile(f.teamChannel)))[0].(obj))
 
 	// A viewer reads but does not upload.
 	if resp, _ := f.cy.fetch("/api/chat/files/" + sent); resp.StatusCode != http.StatusOK {
@@ -140,11 +140,11 @@ func TestChatFilesCanOnlyBeTakenByTheirUploaderOnce(t *testing.T) {
 		}
 	}
 	// Nothing was sent, nothing taken.
-	if got := f.ada.expect(http.StatusOK, "GET", path, nil)["messages"].([]any); len(got) != 0 {
+	if got := listOf(t, f.ada.expect(http.StatusOK, "GET", path, nil), "messages"); len(got) != 0 {
 		t.Fatalf("%d messages after refused requests", len(got))
 	}
 	message := f.bob.sayWithFiles(f.teamChannel, "once", bobs, bobs)
-	if got := len(filesOf(message)); got != 1 {
+	if got := len(filesOf(t, message)); got != 1 {
 		t.Errorf("a repeated id gave %d files", got)
 	}
 	f.bob.expect(http.StatusBadRequest, "POST", path, obj{"body": "again", "file_ids": []string{bobs}})
@@ -179,12 +179,12 @@ func TestChatMessagesHoldTenFilesAndEditsAddOrRemoveFiles(t *testing.T) {
 	if got := stream.next(); got["type"] != "message.updated" || got["message_id"] != id(message) {
 		t.Errorf("removing a file sent %v", got)
 	}
-	if got := len(filesOf(f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(message), nil))); got != 9 {
+	if got := len(filesOf(t, f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(message), nil))); got != 9 {
 		t.Errorf("%d files after removing one", got)
 	}
 	// Editing the text keeps the files, and an edit can add the one that was refused.
 	edited := f.bob.expect(http.StatusOK, "PATCH", "/api/chat/messages/"+id(message), obj{"body": "nine", "file_ids": []string{extra}})
-	if got := len(filesOf(edited)); got != 10 {
+	if got := len(filesOf(t, edited)); got != 10 {
 		t.Errorf("edited message has %d files, want 10", got)
 	}
 	// Only the author removes a file, and only while they may write.
@@ -193,7 +193,7 @@ func TestChatMessagesHoldTenFilesAndEditsAddOrRemoveFiles(t *testing.T) {
 
 	// A message without text keeps its last file.
 	bare := f.bob.sayWithFiles(f.teamChannel, "", f.bob.uploadChatFile(f.teamChannel))
-	f.bob.expect(http.StatusBadRequest, "DELETE", "/api/chat/files/"+id(filesOf(bare)[0].(obj)), nil)
+	f.bob.expect(http.StatusBadRequest, "DELETE", "/api/chat/files/"+id(filesOf(t, bare)[0].(obj)), nil)
 	f.bob.expect(http.StatusBadRequest, "PATCH", "/api/chat/messages/"+id(bare), obj{"body": ""})
 }
 
@@ -242,7 +242,7 @@ func TestDeletingAMessageDeletesItsFiles(t *testing.T) {
 	e := newEnv(t)
 	f := newChatFixture(e)
 	message := f.bob.sayWithFiles(f.teamChannel, "bye", f.bob.uploadChatFile(f.teamChannel), f.bob.uploadChatFile(f.teamChannel))
-	fileID := id(filesOf(message)[0].(obj))
+	fileID := id(filesOf(t, message)[0].(obj))
 	if got := storedFiles(e); got != 2 {
 		t.Fatalf("%d stored files, want 2", got)
 	}
@@ -254,7 +254,7 @@ func TestDeletingAMessageDeletesItsFiles(t *testing.T) {
 	if resp, _ := f.ada.fetch("/api/chat/files/" + fileID); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("download of a deleted message's file: %d, want 404", resp.StatusCode)
 	}
-	if got := filesOf(f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(message), nil)); len(got) != 0 {
+	if got := filesOf(t, f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(message), nil)); len(got) != 0 {
 		t.Errorf("a deleted message lists %d files", len(got))
 	}
 }
@@ -288,7 +288,7 @@ func TestUnsentChatFilesAreSweptAfterADay(t *testing.T) {
 	kept := f.bob.sayWithFiles(f.teamChannel, "sent", f.bob.uploadChatFile(f.teamChannel))
 	draft := f.bob.uploadChatFile(f.teamChannel)
 	recent := f.bob.uploadChatFile(f.teamChannel)
-	for _, fileID := range []string{id(filesOf(kept)[0].(obj)), draft} {
+	for _, fileID := range []string{id(filesOf(t, kept)[0].(obj)), draft} {
 		if _, err := e.pool.Exec(t.Context(), `UPDATE chat_files SET created_at = now() - interval '2 days' WHERE id = $1`, fileID); err != nil {
 			t.Fatal(err)
 		}
@@ -359,14 +359,14 @@ func TestAnEditCannotAttachFilesToAMessageDeletedMeanwhile(t *testing.T) {
 	}
 	// And a file that did end up on a deleted message is neither downloadable nor listed.
 	orphan := f.bob.sayWithFiles(f.teamChannel, "x", f.bob.uploadChatFile(f.teamChannel))
-	fileID := id(filesOf(orphan)[0].(obj))
+	fileID := id(filesOf(t, orphan)[0].(obj))
 	if _, err := e.pool.Exec(t.Context(), `UPDATE chat_messages SET deleted_at = now() WHERE id = $1`, id(orphan)); err != nil {
 		t.Fatal(err)
 	}
 	if resp, _ := f.ada.fetch("/api/chat/files/" + fileID); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("download of a file of a deleted message: %d, want 404", resp.StatusCode)
 	}
-	if got := filesOf(f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(orphan), nil)); len(got) != 0 {
+	if got := filesOf(t, f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(orphan), nil)); len(got) != 0 {
 		t.Errorf("a deleted message lists %d files", len(got))
 	}
 }
@@ -380,7 +380,7 @@ func TestADraftOnlyDeleteLeavesFilesThatAMessageTook(t *testing.T) {
 	secretChannel := f.ada.channelNamed("Secret")
 	adasDraft := f.ada.uploadChatFile(secretChannel)
 
-	sent := id(filesOf(f.bob.sayWithFiles(f.teamChannel, "kept", f.bob.uploadChatFile(f.teamChannel)))[0].(obj))
+	sent := id(filesOf(t, f.bob.sayWithFiles(f.teamChannel, "kept", f.bob.uploadChatFile(f.teamChannel)))[0].(obj))
 	draft := f.bob.uploadChatFile(f.teamChannel)
 	f.bob.expectStatus(http.StatusNoContent, "DELETE", "/api/chat/files/"+sent+"?draft=true", nil)
 	if got := storedFiles(e); got != 3 {

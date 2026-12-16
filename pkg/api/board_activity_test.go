@@ -14,7 +14,7 @@ func TestActivityVisibilityDefaultsAndOnlyTheOwnerChangesIt(t *testing.T) {
 	editor := e.register("editor")
 	f.addBoardMember(editor, "editor")
 
-	board := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["board"].(obj)
+	board := objOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "board")
 	if got := fmt.Sprint(board["activity_visibility"]); got != "map[editors:true readers:false viewers:false]" {
 		t.Errorf("default activity visibility %s", got)
 	}
@@ -83,10 +83,10 @@ func TestBoardActivityPagesAndFiltersByCard(t *testing.T) {
 
 	page := f.owner.expect(http.StatusOK, "GET", path, nil)
 	// Newest first; the two lists of the fixture come before the cards.
-	if got := fmt.Sprint(activityKinds(page)); got != "[comment_added card_moved card_created card_created list_created list_created]" || page["has_more"] != false {
+	if got := fmt.Sprint(activityKinds(t, page)); got != "[comment_added card_moved card_created card_created list_created list_created]" || page["has_more"] != false {
 		t.Errorf("board activity %s, has_more %v", got, page["has_more"])
 	}
-	moved := page["items"].([]any)[1].(obj)
+	moved := objsOf(t, page, "items")[1]
 	if moved["card_id"] != first || moved["card_title"] != "First" || moved["user_name"] == nil {
 		t.Errorf("a move names its card and actor: %v", moved)
 	}
@@ -96,19 +96,19 @@ func TestBoardActivityPagesAndFiltersByCard(t *testing.T) {
 	query := "?limit=1"
 	for {
 		small := f.owner.expect(http.StatusOK, "GET", path+query, nil)
-		items := small["items"].([]any)
-		kinds = append(kinds, items[0].(obj)["kind"].(string))
+		items := listOf(t, small, "items")
+		kinds = append(kinds, strOf(t, items[0].(obj), "kind"))
 		if small["has_more"] != true {
 			break
 		}
-		query = "?limit=1&" + cursor(items[0].(obj))
+		query = "?limit=1&" + cursor(t, items[0].(obj))
 	}
 	if got := fmt.Sprint(kinds); got != "[comment_added card_moved card_created card_created list_created list_created]" {
 		t.Errorf("paging one at a time gave %s", got)
 	}
 
 	filtered := f.owner.expect(http.StatusOK, "GET", path+"?card="+first, nil)
-	if got := fmt.Sprint(activityKinds(filtered)); got != "[card_moved card_created]" {
+	if got := fmt.Sprint(activityKinds(t, filtered)); got != "[card_moved card_created]" {
 		t.Errorf("filtered by card: %s", got)
 	}
 
@@ -132,7 +132,7 @@ func TestCardActivityFollowsTheBoardSetting(t *testing.T) {
 	check := func(c *client, who, wantKinds string, wantIncluded bool) {
 		t.Helper()
 		page := c.expect(http.StatusOK, "GET", cardPath, nil)
-		if got := fmt.Sprint(activityKinds(page)); got != wantKinds || page["changes_included"] != wantIncluded {
+		if got := fmt.Sprint(activityKinds(t, page)); got != wantKinds || page["changes_included"] != wantIncluded {
 			t.Errorf("%s sees %s (changes_included %v), want %s (%v)", who, got, page["changes_included"], wantKinds, wantIncluded)
 		}
 	}
@@ -184,7 +184,7 @@ func TestArchivedCardsNameTheArchiverOnlyToThoseWhoSeeTheActivity(t *testing.T) 
 	cardID := f.addCard(f.todo, "Old")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+cardID, obj{"archived": true})
 	archived := func(c *client, query string) obj {
-		return c.expect(http.StatusOK, "GET", f.boardViewPath+"/archived"+query, nil)["cards"].([]any)[0].(obj)
+		return objsOf(t, c.expect(http.StatusOK, "GET", f.boardViewPath+"/archived"+query, nil), "cards")[0]
 	}
 
 	for _, query := range []string{"?kind=cards", ""} {

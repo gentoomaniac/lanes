@@ -20,7 +20,7 @@ type templateBoard struct {
 func newTemplateBoard(e *env) templateBoard {
 	f := newBoardFixture(e)
 	t := templateBoard{boardFixture: f}
-	t.label = id(f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["labels"].([]any)[0].(obj))
+	t.label = id(objsOf(e.t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "labels")[0])
 	f.owner.expect(http.StatusOK, "PATCH", "/api/labels/"+t.label, obj{"name": "urgent"})
 
 	t.template = f.templateCardOf(t.label)
@@ -38,10 +38,10 @@ func newTemplateBoard(e *env) templateBoard {
 }
 
 // cardsOf indexes the cards of a board view by title.
-func cardsOf(view obj) map[string]obj {
+func cardsOf(t testing.TB, view obj) map[string]obj {
 	cards := map[string]obj{}
-	for _, c := range view["cards"].([]any) {
-		cards[c.(obj)["title"].(string)] = c.(obj)
+	for _, c := range objsOf(t, view, "cards") {
+		cards[strOf(t, c, "title")] = c
 	}
 	return cards
 }
@@ -61,41 +61,41 @@ func TestBoardFromTemplateCopiesTheStructureAndNothingElse(t *testing.T) {
 		t.Fatalf("the new board: %v", created)
 	}
 	view := bob.expect(http.StatusOK, "GET", "/api/boards/"+newID, nil)
-	if view["my_role"] != "owner" || len(view["members"].([]any)) != 1 {
+	if view["my_role"] != "owner" || len(listOf(t, view, "members")) != 1 {
 		t.Fatalf("the creator alone owns the copy: %v", view["members"])
 	}
 
 	var listTitles []string
 	var doneFlags []any
-	for _, l := range view["lists"].([]any) {
-		listTitles = append(listTitles, l.(obj)["title"].(string))
-		doneFlags = append(doneFlags, l.(obj)["is_done"])
+	for _, l := range objsOf(t, view, "lists") {
+		listTitles = append(listTitles, strOf(t, l, "title"))
+		doneFlags = append(doneFlags, l["is_done"])
 	}
 	if !slices.Equal(listTitles, []string{"To do", "Done"}) || doneFlags[0] != false || doneFlags[1] != true {
 		t.Fatalf("open lists, in order, with their done flag: %v %v", listTitles, doneFlags)
 	}
-	labels := view["labels"].([]any)
+	labels := listOf(t, view, "labels")
 	if len(labels) != 6 || id(labels[0].(obj)) == tpl.label {
 		t.Fatalf("labels are copies: %v", labels)
 	}
-	cards := cardsOf(view)
+	cards := cardsOf(t, view)
 	if len(cards) != 2 || cards["Dropped"] != nil || cards["Hidden by its list"] != nil {
 		t.Fatalf("only open cards: %v", cards)
 	}
 
 	bugCard := cards["Bug report"]
 	if bugCard["is_template"] != true || bugCard["due_at"] != nil || bugCard["has_description"] != true || bugCard["cover_color"] != "green" ||
-		len(bugCard["member_ids"].([]any)) != 0 || bugCard["comment_count"].(float64) != 0 {
+		len(listOf(t, bugCard, "member_ids")) != 0 || numOf(t, bugCard, "comment_count") != 0 {
 		t.Fatalf("template card: %v", bugCard)
 	}
-	if got := bugCard["label_ids"].([]any); len(got) != 1 || got[0] == tpl.label {
+	if got := listOf(t, bugCard, "label_ids"); len(got) != 1 || got[0] == tpl.label {
 		t.Fatalf("the card carries the copy of its label: %v", got)
 	}
-	if bugCard["checklist_total"].(float64) != 1 || bugCard["checklist_done"].(float64) != 0 {
+	if numOf(t, bugCard, "checklist_total") != 1 || numOf(t, bugCard, "checklist_done") != 0 {
 		t.Fatalf("checklist items are unchecked: %v", bugCard)
 	}
 	shipped := cards["Ship it"]
-	if shipped["due_at"] != nil || shipped["due_complete"] != false || shipped["comment_count"].(float64) != 0 {
+	if shipped["due_at"] != nil || shipped["due_complete"] != false || numOf(t, shipped, "comment_count") != 0 {
 		t.Fatalf("dates and comments stay behind: %v", shipped)
 	}
 	if shipped["list_id"] == tpl.done {
@@ -104,7 +104,7 @@ func TestBoardFromTemplateCopiesTheStructureAndNothingElse(t *testing.T) {
 
 	// The template is untouched.
 	original := bob.expect(http.StatusOK, "GET", "/api/boards/"+tpl.boardID, nil)
-	if cardsOf(original)["Ship it"]["due_at"] == nil || original["board"].(obj)["is_template"] != true {
+	if cardsOf(t, original)["Ship it"]["due_at"] == nil || objOf(t, original, "board")["is_template"] != true {
 		t.Fatalf("template changed: %v", original["board"])
 	}
 
@@ -112,7 +112,7 @@ func TestBoardFromTemplateCopiesTheStructureAndNothingElse(t *testing.T) {
 	if kept["title"] != "Sprint 2" {
 		t.Fatalf("the title can be changed: %v", kept)
 	}
-	keptCards := cardsOf(bob.expect(http.StatusOK, "GET", "/api/boards/"+id(kept), nil))
+	keptCards := cardsOf(t, bob.expect(http.StatusOK, "GET", "/api/boards/"+id(kept), nil))
 	if keptCards["Ship it"]["due_at"] == nil || keptCards["Ship it"]["due_complete"] != false || keptCards["Bug report"]["due_at"] == nil {
 		t.Fatalf("due dates kept: %v", keptCards)
 	}
@@ -224,8 +224,8 @@ func TestBoardFromTemplateIsRefusedWhenTheTemplateWritesTooMuch(t *testing.T) {
 	f.owner.expect(http.StatusBadRequest, "POST", "/api/boards", obj{"template_id": f.boardID})
 
 	// Bytes: a few cards with long descriptions.
-	for _, c := range f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any)[1:] {
-		f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+id(c.(obj)), obj{"archived": true})
+	for _, c := range objsOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "cards")[1:] {
+		f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+id(c), obj{"archived": true})
 	}
 	f.owner.expect(http.StatusCreated, "POST", "/api/boards", obj{"template_id": f.boardID})
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+card, obj{"description": strings.Repeat("x", 300)})
@@ -241,9 +241,9 @@ func TestBoardFromTemplateIsRecordedWithoutTheTemplateTitleOrId(t *testing.T) {
 	tpl := newTemplateBoard(e)
 	copied := id(tpl.owner.expect(http.StatusCreated, "POST", "/api/boards", obj{"template_id": tpl.boardID}))
 
-	items := tpl.owner.expect(http.StatusOK, "GET", "/api/boards/"+copied+"/activity", nil)["items"].([]any)
+	items := listOf(t, tpl.owner.expect(http.StatusOK, "GET", "/api/boards/"+copied+"/activity", nil), "items")
 	entry := items[0].(obj)
-	if entry["kind"] != "board_created_from_template" || len(entry["data"].(obj)) != 0 {
+	if entry["kind"] != "board_created_from_template" || len(objOf(t, entry, "data")) != 0 {
 		t.Fatalf("activity: %v", entry)
 	}
 }
