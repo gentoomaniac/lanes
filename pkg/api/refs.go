@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
@@ -34,6 +35,75 @@ type refCard struct {
 	Title    string `json:"title"`
 	ListID   string `json:"list_id"`
 	Archived bool   `json:"archived"`
+}
+
+// cardTokenRef is what a reader may know of a card that a #card:<id> token in a chat message,
+// description or comment names: the reference LT-42 and the title, never more.
+type cardTokenRef struct {
+	Number  int    `json:"number"`
+	Ref     string `json:"ref"`
+	Title   string `json:"title"`
+	BoardID string `json:"board_id"`
+}
+
+// readableCardRefs returns the cards among cardIDs that the viewer (nil: logged out) may read,
+// by id. A card that does not exist and one the viewer may not read are both missing, so the
+// token of a hidden card shows as "#hidden card" and says nothing about the card.
+func readableCardRefs(ctx context.Context, db querier, viewerID *string, cardIDs []string) (map[string]cardTokenRef, error) {
+	readable := map[string]cardTokenRef{}
+	if len(cardIDs) == 0 {
+		return readable, nil
+	}
+	rows, err := db.Query(ctx,
+		`SELECT c.id, c.number, `+cardRefSQL("c")+`, c.title, c.board_id
+		 FROM cards c JOIN boards b ON b.id = c.board_id
+		 WHERE c.id = ANY($2::uuid[]) AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader), viewerID, cardIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var ref cardTokenRef
+		if err := rows.Scan(&id, &ref.Number, &ref.Ref, &ref.Title, &ref.BoardID); err != nil {
+			return nil, err
+		}
+		readable[id] = ref
+	}
+	return readable, rows.Err()
+}
+
+// viewerOrNil is the id of the reader as readableCardRefs takes it: nil when logged out.
+func viewerOrNil(readerID string) *string {
+	if readerID == "" {
+		return nil
+	}
+	return &readerID
+}
+
+// cardTokenRefsOf resolves the #card:<id> tokens of the texts for the viewer: the cards they may
+// read by id, null for the others, as the refs of chat messages do.
+func cardTokenRefsOf(ctx context.Context, db querier, viewerID *string, texts ...string) ([]map[string]*cardTokenRef, error) {
+	var cardIDs []string
+	for _, text := range texts {
+		cardIDs = append(cardIDs, refIDs(cardRefPattern, text)...)
+	}
+	readable, err := readableCardRefs(ctx, db, viewerID, cardIDs)
+	if err != nil {
+		return nil, err
+	}
+	refsOfText := make([]map[string]*cardTokenRef, len(texts))
+	for i, text := range texts {
+		refsOfText[i] = map[string]*cardTokenRef{}
+		for _, id := range refIDs(cardRefPattern, text) {
+			if ref, isReadable := readable[id]; isReadable {
+				refsOfText[i][id] = &ref
+			} else {
+				refsOfText[i][id] = nil
+			}
+		}
+	}
+	return refsOfText, nil
 }
 
 func (s *Server) registerRefRoutes() {

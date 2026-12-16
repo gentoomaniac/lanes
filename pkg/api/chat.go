@@ -78,13 +78,8 @@ type chatMessage struct {
 // A card the reader cannot read is present with a null value, so that its title never leaves
 // the server; users that do not exist are left out.
 type chatRefs struct {
-	Cards map[string]*chatCardRef `json:"cards"`
-	Users map[string]chatUserRef  `json:"users"`
-}
-
-type chatCardRef struct {
-	Title   string `json:"title"`
-	BoardID string `json:"board_id"`
+	Cards map[string]*cardTokenRef `json:"cards"`
+	Users map[string]chatUserRef   `json:"users"`
 }
 
 type chatUserRef struct {
@@ -355,27 +350,10 @@ func (s *Server) resolveChatRefs(ctx context.Context, db querier, readerID strin
 		cardIDs = append(cardIDs, refIDs(cardRefPattern, m.Body)...)
 		userIDs = append(userIDs, refIDs(userRefPattern, m.Body)...)
 	}
-	visibleCards := map[string]chatCardRef{}
 	knownUsers := map[string]chatUserRef{}
-	if len(cardIDs) > 0 {
-		rows, err := db.Query(ctx,
-			`SELECT c.id, c.title, c.board_id
-			 FROM cards c JOIN boards b ON b.id = c.board_id
-			 WHERE c.id = ANY($2::uuid[]) AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader), readerID, cardIDs)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var id string
-			var ref chatCardRef
-			if err := rows.Scan(&id, &ref.Title, &ref.BoardID); err != nil {
-				return err
-			}
-			visibleCards[id] = ref
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
+	visibleCards, err := readableCardRefs(ctx, db, &readerID, cardIDs)
+	if err != nil {
+		return err
 	}
 	if len(userIDs) > 0 {
 		rows, err := db.Query(ctx, `SELECT id, name, avatar_color, `+avatarURLColumn("")+` FROM users WHERE id = ANY($1::uuid[])`, userIDs)
@@ -408,7 +386,7 @@ func (s *Server) resolveChatRefs(ctx context.Context, db querier, readerID strin
 		knownUsers[id] = ref
 	}
 	for i := range messages {
-		refs := chatRefs{Cards: map[string]*chatCardRef{}, Users: map[string]chatUserRef{}}
+		refs := chatRefs{Cards: map[string]*cardTokenRef{}, Users: map[string]chatUserRef{}}
 		for _, id := range refIDs(cardRefPattern, messages[i].Body) {
 			if card, ok := visibleCards[id]; ok {
 				refs.Cards[id] = &card

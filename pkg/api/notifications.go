@@ -57,6 +57,8 @@ type notificationActor struct {
 type notificationTarget struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
+	// Ref is the reference LT-42 of a card; the reader may read the card, as for its title.
+	Ref string `json:"ref,omitempty"`
 }
 
 // notificationReason is why a user got a notification. The strings are sent to the clients, so
@@ -89,7 +91,7 @@ var notificationReasonSQL = `CASE WHEN a.kind IN (` + activityCardMemberAdded.sq
 var notificationQuery = `SELECT n.id, a.kind,
 	  ` + notificationReasonSQL + `,
 	  n.read_at IS NOT NULL, n.created_at,
-	  u.id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, c.id, c.title, b.id, b.title, t.id, t.name, tl.id, tl.title,
+	  u.id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, c.id, c.title, ` + cardRefSQL("c") + `, b.id, b.title, t.id, t.name, tl.id, tl.title,
 	  m.channel_id, a.data
 	FROM notifications n
 	JOIN activity a ON a.id = n.activity_id
@@ -113,9 +115,9 @@ func (s *Server) attachNotificationBots(ctx context.Context, recipientID string,
 
 func scanNotification(row pgx.CollectableRow) (notification, error) {
 	var n notification
-	var actorID, actorName, actorColor, actorAvatarURL, cardID, cardTitle, boardID, boardTitle, teamID, teamName, listID, listTitle *string
+	var actorID, actorName, actorColor, actorAvatarURL, cardID, cardTitle, cardRef, boardID, boardTitle, teamID, teamName, listID, listTitle *string
 	err := row.Scan(&n.ID, &n.Kind, &n.Reason, &n.IsRead, &n.CreatedAt, &actorID, &actorName, &actorColor, &actorAvatarURL,
-		&cardID, &cardTitle, &boardID, &boardTitle, &teamID, &teamName, &listID, &listTitle, &n.ChannelID, &n.Data)
+		&cardID, &cardTitle, &cardRef, &boardID, &boardTitle, &teamID, &teamName, &listID, &listTitle, &n.ChannelID, &n.Data)
 	if err != nil {
 		return n, err
 	}
@@ -129,6 +131,9 @@ func scanNotification(row pgx.CollectableRow) (notification, error) {
 		return &notificationTarget{ID: *id, Title: *title}
 	}
 	n.Card, n.Board, n.Team, n.ToList = target(cardID, cardTitle), target(boardID, boardTitle), target(teamID, teamName), target(listID, listTitle)
+	if n.Card != nil && cardRef != nil {
+		n.Card.Ref = *cardRef
+	}
 	return n, nil
 }
 

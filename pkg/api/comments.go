@@ -23,6 +23,9 @@ type comment struct {
 	// Attachments are the files added from this comment's box, filled in after the query.
 	Attachments []attachment    `json:"attachments" db:"-"`
 	Reactions   []reactionGroup `json:"reactions" db:"-"`
+	// Refs says what the reader may know of the #card:<id> tokens in the body, like the refs of
+	// a chat message: a card is null when the reader may not read it.
+	Refs map[string]*cardTokenRef `json:"refs" db:"-"`
 }
 
 var commentQuery = `SELECT co.id, co.user_id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, co.body, co.created_at, co.edited_at
@@ -76,7 +79,23 @@ func cardComments(ctx context.Context, db querier, cardID, readerID string, befo
 	if err := loadCommentAttachments(ctx, db, comments); err != nil {
 		return commentPage{}, err
 	}
+	if err := fillCommentRefs(ctx, db, readerID, comments); err != nil {
+		return commentPage{}, err
+	}
 	return page, fillCommentReactions(ctx, db, readerID, comments)
+}
+
+// fillCommentRefs resolves the card tokens of the comments for the reader (empty: logged out).
+func fillCommentRefs(ctx context.Context, db querier, readerID string, comments []comment) error {
+	bodies := make([]string, len(comments))
+	for i, c := range comments {
+		bodies[i] = c.Body
+	}
+	refs, err := cardTokenRefsOf(ctx, db, viewerOrNil(readerID), bodies...)
+	for i := range comments {
+		comments[i].Refs = refs[i]
+	}
+	return err
 }
 
 func fillCommentReactions(ctx context.Context, db querier, readerID string, comments []comment) error {
@@ -359,6 +378,9 @@ func loadComment(ctx context.Context, db querier, readerID, commentID string) (c
 		return comment{}, err
 	}
 	if err := loadCommentAttachments(ctx, db, comments); err != nil {
+		return comment{}, err
+	}
+	if err := fillCommentRefs(ctx, db, readerID, comments); err != nil {
 		return comment{}, err
 	}
 	if err := fillCommentReactions(ctx, db, readerID, comments); err != nil {
