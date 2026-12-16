@@ -25,6 +25,8 @@ type board struct {
 	Visibility  string  `json:"visibility" enum:"members,instance,world" doc:"members: only the members; instance: every logged-in account can read; world: anyone with the link, without login."`
 	Background  string  `json:"background" doc:"A colour or gradient key, or an image reference."`
 	Archived    bool    `json:"archived"`
+	// IsTemplate marks the board as a template for new boards, see "Templates" in docs/design.md.
+	IsTemplate bool `json:"is_template"`
 	// ShowArchiveLane makes the board show its archived cards and lists as a last lane, for everybody.
 	ShowArchiveLane bool `json:"show_archive_lane"`
 	// ActivityVisibility is who sees the board's recorded changes besides the owner, who always does.
@@ -102,6 +104,8 @@ type boardListing struct {
 	Teams    []teamBoards `json:"teams"`
 	Shared   []board      `json:"shared"`
 	Starred  []board      `json:"starred"`
+	// Templates are the boards marked as templates; they are not repeated in the other groups.
+	Templates []board `json:"templates"`
 }
 
 type teamBoards struct {
@@ -110,13 +114,13 @@ type teamBoards struct {
 }
 
 const boardColumns = `b.id, b.title, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background,
-	b.archived, b.show_archive_lane, b.activity_editors, b.activity_viewers, b.activity_readers, b.created_at,
+	b.archived, b.is_template, b.show_archive_lane, b.activity_editors, b.activity_viewers, b.activity_readers, b.created_at,
 	EXISTS (SELECT 1 FROM board_stars bs WHERE bs.board_id = b.id AND bs.user_id = $1::uuid)`
 
 func scanBoard(row pgx.Row) (board, error) {
 	var b board
 	err := row.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
-		&b.Archived, &b.ShowArchiveLane,
+		&b.Archived, &b.IsTemplate, &b.ShowArchiveLane,
 		&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred)
 	return b, err
 }
@@ -153,7 +157,7 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	boardsByTeam := make(map[string][]board)
-	listing := boardListing{Personal: []board{}, Teams: []teamBoards{}, Shared: []board{}, Starred: []board{}}
+	listing := boardListing{Personal: []board{}, Teams: []teamBoards{}, Shared: []board{}, Starred: []board{}, Templates: []board{}}
 
 	rows, err := s.db.Query(r.Context(),
 		`SELECT `+boardColumns+`
@@ -174,6 +178,8 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 		switch {
+		case b.IsTemplate:
+			listing.Templates = append(listing.Templates, b)
 		case b.OwnerTeamID != nil && isMyTeam[*b.OwnerTeamID]:
 			boardsByTeam[*b.OwnerTeamID] = append(boardsByTeam[*b.OwnerTeamID], b)
 		case b.OwnerUserID != nil && *b.OwnerUserID == me.ID:
@@ -222,7 +228,7 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 		var b archivedBoard
 		var role boardRole
 		err := rows.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
-			&b.Archived, &b.ShowArchiveLane,
+			&b.Archived, &b.IsTemplate, &b.ShowArchiveLane,
 			&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred, &role)
 		if err != nil {
 			return err
@@ -432,12 +438,14 @@ func (s *Server) boardLists(ctx context.Context, boardID string, archived bool) 
 }
 
 // patchBoardRequest: editors rename the board, change its background and close or restore it;
-// the visibility is the owner's to change.
+// the visibility and the template mark are the owner's to change.
 type patchBoardRequest struct {
 	Title      *string `json:"title"`
 	Visibility *string `json:"visibility" enum:"members,instance,world"`
 	Background *string `json:"background"`
 	Archived   *bool   `json:"archived"`
+	// IsTemplate marks or unmarks the board as a template; the owner's to change.
+	IsTemplate *bool `json:"is_template"`
 	// ShowArchiveLane shows or hides the board's archive lane.
 	ShowArchiveLane *bool `json:"show_archive_lane"`
 	// ActivityVisibility switches who sees the recorded changes; the owner's to change, like the visibility.
@@ -456,7 +464,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	minRole := roleEditor
-	if body.Visibility != nil || body.ActivityVisibility != nil {
+	if body.Visibility != nil || body.ActivityVisibility != nil || body.IsTemplate != nil {
 		minRole = roleOwner
 	}
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, minRole); err != nil {
@@ -520,10 +528,10 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 			        background = coalesce($4, background), archived = coalesce($5, archived),
 			        show_archive_lane = coalesce($6, show_archive_lane),
 			        activity_editors = coalesce($7, activity_editors), activity_viewers = coalesce($8, activity_viewers),
-			        activity_readers = coalesce($9, activity_readers)
+			        activity_readers = coalesce($9, activity_readers), is_template = coalesce($10, is_template)
 			 WHERE id = $1`,
 			boardID, body.Title, body.Visibility, background, body.Archived, body.ShowArchiveLane,
-			activity.Editors, activity.Viewers, activity.Readers)
+			activity.Editors, activity.Viewers, activity.Readers, body.IsTemplate)
 		if err != nil {
 			return err
 		}
