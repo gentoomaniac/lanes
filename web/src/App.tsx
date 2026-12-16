@@ -5,6 +5,7 @@ import { ChatDock } from "./chat/ChatDock";
 import { OidcNotice } from "./components/OidcNotice";
 import { TopBar } from "./components/TopBar";
 import { BoardPage } from "./board/BoardPage";
+import { BoardSettingsPage } from "./board/BoardSettingsPage";
 import { CardModal } from "./board/card/CardModal";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
@@ -85,6 +86,7 @@ export function App() {
         <Route element={<AppShell />}>
           <Route path="/b/:boardId" element={<BoardPage />}>
             <Route path="c/:cardId" element={<CardModal />} />
+            <Route path="settings/:page?" element={<BoardSettingsPage />} />
           </Route>
           <Route element={<RequireLogin />}>
             <Route path="/" element={<HomePage />} />

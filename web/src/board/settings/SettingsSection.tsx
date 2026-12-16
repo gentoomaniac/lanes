@@ -1,10 +1,10 @@
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 
-/** One titled part of the board settings dialog. */
-export function SettingsSection({ title, sectionRef, children }: { title: string; sectionRef?: RefObject<HTMLElement>; children: ReactNode }) {
+/** A titled part of a board settings page that has more than one. */
+export function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="settings-section" ref={sectionRef}>
-      <h3>{title}</h3>
+    <section className="settings-section">
+      <h2>{title}</h2>
       {children}
     </section>
   );

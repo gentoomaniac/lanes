@@ -594,8 +594,8 @@ Later on 2026-12-15:
   lane's header it only has the close button. Archiving, restoring and deleting in this tab
   (lane, panel, card dialog, list menu) tell the board context (`archiveChanged`), which makes
   the lane and the panel refetch; other tabs' changes arrive as live events. Tabs Cards and
-  Lists share a title search, which the server does. The board menu is the settings dialog, so
-  its "Archive" entry is that dialog's Archive section.
+  Lists share a title search, which the server does. The board menu opens the board settings page,
+  so its "Archive" entry is that page's Archive section.
 - **Instance admins and board content** (user, 2026-12-16): admins do not read boards directly.
   Boards stay private even from the instance owner; an admin who needs the content joins the
   board, which is logged.
@@ -735,7 +735,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   second read under the locks (`requireSameIDs`); if they changed, `inTxReplanned` plans and
   runs again (`409` after three tries).
 - **Board settings for everyone** (user, 2026-12-15: "board settings should allow visibility;
-  members can see owner only options but not change them"): the board settings panel shows
+  members can see owner only options but not change them"): the board settings page shows
   visibility, owner, transfer and delete to every member, and the activity visibility switches
   ("Board activity view"); for anyone but the owner these are shown read-only (disabled, with "Only the
   board owner can change this").
@@ -915,7 +915,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   world: "Anyone with the link") and the owner-only note. The create dialog and the Trello import
   choose the owner (me or a team) and the visibility; the header badge of the board opens the
   visibility menu for the owner and is static for others.
-- Board settings (`board/BoardSettings.tsx`) show to every member: owner (team or person),
+- Board settings (`board/BoardSettingsPage.tsx`, see "Board settings page") show to every member: owner (team or person),
   visibility, transfer, people (role select and remove for editors, "Leave" for oneself), teams
   (add one of my teams with a role) and, for editors, the danger zone with delete disabled for
   non-owners. Disabled owner-only controls carry "Only the board owner can change this".
@@ -2666,7 +2666,7 @@ every count.
 - **Header.** One slim row: title (inline edit, ellipsis when long), then on the right the member
   avatars (`BoardMembers`, up to four and "+N"), Filter, Star, Watch, the visibility badge and the
   "..." board menu. The avatars open a popover with names and roles; editors get "Manage members",
-  which opens the board settings scrolled to the People section. The member row keeps its
+  which opens the People page of the board settings. The member row keeps its
   phone rule: hidden for logged-in people (top bar and board menu cover them) and when it only
   shows the viewer. Watch is an icon button with a tooltip (filled while watching), not a menu
   entry: one click, and the state is visible. On phones the labels (Filter, visibility name) are
@@ -3560,13 +3560,13 @@ and "Workspace" sections): `/settings/...` pages replace the profile dialog and 
 Built; sections of features that do not exist are not offered.
 
 - **Layout** (`web/src/pages/settings/`). `SettingsShell` is the one frame of every settings page
-  (personal, team and server settings; user, 2026-12-16: "styled like the server settings
+  (personal, team, server and board settings; user, 2026-12-16: "styled like the server settings
   or the user settings"): a left sidebar (`<nav aria-label="Settings">`, one `<section>` per
   group, the current page marked with `aria-current="page"`) beside the page, and a close button
   top right. Up to 640 px the sidebar is hidden behind a button that names the current page
   ("Personal settings: Profile") and closes again when a page is picked; Escape closes the open
   menu. The shell takes the groups, the close target and its label; `SettingsLayout` (the
-  `/settings` pages) and `AdminPage` (`/admin`) fill it. The personal groups come from `settingsSections` (`sections.ts`, unit-tested):
+  `/settings` pages), `AdminPage` (`/admin`) and `BoardSettingsPage` (see below) fill it. The personal groups come from `settingsSections` (`sections.ts`, unit-tested):
   "Personal settings", one group per team the user is in (named like the team), and for instance
   admins "Administration" with a link to the server settings. Every page has its own address, so
   back and forward work. The close button of `/settings` and `/admin` ("Close settings", "Close
@@ -3576,6 +3576,19 @@ Built; sections of features that do not exist are not offered.
   reopening (home, a board or card, the Trello import), never a query or hash: the Trello
   connect page carries its token in the hash, and `/t/<id>` only redirects back into settings. It
   lives in sessionStorage, so a reload keeps it; without one it is the board list.
+- **Board settings page** (user, 2026-12-16: "the board settings page looks bad. should probably
+  be styled like the server settings or the user settings"). The dialog is gone; the board menu
+  ("..." in the board header) links to `/b/<id>/settings`, a child route of the board page in the
+  same `SettingsShell` (group "Board settings", close button "Close board settings" back to the
+  board). `BoardPage` keeps the board context, the live-event refetch and the toast while the
+  settings are open and only swaps the lanes and header for the settings page, so edits and live
+  changes reach it. One sidebar entry per page, each at `/b/<id>/settings/<page>`: `background`
+  (editors), `owner` (owner and visibility, template, transfer), `people` (people and teams),
+  `labels`, `link-types` (editors), `archive`, `activity` and `danger`. A bare `/settings` or a
+  page the role does not have leads to the first one. Readers (a logged-in non-member or a visitor)
+  are sent back to the board, as they never had the menu. "Open archive" and "Open activity" go
+  back to the board with the side panel open (the panels stay side panels); the archive panel
+  opened from here has a back arrow to `/settings/archive`.
 - **Server settings** (`/admin`, instance admins). One sidebar group "Server settings" with a
   page per route: `/admin/overview` (`/admin` redirects here), `general`, `email`, `sso`, `users`,
   `boards`, `link-types` and `audit-log` (`adminSections`). They were segmented tabs on one

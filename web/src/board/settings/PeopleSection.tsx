@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api } from "../../api";
 import { useConfirm } from "../../components/Confirm";
@@ -13,19 +13,14 @@ import { SettingsSection } from "./SettingsSection";
 
 const ROLES: MemberRole[] = ["editor", "viewer"];
 
-/** The people on the board, with their roles; `isScrolledTo` brings the section into view when the dialog opens. */
-export function PeopleSection({ isScrolledTo }: { isScrolledTo: boolean }) {
+/** The people on the board, with their roles. */
+export function PeopleSection() {
   const { view, canEdit, reload } = useBoard();
   const { user } = useSession();
   const attempt = useAttempt();
   const confirm = useConfirm();
   const navigate = useNavigate();
   const boardId = view.board.id;
-
-  const section = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (isScrolledTo) section.current?.scrollIntoView({ block: "nearest" });
-  }, [isScrolledTo]);
 
   const changeRole = (userId: string, role: string) =>
     attempt(async () => {
@@ -56,7 +51,7 @@ export function PeopleSection({ isScrolledTo }: { isScrolledTo: boolean }) {
     });
 
   return (
-    <SettingsSection sectionRef={section} title={`People (${view.members.length})`}>
+    <SettingsSection title={`People (${view.members.length})`}>
       <ul className="member-list">
         {view.members.map((member) => (
           <li key={member.user_id} className="member-row">

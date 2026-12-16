@@ -132,20 +132,32 @@ async function switchViewport(viewport, target = page) {
 
 /**
  * Opens the board settings from the board menu. A viewport change reloads the page some time
- * after setViewport returns, which takes the button or the opened dialog away again; so it
- * clicks until the dialog is there.
+ * after setViewport returns, which takes the button or the opened page away again; so it
+ * clicks until the settings are there. `section` is the sidebar page to go to.
  */
-async function openBoardMenu() {
+async function openBoardSettings(section) {
   for (let attempt = 1; attempt <= 3; attempt++) {
-    // A late click on the menu button would close a dialog that is already open.
-    if (await page.$(".settings-dialog")) return;
-    await page.locator('[aria-label="Board menu"]').click();
-    const dialog = await page.waitForSelector(".settings-dialog", { timeout: 5000 }).catch((error) => {
+    // A late click on the menu button would not matter on the settings page, which has none.
+    if (!(await page.$(".settings-page"))) await page.locator('[aria-label="Board menu"]').click();
+    const settings = await page.waitForSelector(".settings-page", { timeout: 5000 }).catch((error) => {
       if (!(error instanceof TimeoutError)) throw error;
     });
-    if (dialog) return;
+    if (settings) return goToBoardSettingsPage(section);
   }
   throw new Error("the board settings did not open after 3 clicks on the board menu");
+}
+
+/** Goes to a page of the settings of the board that `target` shows. */
+async function goToBoardSettingsPage(section, target = page) {
+  const boardId = new URL(target.url()).pathname.split("/")[2];
+  await goToSettingsPage(`/b/${boardId}/settings/${section}`, target);
+}
+
+/** Closes the board settings with the close button, back to the board. */
+async function closeBoardSettings() {
+  await page.waitForSelector(".settings-close");
+  await page.click(".settings-close");
+  await page.waitForSelector(".board-header");
 }
 
 /** Clicks a link of the settings sidebar; on a phone the sidebar is a menu that opens first. */
@@ -1181,17 +1193,25 @@ try {
   if (await hasBlockedBadge("Ship it")) problems.push("links: the Blocked badge stays after the blocker moved to a Done list");
 
   step("board settings: background, archive and restore");
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog");
-  await page.click('.settings-dialog [aria-label="Background gradient ocean"]');
+  await openBoardSettings("background");
+  await page.click('.settings-page [aria-label="Background gradient ocean"]');
   await sleep(300);
   await (await page.$('input[aria-label="Upload background photo"]')).uploadFile(photoPath);
-  await page.waitForFunction(() => document.querySelector(".board-page").style.background.includes("/api/background-photos/"));
+  // The settings page has no board background, so the saved one is read from the API.
+  const boardBackground = async () => (await api(`/boards/${boardId}`)).board.background;
+  const waitForBackground = async (isWanted) => {
+    for (let tries = 0; tries < 100; tries++) {
+      if (isWanted(await boardBackground())) return;
+      await sleep(100);
+    }
+    problems.push("board settings: the background did not change");
+  };
+  await waitForBackground((background) => background.startsWith("image:"));
   // Uploaded photos stay as tiles next to the colours; the one in use cannot be removed.
-  await page.waitForSelector(".settings-dialog .swatch-photo");
+  await page.waitForSelector(".settings-page .swatch-photo");
   await (await page.$('input[aria-label="Upload background photo"]')).uploadFile(photoPath);
-  await page.waitForFunction(() => document.querySelectorAll(".settings-dialog .swatch-photo").length === 2);
-  const photoTiles = await page.$$eval(".settings-dialog .swatch-photo", (tiles) =>
+  await page.waitForFunction(() => document.querySelectorAll(".settings-page .swatch-photo").length === 2);
+  const photoTiles = await page.$$eval(".settings-page .swatch-photo", (tiles) =>
     tiles.map((tile) => ({ isSelected: tile.querySelector(".swatch").classList.contains("selected"), hasRemove: !!tile.querySelector(".swatch-remove") })),
   );
   if (photoTiles.filter((tile) => tile.isSelected && tile.hasRemove).length !== 0 || photoTiles.filter((tile) => !tile.isSelected && tile.hasRemove).length !== 1) {
@@ -1201,33 +1221,33 @@ try {
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
   await shot("08i-settings-photos-dark");
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
-  await page.evaluate(() => [...document.querySelectorAll(".settings-section")].find((section) => section.textContent.includes("Link types of this board"))?.scrollIntoView());
+  await goToBoardSettingsPage("link-types");
+  await page.waitForFunction(() => document.querySelector(".settings-page h1")?.textContent === "Link types");
   await shot("05b2-settings-link-types");
-  await page.keyboard.press("Escape");
-  // Switching to a touch viewport reloads the page, so the phone shot opens the dialog again.
+  await closeBoardSettings();
+  // Switching to a touch viewport reloads the page, so the phone shot opens the settings again.
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog .swatch-photo");
+  await openBoardSettings("background");
+  await page.waitForSelector(".settings-page .swatch-photo");
   await shot("09b-settings-photos-phone");
-  await page.keyboard.press("Escape");
+  await closeBoardSettings();
   await page.setViewport({ width: 1280, height: 800 });
   // Choosing the other photo makes it the background, and the one that is not in use can go.
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog .swatch-photo");
-  const backgroundBefore = await page.$eval(".board-page", (board) => board.style.background);
-  await page.click(".settings-dialog .swatch-photo:has(.swatch-remove) .swatch");
-  await page.waitForFunction((before) => document.querySelector(".board-page").style.background !== before, {}, backgroundBefore);
-  await page.waitForSelector(".settings-dialog .swatch-photo:not(:has(.swatch.selected)) .swatch-remove");
-  await page.click(".settings-dialog .swatch-photo .swatch-remove");
-  await page.waitForFunction(() => document.querySelectorAll(".settings-dialog .swatch-photo").length === 1);
-  await page.keyboard.press("Escape");
+  await openBoardSettings("background");
+  await page.waitForSelector(".settings-page .swatch-photo");
+  const backgroundBefore = await boardBackground();
+  await page.click(".settings-page .swatch-photo:has(.swatch-remove) .swatch");
+  await waitForBackground((background) => background !== backgroundBefore);
+  await page.waitForSelector(".settings-page .swatch-photo:not(:has(.swatch.selected)) .swatch-remove");
+  await page.click(".settings-page .swatch-photo .swatch-remove");
+  await page.waitForFunction(() => document.querySelectorAll(".settings-page .swatch-photo").length === 1);
+  await closeBoardSettings();
   // The archive lane is a board setting, off until an editor switches it on.
   if (await page.$(".archive-lane")) problems.push("archive lane: shown before it was switched on");
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog");
-  await clickText(".settings-dialog .switch-row", "Show archive lane");
+  await openBoardSettings("archive");
+  await clickText(".settings-page .switch-row", "Show archive lane");
+  await closeBoardSettings();
   await page.waitForSelector(".archive-lane");
-  await page.keyboard.press("Escape");
   const openLists = async () => (await page.$$(".list:not(.archive)")).length;
   await page.click(".list-slot:nth-child(3) .icon-button");
   await clickText(".popover .menu-item", "Archive this list");
@@ -1296,13 +1316,13 @@ try {
   if (await page.$('.side-panel [aria-label="Back"]')) problems.push("archive panel: back arrow when opened from the lane");
   await page.keyboard.press("Escape");
   await page.waitForSelector(".side-panel", { hidden: true });
-  await openBoardMenu();
-  await clickText(".settings-dialog button", "Open archive");
+  await openBoardSettings("archive");
+  await clickText(".settings-page button", "Open archive");
   await page.waitForSelector('.side-panel [aria-label="Back"]');
   await page.click('.side-panel [aria-label="Back"]');
-  await page.waitForSelector(".settings-dialog");
+  await page.waitForSelector(".settings-page");
   await page.waitForSelector(".side-panel", { hidden: true });
-  await page.keyboard.press("Escape");
+  await closeBoardSettings();
   await page.click('.archive-lane [aria-label="Open the archive panel"]');
   await page.waitForSelector(".side-panel");
   await typeInto(".side-panel .archive-search", "Archive");
@@ -1340,8 +1360,8 @@ try {
   await page.waitForSelector(".side-panel", { hidden: true });
 
   step("activity panel: shows the changes made, follows new ones live");
-  await openBoardMenu();
-  await clickText(".settings-dialog button", "Open activity");
+  await openBoardSettings("activity");
+  await clickText(".settings-page button", "Open activity");
   await page.waitForSelector(".side-panel .archive-item");
   await page.waitForFunction(() => [...document.querySelectorAll(".side-panel .archive-item")].some((item) => item.textContent.includes("moved") || item.textContent.includes("added a card")));
   await clickText(".side-panel .archive-item-title", "Archive me");
@@ -1355,16 +1375,14 @@ try {
   await page.waitForSelector(".side-panel", { hidden: true });
 
   // Back to a board without the lane for the steps that follow.
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog");
-  await clickText(".settings-dialog .switch-row", "Show archive lane");
+  await openBoardSettings("archive");
+  await clickText(".settings-page .switch-row", "Show archive lane");
+  await closeBoardSettings();
   await page.waitForSelector(".archive-lane", { hidden: true });
-  await page.keyboard.press("Escape");
 
   step("delete board confirm: needs the title, Escape cancels, light, dark and phone");
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog");
-  await clickText(".settings-dialog button", "Delete board");
+  await openBoardSettings("danger");
+  await clickText(".settings-page button", "Delete board");
   await page.waitForSelector(".confirm-dialog");
   if (!(await page.$eval(".confirm-dialog .danger-solid", (button) => button.disabled))) problems.push("delete board: the button is enabled before the title is typed");
   await shot("05r-delete-board-confirm-light");
@@ -1375,37 +1393,35 @@ try {
   if (await page.$eval(".confirm-dialog .danger-solid", (button) => button.disabled)) problems.push("delete board: the button stays disabled after typing the title");
   await page.keyboard.press("Escape");
   await page.waitForSelector(".confirm-dialog", { hidden: true });
-  if (!(await page.$(".settings-dialog"))) problems.push("Escape on the confirm dialog also closed the settings dialog");
-  await clickText(".settings-dialog button", "Delete board");
+  if (!(await page.$(".settings-page"))) problems.push("Escape on the confirm dialog also closed the settings");
+  await clickText(".settings-page button", "Delete board");
   await page.type(".confirm-dialog input", "Sprint board");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".confirm-dialog", { hidden: true });
   if ((await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`)).board?.title !== "Sprint board") problems.push("Enter on Cancel deleted the board");
-  await page.keyboard.press("Escape");
+  await closeBoardSettings();
 
   step("delete a throwaway board with the typed title and Enter");
   const sprintUrl = page.url();
   const throwaway = await apiSend("POST", "/boards", { title: "Throwaway", visibility: "members" });
   await page.goto(`${baseUrl}/b/${throwaway.id}`);
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog");
-  await clickText(".settings-dialog button", "Delete board");
+  await openBoardSettings("danger");
+  await clickText(".settings-page button", "Delete board");
   await page.type(".confirm-dialog input", "Throwaway");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => location.pathname === "/");
   const boards = await api("/boards");
   if (JSON.stringify(boards).includes(throwaway.id)) problems.push("the typed-title confirm did not delete the board");
   await page.goto(sprintUrl);
-  // Switching to a touch viewport reloads the page, so the phone shot opens the dialog again.
+  // Switching to a touch viewport reloads the page, so the phone shot opens the settings again.
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog");
-  await clickText(".settings-dialog button", "Delete board");
+  await openBoardSettings("danger");
+  await clickText(".settings-page button", "Delete board");
   await page.waitForSelector(".confirm-dialog");
   await shot("09a-delete-board-confirm-phone");
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
+  await closeBoardSettings();
   await page.setViewport({ width: 1280, height: 800 });
 
   step("second user: add as viewer, check read-only view");
@@ -1420,15 +1436,14 @@ try {
   await otherPage.type('input[type="password"]', "correct horse battery");
   await otherPage.click("button.primary");
   await otherPage.waitForSelector(".topbar .avatar");
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog");
-  await page.type('.settings-dialog input[aria-label="Search people"]', `obs-${unique}`);
+  await openBoardSettings("people");
+  await page.type('.settings-page input[aria-label="Search people"]', `obs-${unique}`);
   await page.waitForSelector(".user-results .menu-item");
   await page.click(".user-results .menu-item");
   await sleep(600);
-  await page.select('.settings-dialog select[aria-label="Role of Olive Observer"]', "viewer");
+  await page.select('.settings-page select[aria-label="Role of Olive Observer"]', "viewer");
   await sleep(600);
-  await page.keyboard.press("Escape");
+  await closeBoardSettings();
   await otherPage.goto(`${baseUrl}/b/${boardId}`);
   await otherPage.waitForSelector(".board-page");
   await sleep(400);
@@ -2185,22 +2200,21 @@ try {
   await finishDialog("Limit to members");
   if ((await visibilityNow()) !== "members") problems.push("visibility: confirming the narrowing did not change the board");
 
-  await openBoardMenu();
-  await page.waitForSelector(".settings-dialog");
-  await page.select(".settings-dialog select", "instance"); // the first select of the dialog is the visibility
+  await openBoardSettings("owner");
+  await page.select(".settings-page select", "instance"); // the first select of the page is the visibility
   await page.waitForSelector(".confirm-dialog");
   await page.keyboard.press("Escape");
   await page.waitForSelector(".confirm-dialog", { hidden: true });
-  if ((await page.$eval(".settings-dialog select", (select) => select.value)) !== "members" || !(await page.$(".settings-dialog"))) {
-    problems.push("visibility: Escape on the dialog did not leave the settings select on the old value");
+  if ((await page.$eval(".settings-page select", (select) => select.value)) !== "members" || !(await page.$(".settings-page"))) {
+    problems.push("visibility: Escape on the confirm dialog did not leave the settings select on the old value");
   }
-  await page.select(".settings-dialog select", "world");
+  await page.select(".settings-page select", "world");
   await page.waitForSelector(".confirm-dialog");
   await page.type(".confirm-dialog input[aria-label='Board title']", "Sprint board");
   await page.type(".confirm-dialog input[type=password]", "correct horse battery");
   await finishDialog("Make public");
   if ((await visibilityNow()) !== "world") problems.push("visibility: confirming from the settings did not make the board public");
-  await page.keyboard.press("Escape");
+  await closeBoardSettings();
 
   step("world board while logged out");
   await sleep(300);
@@ -2215,6 +2229,9 @@ try {
   if ((await anonymousPage.$$(".composer-open")).length) problems.push("logged-out visitor sees composers");
   if (!(await anonymousPage.content()).includes("You can read this board but not change it")) problems.push("logged-out visitor gets no read-only notice");
   if ((await anonymousPage.$$('[aria-label="Board menu"], [aria-label="Star board"]')).length) problems.push("logged-out visitor sees the board menu or the star");
+  // Readers have no board settings: the address leads back to the board.
+  await anonymousPage.goto(`${baseUrl}/b/${boardId}/settings/owner`);
+  await anonymousPage.waitForFunction((boardId) => location.pathname === `/b/${boardId}`, {}, boardId);
   await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-light.png` });
   await anonymousPage.click(".card-front");
   await anonymousPage.waitForSelector(".card-dialog");
@@ -2250,20 +2267,26 @@ try {
   const openSettings = async (target) => {
     await target.waitForSelector('[aria-label="Board menu"]');
     await target.click('[aria-label="Board menu"]');
-    await target.waitForSelector(".settings-dialog");
+    await target.waitForSelector(".settings-page");
   };
-  const ownerOnlyState = (target) =>
-    target.evaluate(() => {
-      const visibility = [...document.querySelectorAll(".settings-dialog label")].find((label) => label.textContent.includes("Visibility"))?.querySelector("select");
-      const button = (text) => [...document.querySelectorAll(".settings-dialog button")].find((el) => el.textContent.includes(text));
+  // The owner-only controls sit on three pages; the last one visited is the owner page, which the shots show.
+  const ownerOnlyState = async (target) => {
+    await goToBoardSettingsPage("danger", target);
+    const deleteDisabled = await target.evaluate(() => [...document.querySelectorAll(".settings-page button")].find((el) => el.textContent.includes("Delete board"))?.disabled);
+    await goToBoardSettingsPage("people", target);
+    const hasAddPerson = await target.evaluate(() => Boolean(document.querySelector('.settings-page input[aria-label="Search people"]')));
+    await goToBoardSettingsPage("owner", target);
+    return target.evaluate((rest) => {
+      const visibility = [...document.querySelectorAll(".settings-page label")].find((label) => label.textContent.includes("Visibility"))?.querySelector("select");
+      const button = (text) => [...document.querySelectorAll(".settings-page button")].find((el) => el.textContent.includes(text));
       return {
+        ...rest,
         visibilityDisabled: visibility?.disabled,
         transferDisabled: button("Transfer ownership")?.disabled,
-        deleteDisabled: button("Delete board")?.disabled,
-        note: document.querySelector(".settings-dialog")?.textContent.includes("Only the board owner can change this"),
-        hasAddPerson: Boolean(document.querySelector('.settings-dialog input[aria-label="Search people"]')),
+        note: document.querySelector(".settings-page")?.textContent.includes("Only the board owner can change this"),
       };
-    });
+    }, { deleteDisabled, hasAddPerson });
+  };
 
   const viewer = await newMember("Vera Viewer", "viewer");
   if ((await viewer.memberPage.$$(".composer-open, .add-list")).length) problems.push("a viewer sees composers");
@@ -2296,12 +2319,15 @@ try {
   await editor.memberPage.screenshot({ path: `${shotsDir}/05g-editor-settings-phone-dark.png` });
   await editor.context.close();
 
-  await page.click('[aria-label="Board menu"]');
-  await page.waitForSelector(".settings-dialog");
+  await openBoardSettings("owner");
   const ownerState = await ownerOnlyState(page);
   if (ownerState.visibilityDisabled || ownerState.transferDisabled || ownerState.deleteDisabled || ownerState.note) problems.push(`owner's board settings: ${JSON.stringify(ownerState)}`);
   await shot("05h-owner-settings-light");
-  await page.keyboard.press("Escape");
+  await closeBoardSettings();
+  // The board menu opens the first page this role has, and a close button leads back to the board.
+  await page.click('[aria-label="Board menu"]');
+  await page.waitForFunction(() => location.pathname.endsWith("/settings/background"));
+  await closeBoardSettings();
 
   step("board layout: slim header, members popover, long words stay inside the card");
   const layoutLists = (await api(`/boards/${boardId}`)).lists;
@@ -2318,8 +2344,8 @@ try {
   if (!(await page.$$eval(".members-popover .member-row", (rows) => rows.length >= 3))) problems.push("board layout: the members popover misses the members");
   await shot("16-board-members-popover-light");
   await clickText(".members-popover button", "Manage members");
-  await page.waitForSelector(".settings-dialog");
-  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => location.pathname.endsWith("/settings/people"));
+  await closeBoardSettings();
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   await sleep(300);
   await shot("16-board-layout-dark");
@@ -2363,10 +2389,10 @@ try {
   await apiSend("PATCH", `/cards/${kitCard.id}`, { description: "What went well?", is_template: true });
   await page.goto(`${baseUrl}/b/${kit.id}`);
   await page.waitForSelector(".board-page");
-  await openBoardMenu();
-  await clickText(".settings-dialog .switch-row", "Use as a template");
+  await openBoardSettings("owner");
+  await clickText(".settings-page .switch-row", "Use as a template");
+  await closeBoardSettings();
   await page.waitForFunction(() => document.querySelector(".board-template-badge"));
-  await page.keyboard.press("Escape");
   await page.goto(`${baseUrl}/`);
   await page.waitForSelector(".home-section .tile");
   const templateTiles = await page.$$eval(".home-section", (sections) =>

@@ -1,8 +1,9 @@
+import { useNavigate } from "react-router";
 import { OWNER_ONLY_NOTE } from "../../components/visibility";
+import { boardPath } from "../../pages/settings/sections";
 import type { ActivityVisibility } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { useBoardPanels } from "../BoardPanels";
-import { SettingsSection } from "./SettingsSection";
 
 const ACTIVITY_VISIBILITY_SWITCHES: { key: keyof ActivityVisibility; label: string }[] = [
   { key: "editors", label: "Editors" },
@@ -11,15 +12,16 @@ const ACTIVITY_VISIBILITY_SWITCHES: { key: keyof ActivityVisibility; label: stri
 ];
 
 /** Who sees the board's activity, and the way into the activity panel. */
-export function ActivitySection({ onClose }: { onClose: () => void }) {
+export function ActivitySection() {
   const { view, isOwner, patchBoard } = useBoard();
   const { setActivityOpen } = useBoardPanels();
   const attempt = useAttempt();
+  const navigate = useNavigate();
 
   const changeActivityVisibility = (change: Partial<ActivityVisibility>) => attempt(() => patchBoard({ activity_visibility: change }));
 
   return (
-    <SettingsSection title="Activity">
+    <>
       <p className="hint">Who sees the changes made on this board (moves, new cards, members, due dates…), in the activity panel and on each card. The owner always does. Comments are not affected.</p>
       {ACTIVITY_VISIBILITY_SWITCHES.map(({ key, label }) => (
         <label key={key} className="switch-row">
@@ -44,13 +46,13 @@ export function ActivitySection({ onClose }: { onClose: () => void }) {
             className="button"
             onClick={() => {
               setActivityOpen(true);
-              onClose();
+              navigate(boardPath(view.board.id));
             }}
           >
             Open activity
           </button>
         </div>
       )}
-    </SettingsSection>
+    </>
   );
 }

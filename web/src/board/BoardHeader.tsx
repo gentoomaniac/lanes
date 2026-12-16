@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
 import { ViewSwitch } from "../cardviews/ViewSwitch";
 import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
@@ -6,20 +7,19 @@ import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
 import { Popover } from "../components/Popover";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_ICONS, VISIBILITY_LABELS, VISIBILITY_NAMES } from "../components/visibility";
+import { boardSettingsPath } from "../pages/settings/sections";
 import { useSession } from "../session";
 import type { Visibility } from "../types";
 import { useAttempt, useBoard, useBoardDisplay } from "./BoardContext";
-import { useBoardPanels } from "./BoardPanels";
 import { setWatching } from "./watching";
 import { BoardFilter } from "./BoardFilter";
 import { BoardMembers } from "./BoardMembers";
-import { BoardSettings } from "./BoardSettings";
 
 export function BoardHeader() {
   const { view, canEdit, isOwner, canWatch, setView, patchBoard, showError } = useBoard();
-  const { settings, setSettings } = useBoardPanels();
   const { viewKind, setViewKind } = useBoardDisplay();
   const { user } = useSession();
+  const navigate = useNavigate();
   const attempt = useAttempt();
   const { board } = view;
 
@@ -68,7 +68,7 @@ export function BoardHeader() {
           top bar and the board menu (see board.css). */}
       {view.members.some((member) => member.user_id !== user?.id) && (
         <span className={user ? "board-members hide-on-phone" : "board-members"}>
-          <BoardMembers onManage={() => setSettings({ section: "people" })} />
+          <BoardMembers onManage={() => navigate(boardSettingsPath(board.id, "people"))} />
         </span>
       )}
       <ViewSwitch
@@ -125,9 +125,9 @@ export function BoardHeader() {
         </span>
       )}
       {canWatch && (
-        <button className="board-button icon" aria-label="Board menu" title="Board menu" onClick={() => setSettings({})}>
+        <Link className="board-button icon" aria-label="Board menu" title="Board menu" to={boardSettingsPath(board.id)}>
           <Icon name="more" size={16} />
-        </button>
+        </Link>
       )}
       {pendingVisibility && (
         <ConfirmVisibilityDialog
@@ -140,7 +140,6 @@ export function BoardHeader() {
           }}
         />
       )}
-      {settings && <BoardSettings section={settings.section} onClose={() => setSettings(null)} />}
     </header>
   );
 }

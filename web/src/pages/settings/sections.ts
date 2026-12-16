@@ -19,6 +19,11 @@ export const NOTIFICATIONS_PATH = "/settings/notifications";
 /** The pages of one team; the team page's old address /t/<id> leads to the first. */
 export const teamPath = (teamId: string, page: "boards" | "members" | "settings" = "boards") => `/settings/teams/${teamId}/${page}`;
 
+export const boardPath = (boardId: string) => `/b/${boardId}`;
+
+/** The pages of one board's settings; without a section the first one the user may see opens. */
+export const boardSettingsPath = (boardId: string, section = "") => `${boardPath(boardId)}/settings${section && `/${section}`}`;
+
 /** The sidebar: the personal pages, one group per team, and for instance admins the server settings. */
 export function settingsSections(teams: Team[], isAdmin: boolean): SettingsSection[] {
   const sections: SettingsSection[] = [
