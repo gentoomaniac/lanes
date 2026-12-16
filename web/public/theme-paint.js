@@ -14,7 +14,7 @@
       // The copy is only ever written by the app, but it is still checked like input.
       if (/^--[a-z-]+$/.test(name) && /^(#[0-9a-f]{6}|rgba\([0-9., ]+\))$/.test(variables[name])) root.style.setProperty(name, variables[name]);
     }
-  } catch (error) {
+  } catch {
     // No stored copy, or no localStorage: the default look is right.
   }
 })();
