@@ -44,6 +44,8 @@ export function BoardPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   isLoaded.current = view !== null;
   const filter = useMemo(() => parseFilter(searchParams), [searchParams]);
+  // The board view holds open cards only; archived ones are fetched apart. One list for every "From template…" menu.
+  const templateCards = useMemo(() => view?.cards.filter((card) => card.is_template && !card.archived) ?? [], [view?.cards]);
   const viewParam = searchParams.get("view");
   // Without ?view= the board opens in the view the user used last on it.
   const viewKind = useMemo(() => parseViewKind(viewParam) ?? rememberedViewKind(user?.id, boardId ?? ""), [viewParam, user?.id, boardId]);
@@ -249,7 +251,7 @@ export function BoardPage() {
               {(provided) => (
                 <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
                   {sortedLists(view.lists).map((list, index) => (
-                    <ListColumn key={list.id} list={list} index={index} />
+                    <ListColumn key={list.id} list={list} index={index} templateCards={templateCards} />
                   ))}
                   {provided.placeholder}
                   {canEdit && (

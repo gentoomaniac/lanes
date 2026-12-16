@@ -167,6 +167,8 @@ export interface CardSummary {
   start_at: string | null;
   cover_color: string | null;
   archived: boolean;
+  /** New cards of the board can be made as copies of this card. */
+  is_template: boolean;
   label_ids: string[];
   member_ids: string[];
   checklist_total: number;

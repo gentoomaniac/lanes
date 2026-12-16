@@ -371,6 +371,16 @@ export function CardModal() {
               </button>
             )}
             {canEdit && (
+              <button
+                className={`button quick-action ${card.is_template ? "active" : ""}`}
+                aria-pressed={card.is_template}
+                title="Template cards can be copied with From template… below every list"
+                onClick={() => void patchCard({ is_template: !card.is_template })}
+              >
+                Template
+              </button>
+            )}
+            {canEdit && (
               <button className="button quick-action" onClick={() => void patchCard({ archived: true })}>
                 <Icon name="archive" size={16} /> Archive
               </button>

@@ -4,13 +4,14 @@ import { Composer } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
 import { Popover } from "../components/Popover";
-import type { CardDetail, List } from "../types";
+import type { CardDetail, CardSummary, List } from "../types";
 import { useBoard } from "./BoardContext";
 import { CardFront } from "./CardFront";
 import { cardsOfList, toSummary, upsertCard } from "./model";
+import { TemplateCardPicker } from "./TemplateCardPicker";
 import { setWatching } from "./watching";
 
-export function ListColumn({ list, index }: { list: List; index: number }) {
+export function ListColumn({ list, index, templateCards }: { list: List; index: number; templateCards: CardSummary[] }) {
   const { view, canEdit, canWatch, setView, reload, showError, isCardShown, isFiltering, archiveChanged } = useBoard();
   const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
 
@@ -60,8 +61,8 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
     }
   };
 
-  const addCard = async (title: string) => {
-    const created = await api.post<CardDetail>(`/lists/${list.id}/cards`, { title });
+  const addCard = async (body: { title: string } | { template_id: string }) => {
+    const created = await api.post<CardDetail>(`/lists/${list.id}/cards`, body);
     setView((current) => ({ ...current, cards: upsertCard(current.cards, toSummary(created)) }));
   };
 
@@ -141,7 +142,11 @@ export function ListColumn({ list, index }: { list: List; index: number }) {
             </Droppable>
             {canEdit && (
               <footer className="list-footer">
-                <Composer openLabel="Add a card" placeholder="Enter a title for this card…" submitLabel="Add card" isMultiline onSubmit={addCard} />
+                <Composer openLabel="Add a card" placeholder="Enter a title for this card…" submitLabel="Add card" isMultiline onSubmit={(title) => addCard({ title })} />
+                <TemplateCardPicker
+                  templates={templateCards}
+                  onPick={(template) => addCard({ template_id: template.id }).catch((e) => showError(errorMessage(e)))}
+                />
               </footer>
             )}
           </section>

@@ -78,6 +78,11 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
                   <Icon name="eye" />
                 </span>
               )}
+              {card.is_template && (
+                <span className="badge" title="Template: new cards can be made from it">
+                  Template
+                </span>
+              )}
               {card.blocked && (
                 <span className="badge blocked" title="Blocked by a card that is not done yet">
                   Blocked
