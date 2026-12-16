@@ -117,6 +117,7 @@ var operationDocs = map[string]operationDoc{
 
 	// Comments
 	"GET /api/cards/{id}/comments":  {ID: "listComments", Desc: "Read older comments of a card, which getCard shows only the newest page of; page back with before.", Query: []queryParam{{"limit", "integer", "Page size, 50 by default and at most."}, {"before", "string", "Only comments older than this comment id."}}, Response: commentPage{}},
+	"GET /api/cards/{id}/activity":  {ID: "listCardActivity", Desc: "Read a card's activity, newest first: its comments together with the recorded changes (moves, due dates, members, attachments, ...; the changes only for editors, others get the comments). Page back with before; only=comments leaves the changes out.", Query: []queryParam{{"limit", "integer", "Page size, 50 by default and at most."}, {"before", "string", "Only items older than this item id; needs before_at."}, {"before_at", "string", "RFC 3339 created_at of the item before points to."}, {"only", "string", "comments: only the comments."}}, Response: activityPage{}},
 	"POST /api/cards/{id}/comments": {ID: "createComment", Desc: "Comment on a card (Markdown).", Body: commentRequest{}, Required: []string{"body"}, Response: comment{}, Status: http.StatusCreated},
 	"PATCH /api/comments/{id}":      {ID: "updateComment", Desc: "Edit a comment; only its author can.", Body: commentRequest{}, Required: []string{"body"}, Response: comment{}},
 	"DELETE /api/comments/{id}":     {ID: "deleteComment", Desc: "Delete a comment."},
