@@ -29,6 +29,7 @@ path. They read these environment variables:
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `LANES_POD` | `lanes` | Pod name; its containers are `<pod>-postgres` and `<pod>-server` |
+| `PG_VOLUME`, `POSTGRES_IMAGE` | `lanes-pgdata`, `docker.io/library/postgres:17` | Postgres data volume and image, for the backup of a stopped pod |
 | `PG_CONTAINER`, `SERVER_CONTAINER` | `<pod>-postgres`, `<pod>-server` | Container names, when they differ |
 | `POSTGRES_USER`, `POSTGRES_DB` | `lanes` | Database login and name (`deploy/pod.yaml`) |
 | `FILES_DIR` | `~/.local/share/lanes/files` | Host directory of the file store |
@@ -43,10 +44,15 @@ directories yourself, and copy them off the machine: they sit next to the data t
 **Restore** verifies the backup before it changes anything: all parts present, checksums,
 `pg_restore --list` on the dump and a read through the file archive. It refuses to run when the
 Postgres container is not running, and when the target holds data (any user in the database or
-any file in the file store) unless `FORCE=1` says it may be replaced. Then it stops the server
-container, drops and recreates the database, loads the dump, empties the file store and unpacks
-the archive, and starts the server again. A database that the server has migrated but that holds
-no users yet counts as empty, so a restore into a fresh installation needs no `FORCE`:
+any file in the file store) unless `FORCE=1` says it may be replaced. Then it unpacks the files
+into `<FILES_DIR>.restoring` and loads the dump into a temporary database (`lanes_restore`); if
+either fails, nothing of the instance has changed. Only then does it stop the server container,
+drop the old database, rename the new one into place, replace the contents of the file store
+(the directory itself stays, it is a bind mount) and start the server again. If something fails
+after the server was stopped, the script says that the data may be half replaced, names the
+backup (which is untouched) and starts the server again. A database that the server has migrated
+but that holds no users yet counts as empty, so a restore into a fresh installation needs no
+`FORCE`:
 
 ```sh
 SKIP_BACKUP=1 make up                        # fresh pod, empty database
@@ -61,7 +67,7 @@ orphans or missing files in `lanes files`.
 `make backup-test` tests all of this: it starts two throwaway pods (it builds the server image
 from the checkout under a temporary tag), backs one up and restores it into the other, and checks
 that the database rows and an attachment came back, that restores into a non-empty instance and
-from a damaged backup are refused, and that `lanes files` works. It touches nothing of the
+from a damaged backup are refused, that a dump which does not load leaves the instance untouched, and that `lanes files` works. It touches nothing of the
 `lanes` pod, needs podman and `jq`, takes about half a minute and is not part of `make check`.
 
 ## Backup and restore (compose)
@@ -78,17 +84,22 @@ docker run --rm -v <project>_files:/files:ro -v "$PWD:/backup" docker.io/library
 Restore into a running stack (the first line keeps people from writing while you restore):
 
 ```sh
+docker compose exec -T postgres pg_restore --list < lanes-db.dump > /dev/null   # readable?
+docker compose exec -T postgres psql -U lanes -d postgres \
+    -c 'DROP DATABASE IF EXISTS lanes_restore' -c 'CREATE DATABASE lanes_restore OWNER lanes'
+docker compose exec -T postgres pg_restore -U lanes -d lanes_restore --no-owner --exit-on-error < lanes-db.dump
+docker run --rm -v <project>_files:/files -v "$PWD:/backup:ro" docker.io/library/alpine \
+    sh -c 'tar -tf /backup/lanes-files.tar > /dev/null'                         # readable?
 docker compose stop server web
 docker compose exec -T postgres psql -U lanes -d postgres \
-    -c 'DROP DATABASE IF EXISTS lanes WITH (FORCE)' -c 'CREATE DATABASE lanes OWNER lanes'
-docker compose exec -T postgres pg_restore -U lanes -d lanes --no-owner --exit-on-error < lanes-db.dump
+    -c 'DROP DATABASE lanes WITH (FORCE)' -c 'ALTER DATABASE lanes_restore RENAME TO lanes'
 docker run --rm -v <project>_files:/files -v "$PWD:/backup:ro" docker.io/library/alpine \
     sh -c 'find /files -mindepth 1 -delete && tar -C /files -xpf /backup/lanes-files.tar'
 docker compose start server web
 ```
 
-Use your `POSTGRES_USER` and `POSTGRES_DB` when they are not `lanes`. Check the dump
-(`pg_restore --list`) and the archive (`tar -tf`) before you delete anything.
+Use your `POSTGRES_USER` and `POSTGRES_DB` when they are not `lanes`. The database is loaded into
+`lanes_restore` first, so a dump that does not load leaves the running database alone.
 
 ## Upgrading
 
@@ -103,8 +114,10 @@ make up
 runs `deploy/backup.sh --if-present`: it backs up the running pod's database and file store, and
 does nothing on a first start (no running Postgres container, or no schema yet). It stops the
 upgrade when the backup fails. `SKIP_BACKUP=1 make up` leaves it out (a restart without a new
-version, a full disk). When the pod was stopped with `make down`, there is no database to dump:
-start the old version, back up, then upgrade.
+version, a full disk). When the pod was stopped with `make down`, its Postgres volume
+(`PG_VOLUME`, default `lanes-pgdata`) may still hold the database: the backup then starts a
+temporary Postgres container on the volume for the dump and removes it afterwards. With no
+running container and no volume it does nothing.
 
 To go back, check out the old version, `make up` (with `SKIP_BACKUP=1`) and restore the backup the
 upgrade made: `make restore BACKUP=... FORCE=1`. An older server cannot use a database that a
@@ -113,7 +126,7 @@ newer one migrated.
 ### compose
 
 `docker-compose.yml` pins both images to one release with `LANES_VERSION` (the default in the
-file is the release you checked out). To upgrade, take a backup (above), change that one value,
+file is the latest release). To upgrade, take a backup (above), change that one value,
 in the shell or in the `.env` file next to the compose file, and recreate the containers:
 
 ```sh
