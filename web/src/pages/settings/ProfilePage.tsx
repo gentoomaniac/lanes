@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router";
 import { Avatar } from "../../components/Avatar";
 import { AVATAR_TYPES, avatarFileProblem } from "../../components/avatarFile";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { SignOutEverywhereSection } from "../../components/SignOutEverywhereSection";
 import { StorageSection } from "../../components/StorageSection";
 import { useSession } from "../../session";
 import type { Identities, RegistrationInfo, User } from "../../types";
@@ -198,6 +199,8 @@ export function ProfilePage() {
         <input type="password" aria-label="New password" placeholder="New password (8+ characters)" autoComplete="new-password" minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
         <button className="button">{hasPassword ? "Change password" : "Choose password"}</button>
       </form>
+
+      <SignOutEverywhereSection canUnlinkProviders={hasPassword && (identities?.identities.length ?? 0) > 0} />
 
       <StorageSection />
 
