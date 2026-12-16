@@ -107,6 +107,20 @@ func TestToolsWorkflow(t *testing.T) {
 		t.Fatalf("search_cards on an unknown board: %q", failure)
 	}
 
+	// Cards due in a range, across boards; the range end is exclusive.
+	tools.call("update_card", obj{"card_id": cardID, "due": "2026-12-31"})
+	tools.call("create_card", obj{"board": "Roadmap", "list": "Doing", "title": "Later", "due": "2027-02-01"})
+	due := list(tools.call("list_due_cards", obj{"from": "2026-12-01", "to": "2027-01-01"}), "cards")
+	if len(due) != 1 || str(due[0], "id") != cardID || str(due[0], "board") != "Roadmap" || str(due[0], "list") != "Doing" {
+		t.Fatalf("list_due_cards: %v", due)
+	}
+	if got := list(tools.call("list_due_cards", obj{"from": "2026-12-01", "to": "2027-03-01", "assigned_to": "me"}), "cards"); len(got) != 1 {
+		t.Fatalf("list_due_cards assigned to me: %v", got)
+	}
+	if failure := tools.fails("list_due_cards", obj{"from": "soon", "to": "2027-01-01"}); !strings.Contains(failure, "neither RFC 3339") {
+		t.Fatalf("list_due_cards with a bad date: %q", failure)
+	}
+
 	tools.call("post_chat_message", obj{"board": "Roadmap", "body": "Docs are in progress"})
 	tools.call("list_notifications", nil)
 
@@ -130,7 +144,7 @@ func TestToolsRefuseBoardsTheUserCannotSee(t *testing.T) {
 
 	boardID := str(adaTools.call("create_board", obj{"title": "Secret", "visibility": "members"}), "id")
 	listID := str(adaTools.call("create_list", obj{"board": boardID, "title": "Todo"}), "id")
-	cardID := str(adaTools.call("create_card", obj{"board": boardID, "list": listID, "title": "Hidden card"}), "id")
+	cardID := str(adaTools.call("create_card", obj{"board": boardID, "list": listID, "title": "Hidden card", "due": "2026-12-31"}), "id")
 
 	if got := list(bobTools.call("list_boards", nil), "boards"); len(got) != 0 {
 		t.Fatalf("bob sees %v", got)
@@ -162,6 +176,12 @@ func TestToolsRefuseBoardsTheUserCannotSee(t *testing.T) {
 	}
 	if got := list(bobTools.call("search_cards", obj{"query": "Hidden"}), "cards"); len(got) != 0 {
 		t.Fatalf("bob finds %v", got)
+	}
+	if got := list(bobTools.call("list_due_cards", obj{"from": "2026-12-01", "to": "2027-01-01"}), "cards"); len(got) != 0 {
+		t.Fatalf("bob lists due cards %v", got)
+	}
+	if got := list(adaTools.call("list_due_cards", obj{"from": "2026-12-01", "to": "2027-01-01"}), "cards"); len(got) != 1 {
+		t.Fatalf("ada lists due cards %v", got)
 	}
 	if card := adaTools.call("get_card", obj{"card_id": cardID}); str(card, "title") != "Hidden card" {
 		t.Fatalf("the card was changed: %v", card)

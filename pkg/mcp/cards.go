@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -18,6 +19,10 @@ func registerCardTools(server *mcp.Server, clients ClientSource) {
 	addTool(server, clients, "search_cards",
 		"Find cards by words in their title or description, on boards you belong to. Optionally only on one board.",
 		true, searchCards)
+	addTool(server, clients, "list_due_cards",
+		"List the open cards that are due in a date range, across all boards you belong to (earliest first, at most 500). "+
+			"Optionally only the cards assigned to you.",
+		true, listDueCards)
 	addTool(server, clients, "get_card",
 		"Read one card in full: description (Markdown), labels, members, due date, checklists with item ids, the latest comments, "+
 			"links to other cards and attachment metadata.",
@@ -91,6 +96,79 @@ func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsO
 			entry.Labels = append(entry.Labels, labelText(l))
 		}
 		out.Cards = append(out.Cards, entry)
+	}
+	return out, nil
+}
+
+type listDueCardsIn struct {
+	From       string `json:"from" jsonschema:"start of the range, inclusive: RFC 3339 time or YYYY-MM-DD (midnight UTC)"`
+	To         string `json:"to" jsonschema:"end of the range, exclusive: RFC 3339 time or YYYY-MM-DD (midnight UTC)"`
+	AssignedTo string `json:"assigned_to,omitempty" jsonschema:"set to \"me\" to list only cards you are a member of"`
+}
+
+type dueCardOut struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Board       string `json:"board"`
+	BoardID     string `json:"board_id"`
+	List        string `json:"list"`
+	Due         string `json:"due"`
+	DueComplete bool   `json:"due_complete,omitempty"`
+}
+
+type listDueCardsOut struct {
+	Cards []dueCardOut `json:"cards"`
+	// Truncated: more cards are due in the range than are listed; narrow the range.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// parseRangeTime is parseDue for the ends of a range: a plain date is midnight UTC, not noon.
+func parseRangeTime(name, s string) (string, error) {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Format(time.RFC3339), nil
+	}
+	if t, err := time.Parse(time.DateOnly, s); err == nil {
+		return t.Format(time.RFC3339), nil
+	}
+	return "", fmt.Errorf("%s %q is neither RFC 3339 (2026-12-31T17:00:00Z) nor a date (2026-12-31)", name, s)
+}
+
+func listDueCards(ctx context.Context, c *Client, in listDueCardsIn) (listDueCardsOut, error) {
+	from, err := parseRangeTime("from", in.From)
+	if err != nil {
+		return listDueCardsOut{}, err
+	}
+	to, err := parseRangeTime("to", in.To)
+	if err != nil {
+		return listDueCardsOut{}, err
+	}
+	query := queryOf("due_from", from, "due_to", to)
+	if in.AssignedTo == "me" {
+		query.Set("assigned", "true")
+	} else if in.AssignedTo != "" {
+		return listDueCardsOut{}, fmt.Errorf(`assigned_to %q is not "me"`, in.AssignedTo)
+	}
+	var page struct {
+		Cards []struct {
+			ID          string  `json:"id"`
+			Title       string  `json:"title"`
+			BoardID     string  `json:"board_id"`
+			BoardTitle  string  `json:"board_title"`
+			ListTitle   string  `json:"list_title"`
+			DueAt       *string `json:"due_at"`
+			DueComplete bool    `json:"due_complete"`
+		} `json:"cards"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := c.get(ctx, "/api/me/cards", query, &page); err != nil {
+		return listDueCardsOut{}, err
+	}
+	out := listDueCardsOut{Cards: []dueCardOut{}, Truncated: page.Truncated}
+	for _, card := range page.Cards {
+		out.Cards = append(out.Cards, dueCardOut{
+			ID: card.ID, Title: card.Title, Board: card.BoardTitle, BoardID: card.BoardID, List: card.ListTitle,
+			Due: *card.DueAt, DueComplete: card.DueComplete,
+		})
 	}
 	return out, nil
 }
