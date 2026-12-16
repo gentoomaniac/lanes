@@ -1902,6 +1902,20 @@ Built. Files of cards and photos for board backgrounds.
   the dialog, progress, thumbnails, download, make/remove cover, delete); the card front shows
   the cover and a count badge; the board settings background picker has "Upload photo". The full
   card view redesign (below) reuses the section.
+- **Paste and drop into Markdown fields.** Files pasted (clipboard files such as a screenshot) or
+  dropped into the description editor are uploaded as card attachments through the same upload
+  endpoint (same limits, quota and types) and a reference is put into the text at the cursor:
+  `![name](/api/attachments/<id>)` for an image, `[name](/api/attachments/<id>)` for any other file.
+  A placeholder (`![Uploading name… (n)]()`) stands in meanwhile, with a progress bar under the
+  field; a failed upload removes the placeholder and shows the error there. Ctrl+Enter and Save
+  refuse while an upload runs ("Wait for the upload to finish, then save."). A paste that
+  carries text as well (copied cells, rich text) pastes the text as before. The field handles the
+  drop itself and prevents the default, which the card dialog's "drop anywhere" checks, so the
+  files are not added a second time and the dialog's drop outline goes away. The reference
+  replaces its placeholder with the caret kept where the user is, but the text is a controlled
+  React value, so a pasted or finished upload resets the field's native undo history (a Ctrl+Z
+  does not go back across it). A placeholder the user deleted is not replaced; a failed upload
+  removes its placeholder line (`useFileUploads`, shared with the comment boxes).
 
 ## Avatars
 

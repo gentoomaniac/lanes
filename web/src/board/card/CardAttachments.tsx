@@ -22,11 +22,20 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Uploads files to the card and tracks their progress; the dialog also feeds it dropped files. */
+/**
+ * Uploads files to the card and tracks their progress; the dialog also feeds it dropped files.
+ * `uploadFile` is for the Markdown editors, which show their own progress.
+ */
 export function useAttachmentUploads(card: CardDetail | null, setCard: SetCard) {
   const attempt = useAttempt();
   const [uploads, setUploads] = useState<Upload[]>([]);
   const nextKey = useRef(0);
+
+  const uploadFile = async (file: File, onProgress: (fraction: number) => void) => {
+    const created = await api.upload<Attachment>(`/cards/${card?.id}/attachments`, file, onProgress);
+    setCard((current) => ({ ...current, attachments: [...current.attachments, created] }));
+    return created;
+  };
 
   const uploadFiles = (files: File[]) =>
     files.forEach((file) => {
@@ -36,15 +45,14 @@ export function useAttachmentUploads(card: CardDetail | null, setCard: SetCard) 
       setUploads((current) => [...current, { key, filename: file.name, progress: 0 }]);
       void attempt(async () => {
         try {
-          const created = await api.upload<Attachment>(`/cards/${card.id}/attachments`, file, setProgress);
-          setCard((current) => ({ ...current, attachments: [...current.attachments, created] }));
+          await uploadFile(file, setProgress);
         } finally {
           setUploads((current) => current.filter((upload) => upload.key !== key));
         }
       });
     });
 
-  return { uploads, uploadFiles };
+  return { uploads, uploadFiles, uploadFile };
 }
 
 interface CardAttachmentsProps {

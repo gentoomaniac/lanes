@@ -62,7 +62,7 @@ export function CardModal() {
   const beginCardRequest = useMemo(newestRequestGuard, []);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const { uploads, uploadFiles } = useAttachmentUploads(card, (update) => setCard((current) => current && update(current)));
+  const { uploads, uploadFiles, uploadFile } = useAttachmentUploads(card, (update) => setCard((current) => current && update(current)));
 
   const { search } = useLocation();
   // Keeps the filter in the URL query when the dialog closes.
@@ -202,14 +202,17 @@ export function CardModal() {
           className={`card-dialog-body ${isDraggingFiles ? "dragging-files" : ""}`}
           onDragOver={(event) => {
             if (!canEdit || !event.dataTransfer.types.includes("Files")) return;
+            // A text field that takes files itself (useFileUploads) has prevented the default already.
+            const isForField = event.defaultPrevented;
             event.preventDefault();
-            setIsDraggingFiles(true);
+            setIsDraggingFiles(!isForField);
           }}
           onDragLeave={(event) => event.currentTarget.contains(event.relatedTarget as Node | null) || setIsDraggingFiles(false)}
           onDrop={(event) => {
             if (!canEdit) return;
-            event.preventDefault();
             setIsDraggingFiles(false);
+            if (event.defaultPrevented) return;
+            event.preventDefault();
             uploadFiles(Array.from(event.dataTransfer.files));
           }}
         >
@@ -412,7 +415,7 @@ export function CardModal() {
             )}
 
             <Section icon="description" title="Description">
-              <CardDescription description={card.description} canEdit={canEdit} onSave={(description) => patchCard({ description })} />
+              <CardDescription description={card.description} canEdit={canEdit} uploadFile={uploadFile} onSave={(description) => patchCard({ description })} />
             </Section>
 
             {card.link_previews.length > 0 && (
