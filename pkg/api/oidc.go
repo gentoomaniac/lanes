@@ -16,7 +16,6 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/oauth2"
 
@@ -693,11 +692,6 @@ func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.T
 		ActorID: userID, Kind: auditSudo, TargetType: auditTargetUser, TargetID: userID,
 		Details: map[string]any{"method": "oidc", "provider": provider.ID},
 	})
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 // insertIdentity links the identity of the claims to the user; a unique violation means the

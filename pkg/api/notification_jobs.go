@@ -2,12 +2,10 @@ package api
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 )
@@ -101,9 +99,9 @@ func RunNotificationJobs(ctx context.Context, pool *pgxpool.Pool) error {
 	for _, job := range jobs {
 		for {
 			handled, err := runBatch(ctx, pool, job.batch)
-			if isDeadlock(err) {
+			if isRetryable(err) {
 				// Another transaction won; the next run picks the work up again.
-				log.Warn().Err(err).Msg("notification jobs hit a deadlock")
+				log.Warn().Err(err).Msg("notification jobs hit a conflict")
 				return nil
 			}
 			if err != nil {
@@ -124,11 +122,6 @@ func countingBatch(sql string) func(ctx context.Context, tx pgx.Tx) (int64, erro
 		err := tx.QueryRow(ctx, sql).Scan(&handled)
 		return handled, err
 	}
-}
-
-func isDeadlock(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "40P01"
 }
 
 // notifyDueSoonBatch picks the cards, locks their boards and then the cards (both in id order,

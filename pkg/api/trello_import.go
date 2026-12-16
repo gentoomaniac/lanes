@@ -267,8 +267,7 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 		return tx.QueryRow(r.Context(), `INSERT INTO trello_imports (user_id, status, boards) VALUES ($1, 'queued', $2) RETURNING id`,
 			me.ID, rawBoards).Scan(&importID)
 	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	if isUniqueViolation(err) {
 		return newError(http.StatusConflict, "an import of yours is still waiting or running")
 	}
 	if err != nil {

@@ -133,13 +133,6 @@ func (s *Server) inTxPlanned(ctx context.Context, plan txPlan, fn func(tx pgx.Tx
 	}
 }
 
-// isRetryable is true for the errors Postgres reports for a transaction it aborted to resolve
-// a conflict: deadlock_detected and serialization_failure.
-func isRetryable(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")
-}
-
 func (s *Server) runTx(ctx context.Context, plan txPlan, fn func(tx pgx.Tx) error) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
