@@ -1,80 +1,66 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "../api";
 import { newestRequestGuard } from "../newestRequest";
-import { withOlderKept } from "../olderKept";
 import { ChatComposer } from "./ChatComposer";
 import { useChatEvents } from "./ChatProvider";
 import { MessageItem } from "./MessageItem";
 import { MessageScroller } from "./MessageScroller";
-import type { ChatChannel, ChatMember, ChatMessage, MessagePage } from "./types";
+import type { ChatChannel, ChatMember, ChatMessage } from "./types";
+import { useMessageHistory } from "./useMessageHistory";
 
 /** A message with its replies, and a composer for another reply. */
 export function ThreadView({ channel, parentId }: { channel: ChatChannel; parentId: string }) {
   const [parent, setParent] = useState<ChatMessage | null>(null);
-  const [thread, setThread] = useState<{ replies: ChatMessage[]; hasMore: boolean }>({ replies: [], hasMore: false });
+  const [parentError, setParentError] = useState("");
+  const { messages: replies, hasMore, error: repliesError, refresh: refreshReplies, loadOlder, update } = useMessageHistory(`/chat/messages/${parentId}/replies`);
   const [members, setMembers] = useState<ChatMember[]>([]);
-  const [error, setError] = useState("");
+  const beginParentRequest = useMemo(newestRequestGuard, []);
 
-  const beginThreadRequest = useMemo(newestRequestGuard, []);
-
-  const reload = useCallback(async () => {
-    const isNewest = beginThreadRequest();
+  const refreshParent = useCallback(async () => {
+    const isNewest = beginParentRequest();
     try {
-      const [loadedParent, newest] = await Promise.all([
-        api.get<ChatMessage>(`/chat/messages/${parentId}`),
-        api.get<MessagePage>(`/chat/messages/${parentId}/replies`),
-      ]);
+      const loaded = await api.get<ChatMessage>(`/chat/messages/${parentId}`);
       if (!isNewest()) return;
-      setError("");
-      setParent(loadedParent);
-      // Older replies the user already loaded stay in front of the newest page.
-      setThread((current) => {
-        const replies = withOlderKept(current.replies, newest.messages);
-        return { replies, hasMore: replies.length > newest.messages.length ? current.hasMore : newest.has_more };
-      });
+      setParentError("");
+      setParent(loaded);
     } catch (problem) {
-      if (isNewest()) setError(errorMessage(problem));
+      if (isNewest()) setParentError(errorMessage(problem));
     }
-  }, [parentId, beginThreadRequest]);
+  }, [parentId, beginParentRequest]);
+
+  const reload = useCallback((isResync = false) => Promise.all([refreshParent(), refreshReplies(isResync)]), [refreshParent, refreshReplies]);
 
   useEffect(() => {
     setParent(null);
-    setThread({ replies: [], hasMore: false });
-    void reload();
+    setParentError("");
+    void refreshParent();
+  }, [refreshParent]);
+
+  useEffect(() => {
     api.get<ChatMember[]>(`/chat/channels/${channel.id}/members`).then(setMembers, () => {});
-  }, [reload, channel.id]);
+  }, [channel.id]);
 
   useChatEvents((event) => {
     if (event.type === "resync" || (event.channel_id === channel.id && (event.parent_id === parentId || event.message_id === parentId))) {
-      void reload();
+      void reload(event.type === "resync");
     }
   });
 
   // The message changed on this device: show it as it is, an event follows for the others.
   const replaceMessage = (changed: ChatMessage) => {
     if (changed.id === parentId) setParent(changed);
-    else setThread((current) => ({ ...current, replies: current.replies.map((reply) => (reply.id === changed.id ? changed : reply)) }));
+    else update((current) => current.map((reply) => (reply.id === changed.id ? changed : reply)));
   };
 
-  const loadOlder = async () => {
-    const oldestReply = thread.replies[0];
-    if (!oldestReply) return;
-    const page = await api.get<MessagePage>(`/chat/messages/${parentId}/replies?before=${oldestReply.id}`);
-    // An event refetch meanwhile may already hold some of them.
-    setThread((current) => {
-      const known = new Set(current.replies.map((reply) => reply.id));
-      return { replies: [...page.messages.filter((reply) => !known.has(reply.id)), ...current.replies], hasMore: page.has_more };
-    });
-  };
-
+  const error = parentError || repliesError;
   if (error) return <p className="chat-note form-error">{error}</p>;
-  if (!parent) return <p className="chat-note">Loading…</p>;
+  if (!parent || !replies) return <p className="chat-note">Loading…</p>;
   return (
     <>
       {/* Older replies load right below the message when the user scrolls up to it. */}
       <MessageScroller
-        messages={[parent, ...thread.replies]}
-        hasMore={thread.hasMore}
+        messages={[parent, ...replies]}
+        hasMore={hasMore}
         onLoadOlder={loadOlder}
         renderMessage={(message) => (
           <MessageItem message={message} members={members} canWrite={channel.can_write} onChanged={replaceMessage} />
