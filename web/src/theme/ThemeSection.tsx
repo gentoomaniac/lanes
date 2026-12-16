@@ -95,7 +95,7 @@ export function ThemeSection({ user, instanceTheme, save }: { user: User; instan
     await save(themeString(spec));
   };
 
-  const usePasted = async () => {
+  const applyPasted = async () => {
     const spec = themeFromPastedText(pasted);
     if (!spec) return setMessage("That is not a theme, or its colours cannot be made readable. Paste a theme string such as #5c5878,#ffffff, a preset name or a theme link.");
     setPasted("");
@@ -137,7 +137,7 @@ export function ThemeSection({ user, instanceTheme, save }: { user: User; instan
       </div>
       <div className="row">
         <input className="theme-string" aria-label="Paste a theme" placeholder="Paste a theme string or link" value={pasted} onChange={(e) => setPasted(e.target.value)} />
-        <button className="button" disabled={pasted.trim() === ""} onClick={() => void usePasted()}>
+        <button className="button" disabled={pasted.trim() === ""} onClick={() => void applyPasted()}>
           Use pasted theme
         </button>
       </div>
