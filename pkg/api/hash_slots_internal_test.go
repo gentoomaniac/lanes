@@ -59,40 +59,60 @@ func TestAnonymousBoardReadsAreGatedButMembersAreNot(t *testing.T) {
 	}
 }
 
-// blockedWriter is a client that never reads: its writes do not return until released.
-type blockedWriter struct {
-	header  http.Header
-	release chan struct{}
-	writing chan struct{}
+// stalledReaderWriter is a client that never reads: a write does not return until the write deadline
+// set before it has passed.
+type stalledReaderWriter struct {
+	header   http.Header
+	deadline time.Time
+	writing  chan struct{}
+	// deadlineAfterSend is the deadline as the connection is left in.
+	deadlineAfterSend time.Time
 }
 
-func (b *blockedWriter) Header() http.Header { return b.header }
-func (b *blockedWriter) WriteHeader(int)     {}
-func (b *blockedWriter) Write(p []byte) (int, error) {
+func (b *stalledReaderWriter) Header() http.Header { return b.header }
+func (b *stalledReaderWriter) WriteHeader(int)     {}
+func (b *stalledReaderWriter) SetWriteDeadline(t time.Time) error {
+	if b.deadline.IsZero() {
+		b.deadline = t
+	}
+	b.deadlineAfterSend = t
+	return nil
+}
+
+func (b *stalledReaderWriter) Write(p []byte) (int, error) {
 	close(b.writing)
-	<-b.release
-	return len(p), nil
+	time.Sleep(time.Until(b.deadline))
+	return 0, errors.New("write deadline exceeded")
 }
 
-func TestAnonymousBoardSlotIsFreeWhileTheAnswerIsSent(t *testing.T) {
+func TestAnonymousBoardSlotIsHeldWhileSendingAndFreedByTheDeadline(t *testing.T) {
 	t.Parallel()
-	s := &Server{anonymousBoardReads: make(chan struct{}, 1), anonymousBoardReadWait: 20 * time.Millisecond}
+	s := &Server{
+		anonymousBoardReads: make(chan struct{}, 1), anonymousBoardReadWait: 20 * time.Millisecond,
+		anonymousBoardSendTimeout: 300 * time.Millisecond,
+	}
 	gated := s.gateAnonymousBoardRead(func(w http.ResponseWriter, _ *http.Request, _ *user) error {
 		writeJSON(w, http.StatusOK, "view")
 		return nil
 	})
-	slow := &blockedWriter{header: http.Header{}, release: make(chan struct{}), writing: make(chan struct{})}
+	req := httptest.NewRequest("GET", "/api/boards/x", nil)
+	stalled := &stalledReaderWriter{header: http.Header{}, writing: make(chan struct{})}
 	done := make(chan error)
-	go func() { done <- gated(slow, httptest.NewRequest("GET", "/api/boards/x", nil), nil) }()
-	<-slow.writing
+	go func() { done <- gated(stalled, req, nil) }()
+	<-stalled.writing
 
-	release, err := acquireSlot(t.Context(), s.anonymousBoardReads, time.Second)
-	if err != nil {
-		t.Fatalf("the slot is held while the answer is sent: %v", err)
+	if err := gated(httptest.NewRecorder(), req, nil); !errors.Is(err, errBusy) {
+		t.Errorf("second visitor while the first is sending: %v, want busy", err)
 	}
-	release()
-	close(slow.release)
 	if err := <-done; err != nil {
 		t.Error(err)
 	}
+	if !stalled.deadlineAfterSend.IsZero() {
+		t.Errorf("the write deadline stays on the connection: %v", stalled.deadlineAfterSend)
+	}
+	release, err := acquireSlot(t.Context(), s.anonymousBoardReads, time.Second)
+	if err != nil {
+		t.Fatalf("the slot is still held after the deadline: %v", err)
+	}
+	release()
 }
