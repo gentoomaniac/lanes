@@ -8,10 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// maxMyCards keeps the "my cards" listing bounded; a person with more open cards than this
-// narrows them down on the boards.
-const maxMyCards = 200
-
 // myActivityItem is one recorded change the user made, with the board and card it is about
 // (the card is null for board-level changes and once it is deleted).
 type myActivityItem struct {
@@ -30,21 +26,9 @@ type myActivityPage struct {
 	HasMore bool             `json:"has_more"`
 }
 
-// myCard is an open card the user is a member of.
-type myCard struct {
-	ID          string     `json:"id"`
-	Title       string     `json:"title"`
-	BoardID     string     `json:"board_id"`
-	BoardTitle  string     `json:"board_title"`
-	ListID      string     `json:"list_id"`
-	ListTitle   string     `json:"list_title"`
-	DueAt       *time.Time `json:"due_at"`
-	DueComplete bool       `json:"due_complete"`
-}
-
 func (s *Server) registerMyFeedRoutes() {
 	s.routeAuthed("GET /api/me/activity", s.listMyActivity)
-	s.routeAuthed("GET /api/me/cards", s.listMyCards)
+	s.routeAuthed("GET /api/me/cards", s.listWorkspaceCards)
 }
 
 // listMyActivity returns the recorded changes the user made on boards, newest first. A board
@@ -79,29 +63,5 @@ func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user
 		page.Items = items[:limit]
 	}
 	writeJSON(w, http.StatusOK, page)
-	return nil
-}
-
-// listMyCards returns the open cards the user is a member of, those due first, on the boards the
-// user can still read (a card member who lost the board does not see the card any more).
-func (s *Server) listMyCards(w http.ResponseWriter, r *http.Request, me *user) error {
-	rows, err := s.db.Query(r.Context(), `
-		SELECT c.id, c.title, b.id, b.title, l.id, l.title, c.due_at, c.due_complete
-		FROM card_members cm
-		JOIN cards c ON c.id = cm.card_id
-		JOIN lists l ON l.id = c.list_id
-		JOIN boards b ON b.id = c.board_id
-		WHERE cm.user_id = $1 AND NOT b.archived AND NOT l.archived AND NOT c.archived
-		  AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader)+`
-		ORDER BY c.due_at IS NULL, c.due_at, c.updated_at DESC, c.id
-		LIMIT $2`, me.ID, maxMyCards)
-	if err != nil {
-		return err
-	}
-	cards, err := pgx.CollectRows(rows, pgx.RowToStructByPos[myCard])
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, cards)
 	return nil
 }

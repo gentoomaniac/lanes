@@ -21,3 +21,11 @@ var DefaultLimits = defaultLimits
 
 // ExtractLinkURLs exposes the link address extraction of cards.
 var ExtractLinkURLs = extractLinkURLs
+
+// LowerMaxWorkspaceCards lowers the limit of the workspace cards until the returned function is
+// called. The test using it must not run in parallel with others that list workspace cards.
+func LowerMaxWorkspaceCards(limit int) (restore func()) {
+	previous := maxWorkspaceCards
+	maxWorkspaceCards = limit
+	return func() { maxWorkspaceCards = previous }
+}
