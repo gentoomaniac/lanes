@@ -16,6 +16,11 @@ import (
 // responseSize is what the handler writes: more than any socket buffer holds.
 const responseSize = 256 << 20
 
+// testStall is the stall bound of the test server. The slow reader takes bytes every 20 ms; the
+// rest is room for scheduling gaps on a loaded CI runner under the race detector, where 300 ms
+// was not enough.
+const testStall = 1500 * time.Millisecond
+
 const (
 	readsNormally = iota
 	readsNothing
@@ -69,7 +74,7 @@ func stallBoundServer(t *testing.T) (*http.Client, string, *atomic.Int32, chan e
 		handlerEnded <- nil
 	}))
 	server.EnableHTTP2 = true
-	server.Listener = newStallBoundListener(server.Listener, 300*time.Millisecond)
+	server.Listener = newStallBoundListener(server.Listener, testStall)
 	server.StartTLS()
 	t.Cleanup(server.Close)
 
@@ -130,7 +135,7 @@ func TestSlowButProgressingReaderIsServed(t *testing.T) {
 	select {
 	case err := <-handlerEnded:
 		t.Fatalf("the handler ended while the client was reading: %v", err)
-	case <-time.After(2 * time.Second):
+	case <-time.After(3 * testStall):
 	}
 	mode.Store(readsNormally)
 	received := make(chan int64, 1)
