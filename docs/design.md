@@ -3208,6 +3208,114 @@ sync Trello on updates". Builds on the account import (same connection, same map
    applied and Lanes says that the linked Trello board changed the same thing, showing both
    values to choose from. Other choices: Trello wins, Lanes wins, newest wins.
 3. **Unlink** turns a linked board into a normal Lanes board.
+
+### Card numbers and board slugs (planned)
+
+The user on 2026-12-16: cards with long titles are hard to address in chat and to talk about; a
+number helps, and a GitHub Project sync could carry it. Planned after the refactorings; the plan
+was reviewed by Sonnet and by Opus against the code. Critical path (Sol review): slug lookups,
+reference resolution and the access checks on both.
+
+**Board slugs**
+- 2 to 10 letters and digits, starting with a letter; stored upper case, looked up and typed case
+  insensitively. Unique across the instance, in one table for slugs and aliases
+  (`board_slugs`: slug, board id, current or alias; the board reference is `ON DELETE SET NULL`,
+  so a deleted board's slugs stay reserved on every deletion path: board delete, team delete,
+  account delete). Every board has one, archived and template boards too.
+- **Suggestion:** initials of the title's words (ASCII letters), else its first two ASCII letters,
+  else `B`; a digit is appended until the slug is free. Two creates can pick the same
+  suggestion, so board create inserts the slug with `INSERT ... ON CONFLICT DO NOTHING
+  RETURNING` and tries the next candidate when nothing returns (a unique violation would abort
+  the transaction; `inTxPlanned` only retries deadlocks and serialisation failures). The migration does the same for
+  existing boards in creation order (PL/pgSQL, deterministic). A suggestion is derived from the
+  title, so it says a little about a private board's title; owners can rename.
+- **Rename:** by the board's owner (the user, or for team boards the team's admins, as for
+  visibility and transfer) in the board settings. A write under the board lock; a slug taken by
+  another board is a 409 (the unique violation maps to 409, since two renames hold different
+  board locks); renaming back to one of the board's own aliases swaps them; activity
+  `board_slug_changed`. Whether a slug is taken is answered on submit only, rate limited per user
+  (no live check over the whole slug space).
+- **Aliases:** old slugs stay aliases of their board, at most 10; at the cap a rename is refused
+  until the owner drops one. A dropped alias is free again. An instance admin can release a
+  reserved slug of a deleted board (against squatting). Accepted: an old `/b/OLD/42` pasted
+  elsewhere may then lead to another board, which only its members can open.
+- **Only members find boards by slug.** Every lookup by slug or number (routes, `GET /api/refs`,
+  search, MCP) resolves only for boards where the caller has a role (viewer or more, the rule of
+  the default search); everyone else, logged out or not, gets the same 404 as for an unknown slug
+  or number. Without this, short slugs and running numbers would let anyone walk all world and
+  instance boards, whose only protection today is the unguessable UUID link. "Copy link" on
+  world and instance boards keeps the UUID route. Accepted: that a slug is taken shows on
+  submit, as with account names.
+
+**Card numbers**
+- `cards.number NOT NULL` (no default, so a new insert path that forgets it fails in tests) with
+  `UNIQUE (board_id, number)`, and `boards.next_card_number`. Numbers come from the counter, never
+  `max(number) + 1` on an existing board, so a hard-deleted card's number is never reused.
+  Archiving and moving between lists keep the number; cards do not move between boards.
+- Insert paths: card create (`cards.go`, inside the board transaction, so under the board lock)
+  and a card from a template card (`templates.go`, same transaction) take the next number. Bulk
+  paths only ever fill a board created in the same transaction, so they number directly and set
+  the counter to max + 1: a board copy or a board from a template with
+  `row_number() OVER (ORDER BY l.position, c.position, c.id)` (lists first, so numbers run list
+  by list); the Trello import sets numbers in Go, keeping Trello's `idShort` (always free on the
+  new board) and numbering the cards without one, or with a repeated one, in Trello's order above
+  the largest kept `idShort`.
+- The migration numbers existing cards with
+  `row_number() OVER (PARTITION BY board_id ORDER BY created_at, id)` and sets the counters.
+
+**References in text**
+- References are made with the completion (`#` picker) only, as in chat today, now also in the
+  description and comment editors: it searches cards the writer can read and accepts `42`,
+  `LT-42` and title words. The pick is stored as `#card:<id>`. The editors reuse the chat
+  composer's chips, which carry the token (`data-ref`), so references round-trip through an edit
+  unchanged, also ones the editor may not read (shown as "#hidden card"). Typed text is never
+  converted, by the server or the web app. This moves the description and comment editors from
+  a textarea to the contenteditable editor of the chat composer: a sizeable UI change of its own,
+  built and reviewed as a separate step.
+- API writers use the documented `#card:<id>`; the MCP write tools turn `LT-42` into it
+  themselves through `GET /api/refs` (with the caller's access).
+- A `#card:<id>` token is stored as written, whether or not the card exists or the writer may
+  read it, so writing is no existence probe.
+- Display: a reference shows as `#LT-42`, linking to the card, only for readers who may read it
+  (also for logged-out readers of a world board: the same per-reader rule as card links);
+  otherwise "#hidden card". Card descriptions, comments and chat (board and team channels).
+  The link and "Copy link" use the UUID route `/b/<board>/c/<card>`, which also works for
+  readers without a role (slug routes are for members); "Copy LT-42" copies the text.
+- **Stored excerpts keep "a card".** Notification and mail excerpts are stored once for all
+  recipients and turn references into "a card" (as chat notifications do today); only the subject
+  card's own `LT-42`, next to its title, appears, because the recipient may read that card.
+- Copies: a board copy or a board from a template rewrites `#card:<id>` in copied descriptions
+  that point into the copied set to the new cards (the copy has the old-to-new pairs).
+
+**Where numbers show**
+- A small muted `#42` on the card face, in the card dialog (with "Copy LT-42"), in the table view
+  (a `#` column) and the card link dialog (`linkedCard` carries `ref` only when the reader may
+  read the linked card); `LT-42` next to the subject card's title in notifications and mails.
+  The read-only and public board views show the numbers of their own board.
+- Search (top bar, table filter, the API's `q`) finds `42` on the current board and `LT-42` on
+  boards the caller has a role on. Routes: `/b/<slug>` and `/b/<slug>/<number>`, then the address
+  switches to the UUID form; `/b/<board>/c/<number>` opens a card by number. The UUID routes stay.
+- API: boards carry `slug`, cards `number` and `ref` (`LT-42`); REST routes stay id-based;
+  `GET /api/refs/LT-42` resolves a reference under the member rule above. OpenAPI updated.
+- MCP: tools that take a card id also take `LT-42`, and a board id also takes the slug;
+  `resolveBoard` tries an id, then a slug, then a title, and reports an ambiguity. The server
+  instructions ("cards are always addressed by id") are updated.
+- Backups carry the columns; no separate export exists.
+
+**GitHub Projects sync (later, own plan)**
+Project items have no number Lanes can set (draft items have none, issues get the repository's).
+The sync creates a text field "Lanes" (`createProjectV2Field`, TEXT) and sets `LT-42` per item
+(`updateProjectV2ItemFieldValue`); prefixing the title is opt-in, since for real issues it edits
+the issue title. Needs a token with the `project` scope and care for GraphQL rate limits.
+
+**Tests to write:** concurrent creates get distinct numbers; copy, template and import numbering
+(list order, `idShort`); the backfill order and slug suggestion with odd titles; identical
+answers for an unknown slug or number and for a board the caller has no role on (routes, refs,
+search, MCP, logged out); a rename keeps old references and links working; alias cap, swap and
+concurrent renames (409); slugs of deleted boards stay reserved on every deletion path; reference
+display per reader, including the public view; stored excerpts never carry another card's ref;
+references round-trip through an edit, also hidden ones.
+
 ## Installable app
 
 Lanes is a progressive web app: Chrome on Android offers "Install app" (or "Add to home screen")
