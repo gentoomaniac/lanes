@@ -27,14 +27,8 @@ const (
 	lockUpdate      = "FOR UPDATE"
 )
 
-// lockNone in a plan leaves the row to the transaction's own locking (patchUser locks all
-// admins itself and must not hold its own row before that). That transaction also calls
-// recheckAuthentication itself once its user rows are locked: the session lock comes after all
-// user locks.
-const lockNone = ""
-
 // lockRank orders the row locks by strength.
-var lockRank = map[string]int{lockNone: 0, lockKeyShare: 1, lockShare: 2, lockNoKeyUpdate: 3, lockUpdate: 4}
+var lockRank = map[string]int{lockKeyShare: 1, lockShare: 2, lockNoKeyUpdate: 3, lockUpdate: 4}
 
 // rowLocks says which row lock a transaction takes on which rows of one table, by id.
 type rowLocks map[string]string
@@ -82,7 +76,7 @@ func (p txPlan) withActor(actor *user) txPlan {
 		merged.Teams.raise(id, mode)
 	}
 	if actor != nil {
-		if mode, isNamed := merged.Users[actor.ID]; !isNamed || (mode != lockNone && lockRank[mode] < lockRank[lockShare]) {
+		if mode, isNamed := merged.Users[actor.ID]; !isNamed || lockRank[mode] < lockRank[lockShare] {
 			merged.Users[actor.ID] = lockShare
 		}
 	}
@@ -146,17 +140,6 @@ func isRetryable(err error) bool {
 	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")
 }
 
-// recheckIsDeferred is true for a transaction that leaves its actor's row to its own locking
-// (lockNone) and so calls recheckAuthentication itself, after its user locks.
-func recheckIsDeferred(ctx context.Context, users rowLocks) bool {
-	actor := authOf(ctx).user
-	if actor == nil {
-		return false
-	}
-	mode, isNamed := users[actor.ID]
-	return isNamed && mode == lockNone
-}
-
 func (s *Server) runTx(ctx context.Context, plan txPlan, fn func(tx pgx.Tx) error) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -181,10 +164,8 @@ func acquirePlan(ctx context.Context, tx pgx.Tx, plan txPlan) error {
 	if err := lockUsersWithModes(ctx, tx, plan.Users); err != nil {
 		return err
 	}
-	if !recheckIsDeferred(ctx, plan.Users) {
-		if err := recheckAuthentication(ctx, tx); err != nil {
-			return err
-		}
+	if err := recheckAuthentication(ctx, tx); err != nil {
+		return err
 	}
 	for _, teamID := range sortedKeys(plan.Teams) {
 		if err := lockRow(ctx, tx, `SELECT 1 FROM teams WHERE id = $1 `+plan.Teams[teamID], teamID); err != nil {
@@ -214,7 +195,7 @@ func acquirePlan(ctx context.Context, tx pgx.Tx, plan txPlan) error {
 // do not exist are skipped: whoever needs them finds them missing.
 func lockUsersWithModes(ctx context.Context, tx pgx.Tx, locks rowLocks) error {
 	for _, id := range sortedKeys(locks) {
-		if _, err := parseID(id); err != nil || locks[id] == lockNone {
+		if _, err := parseID(id); err != nil {
 			continue
 		}
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 `+locks[id], id); err != nil {

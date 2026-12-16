@@ -776,9 +776,12 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     mentions, an import) plans both FOR KEY SHARE (`inTxLockingUsers`). Creates (lists, comments,
     cards, labels, checklists and items, attachments, links, chat messages), stars and chat read
     markers run in a transaction that rechecks the access first.
-  - **`patchUser`** locks all active admins and its target itself in id order (a set known only
-    by reading it), so it opts out of the actor's row (`lockNone`), defers the recheck
-    (`recheckIsDeferred`) and calls `recheckAuthentication` after its user locks.
+  - **`patchUser`** reads the active admins, its target and, when it deactivates a person, their
+    active personal bots, and plans all of them FOR UPDATE (`patchUserLockSet`); under the locks it
+    reads the set again and plans anew if it changed (`errPlanStale`, `inTxReplanned`). The bots
+    are in the plan because a bot's own request locks the bot and then its owner (the actor), and
+    a bot may sort before its owner: locking the owner first and the bots later in `disableBotsOf`
+    was a deadlock. `disableBotsOf` takes no lock of its own.
   - **Routes that establish an identity** (login, password reset by mail, the provider callback)
     run without an actor (`withoutAuthentication`): whatever cookie the browser carries is
     neither locked nor refused. Login and the password reset find their user by the address or
@@ -804,7 +807,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     such a table is in the statement's FROM or JOIN and the clause does not name only other
     tables), with an error that fails the test that reaches it. A statement that would lock a row
     the plan already holds is plain SQL without the lock clause. The exceptions call
-    `allowLateLocks` with a comment: `patchUser` and login (the user is found by the address, and
+    `allowLateLocks` with a comment: login (the user is found by the address, and
     nobody is logged in, so nothing else is held when the row is locked). **What it does not
     see:** the implicit locks of `UPDATE` and `DELETE`, the foreign key `KEY SHARE` locks of
     inserts, cascades, anything through a nested `Begin`, the connection or `CopyFrom`, locks on

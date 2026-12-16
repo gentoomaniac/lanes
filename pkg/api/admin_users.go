@@ -145,6 +145,10 @@ func notifyUser(ctx context.Context, tx pgx.Tx, e userEvent) error {
 	return err
 }
 
+// patchUserLockSet selects the users patchUser locks ($1 the target, $2 whether the target's
+// active personal bots are deactivated with it).
+const patchUserLockSet = `((is_admin AND NOT deactivated) OR id = $1 OR ($2 AND bot_owner_user_id = $1 AND NOT deactivated))`
+
 // patchUser changes admin rights, deactivates or reactivates a user, or resets the password
 // (which forces the user to choose a new one). Deactivating and resetting end the user's sessions.
 func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -181,17 +185,34 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 
 	var updated adminUser
-	// The admin's own row is left to the statement below, which locks all admins in id order.
-	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNone}}, func(tx pgx.Tx) error {
-		// The set of admins is known only by reading it, and nothing is locked before it.
-		allowLateLocks(tx)
-		// Locking every active admin makes concurrent demotions take turns, so the count of
-		// remaining admins below cannot be outdated. The target is locked in the same statement:
-		// user rows are always locked all at once in id order (see "Admin boards panel" in
-		// docs/design.md), or two transactions could each hold a row the other waits for.
+	// The users to lock are known only by reading them: every active admin (concurrent demotions
+	// take turns, so the count of remaining admins below cannot be outdated), the target and, when
+	// a person is deactivated, their active personal bots. The bots are locked up front, with
+	// everybody else in id order, because a bot's own requests lock the bot and then its owner,
+	// and a bot may sort before its owner (see "Global lock order and the lock plan" in
+	// docs/design.md). Under the locks the set is read again and the request plans anew if it
+	// changed.
+	isDeactivating := body.Deactivated != nil && *body.Deactivated
+	var plannedIDs []string
+	plan := func() (txPlan, error) {
+		lockedIDs, err := queryIDs(r.Context(), s.db, `SELECT id FROM users WHERE `+patchUserLockSet, targetID, isDeactivating)
+		if err != nil {
+			return txPlan{}, err
+		}
+		plan := txPlan{Users: make(rowLocks, len(lockedIDs))}
+		for _, id := range lockedIDs {
+			plan.Users[id] = lockUpdate
+		}
+		plannedIDs = lockedIDs
+		return plan, nil
+	}
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
+		if err := requireSameIDs(r.Context(), tx, plannedIDs, `SELECT id FROM users WHERE `+patchUserLockSet, targetID, isDeactivating); err != nil {
+			return err
+		}
 		rows, err := tx.Query(r.Context(),
-			`SELECT id, is_admin, deactivated, is_bot, bot_deleted FROM users WHERE (is_admin AND NOT deactivated) OR id = $1 ORDER BY id FOR UPDATE`,
-			targetID)
+			`SELECT id, is_admin, deactivated, is_bot, bot_deleted FROM users WHERE `+patchUserLockSet+` ORDER BY id`,
+			targetID, isDeactivating)
 		if err != nil {
 			return err
 		}
@@ -206,9 +227,8 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			if isAdminRow && !isDeactivatedRow {
 				activeAdmins = append(activeAdmins, rowID)
 			}
-			// The id as the database spells it, so that the comparisons below do not depend on case.
 			if rowID == targetID {
-				targetID, wasAdmin, wasDeactivated, isBot, isDeleted, isTargetFound = rowID, isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow, true
+				wasAdmin, wasDeactivated, isBot, isDeleted, isTargetFound = isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow, true
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -218,14 +238,10 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			return pgx.ErrNoRows
 		}
 		// The admin check at the top ran before the body was read and may be outdated: an admin who
-		// was demoted or deactivated meanwhile, or whose session ended, must not go on. The
-		// session is locked only now, after the user rows: runTx leaves the recheck to this
-		// transaction because of lockNone.
+		// was demoted or deactivated meanwhile, or whose session ended, must not go on (the
+		// session was rechecked by the plan).
 		if !slices.Contains(activeAdmins, me.ID) {
 			return errForbidden
-		}
-		if err := recheckAuthentication(r.Context(), tx); err != nil {
-			return err
 		}
 		// A bot has no password and is never an instance admin; an admin can only disable it.
 		if isBot && (newHash != nil || (body.IsAdmin != nil && *body.IsAdmin)) {

@@ -74,3 +74,53 @@ func TestTransferWaitsForLowerUsersBeforeHoldingTheActor(t *testing.T) {
 		t.Fatalf("transfer: status %d", status)
 	}
 }
+
+// A person is deactivated while a request of their personal bot holds the bot's row, which sorts
+// before the person's: a bot's requests lock the bot, then its owner. The deactivation must wait
+// for the bot before it holds anything of the owner; otherwise it holds the owner, waits for the
+// bot (disableBotsOf), and the bot's request waits for the owner, a deadlock. The test plays the
+// bot's request with its first lock.
+func TestDeactivationWaitsForLowerBotsBeforeHoldingTheOwner(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	admin, owner := e.register("admin"), e.register("owner")
+	const botID = "00000000-0000-0000-0000-000000000001"
+	_, err := e.pool.Exec(t.Context(),
+		`INSERT INTO users (id, email, name, password_hash, is_bot, bot_owner_user_id) VALUES ($1, 'bot@bots.invalid', 'Bot', '!', true, $2)`,
+		botID, owner.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	botRequest, err := e.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer botRequest.Rollback(t.Context()) //nolint:errcheck // no-op after commit
+	if _, err := botRequest.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, botID); err != nil {
+		t.Fatal(err)
+	}
+
+	deactivated := make(chan int)
+	go func() {
+		deactivated <- admin.do("PATCH", "/api/admin/users/"+owner.id, obj{"deactivated": true}, nil)
+	}()
+	waitForLockWait(t, e)
+
+	if _, err := botRequest.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE NOWAIT`, owner.id); err != nil {
+		t.Fatalf("the deactivation holds the owner's row while it waits for the bot: %v", err)
+	}
+	if err := botRequest.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if status := <-deactivated; status != http.StatusOK {
+		t.Fatalf("deactivation: status %d", status)
+	}
+	var isBotDeactivated bool
+	if err := e.pool.QueryRow(t.Context(), `SELECT deactivated FROM users WHERE id = $1`, botID).Scan(&isBotDeactivated); err != nil {
+		t.Fatal(err)
+	}
+	if !isBotDeactivated {
+		t.Error("the owner's bot is still active")
+	}
+}
