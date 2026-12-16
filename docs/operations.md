@@ -90,7 +90,27 @@ docker compose start server web
 Use your `POSTGRES_USER` and `POSTGRES_DB` when they are not `lanes`. Check the dump
 (`pg_restore --list`) and the archive (`tar -tf`) before you delete anything.
 
-## Upgrading (compose)
+## Upgrading
+
+### podman pod
+
+```sh
+git pull        # or check out the release tag
+make up
+```
+
+`make up` builds the images and, **before** the new server starts and migrates the database,
+runs `deploy/backup.sh --if-present`: it backs up the running pod's database and file store, and
+does nothing on a first start (no running Postgres container, or no schema yet). It stops the
+upgrade when the backup fails. `SKIP_BACKUP=1 make up` leaves it out (a restart without a new
+version, a full disk). When the pod was stopped with `make down`, there is no database to dump:
+start the old version, back up, then upgrade.
+
+To go back, check out the old version, `make up` (with `SKIP_BACKUP=1`) and restore the backup the
+upgrade made: `make restore BACKUP=... FORCE=1`. An older server cannot use a database that a
+newer one migrated.
+
+### compose
 
 `docker-compose.yml` pins both images to one release with `LANES_VERSION` (the default in the
 file is the release you checked out). To upgrade, take a backup (above), change that one value,

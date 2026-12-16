@@ -88,8 +88,12 @@ FILES_DIR := $(HOME)/.local/share/lanes/files
 
 # pasta because rootless netavark cannot create veth pairs on this host ("Netlink error:
 # Operation not supported").
+#
+# Before the new server migrates the database, an existing one is backed up (docs/operations.md);
+# SKIP_BACKUP=1 make up leaves that out.
 up: images
 	mkdir -p "$(FILES_DIR)"
+	[ -n "$${SKIP_BACKUP:-}" ] || FILES_DIR="$(FILES_DIR)" deploy/backup.sh --if-present
 	podman unshare chown 65532:65532 "$(FILES_DIR)"
 	podman kube play --replace --network pasta deploy/pod.yaml
 
