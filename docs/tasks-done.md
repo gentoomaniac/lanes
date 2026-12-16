@@ -425,3 +425,5 @@
    30 s are closed beneath TLS (slow but progressing downloads are served); chat badges load on
    the transaction's connection (a guard catches nested pool reads); board change answers are
    read in their transaction. Reviewed by Sonnet and Sol (five rounds).
+
+83. **Login page after logout** (2026-12-16, user report). After logging out, the login page showed no Google, GitHub or SSO buttons (and no "Forgot password?") until a reload: it read the public login info while the logout was still pending, and both the app and the service worker refuse everything then. That one public read now passes, without the session cookie (the worker fetches the canonical address itself), and the page reads it again when the connection returns. Reviewed by Sonnet (two rounds) and GPT 6.1 Sol (two rounds).
