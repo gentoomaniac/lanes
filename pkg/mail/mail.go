@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -46,6 +47,16 @@ type Message struct {
 	Subject string
 	Text    string
 	HTML    string
+	// InlineImages travel inside the message and are shown by the HTML through "cid:" links,
+	// so they load even where the recipient's mail client cannot reach the server.
+	InlineImages []InlineImage
+}
+
+// InlineImage is a picture the HTML refers to as <img src="cid:ContentID">.
+type InlineImage struct {
+	ContentID string // without angle brackets
+	MediaType string // such as image/png
+	Data      []byte
 }
 
 // Mailer sends messages. The server depends only on this interface, so the notification emails
@@ -164,6 +175,8 @@ func (m *SMTP) dial(ctx context.Context) (net.Conn, error) {
 }
 
 // render builds the RFC 5322 message: the text alone, or text and HTML as multipart/alternative.
+// With inline images the HTML and its images form one multipart/related alternative:
+// alternative { text/plain, related { text/html, image/... } }.
 // Every header value is encoded by the standard library or has CR and LF removed, so no input
 // can add a header.
 func (m *SMTP) render(msg Message, from, to string) ([]byte, error) {
@@ -174,17 +187,11 @@ func (m *SMTP) render(msg Message, from, to string) ([]byte, error) {
 	} else {
 		parts := multipart.NewWriter(&content)
 		contentType = "multipart/alternative; boundary=" + parts.Boundary()
-		for _, alternative := range []struct{ mediaType, body string }{
-			{"text/plain", msg.Text}, {"text/html", msg.HTML},
-		} {
-			part, err := parts.CreatePart(textproto.MIMEHeader{
-				"Content-Type":              {alternative.mediaType + "; charset=utf-8"},
-				"Content-Transfer-Encoding": {"quoted-printable"},
-			})
-			if err != nil {
-				return nil, err
-			}
-			writeQuotedPrintable(part, alternative.body)
+		if err := writeTextPart(parts, "text/plain", msg.Text); err != nil {
+			return nil, err
+		}
+		if err := writeHTMLPart(parts, msg); err != nil {
+			return nil, err
 		}
 		if err := parts.Close(); err != nil {
 			return nil, err
@@ -215,6 +222,64 @@ func (m *SMTP) render(msg Message, from, to string) ([]byte, error) {
 	out.WriteString("\r\n")
 	out.Write(content.Bytes())
 	return out.Bytes(), nil
+}
+
+func writeTextPart(parts *multipart.Writer, mediaType, body string) error {
+	part, err := parts.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {mediaType + "; charset=utf-8"},
+		"Content-Transfer-Encoding": {"quoted-printable"},
+	})
+	if err != nil {
+		return err
+	}
+	writeQuotedPrintable(part, body)
+	return nil
+}
+
+// writeHTMLPart adds the HTML alternative to parts, as multipart/related with its images when
+// the message has any.
+func writeHTMLPart(parts *multipart.Writer, msg Message) error {
+	if len(msg.InlineImages) == 0 {
+		return writeTextPart(parts, "text/html", msg.HTML)
+	}
+	var body bytes.Buffer
+	related := multipart.NewWriter(&body)
+	if err := writeTextPart(related, "text/html", msg.HTML); err != nil {
+		return err
+	}
+	for _, image := range msg.InlineImages {
+		part, err := related.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {stripLineBreaks(image.MediaType)},
+			"Content-Transfer-Encoding": {"base64"},
+			"Content-Disposition":       {"inline"}, // no filename: some clients then list the part as an attachment
+			"Content-Id":                {"<" + stripLineBreaks(image.ContentID) + ">"},
+		})
+		if err != nil {
+			return err
+		}
+		writeBase64(part, image.Data)
+	}
+	if err := related.Close(); err != nil {
+		return err
+	}
+	part, err := parts.CreatePart(textproto.MIMEHeader{
+		"Content-Type": {"multipart/related; type=\"text/html\"; boundary=" + related.Boundary()},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = part.Write(body.Bytes())
+	return err
+}
+
+// writeBase64 writes data as base64 in lines of 76 characters, ended by CRLF (RFC 2045).
+func writeBase64(w io.Writer, data []byte) {
+	encoded := base64.StdEncoding.EncodeToString(data)
+	for len(encoded) > 0 {
+		n := min(76, len(encoded))
+		io.WriteString(w, encoded[:n]+"\r\n") //nolint:errcheck // the destination is a buffer
+		encoded = encoded[n:]
+	}
 }
 
 func writeQuotedPrintable(w io.Writer, text string) {

@@ -1344,7 +1344,9 @@ Built: the mailer and settings, invite mails, password reset links.
   code anyway. TLS modes `none`, `starttls` (the connection must offer it, else the send fails)
   and `tls` (implicit TLS); optional PLAIN login (the standard library refuses to send the
   password unencrypted to anything but localhost); 10 s connect timeout and 30 s for the whole
-  conversation. Messages have text and an optional HTML alternative (quoted-printable), `Date`,
+  conversation. Messages have text and an optional HTML alternative (quoted-printable; with
+  `InlineImages` the HTML is a `multipart/related` alternative holding the images as base64
+  `Content-ID` parts, referenced by `cid:`), `Date`,
   `Message-ID` (domain of the sender), `From` with display name and an RFC 2047 encoded subject.
   Recipients and the sender must be one plain address (`mail.ValidateAddress`: no display name,
   no angle brackets, no line breaks); CR and LF are stripped from subject and sender name, so
