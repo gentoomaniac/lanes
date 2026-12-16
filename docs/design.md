@@ -1165,6 +1165,9 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   It is stored in plain text in `server_settings` (like the SMTP password; the database is
   trusted). The secret is optional: a public client uses PKCE alone. Changing any of these needs
   the password confirmed (sudo), because the provider decides who gets in.
+  The generic and the Google and GitHub forms share the client id and secret fields
+  (`ClientCredentialFields` in `OidcSettings.tsx`): empty keeps the secret, text replaces it, the
+  checkbox clears it, and fields named in `*_env_fields` are disabled and left out of the PATCH.
 - **Redirect address** is `PUBLIC_URL` (the stored setting, else the environment) plus
   `/api/auth/oidc/callback`, shown as `oidc_redirect_url` for registering it at the provider.
   Without a public URL single sign-on stays off (`oidc_enabled` false, no button): the address
