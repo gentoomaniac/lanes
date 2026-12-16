@@ -386,3 +386,8 @@
    parseID where they enter (an upper-case mapped id used to drop the user silently), so the
    lock plan no longer lower-cases ids. Mentions stay a lower-case grammar shared with the web
    app. Reviewed by Opus (security, standing in for Sol).
+77. **Card reactions on the board** (2026-12-16, user: "Make the emoticons for a card show in
+   the board. And a little + to add one without opening the card"). Board tiles show the
+   reactions as emoji and counts (no names, which stay in the card), editors toggle them and add
+   one with a small "+" without opening the card; viewers see them read-only. Reviewed by Opus
+   and Sonnet.
