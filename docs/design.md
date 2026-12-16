@@ -856,6 +856,9 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   `TransferBoardDialog` hands the board to a person or one of my teams.
 - Readers (a logged-in non-member or a visitor) see a notice, no board menu, star or watch.
   The top bar search has "Include public boards".
+- Search-as-you-type (cards in the top bar and pickers, people in `UserSearch`) goes through
+  `useDebouncedSearch`: 250 ms after the last key, and an answer to an older query never replaces
+  the results of the current one, nor brings results back after the query was cleared.
 
 ## API tokens, bot accounts and MCP (all three built)
 
