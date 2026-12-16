@@ -49,12 +49,6 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
    separate counters for existing accounts after the lookup and before bcrypt, so made-up
    emails can't use up their room; weigh the enumeration trade-off.
-11. **Flaky tests under load** (2026-12-16). Under parallel worker load the browser smoke test
-   still times out in a few waits (the `.card-front` wait after the phone-emulation steps, the
-   "five tabs" 10 s waits), and two Go tests fail now and then
-   (`TestRunningImportStopsAfterTheBoardWhenCancelled`, `TestShutdownEndsALiveEventStream`).
-   Make the waits condition-based and the tests independent of timing.
-
 ## Later
 
 - **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way
