@@ -285,7 +285,7 @@ func loadCardDetail(ctx context.Context, db querier, me *user, cardID string) (c
 	if card.Checklists, err = cardChecklists(ctx, db, cardID); err != nil {
 		return cardDetail{}, err
 	}
-	commentPage, err := cardComments(ctx, db, cardID, userIDOf(me), nil, commentPageSize)
+	commentPage, err := cardComments(ctx, db, cardID, userIDOf(me), nil, nil, commentPageSize)
 	if err != nil {
 		return cardDetail{}, err
 	}
