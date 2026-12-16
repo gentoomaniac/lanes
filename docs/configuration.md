@@ -208,6 +208,25 @@ HTTPS and plain HTTP are not served on the same port.
 Notification API and Web Locks to secure pages only. A self-signed certificate works once the
 browser accepts it; over plain HTTP on another host the setting says it is unavailable.
 
+## Access logs
+
+The web container's nginx logs one line per request: client address, time, method and path,
+status, bytes and user agent. It leaves out the query string and the referrer, because they
+carry secrets: the password reset link (`/reset-password?token=...`) and the invite link
+(`/register?invite=...`) hold a secret that anyone reading the logs could use. The path of
+`/api/invites/<secret>` is logged as `/api/invites/REDACTED`. The format is `lanes` in
+`deploy/nginx.conf`. Pages also send `Referrer-Policy: same-origin`, so no other site receives
+those links as a referrer. The Go server logs routes (`GET /api/cards/{id}`), never paths with
+ids, and link previews only by host.
+
+**A reverse proxy in front** (Traefik, Caddy, another nginx) logs the full URL by default, and
+that log is yours to protect. Configure it the same way: no query string, no `Referer` header,
+and the last segment of `/api/invites/*` redacted (the `map` and `log_format` at the top of
+`deploy/nginx.conf` do this for nginx; see your proxy's documentation for log filters). Where
+that is not possible, keep those logs short-lived and readable by administrators only.
+nginx's own `error_log` is not covered by the format: on an upstream failure it still writes the
+request line and the referrer. Keep container logs short-lived.
+
 ## Client address and Trello import
 
 **Client address.** Rate limits and the request log count clients by address. nginx adds the
