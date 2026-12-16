@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { Avatar } from "../components/Avatar";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
 import type { AdminUser } from "../types";
+import { inactiveFor, sortUsers, type UserSortKey } from "../userList";
 
 export function UsersTab() {
   const { user: me } = useSession();
@@ -15,6 +16,9 @@ export function UsersTab() {
   const [resettingId, setResettingId] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState("");
   const [notice, setNotice] = useState("");
+  const [sortKey, setSortKey] = useState<UserSortKey>("name");
+  const [descending, setDescending] = useState(false);
+  const [inactiveDays, setInactiveDays] = useState("");
   // With email on, a reset sends the user a link instead of an admin-chosen password.
   const canMail = useRegistrationInfo()?.mail_enabled ?? false;
 
@@ -34,6 +38,11 @@ export function UsersTab() {
       return false;
     }
   };
+
+  const shownUsers = useMemo(
+    () => inactiveFor(sortUsers(users, sortKey, descending), Number(inactiveDays), Date.now()),
+    [users, sortKey, descending, inactiveDays],
+  );
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
@@ -79,9 +88,36 @@ export function UsersTab() {
       {error && <p className="form-error">{error}</p>}
       {notice && <p className="hint">{notice}</p>}
 
-      <h2>Users ({users.length})</h2>
+      <h2>
+        Users ({shownUsers.length === users.length ? users.length : `${shownUsers.length} of ${users.length}`})
+      </h2>
+      <div className="row">
+        <label>
+          Sort by{" "}
+          <select value={sortKey} onChange={(e) => setSortKey(e.target.value as UserSortKey)}>
+            <option value="name">name</option>
+            <option value="last_login">last login</option>
+            <option value="last_active">last active</option>
+          </select>
+        </label>
+        <button className="button" onClick={() => setDescending(!descending)}>
+          {descending ? "Descending" : "Ascending"}
+        </button>
+        <label>
+          Inactive for more than{" "}
+          <input
+            type="number"
+            min={1}
+            value={inactiveDays}
+            onChange={(e) => setInactiveDays(e.target.value)}
+            placeholder="any number of"
+            style={{ width: "6em" }}
+          />{" "}
+          days
+        </label>
+      </div>
       <ul className="member-list">
-        {users.map((target) => (
+        {shownUsers.map((target) => (
           <li key={target.id} className="user-row">
             <div className="row">
               <Avatar name={target.name} color={target.avatar_color} url={target.avatar_url} />
@@ -92,6 +128,7 @@ export function UsersTab() {
                 <span className="hint">
                   {" "}
                   {target.last_login_at ? `last login ${new Date(target.last_login_at).toLocaleDateString()}` : "never logged in"}
+                  {target.last_active_at && `, last active ${new Date(target.last_active_at).toLocaleDateString()}`}
                 </span>
               </span>
               {target.is_admin && <span className="role-badge">admin</span>}

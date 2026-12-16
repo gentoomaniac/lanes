@@ -862,9 +862,6 @@ Asked by the user on 2026-12-15.
 - **Disabling accounts and bots.** Instance admins can already deactivate people (Users tab);
   bots get the same switch when bot accounts are built, and deactivating a bot stops its
   tokens at once (like `user.revoked` for sessions).
-- **User activity for admins.** The Users tab already shows the last login. Add "last active"
-  (the last authenticated request, written at most once every 5 minutes per user), sorting by
-  both, and a filter "inactive for more than N days", so admins can decide whom to deactivate.
 - **Server metrics.** `GET /metrics` in Prometheus format: request counts and latency by route,
   open live connections, DB pool, logins and failed logins, notifications sent, mail sent and
   failed, job runs, users and active users (7 and 30 days), boards and cards. Off by default;
@@ -955,6 +952,13 @@ Built: the mailer and settings, invite mails, password reset links.
   mails per account and hour (counted in the background after the account is found, so made-up
   addresses use up only the per-client budget), 20 requests per client address and hour. A full
   limiter (50,000 keys) evicts an arbitrary old key instead of refusing new ones. The client address is `Server.clientIP`, see "Client address" below.
+- **User activity:** `users.last_active_at` is the time of the user's last authenticated request,
+  cookie session or API token. Each server process writes it at most once per user every 5 minutes
+  (an in-memory map, so a restart means one extra write; `Options.Now` is the test clock); the
+  migration backfilled it from `last_login_at`. The Users tab shows it next to the last login and
+  sorts by name, last login or last active, and filters "inactive for more than N days" (never
+  active counts as inactive), all in the browser (`web/src/userList.ts`), since the list is loaded
+  in full.
 - **Admin reset:** while email is on, the Users tab sends a reset link
   (`POST /api/admin/users/{id}/reset-link`, counted in the admin's 50 mails per hour) instead of
   an admin-chosen password, so nobody else learns it. With email off the temporary password flow

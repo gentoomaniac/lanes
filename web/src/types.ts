@@ -299,6 +299,7 @@ export interface ServerSettings {
 export interface AdminUser extends User {
   deactivated: boolean;
   last_login_at: string | null;
+  last_active_at: string | null;
 }
 
 export type InviteStatus = "active" | "expired" | "used" | "revoked";
