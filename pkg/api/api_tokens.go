@@ -354,3 +354,48 @@ func revokeAPITokens(ctx context.Context, db execer, userID string) error {
 	_, err := db.Exec(ctx, `UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, userID)
 	return err
 }
+
+// endedAccess is what endAllAccess removed, for the audit entry of the caller.
+type endedAccess struct {
+	sessions          int64
+	invites           int64
+	unlinkedProviders []string
+}
+
+// endAllAccess takes back every way into an account except its password: the sessions, the API
+// tokens, the tokens of the person's bots, the invite links they made and the reset links
+// issued before (a redemption rechecks its token under the user lock, so it fails once this
+// commits), and with unlinkIdentities the linked logins. The caller holds the user's lock and
+// records the audit entry, which differs by what else it did.
+func endAllAccess(ctx context.Context, tx pgx.Tx, userID string, unlinkIdentities bool) (endedAccess, error) {
+	var ended endedAccess
+	if unlinkIdentities {
+		unlinked, err := tx.Query(ctx, `DELETE FROM external_identities WHERE user_id = $1 RETURNING provider`, userID)
+		if err != nil {
+			return ended, err
+		}
+		if ended.unlinkedProviders, err = pgx.CollectRows(unlinked, pgx.RowTo[string]); err != nil {
+			return ended, err
+		}
+	}
+	sessions, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	if err != nil {
+		return ended, err
+	}
+	ended.sessions = sessions.RowsAffected()
+	if err := revokeAPITokens(ctx, tx, userID); err != nil {
+		return ended, err
+	}
+	if err := revokeBotTokensOf(ctx, tx, userID); err != nil {
+		return ended, err
+	}
+	invites, err := tx.Exec(ctx, `UPDATE invites SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`, userID)
+	if err != nil {
+		return ended, err
+	}
+	ended.invites = invites.RowsAffected()
+	if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1`, userID); err != nil {
+		return ended, err
+	}
+	return ended, notifyUserRevoked(ctx, tx, userID)
+}

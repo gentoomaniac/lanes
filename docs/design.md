@@ -639,6 +639,8 @@ Later on 2026-12-15:
   a password after the sign-out; redemption rechecks the token under the user lock, so a
   redemption in flight fails; links mailed afterwards are the way back in). Pending provider
   links and re-authentications end with the sessions (see "Purposes" in "Login with OIDC").
+  The password reset and this button take everything back through the one `endAllAccess`
+  (`api_tokens.go`); the callers add the password change or the audit details of their own.
   Nothing for admins in this change.
 
 ## Board ownership and access
