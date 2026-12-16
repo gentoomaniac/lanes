@@ -2,7 +2,8 @@
 // mutations; a 401 tells the session that the login is gone. Each tab also names itself, so that
 // the events its own changes cause can be told apart from other people's (see liveEvents.ts).
 
-import { isOffline, reportNetworkFailure } from "./online";
+import { isGatewayError, isTransportFailure } from "./gateway";
+import { isOffline,reportNetworkFailure } from "./online";
 import { isLogoutPending } from "./pendingLogout";
 
 export class ApiError extends Error {
@@ -15,6 +16,9 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/** The web server answered in place of a backend that is down: nothing is known about the request. */
+export class BackendDownError extends ApiError {}
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -60,7 +64,12 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
  */
 const fetchMe = () =>
   // While a logout is pending nothing authenticated goes out, not even this.
-  isLogoutPending() ? Promise.resolve(new Response(null, { status: 401 })) : fetch("/api/me", { headers: { "X-Requested-With": "lanes", "X-Client-Id": clientId } });
+  isLogoutPending()
+    ? Promise.resolve(new Response(null, { status: 401 }))
+    : fetch("/api/me", { headers: { "X-Requested-With": "lanes", "X-Client-Id": clientId } }).catch((error) => {
+        reportNetworkFailure({ isRead: true });
+        throw error;
+      });
 
 const OFFLINE_MESSAGE = "You're offline. Changes are off until you're back online.";
 const LOGGING_OUT_MESSAGE = "Finishing the logout. Try again in a moment.";
@@ -80,21 +89,37 @@ async function send<T>(method: Method, path: string, body?: unknown): Promise<T>
     },
     body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
   }).catch((error) => {
-    reportNetworkFailure();
+    reportNetworkFailure({ isRead: method === "GET" });
     throw error;
   });
+  const failIfBackendDown = (answer: Response) => {
+    if (!isGatewayError(answer)) return;
+    reportNetworkFailure({ isRead: method === "GET" });
+    throw new BackendDownError(answer.status, "The server can't be reached.");
+  };
+  failIfBackendDown(response);
   if (response.status === 401) {
     const fresh = await fetchMe();
+    // A 401 followed by the web server's error page leaves the login unknown, not ended.
+    failIfBackendDown(fresh);
     if (fresh.status === 401) onUnauthorized();
     // Only a read of /me can take the current answer; a write that got 401 did not happen.
     else if (method === "GET" && path === "/me") response = fresh;
   }
   if (!response.ok) {
-    const problem = await response.json().catch(() => null);
+    const problem = await readJson(response, method).catch(() => null);
     throw new ApiError(response.status, problem?.error ?? response.statusText, problem?.code);
   }
   if (response.status === 204) return undefined as T;
-  return response.json();
+  return readJson(response, method);
+}
+
+/** A body that is cut off after the headers arrived is a failed request like any other. */
+function readJson(response: Response, method: Method) {
+  return response.json().catch((error) => {
+    if (isTransportFailure(error)) reportNetworkFailure({ isRead: method === "GET" });
+    throw error;
+  });
 }
 
 /** Uploads the file as multipart form data. fetch cannot report upload progress, XHR can. */

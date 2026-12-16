@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, errorMessage, setUnauthorizedHandler } from "./api";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ApiError, BackendDownError, api, errorMessage, setUnauthorizedHandler } from "./api";
 import { dropSavedBoardsWithoutAccess, syncWorker } from "./offlineSaving";
 import { useOnline } from "./online";
 import { isLogoutPending, LOGGING_OUT_ERROR, onLogoutPendingChange, setLogoutPending } from "./pendingLogout";
@@ -12,6 +12,8 @@ interface Session {
   user: User | null;
   /** True until the first /me answer arrived. */
   isLoading: boolean;
+  /** True while /me could not be asked (no connection): nobody is known to be logged out then. */
+  isUnreachable: boolean;
   setUser: (user: User | null) => void;
   logout: () => Promise<void>;
   /** Set when a logout could not be made durable; the login page shows it. */
@@ -68,6 +70,7 @@ function useAppliedTheme(mode: Theme, theme: ThemeSpec, isReady: boolean) {
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isUnreachable, setIsUnreachable] = useState(false);
   const [logoutNotice, setLogoutNotice] = useState("");
   const [instanceColorTheme, setInstanceColorTheme] = useState("");
   const [isInstanceKnown, setIsInstanceKnown] = useState(false);
@@ -85,27 +88,60 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     ).finally(() => setIsInstanceKnown(true));
   }, []);
 
+  // Every change of who is logged in (a login, a logout, a 401, a profile update, another /me
+  // request) invalidates the /me requests on their way: an answer that left before it must not
+  // bring back a user the app has since dropped, nor republish that identity to the worker.
+  const authVersion = useRef(0);
+  const userRef = useRef(user);
+  userRef.current = user;
+  const changeUser = useCallback((next: User | null) => {
+    authVersion.current++;
+    setIsUnreachable(false);
+    setIsLoading(false);
+    setUser(next);
+  }, []);
+
   useEffect(() => {
     // Any 401, of a read or a change, ends the login and what the device saved of it.
     setUnauthorizedHandler(() => {
       void syncWorker(null);
-      setUser(null);
+      changeUser(null);
     });
+  }, [changeUser]);
+
+  // Asked again when the connection is back after a read failed; with a user known the answer
+  // only refreshes it (or ends the login on a 401).
+  const { isOffline, connectionEpoch } = useOnline();
+  useEffect(() => {
     if (isLogoutPending()) {
       // The last logout never reached the server; the session cookie may still be valid.
+      setIsUnreachable(false);
       setIsLoading(false);
       return;
     }
+    const version = ++authVersion.current;
+    const isCurrent = () => authVersion.current === version && !isLogoutPending();
     api
       .get<User>("/me")
-      .then(setUser)
-      .catch((error) => {
-        setUser(null);
-        // The worker knows of a pending logout that this page lost (it could not store it).
-        if (errorMessage(error) === LOGGING_OUT_ERROR) void setLogoutPending(true).then(finishPendingLogout);
+      .then((me) => {
+        if (!isCurrent()) return;
+        setUser(me);
+        setIsUnreachable(false);
       })
-      .finally(() => setIsLoading(false));
-  }, []);
+      .catch((error) => {
+        // The worker knows of a pending logout that this page lost (it could not store it). Its
+        // refusal is taken up whether or not this answer is still current: the 401 that comes
+        // with it has just invalidated this request.
+        if (errorMessage(error) === LOGGING_OUT_ERROR && !isLogoutPending()) void setLogoutPending(true).then(finishPendingLogout);
+        if (!isCurrent()) return;
+        // Without an answer from the backend nothing is known about the login, so it is not
+        // treated as ended; with a user known the page keeps working with it.
+        const isNoAnswer = !(error instanceof ApiError) || error instanceof BackendDownError;
+        setIsUnreachable(isNoAnswer && !userRef.current);
+        if (!isNoAnswer) setUser(null);
+      })
+      .finally(() => isCurrent() && setIsLoading(false));
+  }, [connectionEpoch]);
 
   // The worker learns who is logged in, once /me has answered (before that nobody is known).
   const userId = user?.id ?? null;
@@ -114,7 +150,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [isLoading, userId]);
 
   // A logout that could not reach the server (offline) is finished as soon as there is a connection.
-  const { isOffline } = useOnline();
   useEffect(() => {
     if (!isOffline && isLogoutPending()) void finishPendingLogout();
   }, [isOffline]);
@@ -126,7 +161,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [isLoading, userId, isOffline]);
 
   // Another tab logging out logs this one out at once.
-  useEffect(() => onLogoutPendingChange((isPending) => isPending && setUser(null)), []);
+  useEffect(() => onLogoutPendingChange((isPending) => isPending && changeUser(null)), [changeUser]);
 
   // The device is logged out and cleared first, and the logout is marked as pending before the
   // request goes out: a slow, failed or never sent request (offline) must neither delay it nor
@@ -134,12 +169,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     const isStored = await setLogoutPending(true);
     await syncWorker(null);
-    setUser(null);
+    changeUser(null);
     const isEnded = await Promise.race([api.post("/auth/logout").then(() => true), new Promise<boolean>((resolve) => setTimeout(resolve, LOGOUT_TIMEOUT_MS, false))]).catch(() => false);
     if (isEnded) await setLogoutPending(false);
     else if (!isStored) setLogoutNotice(LOGOUT_NOTICE);
-  }, []);
+  }, [changeUser]);
 
-  const session = useMemo(() => ({ user, isLoading, setUser, logout, logoutNotice, instanceColorTheme, setInstanceColorTheme, previewTheme, setPreviewTheme }), [user, isLoading, logout, logoutNotice, instanceColorTheme, previewTheme]);
+  const session = useMemo(() => ({ user, isLoading, isUnreachable, setUser: changeUser, logout, logoutNotice, instanceColorTheme, setInstanceColorTheme, previewTheme, setPreviewTheme }), [user, isLoading, isUnreachable, changeUser, logout, logoutNotice, instanceColorTheme, previewTheme]);
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }

@@ -2277,6 +2277,137 @@ try {
   await page.waitForSelector(".link-type-row");
   await shot("08f-admin-link-types-dark");
 
+  step("reconnect: the page that failed to load reads again, a login that cannot be asked is not a logout, an ended session leads to the login page");
+  await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "off"));
+  await page.goto(`${baseUrl}/settings/profile`);
+  await page.waitForSelector(".settings-page");
+  // A page opened while the server cannot be reached shows an error, and shows the boards once it can again.
+  const goHomeInTheApp = () =>
+    page.evaluate(() => {
+      history.pushState({}, "", "/");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+  await setOffline(true);
+  await goHomeInTheApp();
+  await page.waitForSelector(".page-message.form-error");
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
+  await setOffline(false);
+  await page.waitForSelector(".home-section", { timeout: 20000 });
+
+  // A page started while the server cannot be reached does not know the login: it neither shows the login page nor loads forever.
+  await setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".page-message")?.textContent.includes("can't be reached"), { timeout: 10000 });
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
+  await setOffline(false);
+  await page.waitForSelector(".home-section", { timeout: 20000 });
+  if (new URL(page.url()).pathname !== "/") problems.push(`reconnect: the page moved to ${page.url()}`);
+
+  // The session ended while the connection was down: the login page, and back to where the user was afterwards.
+  await page.goto(`${baseUrl}/settings/profile`);
+  await page.waitForSelector(".settings-page");
+  await setOffline(true);
+  await goHomeInTheApp();
+  await page.waitForSelector(".page-message.form-error");
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
+  await page.deleteCookie(...(await page.cookies()));
+  await setOffline(false);
+  await page.waitForSelector('input[type="email"]', { timeout: 20000 });
+  await typeInto('input[type="email"]', email);
+  await typeInto('input[type="password"]', "correct horse battery");
+  await page.click("button.primary");
+  await page.waitForSelector(".home-section", { timeout: 10000 });
+  if (new URL(page.url()).pathname !== "/") problems.push(`reconnect: after the login the user is at ${page.url()}, not where they were`);
+
+  // The same after a reload: the page that could not ask /me must show the login page, not the outage message, once the session turns out to be gone.
+  const logInAgain = async () => {
+    await page.waitForSelector('input[type="email"]', { timeout: 20000 });
+    await typeInto('input[type="email"]', email);
+    await typeInto('input[type="password"]', "correct horse battery");
+    await page.click("button.primary");
+  };
+  await page.goto(`${baseUrl}/settings/profile`);
+  await page.waitForSelector(".settings-page");
+  await setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".page-message")?.textContent.includes("can't be reached"), { timeout: 10000 });
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
+  await page.deleteCookie(...(await page.cookies()));
+  await setOffline(false);
+  await logInAgain();
+  await page.waitForSelector(".settings-page", { timeout: 10000 });
+
+  // A /me answer that is still on its way when the user logs out must not bring the user back.
+  await page.goto(`${baseUrl}/settings/profile`);
+  await page.waitForSelector(".settings-page");
+  await page.evaluate(() => {
+    const realFetch = window.fetch;
+    window.fetch = (input, init) => {
+      const answer = realFetch(input, init);
+      if (new URL(typeof input === "string" ? input : input.url, location.href).pathname !== "/api/me" || !window.holdMe) return answer;
+      window.meIsHeld = true;
+      return new Promise((resolve) => (window.releaseMe = () => answer.then(resolve)));
+    };
+  });
+  await setOffline(true);
+  await goHomeInTheApp();
+  await page.waitForSelector(".page-message.form-error");
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
+  await page.evaluate(() => (window.holdMe = true));
+  await setOffline(false);
+  await page.waitForFunction(() => window.meIsHeld, { timeout: 20000 });
+  await page.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Log out");
+  await page.waitForSelector('input[type="email"]');
+  await page.evaluate(() => {
+    window.holdMe = false;
+    window.releaseMe();
+  });
+  await sleep(500);
+  if (!(await page.$('input[type="email"]'))) problems.push("reconnect: a /me answer that came after the logout brought the user back");
+  await logInAgain();
+  await page.waitForSelector(".home-section", { timeout: 10000 });
+
+  // A read that keeps failing while the server is reachable (the app's own 503, an error page of the web server) is shown as an error and not read in a loop.
+  for (const [kind, answer] of [
+    ["the app's 503", { body: '{"error":"busy"}', status: 503, type: "application/json" }],
+    ["an error page of the web server", { body: "<html>502 Bad Gateway</html>", status: 502, type: "text/html" }],
+  ]) {
+    await page.goto(`${baseUrl}/settings/profile`);
+    await page.waitForSelector(".settings-page");
+    await page.evaluate((answer) => {
+      const realFetch = window.fetch;
+      window.boardReads = 0;
+      window.fetch = (input, init) => {
+        if (new URL(typeof input === "string" ? input : input.url, location.href).pathname !== "/api/boards") return realFetch(input, init);
+        window.boardReads++;
+        return Promise.resolve(new Response(answer.body, { status: answer.status, headers: { "Content-Type": answer.type } }));
+      };
+    }, answer);
+    await goHomeInTheApp();
+    await page.waitForSelector(".page-message.form-error");
+    await sleep(5000);
+    const reads = await page.evaluate(() => window.boardReads);
+    if (reads !== 1) problems.push(`reconnect: ${kind} made the page read the boards ${reads} times, not once`);
+  }
+  // A 401 whose check of /me meets the web server's error page leaves the login unknown: the user stays.
+  await page.goto(`${baseUrl}/settings/profile`);
+  await page.waitForSelector(".settings-page");
+  await page.evaluate(() => {
+    const realFetch = window.fetch;
+    window.fetch = (input, init) => {
+      const path = new URL(typeof input === "string" ? input : input.url, location.href).pathname;
+      if (path === "/api/boards") return Promise.resolve(new Response('{"error":"unauthorized"}', { status: 401, headers: { "Content-Type": "application/json" } }));
+      if (path === "/api/me") return Promise.resolve(new Response("<html>502 Bad Gateway</html>", { status: 502, headers: { "Content-Type": "text/html" } }));
+      return realFetch(input, init);
+    };
+  });
+  await goHomeInTheApp();
+  await page.waitForSelector(".page-message.form-error");
+  if (!(await page.$(".topbar .avatar-button"))) problems.push("reconnect: a 401 followed by an error page of the web server logged the user out");
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".home-section");
+
   step("logout, even offline, clears what the device saved: nothing of the board is left");
   await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "on"));
   await page.goto(savedBoardUrl);
