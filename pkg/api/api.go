@@ -233,7 +233,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	s.mux.HandleFunc("GET /metrics", s.serveMetrics(s.metrics.handler()))
 	// Not a Server.handle route: it is no part of the JSON API (openapi.json) and does its own
 	// token check. The MCP tools call this very mux, so they pass the same auth and permissions.
-	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux, mcp.RequestTimeout))
+	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux, mcp.RequestTimeout, s.clientIP))
 	return &App{Handler: s.mux, workers: s.workers}
 }
 
