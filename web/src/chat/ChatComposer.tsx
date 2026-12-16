@@ -143,9 +143,10 @@ export function ChatComposer({ channelId, members, placeholder, initial, autoFoc
 
   useEffect(() => {
     isMounted.current = true;
+    const unsentIds = unsentFileIds.current;
     return () => {
       isMounted.current = false;
-      for (const fileId of unsentFileIds.current) deleteDraft(fileId);
+      for (const fileId of unsentIds) deleteDraft(fileId);
     };
   }, []);
 
@@ -161,7 +162,7 @@ export function ChatComposer({ channelId, members, placeholder, initial, autoFoc
       editor.focus();
       moveCaretToEnd(editor);
     }
-    // Only the first render sets the text up; later changes belong to the user.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only the first render sets the text up; later changes belong to the user
   }, []);
 
   const lastTypingAnnouncementMs = useRef<number | null>(null);
