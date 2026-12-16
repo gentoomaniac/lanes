@@ -13,7 +13,7 @@ func TestRegistrationIsLimitedPerClientAddress(t *testing.T) {
 	t.Parallel()
 	cfg := openRegistration
 	cfg.TrustedProxies = config.TrustedProxies{netip.MustParsePrefix("127.0.0.1/32")}
-	e := newEnvWithLimits(t, cfg, limitsOf(func(l *api.Limits) { l.RegistrationsPerAddress = 2 }))
+	e := newEnv(t, withConfig(cfg), withLimits(limitsOf(func(l *api.Limits) { l.RegistrationsPerAddress = 2 })))
 	browser, other := e.newClient(), e.newClient()
 	browser.forwardedFor, other.forwardedFor = "2001:db8:1:2::1", "203.0.113.5"
 

@@ -7,11 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/budgets"
-	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 // templateBoard is a board with everything a copy may or may not take over, marked as a template.
@@ -181,10 +178,9 @@ func TestBoardFromTemplateKeepsAPhotoOnlyOfTheNewOwner(t *testing.T) {
 
 func TestBoardFromTemplateRespectsTheBudgets(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, api.Options{
-		PasswordCost: bcrypt.MinCost, NoWorkers: true,
-		Budgets: budgets.Counts{OpenCardsPerBoard: 2, ListsPerBoard: 3, LabelsPerBoard: 6, LabelsPerCard: 2, MembersPerCard: 2, ChecklistsPerCard: 2, ChecklistItemsPerCard: 2, AttachmentsPerCard: 1, TemplateRows: 100, TemplateTextBytes: 1 << 20},
-	})
+	e := newEnv(t, withOptions(func(o *api.Options) {
+		o.Budgets = budgets.Counts{OpenCardsPerBoard: 2, ListsPerBoard: 3, LabelsPerBoard: 6, LabelsPerCard: 2, MembersPerCard: 2, ChecklistsPerCard: 2, ChecklistItemsPerCard: 2, AttachmentsPerCard: 1, TemplateRows: 100, TemplateTextBytes: 1 << 20}
+	}))
 	f := newBoardFixture(e)
 	f.addCard(f.todo, "one")
 	f.addCard(f.todo, "two")
@@ -206,14 +202,13 @@ func TestBoardFromTemplateRespectsTheBudgets(t *testing.T) {
 
 func TestBoardFromTemplateIsRefusedWhenTheTemplateWritesTooMuch(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, api.Options{
-		PasswordCost: bcrypt.MinCost, NoWorkers: true,
-		Budgets: func() budgets.Counts {
+	e := newEnv(t, withOptions(func(o *api.Options) {
+		o.Budgets = func() budgets.Counts {
 			counts := budgets.Default()
 			counts.TemplateRows, counts.TemplateTextBytes = 6, 200
 			return counts
-		}(),
-	})
+		}()
+	}))
 	f := newBoardFixture(e)
 	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"is_template": true})
 	card := f.addCard(f.todo, "one")

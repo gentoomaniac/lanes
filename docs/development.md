@@ -90,11 +90,13 @@ template database and each test clones it (`CREATE DATABASE ... TEMPLATE`). A pa
 
 Test environments (`newEnv` in `pkg/api/helpers_test.go`) hash passwords with `bcrypt.MinCost`
 through `api.Options`: at the production cost bcrypt under the race
-detector took most of the 15 minutes the `pkg/api` suite needed. One test keeps the production
+detector took most of the 15 minutes the `pkg/api` suite needed. Three tests keep the production
 cost covered. `go test -race ./pkg/api` now takes about 1.5 minutes.
 
 `newEnv` also leaves out the background workers (notification jobs, Trello imports, link
-previews) with `api.Options.NoWorkers`; tests that need them use `newEnvWithWorkers`.
+previews) with `api.Options.NoWorkers`; tests that need them pass `withWorkers(fetcher)`. The
+other variations are options too (`withConfig`, `withLimits`, `withOptions`,
+`withProductionPasswordCost`).
 
 Tests never change package-level variables: settings that tests vary (bcrypt cost, download
 budgets of Trello imports, the link preview quota) are fields of `api.Options`, so that each test

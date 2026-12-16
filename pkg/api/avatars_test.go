@@ -303,7 +303,7 @@ func TestAnonymousAvatarReadsShareThePublicReadLimit(t *testing.T) {
 	t.Parallel()
 	lim := api.DefaultLimits()
 	lim.AnonymousReadsPerAddressPerMinute = 2
-	e := newEnvWithLimits(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, lim)
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}), withLimits(lim))
 	ada := e.register("ada")
 	avatarURL := ada.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"].(string)
 

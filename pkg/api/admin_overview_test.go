@@ -9,7 +9,7 @@ import (
 
 func TestAdminOverviewIsForInstanceAdmins(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1, BuildVersion: "1.2.3", BuildCommit: "abc1234"})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1, BuildVersion: "1.2.3", BuildCommit: "abc1234"}))
 	ada := e.register("ada")
 	bob := e.register("bob")
 	e.register("eve")

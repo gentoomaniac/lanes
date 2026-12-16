@@ -43,7 +43,7 @@ func TestMetricsAreOffWithoutAToken(t *testing.T) {
 
 func TestMetricsNeedTheBearerToken(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{MetricsToken: "s3cret", MaxUploadMB: 1})
+	e := newEnv(t, withConfig(config.Config{MetricsToken: "s3cret", MaxUploadMB: 1}))
 	for _, authorization := range []string{"", "s3cret", "Bearer wrong", "Bearer s3cret2", "Basic s3cret"} {
 		if status, _ := scrape(t, e, authorization); status != http.StatusUnauthorized {
 			t.Errorf("Authorization %q: status %d, want 401", authorization, status)
@@ -56,9 +56,9 @@ func TestMetricsNeedTheBearerToken(t *testing.T) {
 
 func TestMetricsShowTheRequestsAndTheInstance(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{
+	e := newEnv(t, withConfig(config.Config{
 		MetricsToken: "s3cret", MaxUploadMB: 1, RegistrationMode: config.RegistrationOpen, BuildVersion: "1.2.3", BuildCommit: "abc1234",
-	})
+	}))
 	ada := e.register("ada")
 	board := ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Plan"})
 	ada.expect(http.StatusOK, "GET", path("/api/boards/%s", id(board)), nil)

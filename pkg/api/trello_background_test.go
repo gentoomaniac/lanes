@@ -99,7 +99,7 @@ func TestAccountImportDoesNotFetchPhotosFromOtherHosts(t *testing.T) {
 func TestFileImportCopiesThePublicPhotoBackground(t *testing.T) {
 	t.Parallel()
 	fake := newFakeTrello(t)
-	e := newEnvWithWorkers(t, fake.config(), nil)
+	e := newEnv(t, withConfig(fake.config()), withWorkers(nil))
 	ada := e.register("ada")
 	picture := pngBytes(t)
 	fake.handlePublic("/photos/big.png", func(w http.ResponseWriter, r *http.Request) { w.Write(picture) })

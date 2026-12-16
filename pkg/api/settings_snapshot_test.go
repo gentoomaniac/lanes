@@ -16,7 +16,7 @@ const settingsSnapshotFile = "testdata/settings_snapshot.json"
 // cannot change the API. UPDATE_SNAPSHOTS=1 rewrites the recorded file; read its diff.
 func TestSettingsResponsesAndAuditEntriesStayAsRecorded(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationInvite, MaxUploadMB: 3, TrelloAPIKey: "env-key"})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationInvite, MaxUploadMB: 3, TrelloAPIKey: "env-key"}))
 	admin := e.register("ada")
 	const path = "/api/admin/settings"
 

@@ -84,7 +84,7 @@ func TestTypingRepeatsInOnePlaceAreDroppedAndCostNoBudget(t *testing.T) {
 	t.Parallel()
 	lim := api.DefaultLimits()
 	lim.TypingInterval = time.Hour
-	e := newEnvWithLimits(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, lim)
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}), withLimits(lim))
 	f := newChatFixture(e)
 	secret := createBoard(f.ada, obj{"title": "Secret"})
 	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+secret+"/members", obj{"user_id": f.bob.id, "role": "editor"})
@@ -110,7 +110,7 @@ func TestTypingIsAnnouncedAgainAfterTheInterval(t *testing.T) {
 	t.Parallel()
 	lim := api.DefaultLimits()
 	lim.TypingInterval = 600 * time.Millisecond
-	e := newEnvWithLimits(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, lim)
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}), withLimits(lim))
 	f := newChatFixture(e)
 	adas := f.ada.mustOpenStream("")
 
@@ -127,7 +127,7 @@ func TestTypingInAThreadHasItsOwnAllowance(t *testing.T) {
 	t.Parallel()
 	lim := api.DefaultLimits()
 	lim.TypingInterval = time.Hour
-	e := newEnvWithLimits(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, lim)
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}), withLimits(lim))
 	f := newChatFixture(e)
 	thread := id(f.ada.say(f.teamChannel, "question"))
 	adas := f.ada.mustOpenStream("")

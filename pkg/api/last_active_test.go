@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
-	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 // fakeClock is a clock a test moves by hand.
@@ -31,8 +30,7 @@ func (c *fakeClock) advance(d time.Duration) {
 func TestLastActiveIsWrittenAtMostOncePerInterval(t *testing.T) {
 	t.Parallel()
 	clock := &fakeClock{now: time.Now().Truncate(time.Second)}
-	e := newEnvWithWorkers(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, nil,
-		func(o *api.Options) { o.NoWorkers, o.Now = true, clock.Now })
+	e := newEnv(t, withOptions(func(o *api.Options) { o.Now = clock.Now }))
 	admin := e.register("ada")
 	bob := e.register("bob")
 	token := createToken(t, bob, "ci", nil)

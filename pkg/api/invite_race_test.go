@@ -15,7 +15,7 @@ import (
 func TestRevokingATeamInviteWhileSomeoneRegistersWithIt(t *testing.T) {
 	t.Parallel()
 	// Every round registers once from the same address, so the sign-up limit must not get in the way.
-	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) { l.RegistrationsPerAddress = 1000 }))
+	e := newEnv(t, withLimits(limitsOf(func(l *api.Limits) { l.RegistrationsPerAddress = 1000 })))
 	e.register("ada") // the instance admin, so that bob is not
 	bob := e.register("bob")
 	team := id(bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))

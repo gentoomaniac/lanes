@@ -57,7 +57,7 @@ func TestRegistrationModes(t *testing.T) {
 func TestFirstAccountRegistersInEveryMode(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"open", "invite", "admin"} {
-		e := newEnvWithConfig(t, config.Config{RegistrationMode: mode})
+		e := newEnv(t, withConfig(config.Config{RegistrationMode: mode}))
 		anonymous := e.newClient()
 		if got := anonymous.expect(http.StatusOK, "GET", "/api/auth/registration", nil); got["mode"] != mode || got["is_first_account"] != true {
 			t.Fatalf("%s: registration info %v", mode, got)

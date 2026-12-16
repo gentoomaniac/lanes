@@ -148,10 +148,10 @@ type oidcEnv struct {
 func newOIDCEnv(t *testing.T) *oidcEnv {
 	t.Helper()
 	idp := newFakeIdP(t)
-	e := newEnvWithConfig(t, config.Config{
+	e := newEnv(t, withConfig(config.Config{
 		RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test", OIDCIssuer: idp.server.URL, OIDCClientID: fakeClientID,
 		OIDCClientSecret: fakeClientSecret, OIDCName: "Test ID",
-	})
+	}))
 	return &oidcEnv{env: e, idp: idp}
 }
 
@@ -514,7 +514,7 @@ func TestOIDCUnlinkWithAPassword(t *testing.T) {
 func TestOIDCIdentitiesBelongToTheirIssuer(t *testing.T) {
 	t.Parallel()
 	first, second := newFakeIdP(t), newFakeIdP(t)
-	e := &oidcEnv{env: newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"}), idp: first}
+	e := &oidcEnv{env: newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"})), idp: first}
 	admin := e.register("admin")
 	setIssuer := func(idp *fakeIdP) {
 		admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"oidc_issuer": idp.server.URL, "oidc_client_id": fakeClientID, "oidc_client_secret": fakeClientSecret})
@@ -649,7 +649,7 @@ func TestOIDCNextIsASamePath(t *testing.T) {
 func TestOIDCSettingsNeverShowTheSecret(t *testing.T) {
 	t.Parallel()
 	idp := newFakeIdP(t)
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"}))
 	admin := e.register("admin")
 
 	secret := "stored-" + fakeClientSecret
@@ -700,7 +700,7 @@ func TestOIDCEnvironmentWinsOverStoredSettings(t *testing.T) {
 func TestOIDCIsOffWithoutAPublicURL(t *testing.T) {
 	t.Parallel()
 	idp := newFakeIdP(t)
-	e := newEnvWithConfig(t, config.Config{OIDCIssuer: idp.server.URL, OIDCClientID: fakeClientID})
+	e := newEnv(t, withConfig(config.Config{OIDCIssuer: idp.server.URL, OIDCClientID: fakeClientID}))
 	e.register("admin")
 	anyone := e.browser()
 	if providers := anyone.expect(http.StatusOK, "GET", "/api/auth/registration", nil)["login_providers"].([]any); len(providers) != 0 {
@@ -780,7 +780,7 @@ func TestOIDCLoginOpensSudoOnlyAfterAFreshSignIn(t *testing.T) {
 func TestOIDCRefusesALoginStartedUnderOtherSettings(t *testing.T) {
 	t.Parallel()
 	first, second := newFakeIdP(t), newFakeIdP(t)
-	e := &oidcEnv{env: newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"}), idp: first}
+	e := &oidcEnv{env: newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"})), idp: first}
 	admin := e.register("admin")
 	configure := func(idp *fakeIdP, clientID string) {
 		admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"oidc_issuer": idp.server.URL, "oidc_client_id": clientID, "oidc_client_secret": fakeClientSecret})
@@ -861,7 +861,7 @@ func TestOIDCCallbackThatWaitedForTheProviderIsRefusedAfterTheSettingsChanged(t 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			idp := newFakeIdP(t)
-			e := &oidcEnv{env: newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen}), idp: idp}
+			e := &oidcEnv{env: newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen})), idp: idp}
 			admin := e.register("admin")
 			e.configureOIDC(admin)
 			b := e.browser()
@@ -952,7 +952,7 @@ func waitForLockWaits(t *testing.T, e *env, n int) {
 // holds, the first one queued first; when it is released they must both finish.
 func TestSettingsChangesTakeProviderLocksBeforeSettingLocks(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen}))
 	admin := e.register("admin")
 	ctx := t.Context()
 	held, err := e.pool.Begin(ctx)

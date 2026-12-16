@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
 )
@@ -19,7 +17,7 @@ func newGoogleEnv(t *testing.T, cfg config.Config) *oidcEnv {
 	idp := newFakeIdP(t)
 	cfg.RegistrationMode, cfg.PublicURL = config.RegistrationOpen, "http://lanes.test"
 	cfg.GoogleClientID, cfg.GoogleClientSecret = fakeClientID, fakeClientSecret
-	e := newEnvWithOptions(t, cfg, api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true, GoogleIssuer: idp.server.URL})
+	e := newEnv(t, withConfig(cfg), withOptions(func(o *api.Options) { o.GoogleIssuer = idp.server.URL }))
 	return &oidcEnv{env: e, idp: idp, provider: "google"}
 }
 
@@ -138,7 +136,7 @@ func TestGoogleLinkFromTheProfileAndUnlink(t *testing.T) {
 
 func TestGoogleSettingsNeverShowTheSecretAndEnvironmentWins(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"}))
 	admin := e.register("admin")
 
 	secret := "stored-google-secret"
@@ -178,10 +176,10 @@ func TestGoogleAndTheGenericProviderKeepSeparateIdentities(t *testing.T) {
 	t.Parallel()
 	generic := newFakeIdP(t)
 	google := newFakeIdP(t)
-	e := newEnvWithOptions(t, config.Config{
+	e := newEnv(t, withConfig(config.Config{
 		RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test", OIDCIssuer: generic.server.URL, OIDCClientID: fakeClientID,
 		OIDCClientSecret: fakeClientSecret, GoogleClientID: fakeClientID, GoogleClientSecret: fakeClientSecret,
-	}, api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true, GoogleIssuer: google.server.URL})
+	}), withOptions(func(o *api.Options) { o.GoogleIssuer = google.server.URL }))
 	e.register("admin")
 	viaGeneric := &oidcEnv{env: e, idp: generic}
 	viaGoogle := &oidcEnv{env: e, idp: google, provider: "google"}
@@ -203,8 +201,8 @@ func TestGoogleAndTheGenericProviderKeepSeparateIdentities(t *testing.T) {
 func TestSavingProviderSettingsKeepsThePendingLoginsOfOtherProviders(t *testing.T) {
 	t.Parallel()
 	generic, google := newFakeIdP(t), newFakeIdP(t)
-	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"},
-		api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true, GoogleIssuer: google.server.URL})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"}),
+		withOptions(func(o *api.Options) { o.GoogleIssuer = google.server.URL }))
 	admin := e.register("admin")
 	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{
 		"oidc_issuer": generic.server.URL, "oidc_client_id": fakeClientID, "oidc_client_secret": fakeClientSecret,
