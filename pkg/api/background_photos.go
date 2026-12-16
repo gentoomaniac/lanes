@@ -46,6 +46,15 @@ func libraryManagerSQL(userParam string) string {
 		   WHERE tm.team_id = p.owner_team_id AND tm.user_id = %[1]s AND tm.role IN ('owner', 'admin')))`, userParam)
 }
 
+// photoNeededSQL holds when the user (a SQL expression) needs the photo p without managing it:
+// they read a board that uses it, or edit a board of its owner and so choose from the library.
+func photoNeededSQL(user string) string {
+	return fmt.Sprintf(
+		`(EXISTS (SELECT 1 FROM boards b WHERE b.background = '%[1]s' || p.id::text AND board_access_level(b.id, %[2]s) >= %[3]d)
+		  OR EXISTS (SELECT 1 FROM boards b WHERE (b.owner_user_id = p.owner_user_id OR b.owner_team_id = p.owner_team_id)
+		             AND board_access_level(b.id, %[2]s) >= %[4]d))`, photoPrefix, user, roleReader, roleEditor)
+}
+
 // uploadBackgroundImage stores a photo in the library of the board's owner and makes it the
 // background. Any editor of the board may upload.
 func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -212,11 +221,9 @@ func readPhotoAccess(ctx context.Context, q querier, userID, photoID string) (ph
 		`SELECT p.filename, p.content_type, p.storage_key,
 		        EXISTS (SELECT 1 FROM boards b WHERE b.background = $3 || p.id::text AND b.visibility = 'world'),
 		        `+libraryManagerSQL("$2::uuid")+`,
-		        EXISTS (SELECT 1 FROM boards b WHERE b.background = $3 || p.id::text AND board_access_level(b.id, $2::uuid) >= $4)
-		        OR EXISTS (SELECT 1 FROM boards b WHERE (b.owner_user_id = p.owner_user_id OR b.owner_team_id = p.owner_team_id)
-		                   AND board_access_level(b.id, $2::uuid) >= $5)
+		        `+photoNeededSQL("$2::uuid")+`
 		 FROM background_photos p WHERE p.id = $1`,
-		photoID, userParam, photoPrefix, int(roleReader), int(roleEditor)).
+		photoID, userParam, photoPrefix).
 		Scan(&access.Filename, &access.ContentType, &access.StorageKey, &access.IsWorldReadable, &access.CanManage, &canViewOther)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return access, errNotFound
