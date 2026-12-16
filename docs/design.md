@@ -1280,8 +1280,11 @@ Built. Files of cards and photos for board backgrounds.
   readers never see partial files. `Put` also keeps `MIN_FREE_DISK_MB` (512 by default) of the
   filesystem free: it checks before writing and again after the temp file is written, and
   fails with `ErrInsufficientStorage`, which every route answers as `507` with a message that
-  names the disk space. An S3 backend would be another `Store` picked in
-  `cmd/lanes/main.go`; nothing else changes.
+  names the disk space. `lanes files` (`pkg/orphans`, run with the server stopped) lists files
+  that no row refers to (the keys in `attachments`, `background_photos`, `users.avatar_key`,
+  `link_previews` and `trello_imports.staged_keys`) and rows whose file is missing, and with
+  `--delete` removes the orphans; a new table that holds keys has to be added to `pkg/orphans`.
+  An S3 backend would be another `Store` picked in `cmd/lanes/main.go`; nothing else changes.
 - **Upload.** `POST /api/cards/{id}/attachments` (member role), multipart with a `file` field,
   streamed to the store; the upload limit (server setting `max_upload_mb`, 1 to 1024, initially
   `MAX_UPLOAD_MB`, default 25) is read per request, enforced while streaming and answered with

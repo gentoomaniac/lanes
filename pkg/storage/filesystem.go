@@ -152,6 +152,37 @@ func (f *Filesystem) Delete(_ context.Context, key string) error {
 	return nil
 }
 
+// Listed is a file found below the root.
+type Listed struct {
+	// Path is the file's location on disk.
+	Path string
+	// Key is the store key of the file, empty for a file that is not stored under the layout
+	// Put uses (leftover uploads in the temp directory, foreign files).
+	Key  string
+	Size int64
+}
+
+// List returns every file below the root, for tools that compare the store with the database.
+func (f *Filesystem) List() ([]Listed, error) {
+	var files []Listed
+	err := filepath.WalkDir(f.root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		listed := Listed{Path: path, Size: info.Size()}
+		if key := entry.Name(); keyPattern.MatchString(key) && filepath.Dir(path) == filepath.Join(f.root, key[:2]) {
+			listed.Key = key
+		}
+		files = append(files, listed)
+		return nil
+	})
+	return files, err
+}
+
 type osFile struct {
 	*os.File
 	info fs.FileInfo

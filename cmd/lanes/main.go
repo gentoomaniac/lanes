@@ -47,6 +47,10 @@ var args struct {
 		Token string `help:"API token (lanes_...), created in the profile dialog." env:"LANES_TOKEN" required:""`
 	} `cmd:"" name:"mcp" help:"Run an MCP server on stdin and stdout that works with a Lanes instance through its API."`
 
+	Files struct {
+		Delete bool `help:"Delete the orphan files; without it the command only lists them."`
+	} `cmd:"" help:"List files in the file store that no database row refers to, and rows whose file is missing. Run it with the server stopped: a file that a running upload has stored but not recorded yet looks like an orphan."`
+
 	MailPreview struct {
 		Dir string `help:"Folder to write the mails to." required:""`
 		URL string `help:"Instance address shown in the mails; the logo is loaded from it." default:"https://lanes.example.com"`
@@ -84,6 +88,14 @@ func main() {
 	pool, err := db.Connect(runCtx, args.DatabaseURL)
 	ctx.FatalIfErrorf(err)
 	defer pool.Close()
+
+	if ctx.Command() == "files" {
+		// Read only: no migration, and nothing is deleted without --delete.
+		store, err := storage.NewFilesystem(args.AttachmentsDir, 0)
+		ctx.FatalIfErrorf(err)
+		ctx.FatalIfErrorf(runFiles(runCtx, os.Stdout, pool, store, args.Files.Delete))
+		return
+	}
 	ctx.FatalIfErrorf(db.Migrate(runCtx, pool))
 
 	switch ctx.Command() {
