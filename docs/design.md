@@ -2211,6 +2211,21 @@ setting is deliberately not consulted: the cookie flag is read on every login an
 on a database round trip or change at runtime. Behind a TLS proxy the URL is therefore enough.
 The proxy examples (nginx, Caddy, Traefik) are in docs/configuration.md.
 
+### Serving TLS (`--tls-self-signed`, `--tls-cert`/`--tls-key`)
+
+`listen` (cmd/lanes/tls.go) wraps the TCP listener in `tls.NewListener` with `NextProtos`
+`h2, http/1.1`; `http.Server.Serve` then speaks HTTP/2 on connections that negotiated it, so
+`lifecycle.go` and the shutdown order are untouched. The event stream needs nothing special:
+it uses `http.ResponseController` flushes and per-write deadlines, which HTTP/2 supports
+(covered by `TestServeSelfSignedTLS`). `Config.ServesTLS()` also turns the cookie `Secure`.
+`pkg/tlscert` keeps an ECDSA P-256 certificate in `<ATTACHMENTS_DIR>/tls` (the one directory
+the pod persists; no extra flag), valid one year, reused while it has more than 30 days left and
+names exactly the wanted hosts (`localhost`, `127.0.0.1`, `::1`, the `PUBLIC_URL` host),
+otherwise replaced. `storage.TLSDir` (`tls`) is reserved in the file store: `List` skips it, so the orphan check
+(`lanes files --delete`) cannot delete the private key. A given certificate is loaded once at start; reloading on change is left
+out until someone needs it. Plain HTTP and HTTPS on one port, or a redirect port, are not
+offered.
+
 ## Known limitations
 
 Accepted for now (low impact, found in review 2026-12-15):

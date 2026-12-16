@@ -45,7 +45,7 @@ cat "$backup/manifest.txt"
 
 mkdir -p "$files_dir"
 users=$(psql_value "SELECT CASE WHEN to_regclass('public.users') IS NULL THEN 0 ELSE (SELECT count(*) FROM public.users) END")
-stored_files=$(podman unshare find "$files_dir" -type f | wc -l)
+stored_files=$(podman unshare find "$files_dir" \( -path "$files_dir/tls" -o -path "$files_dir/tmp" \) -prune -o -type f -print | wc -l)
 if [ "$users" != 0 ] || [ "$stored_files" != 0 ]; then
   [ -n "$force" ] || die "the target is not empty ($users users, $stored_files files in $files_dir); nothing was changed. Use --force (make restore FORCE=1) to replace it"
   echo "replacing $users users and $stored_files files (--force)"

@@ -18,6 +18,8 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | empty | SMTP login; no username means no authentication |
 | `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
 | `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
+| `TLS_SELF_SIGNED` (`--tls-self-signed`) | `false` | Lanes serves HTTPS itself with a self-signed certificate; see [Serving HTTPS yourself](#serving-https-yourself) |
+| `TLS_CERT`, `TLS_KEY` | empty | Serve HTTPS with this certificate chain and private key (PEM files) instead |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
 | `TRUSTED_PROXIES` | empty (the pod sets loopback) | Comma separated IP addresses and CIDR ranges of the reverse proxies in front of Lanes; their `X-Forwarded-For` is believed, so rate limits and logs see the real client; see [Client address](#client-address) |
 | `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
@@ -89,6 +91,18 @@ http:
   services:
     lanes: { loadBalancer: { servers: [{ url: "http://127.0.0.1:8000" }] } }
 ```
+
+**Serving HTTPS yourself.** Without a reverse proxy, `lanes serve --tls-self-signed` (or
+`TLS_SELF_SIGNED=true`) answers HTTPS on `LISTEN_ADDR`. The certificate names `localhost`,
+`127.0.0.1`, `::1` and the host of `PUBLIC_URL`; set `PUBLIC_URL` to the address people use,
+or the browser also complains about the name. It is made on the first start and kept in the
+`tls` folder of `ATTACHMENTS_DIR`, so the browser's exception survives restarts; it is renewed
+30 days before it expires (certificates last a year) and made again when the host changes.
+For a certificate browsers trust, pass `--tls-cert` and `--tls-key` (PEM files, read at start,
+restart to renew) instead; the two ways exclude each other. Serving TLS gives HTTP/2 (browsers
+then use one connection for all requests and event streams) and makes the session cookie
+`Secure`. The pod and compose setups keep serving plain HTTP behind nginx and are unchanged.
+HTTPS and plain HTTP are not served on the same port.
 
 **Client address.** Rate limits and the request log count clients by address. nginx adds the
 address it sees to `X-Forwarded-For`; behind another reverse proxy (Traefik, Caddy, ...) that

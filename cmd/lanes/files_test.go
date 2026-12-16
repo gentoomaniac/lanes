@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 	"github.com/gentoomaniac/lanes/pkg/storage"
+	"github.com/gentoomaniac/lanes/pkg/tlscert"
 )
 
 func TestFilesListsAndDeletesOrphans(t *testing.T) {
@@ -78,5 +80,29 @@ func TestFilesListsAndDeletesOrphans(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "freed 8 bytes") {
 		t.Errorf("output does not report the freed bytes:\n%s", &out)
+	}
+}
+
+// The TLS key lives in the attachments directory; deleting orphans must never take it.
+func TestFilesDeleteKeepsTheTLSCertificate(t *testing.T) {
+	pool := dbtest.New(t)
+	dir := t.TempDir()
+	store, err := storage.NewFilesystem(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tlscert.Load(filepath.Join(dir, storage.TLSDir), []string{"localhost"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runFiles(t.Context(), &out, pool, store, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), storage.TLSDir) {
+		t.Errorf("the TLS files are reported:\n%s", &out)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, storage.TLSDir, "*"))
+	if err != nil || len(files) != 2 {
+		t.Errorf("TLS files after --delete: %v (%v)", files, err)
 	}
 }

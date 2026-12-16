@@ -20,6 +20,9 @@ const (
 	// tempDir collects uploads in progress. It lives under the root so that the final rename
 	// stays on one filesystem.
 	tempDir = "tmp"
+	// TLSDir holds the server's own TLS certificate and private key. It is not a stored file, so
+	// List leaves it out and `lanes files --delete` can never take it for an orphan.
+	TLSDir = "tls"
 )
 
 // keyPattern is what Filesystem generates; anything else is refused before it touches a path.
@@ -166,8 +169,14 @@ type Listed struct {
 func (f *Filesystem) List() ([]Listed, error) {
 	var files []Listed
 	err := filepath.WalkDir(f.root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.Type().IsRegular() {
+		if err != nil {
 			return err
+		}
+		if entry.IsDir() && path == filepath.Join(f.root, TLSDir) {
+			return filepath.SkipDir
+		}
+		if !entry.Type().IsRegular() {
+			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {

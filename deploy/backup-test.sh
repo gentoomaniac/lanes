@@ -104,7 +104,11 @@ grep -q "damaged" "$scratch/damaged.log" || fail "damaged backup: wrong message:
 [ "$(podman inspect -f '{{.State.Running}}' "$pod_b-server")" = true ] || fail "a damaged backup stopped the server"
 check "damaged backup refused before any change"
 
-# The real restore into the fresh pod B, whose server has already migrated an empty database.
+# A server started with --tls-self-signed has made its certificate by now; that is not data.
+podman unshare sh -c 'mkdir -p "$1/tls" && echo cert > "$1/tls/self-signed.crt"' sh "$scratch/files-$pod_b"
+
+# The real restore into the fresh pod B, whose server has already migrated an empty database
+# and holds a certificate: the restore counts neither as data, so it needs no --force.
 LANES_POD=$pod_b deploy/restore.sh "$backup"
 wait_healthy "$pod_b"
 cp "$scratch/jar-$pod_a" "$scratch/jar-$pod_b" # the sessions are in the database, so A's cookie works in B

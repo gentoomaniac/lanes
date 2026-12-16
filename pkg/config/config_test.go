@@ -44,3 +44,27 @@ func TestSecureCookies(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckTLS(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     config.Config
+		invalid bool
+		secure  bool
+	}{
+		{"off", config.Config{}, false, false},
+		{"self-signed", config.Config{TLSSelfSigned: true}, false, true},
+		{"certificate pair", config.Config{TLSCert: "c.pem", TLSKey: "k.pem"}, false, true},
+		{"certificate without key", config.Config{TLSCert: "c.pem"}, true, true},
+		{"key without certificate", config.Config{TLSKey: "k.pem"}, true, false},
+		{"both ways", config.Config{TLSSelfSigned: true, TLSCert: "c.pem", TLSKey: "k.pem"}, true, true},
+	}
+	for _, test := range tests {
+		if err := test.cfg.CheckTLS(); (err != nil) != test.invalid {
+			t.Errorf("%s: CheckTLS = %v, want invalid %v", test.name, err, test.invalid)
+		}
+		if got := test.cfg.SecureCookies(); got != test.secure {
+			t.Errorf("%s: SecureCookies = %v, want %v", test.name, got, test.secure)
+		}
+	}
+}
