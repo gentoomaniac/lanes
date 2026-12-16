@@ -225,6 +225,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		s.startLinkPreviewWorkers(ctx)
 		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })
 		s.workers.start("audit log cleanup", func() { s.cleanUpAuditLog(ctx) })
+		s.workers.start("draft attachment cleanup", func() { s.cleanUpDraftAttachments(ctx) })
 	}
 	s.registerRoutes()
 	s.registerServerMetrics()

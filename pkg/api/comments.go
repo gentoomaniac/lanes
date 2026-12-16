@@ -20,6 +20,8 @@ type comment struct {
 	Body        string     `json:"body"`
 	CreatedAt   time.Time  `json:"created_at"`
 	EditedAt    *time.Time `json:"edited_at"`
+	// Attachments are the files added from this comment's box, filled in after the query.
+	Attachments []attachment `json:"attachments" db:"-"`
 }
 
 var commentQuery = `SELECT co.id, co.user_id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, co.body, co.created_at, co.edited_at
@@ -71,7 +73,44 @@ func (s *Server) cardComments(ctx context.Context, cardID string, before *string
 	}
 	slices.Reverse(comments)
 	page.Comments = comments
+	if err := s.loadCommentAttachments(ctx, comments); err != nil {
+		return commentPage{}, err
+	}
 	return page, nil
+}
+
+// loadCommentAttachments fills Attachments of the comments, oldest file first.
+func (s *Server) loadCommentAttachments(ctx context.Context, comments []comment) error {
+	ids := make([]string, len(comments))
+	for i, c := range comments {
+		ids[i] = c.ID
+	}
+	byComment, err := s.attachmentsOfComments(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for i := range comments {
+		comments[i].Attachments = byComment[comments[i].ID]
+		if comments[i].Attachments == nil {
+			comments[i].Attachments = []attachment{}
+		}
+	}
+	return nil
+}
+
+// attachmentsOfComments returns the files of the comments with the given ids, by comment id.
+func (s *Server) attachmentsOfComments(ctx context.Context, commentIDs []string) (map[string][]attachment, error) {
+	rows, err := s.db.Query(ctx,
+		`SELECT `+attachmentColumns+` FROM attachments WHERE comment_id = ANY($1::uuid[]) ORDER BY created_at, id`, commentIDs)
+	if err != nil {
+		return nil, err
+	}
+	attachments, err := pgx.CollectRows(rows, pgx.RowToStructByPos[attachment])
+	byComment := map[string][]attachment{}
+	for _, a := range attachments {
+		byComment[*a.CommentID] = append(byComment[*a.CommentID], a)
+	}
+	return byComment, err
 }
 
 func (s *Server) listComments(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -103,16 +142,20 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	body, err := readCommentBody(r)
+	request, err := readCommentRequest(r)
 	if err != nil {
 		return err
 	}
+	body := request.Body
 	var commentID string
 	mentioned := mentionedUserIDs(body)
 	err = s.inBoardTxWithUsers(r.Context(), boardID, append([]string{me.ID}, mentioned...), func(tx pgx.Tx) error {
 		err := tx.QueryRow(r.Context(), `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, $3) RETURNING id`,
 			cardID, me.ID, body).Scan(&commentID)
 		if err != nil {
+			return err
+		}
+		if err := claimDrafts(r.Context(), tx, commentID, cardID, me.ID, request.AttachmentIDs); err != nil {
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
@@ -139,16 +182,21 @@ func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	body, err := readCommentBody(r)
+	request, err := readCommentRequest(r)
 	if err != nil {
 		return err
 	}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1`, commentID, body)
+		var cardID string
+		err := tx.QueryRow(r.Context(), `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1 RETURNING card_id`,
+			commentID, request.Body).Scan(&cardID)
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
+		if err := claimDrafts(r.Context(), tx, commentID, cardID, me.ID, request.AttachmentIDs); err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		return err
@@ -165,8 +213,14 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
+	var keys []string
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), `DELETE FROM comments WHERE id = $1`, commentID)
+		// The rows would go with the comment, but their files need removing after the commit.
+		var err error
+		if keys, err = deleteAttachmentRows(r.Context(), tx, `comment_id = $1`, commentID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `DELETE FROM comments WHERE id = $1`, commentID)
 		if err != nil {
 			return err
 		}
@@ -175,6 +229,7 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
+	s.removeFiles(r.Context(), keys)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -197,17 +252,53 @@ func (s *Server) requireOwnComment(r *http.Request, me *user, commentID string) 
 
 type commentRequest struct {
 	Body string `json:"body"`
+	// AttachmentIDs are drafts the author uploaded for this card (draft=true); they become files of the comment.
+	AttachmentIDs []string `json:"attachment_ids"`
 }
 
-func readCommentBody(r *http.Request) (string, error) {
-	var body commentRequest
-	if err := readJSON(r, &body); err != nil {
-		return "", err
+// maxCommentAttachmentsPerSave keeps one request small; there is no other limit on a comment's files.
+const maxCommentAttachmentsPerSave = 20
+
+func readCommentRequest(r *http.Request) (commentRequest, error) {
+	var request commentRequest
+	if err := readJSON(r, &request); err != nil {
+		return commentRequest{}, err
 	}
-	if strings.TrimSpace(body.Body) == "" {
-		return "", badRequest("body is required")
+	if strings.TrimSpace(request.Body) == "" {
+		return commentRequest{}, badRequest("body is required")
 	}
-	return body.Body, nil
+	if len(request.AttachmentIDs) > maxCommentAttachmentsPerSave {
+		return commentRequest{}, badRequest("too many attachment_ids")
+	}
+	return request, nil
+}
+
+// claimDrafts makes the drafts the comment's files. Only the author's own drafts of this very
+// card qualify: the update matches on all three, so another user's upload, a file of another
+// card or board, a card or comment file and an unknown id all fail the same way. The caller
+// holds the board lock, and the row locks of the update make a draft go to one comment only.
+func claimDrafts(ctx context.Context, tx pgx.Tx, commentID, cardID, authorID string, draftIDs []string) error {
+	draftIDs = slices.Compact(slices.Sorted(slices.Values(draftIDs)))
+	if len(draftIDs) == 0 {
+		return nil
+	}
+	invalid := badRequest("attachment_ids must be your own uploads for this card (draft=true) that no comment has taken yet")
+	for _, id := range draftIDs {
+		if _, err := parseID(id); err != nil {
+			return invalid
+		}
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE attachments SET comment_id = $1, is_draft = false
+		 WHERE id = ANY($2::uuid[]) AND is_draft AND card_id = $3 AND uploaded_by = $4`,
+		commentID, draftIDs, cardID, authorID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != int64(len(draftIDs)) {
+		return invalid
+	}
+	return nil
 }
 
 func (s *Server) writeComment(w http.ResponseWriter, r *http.Request, status int, commentID string) error {
@@ -221,6 +312,9 @@ func (s *Server) writeComment(w http.ResponseWriter, r *http.Request, status int
 	}
 	one := []comment{saved}
 	if err := s.attachCommentBots(r.Context(), one); err != nil {
+		return err
+	}
+	if err := s.loadCommentAttachments(r.Context(), one); err != nil {
 		return err
 	}
 	writeJSON(w, status, one[0])

@@ -103,6 +103,8 @@ type apiCardDetail struct {
 		UserName  string `json:"user_name"`
 		Body      string `json:"body"`
 		CreatedAt string `json:"created_at"`
+		// Attachments are the files added through the comment box.
+		Attachments []attachmentOut `json:"attachments"`
 	} `json:"comments"`
 	Attachments []struct {
 		ID          string `json:"id"`

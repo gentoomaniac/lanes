@@ -215,6 +215,8 @@ type commentOut struct {
 	Author string `json:"author"`
 	At     string `json:"at"`
 	Body   string `json:"body"`
+	// Attachments are files added with the comment, as people see them under it.
+	Attachments []attachmentOut `json:"attachments,omitempty"`
 }
 
 type cardLinkOut struct {
@@ -283,7 +285,7 @@ func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
 	}
 	comments := card.Comments[max(0, len(card.Comments)-maxComments):]
 	for _, cm := range comments {
-		out.Comments = append(out.Comments, commentOut{ID: cm.ID, Author: cm.UserName, At: cm.CreatedAt, Body: cm.Body})
+		out.Comments = append(out.Comments, commentOut{ID: cm.ID, Author: cm.UserName, At: cm.CreatedAt, Body: cm.Body, Attachments: cm.Attachments})
 	}
 	for _, l := range links {
 		out.Links = append(out.Links, cardLinkOut{
