@@ -397,26 +397,13 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	// card in the opposite order.
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if body.CoverAttachmentID.Value != nil {
-			coverID, idErr := parseID(*body.CoverAttachmentID.Value)
-			isCoverImage := false
-			if idErr == nil {
-				err := tx.QueryRow(r.Context(),
-					`SELECT EXISTS (SELECT 1 FROM attachments WHERE id = $1 AND card_id = $2 AND comment_id IS NULL AND NOT is_draft AND content_type = ANY($3))`,
-					coverID, cardID, inlineTypeList()).Scan(&isCoverImage)
-				if err != nil {
-					return err
-				}
-			}
-			if !isCoverImage {
-				return badRequest("cover_attachment_id must be an image attached to this card")
+			coverID, err := coverImageOf(r.Context(), tx, cardID, *body.CoverAttachmentID.Value)
+			if err != nil {
+				return err
 			}
 			body.CoverAttachmentID.Value = &coverID
 		}
-		var before struct {
-			dueAt       *time.Time
-			description string
-			archived    bool
-		}
+		var before cardBeforePatch
 		err := tx.QueryRow(r.Context(), `SELECT due_at, description, archived FROM cards WHERE id = $1`, cardID).
 			Scan(&before.dueAt, &before.description, &before.archived)
 		if err != nil {
@@ -447,34 +434,13 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		if err != nil {
 			return err
 		}
-		record := func(kind activityKind, data map[string]any) error {
-			return recordActivity(r.Context(), tx, activityEntry{
-				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: kind, Data: data,
-			})
-		}
 		if body.Title != nil || body.Description != nil {
 			if err := refreshCardLinks(r.Context(), tx, cardID); err != nil {
 				return err
 			}
 		}
-		if body.Archived != nil && *body.Archived != before.archived {
-			kind := activityCardRestored
-			if *body.Archived {
-				kind = activityCardArchived
-			}
-			if err := record(kind, map[string]any{}); err != nil {
-				return err
-			}
-		}
-		if body.DueAt.Set && !sameInstant(before.dueAt, body.DueAt.Value) {
-			if err := record(activityCardDueChanged, map[string]any{"from": before.dueAt, "to": body.DueAt.Value}); err != nil {
-				return err
-			}
-		}
-		if body.Description != nil && *body.Description != before.description {
-			if err := record(activityCardDescriptionChanged, map[string]any{}); err != nil {
-				return err
-			}
+		if err := recordCardChanges(r.Context(), tx, boardID, cardID, me.ID, body, before); err != nil {
+			return err
 		}
 		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardUpdated, CardID: cardID}); err != nil {
 			return err
@@ -487,6 +453,59 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 	s.queueCardPreviews(r.Context(), cardID)
 	writeJSON(w, http.StatusOK, saved)
+	return nil
+}
+
+// coverImageOf returns the normalised id of the cover attachment, which must be an image
+// attached to the card itself (not to one of its comments, and no draft).
+func coverImageOf(ctx context.Context, tx pgx.Tx, cardID, rawAttachmentID string) (string, error) {
+	coverID, idErr := parseID(rawAttachmentID)
+	isCoverImage := false
+	if idErr == nil {
+		err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM attachments WHERE id = $1 AND card_id = $2 AND comment_id IS NULL AND NOT is_draft AND content_type = ANY($3))`,
+			coverID, cardID, inlineTypeList()).Scan(&isCoverImage)
+		if err != nil {
+			return "", err
+		}
+	}
+	if !isCoverImage {
+		return "", badRequest("cover_attachment_id must be an image attached to this card")
+	}
+	return coverID, nil
+}
+
+// cardBeforePatch is what patchCard compares the new values with for the activity feed.
+type cardBeforePatch struct {
+	dueAt       *time.Time
+	description string
+	archived    bool
+}
+
+// recordCardChanges writes an activity entry for each change in the patch that the feed shows.
+func recordCardChanges(ctx context.Context, tx pgx.Tx, boardID, cardID, actorID string, body patchCardRequest, before cardBeforePatch) error {
+	record := func(kind activityKind, data map[string]any) error {
+		return recordActivity(ctx, tx, activityEntry{
+			BoardID: &boardID, CardID: &cardID, ActorID: actorID, Kind: kind, Data: data,
+		})
+	}
+	if body.Archived != nil && *body.Archived != before.archived {
+		kind := activityCardRestored
+		if *body.Archived {
+			kind = activityCardArchived
+		}
+		if err := record(kind, map[string]any{}); err != nil {
+			return err
+		}
+	}
+	if body.DueAt.Set && !sameInstant(before.dueAt, body.DueAt.Value) {
+		if err := record(activityCardDueChanged, map[string]any{"from": before.dueAt, "to": body.DueAt.Value}); err != nil {
+			return err
+		}
+	}
+	if body.Description != nil && *body.Description != before.description {
+		return record(activityCardDescriptionChanged, map[string]any{})
+	}
 	return nil
 }
 
