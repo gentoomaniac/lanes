@@ -8,6 +8,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `LISTEN_ADDR` | `:8000` | Address the HTTP server listens on |
 | `COOKIE_SECURE` | `false` | Mark the session cookie Secure (set `true` behind HTTPS) |
 | `ATTACHMENTS_DIR` | `/var/lib/lanes/files` | Directory where uploaded files are stored |
+| `MIN_FREE_DISK_MB` | `512` | Free space that uploads must leave on the filesystem of `ATTACHMENTS_DIR`. A file that would leave less is refused with `507 Insufficient Storage` ("the server is low on disk space ..."); `0` turns the check off. Applies to every write to the file store (attachments, photos, avatars, link preview pictures, Trello imports) |
 | `MAX_UPLOAD_MB` | `25` | Initial largest accepted upload in megabytes. Instance admins change it (1 to 1024) in the server settings, and the stored value wins |
 | `REGISTRATION_MODE` | `open` | Initial registration mode: `open`, `invite` or `admin`. Instance admins change it later in the server settings, and the stored value wins. The first account can always register |
 | `REGISTRATION_OPEN` | `true` | Deprecated: `false` means `REGISTRATION_MODE=admin`; `REGISTRATION_MODE` wins when both are set |

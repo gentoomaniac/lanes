@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 	"time"
 )
 
@@ -27,14 +28,43 @@ var keyPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // Filesystem stores files below a root directory as <root>/<first two key characters>/<key>.
 type Filesystem struct {
 	root string
+	// minFreeBytes is the free space on the filesystem that Put leaves alone; 0 turns the check off.
+	minFreeBytes uint64
+	// freeBytes reports the free space of the filesystem of a directory; tests replace it.
+	freeBytes func(dir string) (uint64, error)
 }
 
-// NewFilesystem returns a store rooted at dir, creating it if needed.
-func NewFilesystem(dir string) (*Filesystem, error) {
+// NewFilesystem returns a store rooted at dir, creating it if needed. Put refuses files that
+// would leave less than minFreeBytes of free space on the filesystem (0 disables the check).
+func NewFilesystem(dir string, minFreeBytes uint64) (*Filesystem, error) {
 	if err := os.MkdirAll(filepath.Join(dir, tempDir), 0o750); err != nil {
 		return nil, fmt.Errorf("create storage directory: %w", err)
 	}
-	return &Filesystem{root: dir}, nil
+	return &Filesystem{root: dir, minFreeBytes: minFreeBytes, freeBytes: freeDiskBytes}, nil
+}
+
+// freeDiskBytes is the space an unprivileged process can still use on the filesystem of dir.
+func freeDiskBytes(dir string) (uint64, error) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(dir, &stat); err != nil {
+		return 0, err
+	}
+	return stat.Bavail * uint64(stat.Bsize), nil
+}
+
+// checkFreeSpace fails with ErrInsufficientStorage when less than the minimum is free.
+func (f *Filesystem) checkFreeSpace() error {
+	if f.minFreeBytes == 0 {
+		return nil
+	}
+	free, err := f.freeBytes(f.root)
+	if err != nil {
+		return err
+	}
+	if free < f.minFreeBytes {
+		return ErrInsufficientStorage
+	}
+	return nil
 }
 
 func (f *Filesystem) path(key string) (string, error) {
@@ -45,6 +75,11 @@ func (f *Filesystem) path(key string) (string, error) {
 }
 
 func (f *Filesystem) Put(ctx context.Context, data io.Reader, maxBytes int64, _ string) (Stored, error) {
+	// The size is unknown up front, so check before writing (cheap refusal of a full disk) and
+	// again after (this very file may have used up the margin).
+	if err := f.checkFreeSpace(); err != nil {
+		return Stored{}, err
+	}
 	tmp, err := os.CreateTemp(filepath.Join(f.root, tempDir), "upload-*")
 	if err != nil {
 		return Stored{}, err
@@ -59,6 +94,9 @@ func (f *Filesystem) Put(ctx context.Context, data io.Reader, maxBytes int64, _ 
 	}
 	if size > maxBytes {
 		return Stored{}, ErrTooLarge
+	}
+	if err := f.checkFreeSpace(); err != nil {
+		return Stored{}, err
 	}
 
 	raw := make([]byte, keyBytes)

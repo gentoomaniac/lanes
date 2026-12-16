@@ -198,7 +198,7 @@ func TestShutdownClosesAConnectionThatSentNoRequest(t *testing.T) {
 func TestShutdownEndsALiveEventStream(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.New(t)
-	store, err := storage.NewFilesystem(t.TempDir())
+	store, err := storage.NewFilesystem(t.TempDir(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

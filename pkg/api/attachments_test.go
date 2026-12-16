@@ -7,14 +7,20 @@ import (
 	"image/png"
 	"io"
 	"io/fs"
+	"math"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/gentoomaniac/lanes/pkg/api"
+	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/storage"
 )
 
 func TestConcurrentBoardPhotosLeaveAConsistentSetOfPhotos(t *testing.T) {
@@ -349,5 +355,27 @@ func TestDeletingThingsDeletesTheirFiles(t *testing.T) {
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+f.boardID, nil)
 	if got := storedFiles(f.e); got != 0 {
 		t.Errorf("deleting a board left %d files", got)
+	}
+}
+
+func TestUploadRefusedWhenTheDiskIsFull(t *testing.T) {
+	t.Parallel()
+	f := newAttachmentFixture(t)
+	// A second server on the same database whose store wants more free space than any disk has.
+	fullStore, err := storage.NewFilesystem(t.TempDir(), math.MaxUint64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := httptest.NewServer(api.New(t.Context(), f.e.pool, config.Config{MaxUploadMB: 1}, fullStore))
+	t.Cleanup(full.Close)
+	owner := *f.owner
+	owner.url = full.URL
+
+	status, body := owner.upload("/api/cards/"+f.cardID+"/attachments", "a.txt", []byte("hello"))
+	if status != http.StatusInsufficientStorage {
+		t.Fatalf("upload to a full disk: %d, want 507", status)
+	}
+	if message, _ := body["error"].(string); !strings.Contains(message, "disk space") {
+		t.Errorf("error %q does not name the problem", message)
 	}
 }

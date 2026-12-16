@@ -90,7 +90,7 @@ func main() {
 	case "migrate":
 		log.Info().Msg("migrations are up to date")
 	default:
-		store, err := storage.NewFilesystem(args.AttachmentsDir)
+		store, err := storage.NewFilesystem(args.AttachmentsDir, uint64(args.MinFreeDiskMB)<<20)
 		ctx.FatalIfErrorf(err)
 		err = serve(runCtx, pool, store)
 		if errors.Is(err, errShutdownDeadline) {

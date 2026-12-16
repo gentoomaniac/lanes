@@ -41,7 +41,7 @@ func TestAvatarSlotsGiveUpWithServiceUnavailableWhenFull(t *testing.T) {
 func TestReplaceAvatarRechecksTheCallerInsideTheTransaction(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.New(t)
-	store, err := storage.NewFilesystem(t.TempDir())
+	store, err := storage.NewFilesystem(t.TempDir(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestStalledUploadsDoNotBlockOtherUsers(t *testing.T) {
 	avatarUploadTimeout = 500 * time.Millisecond
 	t.Cleanup(func() { avatarUploadTimeout = 30 * time.Second })
 	pool := dbtest.New(t)
-	store, err := storage.NewFilesystem(t.TempDir())
+	store, err := storage.NewFilesystem(t.TempDir(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
