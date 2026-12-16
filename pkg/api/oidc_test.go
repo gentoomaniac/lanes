@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"cmp"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -130,6 +131,8 @@ func signToken(key *rsa.PrivateKey, claims map[string]any) string {
 type oidcEnv struct {
 	*env
 	idp *fakeIdP
+	// provider is the provider the helpers log in with; empty is the generic one.
+	provider string
 }
 
 func newOIDCEnv(t *testing.T) *oidcEnv {
@@ -158,7 +161,7 @@ type loginOptions struct {
 // parameters of the redirect and returns a code for them with the callback's address.
 func (e *oidcEnv) startLogin(t *testing.T, b *client, opts loginOptions) (callback string) {
 	t.Helper()
-	query := url.Values{"provider": {"oidc"}}
+	query := url.Values{"provider": {cmp.Or(e.provider, "oidc")}}
 	for name, values := range opts.query {
 		query[name] = values
 	}

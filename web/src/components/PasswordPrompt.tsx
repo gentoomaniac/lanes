@@ -46,10 +46,13 @@ function PasswordDialog({ onConfirmed, onCancel }: { onConfirmed: () => void; on
   useEffect(() => {
     api.get<Identities>("/me/identities").then(setIdentities, () => {});
   }, []);
-  const provider = identities?.identities.find((identity) => identity.is_current);
+  const provider = identities?.identities.find((identity) => identity.is_current && identity.can_confirm_identity);
   const confirmWithProvider = async () => {
     try {
-      const { url } = await api.post<{ url: string }>("/me/sudo/oidc", { next: window.location.pathname + window.location.search });
+      const { url } = await api.post<{ url: string }>("/me/sudo/oidc", {
+        next: window.location.pathname + window.location.search,
+        provider: provider?.provider,
+      });
       window.location.assign(url);
     } catch (e) {
       setError(errorMessage(e));

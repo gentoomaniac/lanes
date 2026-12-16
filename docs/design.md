@@ -983,11 +983,28 @@ Local email and password accounts stay as the fallback and the only way to make 
 Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries are
 `github.com/coreos/go-oidc/v3` (discovery, JWKS, ID token checks) and `golang.org/x/oauth2`.
 
-- **Providers.** `oidcProviderID = "oidc"` is the only one today. `login_providers` of
-  `GET /api/auth/registration` lists `{id, name}` of the configured ones, the start endpoint takes
-  `provider=`, and the identity table is keyed by the provider id, so Google (OIDC with fixed
-  endpoints) and GitHub (OAuth2, own adapter) become more providers with their own settings
-  rather than a change of the tables or the login page.
+- **Providers.** `oidc` (generic) and `google`; GitHub is planned.
+  `login_providers` of `GET /api/auth/registration` lists `{id, name}` of the configured ones, the
+  start endpoint takes `provider=`, and the identity table is keyed by the provider id. Each
+  provider is configured on its own and all share one callback address: the login row (found by
+  the cookie) says which provider the callback belongs to. `providerSettings`
+  (pkg/api/login_providers.go) is what the flow needs of any of them. No migration was needed to
+  add Google: the tables already had the provider column.
+- **Google** is the generic flow with the fixed issuer `https://accounts.google.com`
+  (`defaultGoogleIssuer`; tests replace it through `Options.GoogleIssuer`), scopes
+  `openid email profile` and the name `Google`. Only the client id and secret are settings
+  (`google_client_id`, `google_client_secret`, answered with `google_client_secret_set`,
+  `google_env_fields` and `google_enabled`; environment `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET`), with the same rules as the generic ones: the environment wins per
+  field, the secret is write-only, changing needs sudo and drops the pending logins of that
+  provider. Unlike the generic provider the secret is required (Google issues one to web
+  clients), and without it the button stays away. The security rules are the generic ones
+  (verified email, `link_required`, issuer scoping, `auth_time` freshness). If Google leaves the
+  `auth_time` out, a login is a plain session and a re-authentication fails, so the person
+  confirms with a password.
+- **Audit.** The events of the flow (`auth.login` and `auth.oidc_failed`, `account.registered`,
+  `oidc.linked`, `oidc.unlinked`, and `sudo` by re-authentication) carry `provider` in their
+  details; a refusal before the provider is known has an empty one.
 - **Settings.** Issuer address, client id, client secret, button name (default `SSO`) and scopes
   (default `openid email profile`, must include `openid`), as the `oidc_*` fields of
   `GET/PATCH /api/admin/settings` (own "Single sign-on" tab) or the environment variables
@@ -1017,7 +1034,8 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
 - **Purposes.** A started login has a purpose, kept in `oidc_logins`: `login` (the start
   endpoint above), `link` (`POST /api/me/identities/{provider}/link`: a logged-in user adds the
   provider's account; needs sudo mode) and `reauth` (`POST /api/me/sudo/oidc`: opens the sudo window
-  by signing in again). Both POSTs return `{url}`, the provider's sign-in address, and bind the
+  by signing in again). The re-authentication takes `provider` in its body (default `oidc`;
+  a provider that cannot confirm an identity is refused with 409). Both POSTs return `{url}`, the provider's sign-in address, and bind the
   row to the user of the session; the callback only acts if that session still exists, and the
   cookie binds it to the browser. A re-authentication asks the provider for `prompt=login` and
   `max_age=0`, and the callback needs an `auth_time` that is fresh (at most 5 minutes old and at
@@ -1087,7 +1105,7 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   `oidcByAddress`, in memory like the others); the discovery request has a 10 second timeout.
   The provider's address is set by an instance admin and may be internal (a Keycloak on the LAN),
   so unlike link previews it is not checked against private addresses.
-- **Not built:** Google, GitHub, single logout, group claims.
+- **Not built:** GitHub, single logout, group claims.
 
 ## Metrics, audit log and board activity (planned)
 
