@@ -172,7 +172,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
-| `GET /api/me/files` | the caller's own uploads that count against the quota, see "Storage page and my files" |
+| `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
 | `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
@@ -2434,6 +2434,34 @@ Asked for by the user on 2026-12-16 ("how can a user clean up their files?"): th
   access, the library's managers for a photo), so the page never offers more than the card, chat
   or photo picker does; for a place the user cannot read, the uploader may delete the file, which
   is the one right this page adds.
+- **Delete.** `DELETE /api/me/files/{source}/{id}` (`source` as in the list: `attachment`,
+  `chat_file`, `background_photo`) deletes one of the caller's own files. It runs the list's own
+  `can_delete` test inside the transaction (`requireMyFileDeletable`), under the locks of the
+  file's own delete (board lock, the channel's team or board, the photo's team), so it never
+  allows more than the list offered; somebody else's file or an unknown id is `404`, a file the
+  caller may see but not delete `403`. The existing per-file endpoints are unchanged (they remove
+  the row, and a comment text that refers to the file shows a broken link).
+- **Tombstones** (user, 2026-12-17: a deleted file leaves "Deleted file" / "Deleted image" where it
+  appeared). A card attachment, a comment's file and a chat message's file are not removed but
+  kept as a tombstone row: migration 00045 adds `deleted_at` to `attachments` and `chat_files`,
+  makes `storage_key` nullable, and a check ties them together (`deleted_at` set means no key
+  and `size_bytes` 0). So the stored file is removed after the commit, the quota (a sum of
+  `size_bytes`) is freed with no extra rule, `lanes files` skips the NULL keys, and nothing
+  about the file is kept but its name and type, which the readers of that card, comment or
+  message could see before. The tombstone shows as `is_deleted: true` in the `attachments` of a
+  card or comment and the `files` of a message, with the original name and type and
+  `size_bytes` 0; the card's `attachment_count` and its cover ignore it (a cover that is deleted
+  is cleared). Its download is `410` for those who may read the place (the same access check as
+  for the file; a non-member still gets `404` and a visitor `401`, so the id tells nothing new).
+  The editors who could delete the attachment may dismiss the placeholder with
+  `DELETE /api/attachments/{id}` (a chat placeholder, its uploader, with
+  `DELETE /api/chat/files/{id}`). To keep placeholders from growing without bound, the oldest
+  placeholders of a card, comment or message beyond 20 are removed whenever a new one is made
+  (`maxPlaceholdersPerParent`). A draft was never shown anywhere and is removed without a
+  trace. A board photo is removed too: the boards that use it get the default background (the
+  page, unlike `DELETE /api/background-photos/{id}`, does not refuse a photo in use) and a
+  `board.updated` event; they are locked with the transaction, and a board that takes the photo
+  meanwhile makes it `409`.
 
 ## Avatars
 

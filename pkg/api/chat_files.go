@@ -20,9 +20,10 @@ type chatFile struct {
 	ContentType string    `json:"content_type"`
 	SizeBytes   int64     `json:"size_bytes"`
 	CreatedAt   time.Time `json:"created_at"`
+	IsDeleted   bool      `json:"is_deleted" doc:"A file its uploader cleaned up: only the name and type are left, as a placeholder; there is nothing to download."`
 }
 
-const chatFileColumns = `id, filename, content_type, size_bytes, created_at`
+const chatFileColumns = `id, filename, content_type, size_bytes, created_at, deleted_at IS NOT NULL`
 
 func (s *Server) registerChatFileRoutes() {
 	s.routeUpload("POST /api/chat/channels/{id}/files", s.uploadChatFile)
@@ -62,7 +63,7 @@ func (s *Server) uploadChatFile(w http.ResponseWriter, r *http.Request, me *user
 			`INSERT INTO chat_files (channel_id, filename, content_type, size_bytes, storage_key, uploaded_by)
 			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+chatFileColumns,
 			channelID, upload.Filename, upload.ContentType, upload.Size, upload.Key, me.ID).
-			Scan(&created.ID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.CreatedAt)
+			Scan(&created.ID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.CreatedAt, &created.IsDeleted)
 	})
 	if err != nil {
 		s.removeFiles(r.Context(), []string{upload.Key})
@@ -74,8 +75,9 @@ func (s *Server) uploadChatFile(w http.ResponseWriter, r *http.Request, me *user
 
 // chatFileRow is what the download and delete handlers decide on.
 type chatFileRow struct {
-	channelID, filename, contentType, key, uploaderID string
-	messageID                                         *string
+	channelID, filename, contentType, uploaderID string
+	key                                          *string // nil for a file that was cleaned up
+	messageID                                    *string
 }
 
 func (s *Server) loadChatFileRow(r *http.Request, fileID string) (chatFileRow, error) {
@@ -108,7 +110,10 @@ func (s *Server) downloadChatFile(w http.ResponseWriter, r *http.Request, me *us
 		}
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	return s.serveStoredFile(w, r, fileID, row.filename, row.contentType, row.key, false)
+	if row.key == nil {
+		return errFileDeleted
+	}
+	return s.serveStoredFile(w, r, fileID, row.filename, row.contentType, *row.key, false)
 }
 
 // deleteChatFile removes the uploader's draft, or a file of their own message. A message that
@@ -188,7 +193,8 @@ func (s *Server) deleteChatFile(w http.ResponseWriter, r *http.Request, me *user
 // deleteChatFileRows deletes the files matching the constant SQL condition (arguments as $1...)
 // and returns their storage keys, to pass to removeFiles once the transaction has committed.
 func deleteChatFileRows(ctx context.Context, tx pgx.Tx, where string, args ...any) ([]string, error) {
-	rows, err := tx.Query(ctx, `DELETE FROM chat_files WHERE `+where+` RETURNING storage_key`, args...)
+	rows, err := tx.Query(ctx,
+		`WITH gone AS (DELETE FROM chat_files WHERE `+where+` RETURNING storage_key) SELECT storage_key FROM gone WHERE storage_key IS NOT NULL`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +249,7 @@ func fillChatFiles(ctx context.Context, db querier, messages []chatMessage) erro
 		ids[i] = m.ID
 	}
 	rows, err := db.Query(ctx,
-		`SELECT f.message_id, f.id, f.filename, f.content_type, f.size_bytes, f.created_at
+		`SELECT f.message_id, f.id, f.filename, f.content_type, f.size_bytes, f.created_at, f.deleted_at IS NOT NULL
 		 FROM chat_files f JOIN chat_messages m ON m.id = f.message_id AND m.deleted_at IS NULL
 		 WHERE f.message_id = ANY($1::uuid[]) ORDER BY f.created_at, f.id`, ids)
 	if err != nil {
@@ -254,7 +260,7 @@ func fillChatFiles(ctx context.Context, db querier, messages []chatMessage) erro
 	for rows.Next() {
 		var messageID string
 		var f chatFile
-		if err := rows.Scan(&messageID, &f.ID, &f.Filename, &f.ContentType, &f.SizeBytes, &f.CreatedAt); err != nil {
+		if err := rows.Scan(&messageID, &f.ID, &f.Filename, &f.ContentType, &f.SizeBytes, &f.CreatedAt, &f.IsDeleted); err != nil {
 			return err
 		}
 		byMessage[messageID] = append(byMessage[messageID], f)
