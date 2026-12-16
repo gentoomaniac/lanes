@@ -254,3 +254,10 @@
    provider sign-in opens sudo, also "Confirm with <provider>" for SSO-only admins. Settings in
    the admin "Single sign-on" tab or `OIDC_*` env (env wins, secret write-only). Reviewed by
    Opus (two rounds) and GPT 6.1 Sol (three rounds).
+56. **Board activity view** (2026-12-16, the user's request: "the board owner can set what is
+   shown to whom"). The owner switches the activity on or off for editors (default on), viewers
+   and readers of public boards (default off); the owner always sees it. An Activity side panel
+   in the board menu lists the changes, newest first, paged, filterable by card and live. The
+   card feed, watcher change notifications and the archive's "archived by" follow the setting;
+   comments, mentions and notifications about you don't. Not kept offline. Reviewed by Sonnet
+   and GPT 6.1 Sol (two rounds).

@@ -10,10 +10,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    activity"). Security and admin events plus every setting change (server, board,
    team, account; old and new value), admin tab, retention setting. After the admin boards
    panel (its admin_* activity rows move here).
-3. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
-   whom"). Activity panel per board and card, visibility per editors / viewers / world set by
-   the owner. After notifications and board ownership and access.
-4. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+3. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
    "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
    Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
