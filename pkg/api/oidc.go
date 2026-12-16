@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5"
@@ -699,6 +700,8 @@ func (s *Server) createUserOfIdentity(ctx context.Context, tx pgx.Tx, provider p
 	if name == "" {
 		name, _, _ = strings.Cut(claims.Email, "@")
 	}
+	// The provider's name must not keep somebody from logging in, so it is cut, not refused.
+	name = strings.TrimSpace(string([]rune(name)[:min(utf8.RuneCountInString(name), maxUserNameRunes)]))
 	var userID string
 	err = tx.QueryRow(ctx, `INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id`,
 		claims.Email, name, noPasswordHash).Scan(&userID)

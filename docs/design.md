@@ -127,6 +127,7 @@ and the per-user settings `users.watch_created_boards`, `users.watch_created_car
 - `background` is a string: `color:#0079bf` or `gradient:<preset name>` or `image:<attachment id>` (an uploaded
   board photo, see "Attachments").
 - `theme` on users: `system|light|dark`.
+- **Display names** are at most 100 characters, trimmed (sign-up, profile, admin-created accounts: 400 above that; bots keep their 100 bytes; names from a login provider are cut instead, so that a long one never blocks a login). The `users_name_length` CHECK (migration 35) holds it for every path and cut the longer names that existed. The name is copied into every list that names an author, so it must stay small.
 
 ### Permissions
 
