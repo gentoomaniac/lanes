@@ -41,7 +41,7 @@ func TestSlowRequestBodiesAreCutOffAndLoginCountsBeforeReadingThem(t *testing.T)
 
 	// The unfinished login has used the address's only attempt already, so another login from
 	// the same address is throttled without waiting for the slow body.
-	time.Sleep(100 * time.Millisecond)
+	settle(t, "the server counts the unfinished login") // nothing marks the moment it has
 	if status, _ := e.newClient().send("POST", "/api/auth/login", obj{"email": "a@example.com", "password": "x"}, true, nil); status != http.StatusTooManyRequests {
 		t.Fatalf("a login while another one is still sending its body: %d", status)
 	}

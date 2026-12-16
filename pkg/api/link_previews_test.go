@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/linkpreview"
@@ -200,7 +199,7 @@ func TestLinkPreviewCacheLifetime(t *testing.T) {
 	// A fresh row is not fetched again.
 	patch("a")
 	patch("b")
-	time.Sleep(300 * time.Millisecond)
+	settle(t, "no other fetch of a fresh preview")
 	if hits := f.site.hits.Load(); hits != 1 {
 		t.Fatalf("%d fetches of a fresh preview, want 1", hits)
 	}
@@ -240,7 +239,7 @@ func TestFailedLinkPreviewsAreCachedForADay(t *testing.T) {
 		t.Errorf("a failed fetch shows %v", previews)
 	}
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+cardID, obj{"description": "again"})
-	time.Sleep(300 * time.Millisecond)
+	settle(t, "no other fetch of a failed preview")
 	if hits := broken.hits.Load(); hits != 1 {
 		t.Errorf("a failure was fetched %d times within a day", hits)
 	}
@@ -270,7 +269,7 @@ func TestLinkPreviewsCanBeTurnedOff(t *testing.T) {
 	}
 	hits := f.site.hits.Load()
 	f.addCard(f.todo, f.site.URL+"/after")
-	time.Sleep(300 * time.Millisecond)
+	settle(t, "no fetch while previews are off")
 	if f.site.hits.Load() != hits {
 		t.Error("a page was fetched while previews are off")
 	}
@@ -379,7 +378,7 @@ func TestBoardsHaveAFetchQuota(t *testing.T) {
 		f.addCard(f.todo, f.site.URL+name)
 	}
 	waitFor(t, "two fetches", func() bool { return f.site.hits.Load() >= 2 })
-	time.Sleep(300 * time.Millisecond)
+	settle(t, "no third fetch beyond the quota")
 	if hits := f.site.hits.Load(); hits != 2 {
 		t.Errorf("%d pages fetched for one board with a quota of 2", hits)
 	}

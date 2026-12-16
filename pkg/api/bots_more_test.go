@@ -20,7 +20,7 @@ func TestBotsGetNoPasswordMail(t *testing.T) {
 
 	m.admin.expectStatus(http.StatusNotFound, "POST", "/api/admin/users/"+botID+"/reset-link", nil)
 	m.forgot(email)
-	time.Sleep(200 * time.Millisecond) // the mail, if any, is sent in the background
+	settle(t, "no mail to the bot")
 	if messages := m.smtp.Messages(); len(messages) != 0 {
 		t.Fatalf("mail for a bot: %+v", messages)
 	}

@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -75,7 +74,7 @@ func TestForgotPasswordAnswersTheSameForEveryone(t *testing.T) {
 
 	// The lookups run in the background: once the known account's mail is out, the others had their chance.
 	m.smtp.WaitForMessages(t, 1)
-	time.Sleep(100 * time.Millisecond)
+	settle(t, "no mail to an unknown or deactivated account")
 	messages := m.smtp.Messages()
 	if len(messages) != 1 || messages[0].To != "bob@example.com" {
 		t.Fatalf("only the active, known account gets a mail: %+v", messages)
@@ -186,7 +185,7 @@ func TestForgotPasswordIsRateLimited(t *testing.T) {
 	// Bob's fourth request got no mail; carol's is the proof that the others were processed.
 	m.forgot("carol@example.com")
 	m.smtp.WaitForMessages(t, 4)
-	time.Sleep(100 * time.Millisecond)
+	settle(t, "no fourth mail to bob")
 	recipients := map[string]int{}
 	for _, message := range m.smtp.Messages() {
 		recipients[message.To]++
