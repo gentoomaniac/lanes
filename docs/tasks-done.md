@@ -433,3 +433,5 @@
 85. **Bugs from the code-quality review** (2026-12-16). Card links default to outward when no direction is given (as documented); link preview texts are cut at a character boundary; /cards opens offline; list_due_cards skips cards without a due date; a guard test makes sure every file key column is known to `lanes files`; the board settings effect lists its dependency; the due filter is re-evaluated every minute. Reviewed by Sonnet.
 
 86. **Stall test margin** (2026-12-16). The slow-but-progressing reader test failed once on a PR run under the race detector; its stall bound is 1.5 s instead of 300 ms now. Reviewed by Haiku.
+
+87. **Migration round trip** (2026-12-16, code-quality review, safety nets). A test applies every migration, rolls each back and applies it again, and requires the exact schema of the version below and above after each step. It found three broken Downs (00002 left pg_trgm, 00010 failed and left indexes and a nullable column, 00022 re-added a default); fixed in the Down sections only. Lossy Downs say so ("Lossy:"). Reviewed by Sonnet.
