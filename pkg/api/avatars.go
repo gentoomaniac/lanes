@@ -180,7 +180,7 @@ func (s *Server) replaceAvatar(w http.ResponseWriter, r *http.Request, caller *u
 		// inTx retries on a deadlock: nothing may be left over from the failed attempt.
 		oldKey, updated = nil, nil
 		rows, err := tx.Query(r.Context(),
-			`SELECT id, is_admin, deactivated, avatar_key FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`,
+			`SELECT id, is_admin, deactivated, avatar_key FROM users WHERE id IN ($1, $2) ORDER BY id`,
 			caller.ID, targetID)
 		if err != nil {
 			return err

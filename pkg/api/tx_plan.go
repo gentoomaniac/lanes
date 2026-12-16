@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	mathrand "math/rand/v2"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -114,7 +116,7 @@ func keyShared(userIDs []string) rowLocks {
 // deadlock (40P01) or a serialization failure (40001) runs again, up to maxTxAttempts times,
 // after a short random pause: the callers only change the database inside fn (files, events and
 // mail follow after it), so running it again is safe. fn must set what it reports to the
-// caller, not add to it.
+// caller, not add to it. fn takes no further user, team or board lock: see plannedTx.
 func (s *Server) inTxPlanned(ctx context.Context, plan txPlan, fn func(tx pgx.Tx) error) error {
 	plan = plan.withActor(authOf(ctx).user)
 	var err error
@@ -159,7 +161,7 @@ func (s *Server) runTx(ctx context.Context, plan txPlan, fn func(tx pgx.Tx) erro
 	if err := acquirePlan(ctx, tx, plan); err != nil {
 		return err
 	}
-	if err := fn(tx); err != nil {
+	if err := fn(&plannedTx{Tx: tx}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -251,8 +253,9 @@ func (l rowLocks) raise(id, mode string) {
 var errPlanStale = newError(http.StatusConflict, "something changed while the request waited, try again")
 
 // inTxReplanned is inTxPlanned for a handler that reads the rows to lock without a lock: plan
-// reads them and makes the plan (marking boards as read, see txPlan.readBoards), fn checks under the locks (requireSameIDs) that they are still
-// the same and returns errPlanStale if not, which plans and runs the transaction again.
+// reads them and makes the plan (marking boards as read, see txPlan.readBoards), fn checks under
+// the locks (requireSameIDs) that they are still the same and returns errPlanStale if not, which
+// plans and runs the transaction again.
 func (s *Server) inTxReplanned(ctx context.Context, plan func() (txPlan, error), fn func(tx pgx.Tx) error) error {
 	for attempt := 1; ; attempt++ {
 		planned, err := plan()
@@ -294,3 +297,102 @@ func requireSameIDs(ctx context.Context, tx pgx.Tx, planned []string, query stri
 	}
 	return nil
 }
+
+// plannedTx is the transaction that inTxPlanned gives to fn, after it took the locks of the plan.
+// It refuses a statement with an explicit lock clause that may lock a row of a user, a team or a
+// board: such a lock belongs in the plan, because from here on it would be taken after rows of a
+// later kind (or of the same kind with a bigger id), and the global order is what keeps two
+// transactions from waiting for each other. A statement that locks a row the plan holds anyway
+// is no lock at all and is left out of the SQL; the few that must lock late (a login finds its
+// user only by reading) call allowLateLocks.
+//
+// It does not see implicit locks (UPDATE, DELETE, the foreign keys of inserts, cascades), nested
+// transactions, CopyFrom, locks on other tables, or a plan that lacks a row.
+type plannedTx struct {
+	pgx.Tx
+	lateLocksAllowed bool
+}
+
+// allowLateLocks lets the transaction lock users, teams and boards after its plan. Call it first
+// in the callback of a transaction that holds no other row lock, and say so in a comment: a late
+// lock that waits while the transaction holds another is the deadlock the plan prevents.
+func allowLateLocks(tx pgx.Tx) {
+	if planned, ok := tx.(*plannedTx); ok {
+		planned.lateLocksAllowed = true
+	}
+}
+
+var (
+	stringLiteral = regexp.MustCompile(`'(?:[^']|'')*'`)
+	lockClause    = regexp.MustCompile(`\bfor\s+(?:no\s+key\s+update|update|key\s+share|share)\b(?:\s+of\s+(\w+(?:\s*,\s*\w+)*))?`)
+	plannedJoined = regexp.MustCompile(`(?:\b(?:from|join)\s+|,\s*)(?:\w+\.)?(users|teams|boards)\b`)
+	plannedTable  = regexp.MustCompile(`^(?:users|teams|boards)$`)
+	plannedNamed  = regexp.MustCompile(`(?:\b(?:from|join)\s+|,\s*)(?:\w+\.)?(users|teams|boards)\s+(?:as\s+)?(\w+)`)
+)
+
+// lockedTable is the user, team or board table whose rows the statement may lock, "" for none.
+// It looks for an explicit lock clause (FOR UPDATE, FOR SHARE, FOR NO KEY UPDATE, FOR KEY SHARE,
+// in any case and spacing; string literals are ignored) and is conservative about what it
+// locks: with FOR ... OF names, those that are such a table or a name given to one in a FROM or
+// JOIN; without OF, any such table in a FROM or JOIN of the statement, schema-qualified or
+// quoted too.
+func lockedTable(query string) string {
+	query = strings.ReplaceAll(stringLiteral.ReplaceAllString(strings.ToLower(query), "''"), `"`, "")
+	lock := lockClause.FindStringSubmatch(query)
+	if lock == nil {
+		return ""
+	}
+	if lock[1] == "" {
+		if joined := plannedJoined.FindStringSubmatch(query); joined != nil {
+			return joined[1]
+		}
+		return ""
+	}
+	names := map[string]string{} // the name given to a planned table in the statement -> the table
+	for _, named := range plannedNamed.FindAllStringSubmatch(query, -1) {
+		names[named[2]] = named[1]
+	}
+	for _, name := range strings.Split(lock[1], ",") {
+		name = strings.TrimSpace(name)
+		if plannedTable.MatchString(name) {
+			return name
+		}
+		if table, isPlanned := names[name]; isPlanned {
+			return table
+		}
+	}
+	return ""
+}
+
+func (t *plannedTx) checkLock(query string) error {
+	if table := lockedTable(query); !t.lateLocksAllowed && table != "" {
+		return fmt.Errorf("lock on %s after the plan of the transaction, put it in the txPlan: %s", table, query)
+	}
+	return nil
+}
+
+func (t *plannedTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if err := t.checkLock(sql); err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	return t.Tx.Exec(ctx, sql, args...)
+}
+
+func (t *plannedTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if err := t.checkLock(sql); err != nil {
+		return nil, err
+	}
+	return t.Tx.Query(ctx, sql, args...)
+}
+
+func (t *plannedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if err := t.checkLock(sql); err != nil {
+		return failedRow{err}
+	}
+	return t.Tx.QueryRow(ctx, sql, args...)
+}
+
+// failedRow is the row of a statement that was not sent.
+type failedRow struct{ err error }
+
+func (r failedRow) Scan(...any) error { return r.err }

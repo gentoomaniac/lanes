@@ -263,6 +263,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	defer release()
 	var failure, failedUserID string
 	err = s.inTx(withoutAuthentication(r.Context()), func(tx pgx.Tx) error {
+		// The user is found by the address: nobody is logged in, so no row is held when it is locked.
+		allowLateLocks(tx)
 		failure, failedUserID = "", ""
 		var passwordHash string
 		var isDeactivated bool
@@ -491,7 +493,7 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 func (s *Server) checkPasswordChange(r *http.Request, tx pgx.Tx, me *user, currentPassword, newPassword string) error {
 	userID := me.ID
 	var currentHash string
-	err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated FOR NO KEY UPDATE`,
+	err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated`,
 		userID).Scan(&currentHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errUnauthorized

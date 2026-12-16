@@ -64,7 +64,7 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 	var until, expires time.Time
 	err = s.inTx(withSessionWrite(r.Context()), func(tx pgx.Tx) error {
 		var hash string
-		err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated FOR SHARE`, me.ID).Scan(&hash)
+		err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated`, me.ID).Scan(&hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errUnauthorized
 		}
@@ -133,7 +133,7 @@ func requireSudoTx(r *http.Request, tx pgx.Tx, me *user) error {
 		return nil
 	}
 	var isActive bool
-	err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1 FOR SHARE`, me.ID).Scan(&isActive)
+	err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1`, me.ID).Scan(&isActive)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isActive) {
 		return errUnauthorized
 	}

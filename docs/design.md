@@ -731,16 +731,16 @@ stay as the user gave them; "How it is built" lists the choices where they left 
 - **Global lock order and the lock plan.** One order for every transaction: users (in id
   order, each row with its own mode), then the session or API token of a browser or token
   request, then teams (id order), then boards (id order), then lists and cards; written down in
-  `position.go`. The order only holds if every transaction takes its user, team and board locks
-  together, before anything else, so a transaction states them up front as a `txPlan`
-  (`tx_plan.go`: `Users`, `Teams`, `Boards`) and `inTxPlanned` takes them: it merges the acting
-  account into the plan, locks the users, calls `recheckAuthentication` (which locks the session
-  FOR SHARE, the token FOR SHARE, or the session FOR UPDATE when the request changes its own
-  session, see `withSessionWrite`: sudo and a password change; the mode is decided up front so
-  two requests never upgrade a lock), then the teams, then the boards, then repeats the board
-  access the request was granted (`recheckAccess`). Each row is locked once, in the strongest
-  mode asked for. A lock taken later in the callback could sort before one already held (the
-  other user of a transfer, a team), which is how transfers deadlocked with `patchUser`.
+  `position.go`. The order only holds if every transaction takes all these locks together,
+  before anything else, so a transaction states them up front as a `txPlan` (`tx_plan.go`:
+  `Users`, `Teams`, `Boards`) and `inTxPlanned` takes them: it merges the acting account into
+  the plan, locks the users, calls `recheckAuthentication` (which locks the session FOR SHARE,
+  the token FOR SHARE, or the session FOR UPDATE when the request changes its own session, see
+  `withSessionWrite`: sudo and a password change; the mode is decided up front so two requests
+  never upgrade a lock), then the teams, then the boards, then repeats the board access the
+  request was granted (`recheckAccess`). Each row is locked once, in the strongest mode asked
+  for. A lock taken later in the callback could sort before one already held (the other user of
+  a transfer, a team), which is how transfers deadlocked with `patchUser`.
   - **Every write transaction holds the acting account's row FOR SHARE** (`txPlan.withActor`),
     which makes a disabling or a deactivation wait for the writes that were already authenticated
     (a lock on a hot row under parallel calls of one account, a bot with many requests). A
@@ -750,31 +750,48 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     FOR NO KEY UPDATE, `manageBot` the bot FOR UPDATE (which also waits for a transaction that is
     putting the bot somewhere, see `refuseRetiredBot`; whoever is added to a team, board or card
     is locked FOR SHARE for that; the plans of the callers of `retireBots`, `manageBot` and
-    `deleteTeam`, take the bots FOR UPDATE before it changes them). A change that writes rows for the actor and another user (adding a member
-    or a card member, a comment or chat message with mentions, an import) plans both FOR KEY
-    SHARE (`inTxLockingUsers`). Creates (lists, comments, cards, labels, checklists and items,
-    attachments, links, chat messages), stars and chat read markers run in a transaction that
-    rechecks the access first.
+    `deleteTeam`, take the bots FOR UPDATE before it changes them). A change that writes rows for
+    the actor and another user (adding a member or a card member, a comment or chat message with
+    mentions, an import) plans both FOR KEY SHARE (`inTxLockingUsers`). Creates (lists, comments,
+    cards, labels, checklists and items, attachments, links, chat messages), stars and chat read
+    markers run in a transaction that rechecks the access first.
   - **`patchUser`** locks all active admins and its target itself in id order (a set known only
     by reading it), so it opts out of the actor's row (`lockNone`), defers the recheck
     (`recheckIsDeferred`) and calls `recheckAuthentication` after its user locks.
   - **Routes that establish an identity** (login, password reset by mail, the provider callback)
     run without an actor (`withoutAuthentication`): whatever cookie the browser carries is
-    neither locked nor refused. Login and the password reset lock their user inside the
-    transaction (found by the address or the token; nothing else is held). The provider callback
-    locks the person who started a link or re-authentication FOR NO KEY UPDATE up front: it is
-    what they take later; the team of the invite a sign-up brings is planned too (`signupPlan`). Password reset and logout take user, then session. The cleanup of
-    expired sessions at login skips locked rows and deletes a bounded batch.
+    neither locked nor refused. Login and the password reset find their user by the address or
+    the token. The reset reads the user from the token, plans it FOR UPDATE and reads the token
+    again under the lock. The provider callback reads the user of the identity or the verified
+    address (or the person who started a link or re-authentication, locked FOR NO KEY UPDATE up
+    front: it is what they take later), plans that row before the invite's team, and checks under
+    the lock that it is the same row. Password reset and logout take user, then session. The
+    cleanup of expired sessions at login skips locked rows and deletes a bounded batch.
   - **Reading first, then locking.** A handler that learns its rows only by reading them (the
-    owner of a board, a team's bots and boards, a bot's team) reads without a lock, plans, and
-    checks under the locks that what it read still holds. If it does not, the transaction
-    returns `errPlanStale` and `inTxReplanned` reads and plans again, up to three times (then
-    `409`); a board that was read and is gone when it is locked is stale too, while a request for
-    a missing board is a `404`. Transfers, board library transactions, team changes and bot
-    management work this way. `inTx`, `inTxLockingUsers` and `inBoardTx` are shortcuts for common
-    plans. Error precedence changed a little by planning: `manageBot` answers 404 for an unknown
-    bot before its other checks, and the admin board changes lock their board before
-    `requireActiveAdminTx` runs.
+    owner of a board, a team's bots and boards, a bot's team) reads without a
+    lock, plans, and checks under the locks that what it read still holds. If it does not, the
+    transaction returns `errPlanStale` and `inTxReplanned` reads and plans again, up to three
+    times (then `409`); a board that was read and is gone when it is locked is stale too, while a
+    request for a missing board is a `404`. Transfers, board library transactions, team changes,
+    bot management, password reset confirmation and the provider callback work this way. `inTx`,
+    `inTxLockingUsers` and `inBoardTx` are shortcuts for common plans. Error precedence changed a
+    little by planning: `manageBot` answers 404 for an unknown bot before its other checks, and
+    the admin board changes lock their board before `requireActiveAdminTx` runs.
+  - **A guard keeps explicit late locks out.** The transaction that `inTxPlanned` gives to the
+    callback (`plannedTx`) refuses a statement with a lock clause (`FOR UPDATE`, `FOR SHARE`, ...,
+    any case and spacing) that may lock a row of `users`, `teams` or `boards` (it refuses when
+    such a table is in the statement's FROM or JOIN and the clause does not name only other
+    tables), with an error that fails the test that reaches it. A statement that would lock a row
+    the plan already holds is plain SQL without the lock clause. The exceptions call
+    `allowLateLocks` with a comment: `patchUser` and login (the user is found by the address, and
+    nobody is logged in, so nothing else is held when the row is locked). **What it does not
+    see:** the implicit locks of `UPDATE` and `DELETE`, the foreign key `KEY SHARE` locks of
+    inserts, cascades, anything through a nested `Begin`, the connection or `CopyFrom`, locks on
+    other tables (cards, photos, sessions, ...), and a plan that lacks a row (a lock the handler
+    needs but never asked for). Transactions that do not go through `inTxPlanned` are outside it
+    and reviewed by hand: `endSession` (`auth.go`) and `notifyDueSoonBatch`
+    (`notification_jobs.go`, boards then cards `FOR KEY SHARE` in id order, nothing locked
+    before).
   - Notification fan-out to watchers is not locked in advance. As a safety net `inTxPlanned`
     runs a transaction again, up to three times with a short random pause, when Postgres aborts
     it as a deadlock (40P01) or serialization failure (40001); that is safe because the callers

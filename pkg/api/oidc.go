@@ -470,23 +470,30 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		return nil
 	}
 
-	plan, err := s.signupPlan(r.Context(), pending.inviteHash)
-	if err != nil {
-		return err
-	}
+	// The user is found by the provider's identity or the address, which is read without a lock to
+	// plan: the user row comes before the invite's team, and is checked again under the locks.
 	// Linking and re-authenticating lock the person's row for update at once: it is what they
 	// take later, and a share lock upgraded to it deadlocks with a concurrent sudo.
-	if pending.userID != nil {
-		plan.Users = rowLocks{*pending.userID: lockNoKeyUpdate}
+	var plannedUserID string
+	plan := func() (txPlan, error) {
+		var err error
+		if plannedUserID, err = s.oidcUserToLock(r.Context(), pending, settings, claims); err != nil {
+			return txPlan{}, err
+		}
+		plan, err := s.signupPlan(r.Context(), pending.inviteHash)
+		if plannedUserID != "" {
+			plan.Users = rowLocks{plannedUserID: lockNoKeyUpdate}
+		}
+		return plan, err
 	}
-	err = s.inTxPlanned(withoutAuthentication(r.Context()), plan, func(tx pgx.Tx) error {
+	err = s.inTxReplanned(withoutAuthentication(r.Context()), plan, func(tx pgx.Tx) error {
 		switch pending.purpose {
 		case purposeLink:
 			return s.linkIdentity(r, tx, settings, claims, *pending.userID)
 		case purposeReauth:
 			return s.reauthenticate(w, r, tx, settings, claims, *pending.userID)
 		}
-		userID, err := s.userOfIdentity(r.Context(), tx, settings, claims, pending.inviteHash)
+		userID, err := s.userOfIdentity(r.Context(), tx, settings, claims, pending.inviteHash, plannedUserID)
 		if err != nil {
 			return err
 		}
@@ -518,6 +525,12 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		fail(failure)
 		return nil
 	}
+	// The plan kept going stale, or the invite's team is gone: the browser gets the failure
+	// redirect, not a page of JSON.
+	if errors.Is(err, errPlanStale) || errors.Is(err, errNotFound) {
+		fail(oidcFailed)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -529,11 +542,31 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 	return nil
 }
 
+// oidcUserToLock is the user that the callback of the pending login changes or logs in, read
+// without a lock: the one that started a link or re-authentication, else the owner of the
+// identity or of the verified address, "" for a new account.
+func (s *Server) oidcUserToLock(ctx context.Context, pending pendingOIDCLogin, provider providerSettings, claims oidcClaims) (string, error) {
+	if pending.purpose == purposeLink || pending.purpose == purposeReauth {
+		return *pending.userID, nil
+	}
+	var userID string
+	err := s.db.QueryRow(ctx,
+		`SELECT user_id FROM external_identities WHERE provider = $1 AND issuer = $2 AND subject = $3`,
+		provider.ID, provider.Issuer, claims.Subject).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) && claims.Email != "" && bool(claims.EmailVerified) {
+		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE lower(email) = $1`, claims.Email).Scan(&userID)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return userID, err
+}
+
 // linkIdentity adds the provider's account to the user whose session started the link. The email
 // plays no part: the person proved the account by being logged in and signing in at the provider.
 func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID string) error {
 	var isActive bool
-	err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&isActive)
+	err := tx.QueryRow(r.Context(), `SELECT NOT deactivated FROM users WHERE id = $1`, userID).Scan(&isActive)
 	if err != nil {
 		return err
 	}
@@ -594,13 +627,13 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-// identityUser finds the user an identity belongs to, locking the row. A deactivated user or a
-// bot never logs in this way.
+// identityUser finds the user an identity belongs to. A deactivated user or a bot never logs in
+// this way.
 func identityUser(ctx context.Context, tx pgx.Tx, provider providerSettings, subject string) (userID string, found bool, err error) {
 	var isDeactivated, isBot bool
 	err = tx.QueryRow(ctx,
 		`SELECT u.id, u.deactivated, u.is_bot FROM external_identities i JOIN users u ON u.id = i.user_id
-		 WHERE i.provider = $1 AND i.issuer = $2 AND i.subject = $3 FOR NO KEY UPDATE OF u`,
+		 WHERE i.provider = $1 AND i.issuer = $2 AND i.subject = $3`,
 		provider.ID, provider.Issuer, subject).Scan(&userID, &isDeactivated, &isBot)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
@@ -619,7 +652,10 @@ func identityUser(ctx context.Context, tx pgx.Tx, provider providerSettings, sub
 // into. Such a person signs in with the password and links the provider in the profile. An
 // account without a password (made by a provider login) is linked by a verified email, which
 // makes the admin's choice of provider the trust decision.
-func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider providerSettings, claims oidcClaims, inviteHash []byte) (string, error) {
+//
+// The transaction holds the row of plannedUserID (see oidcUserToLock); a user found under the
+// lock that is another one, or one where a new account was planned, is errPlanStale.
+func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider providerSettings, claims oidcClaims, inviteHash []byte, plannedUserID string) (string, error) {
 	userID, found, err := identityUser(ctx, tx, provider, claims.Subject)
 	if err != nil {
 		return "", err
@@ -633,6 +669,9 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider provide
 		if userID, found, err = identityUser(ctx, tx, provider, claims.Subject); err != nil {
 			return "", err
 		}
+	}
+	if found && !strings.EqualFold(userID, plannedUserID) {
+		return "", errPlanStale
 	}
 	if found {
 		// A new statement, after the user row is locked: a password reset that held the lock may
@@ -649,13 +688,19 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider provide
 		return "", oidcUnverified
 	}
 	var isDeactivated, isBot, hasPassword bool
-	err = tx.QueryRow(ctx, `SELECT id, deactivated, is_bot, password_hash <> $2 FROM users WHERE lower(email) = $1 FOR NO KEY UPDATE`,
+	err = tx.QueryRow(ctx, `SELECT id, deactivated, is_bot, password_hash <> $2 FROM users WHERE lower(email) = $1`,
 		claims.Email, noPasswordHash).Scan(&userID, &isDeactivated, &isBot, &hasPassword)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if plannedUserID != "" {
+			return "", errPlanStale
+		}
 		return s.createUserOfIdentity(ctx, tx, provider, claims, inviteHash)
 	}
 	if err != nil {
 		return "", err
+	}
+	if !strings.EqualFold(userID, plannedUserID) {
+		return "", errPlanStale
 	}
 	switch {
 	case isDeactivated || isBot:
