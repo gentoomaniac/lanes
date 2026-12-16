@@ -750,8 +750,3 @@ func checkPassword(password string) error {
 	}
 	return nil
 }
-
-// escapeLike makes user input match literally inside an ILIKE pattern.
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
-}

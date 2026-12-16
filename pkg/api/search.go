@@ -11,8 +11,10 @@ import (
 // maxSearchResults keeps the dropdown short; more specific words narrow it down.
 const maxSearchResults = 50
 
-// likeEscaper makes user input match literally inside an ILIKE pattern.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+// escapeLike makes user input match literally inside an ILIKE pattern.
+func escapeLike(s string) string { return likeReplacer.Replace(s) }
+
+var likeReplacer = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // searchResult is a card found by a search, with where it lives.
 type searchResult struct {
@@ -58,7 +60,7 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 			   AND (c.title ILIKE $2 OR c.description ILIKE $2)
 			   AND ($4::uuid IS NULL OR b.id = $4::uuid)
 			 ORDER BY c.is_template, c.title ILIKE $2 DESC, c.updated_at DESC
-			 LIMIT $3`, me.ID, "%"+likeEscaper.Replace(query)+"%", maxSearchResults, boardID, includePublic)
+			 LIMIT $3`, me.ID, "%"+escapeLike(query)+"%", maxSearchResults, boardID, includePublic)
 		if err != nil {
 			return err
 		}

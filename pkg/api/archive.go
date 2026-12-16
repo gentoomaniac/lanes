@@ -80,7 +80,7 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 			return badRequest("limit must be between 1 and " + strconv.Itoa(maxArchivePage))
 		}
 	}
-	titlePattern := "%" + likeEscaper.Replace(strings.TrimSpace(query.Get("q"))) + "%"
+	titlePattern := "%" + escapeLike(strings.TrimSpace(query.Get("q"))) + "%"
 	before := query.Get("before")
 
 	page := archivedPage{Lists: []archivedList{}, Cards: []archivedCard{}}
