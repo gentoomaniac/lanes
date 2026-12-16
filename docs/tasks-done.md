@@ -225,3 +225,10 @@
    keeps working when the anchor is deleted. Changes are shown to editors and above only (until
    the board activity setting exists); "Comments only" hides them. The first page is kept for
    offline reading (plain URL only). Reviewed by Sonnet and GPT 6.1 Sol (three rounds).
+52. **Per-user storage quota** (2026-12-16, the user's request). A server setting for upload
+   storage per user in MiB (default unlimited) with per-user overrides in the admin Users tab
+   (0 = unlimited). Attachments and board background photos count for their uploader, bots
+   on their own row; avatars and link previews don't. Over the limit an upload gets a 403
+   naming the limit and its file is removed; the check runs in the upload transaction with the
+   uploader's row locked, so parallel uploads can't slip past. Usage shows in the profile and
+   the Users tab. Sonnet review approved.
