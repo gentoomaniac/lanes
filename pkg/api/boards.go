@@ -365,7 +365,7 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 			// Neither the title nor the id of the template is recorded: whoever reads the new board's
 			// activity may not read the template, and the id of a world board is a link to it.
 			err = recordActivity(r.Context(), tx, activityEntry{
-				BoardID: &boardID, ActorID: me.ID, Kind: "board_created_from_template", Data: map[string]any{},
+				BoardID: &boardID, ActorID: me.ID, Kind: activityBoardCreatedFromTemplate, Data: map[string]any{},
 			})
 			if err != nil {
 				return err

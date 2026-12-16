@@ -185,7 +185,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "comment_added",
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: activityCommentAdded,
 			Data: map[string]any{"comment_id": commentID, "mentioned": mentioned}, Direct: mentioned,
 		})
 		if err != nil {

@@ -64,7 +64,7 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, ActorID: me.ID, Kind: "list_created",
+			BoardID: &boardID, ActorID: me.ID, Kind: activityListCreated,
 			Data: map[string]any{"list_id": created.ID, "title": title},
 		})
 		if err != nil {

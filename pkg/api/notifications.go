@@ -63,10 +63,10 @@ type notificationTarget struct {
 
 // notificationReasonSQL is the reason of a notification, from its activity row a and its
 // recipient n.
-const notificationReasonSQL = `CASE WHEN a.kind IN ('card_member_added', 'board_member_added', 'team_member_added') THEN 'added'
-	       WHEN a.kind = 'card_due_soon' THEN 'due'
-	       WHEN a.kind = 'chat_mentioned' OR a.data->'mentioned' @> to_jsonb(n.user_id::text) THEN 'mention'
-	       WHEN a.kind = 'chat_message' THEN 'chat'
+var notificationReasonSQL = `CASE WHEN a.kind IN (` + activityCardMemberAdded.sql() + `, ` + activityBoardMemberAdded.sql() + `, ` + activityTeamMemberAdded.sql() + `) THEN 'added'
+	       WHEN a.kind = ` + activityCardDueSoon.sql() + ` THEN 'due'
+	       WHEN a.kind = ` + activityChatMentioned.sql() + ` OR a.data->'mentioned' @> to_jsonb(n.user_id::text) THEN 'mention'
+	       WHEN a.kind = ` + activityChatMessage.sql() + ` THEN 'chat'
 	       ELSE 'watching' END`
 
 // notificationQuery selects the notifications of the user in $1. It ends in "AND " for the
@@ -82,7 +82,7 @@ var notificationQuery = `SELECT n.id, a.kind,
 	LEFT JOIN cards c ON c.id = a.card_id
 	LEFT JOIN boards b ON b.id = a.board_id
 	LEFT JOIN teams t ON t.id = a.team_id
-	LEFT JOIN lists tl ON a.kind = 'card_moved' AND tl.id = (a.data->>'to_list_id')::uuid
+	LEFT JOIN lists tl ON a.kind = ` + activityCardMoved.sql() + ` AND tl.id = (a.data->>'to_list_id')::uuid
 	LEFT JOIN chat_messages m ON m.id = a.chat_message_id
 	WHERE n.user_id = $1 AND `
 

@@ -290,7 +290,7 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 		}
 		if !wasDone && updated.Done {
 			err = recordActivity(r.Context(), tx, activityEntry{
-				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "checklist_item_done",
+				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: activityChecklistItemDone,
 				Data: map[string]any{"text": updated.Text},
 			})
 			if err != nil {

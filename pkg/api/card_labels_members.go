@@ -106,7 +106,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_member_added",
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: activityCardMemberAdded,
 			Data: map[string]any{"user_id": userID}, Direct: []string{userID},
 		})
 		if err != nil {

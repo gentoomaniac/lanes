@@ -175,7 +175,7 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "attachment_added",
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: activityAttachmentAdded,
 			Data: map[string]any{"filename": created.Filename},
 		})
 		if err != nil {

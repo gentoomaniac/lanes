@@ -126,7 +126,7 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 		            CASE WHEN $7 THEN ar.user_id END AS archiver_id
 		     FROM cards c JOIN lists l ON l.id = c.list_id
 		     LEFT JOIN LATERAL (SELECT a.created_at, a.user_id FROM activity a
-		                        WHERE a.card_id = c.id AND a.kind = 'card_archived'
+		                        WHERE a.card_id = c.id AND a.kind = `+activityCardArchived.sql()+`
 		                        ORDER BY a.created_at DESC, a.id DESC LIMIT 1) ar ON true
 		     WHERE c.board_id = $1 AND (c.archived OR ($6 AND l.archived)) AND c.title ILIKE $2
 		   ) found
