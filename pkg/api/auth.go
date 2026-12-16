@@ -49,6 +49,13 @@ type user struct {
 // registrationLockID is the key of the advisory lock that serializes registrations.
 const registrationLockID = 7_368_201
 
+// noPasswordHash is the password hash of an account that signs in only through a provider: no
+// password can match it (bots use it too). A password reset or change replaces it.
+const noPasswordHash = "!"
+
+// hasPasswordSQL is the SQL condition for an account with a password of its own.
+const hasPasswordSQL = `password_hash <> '` + noPasswordHash + `'`
+
 // userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn. Scan it with user.scanTargets.
 var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme`
 
@@ -319,8 +326,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *user) error {
-	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		if err := s.endSession(r.Context(), cookie.Value); err != nil {
+	if secret, ok := sessionSecretOf(r); ok {
+		if err := s.endSession(r.Context(), secret); err != nil {
 			return err
 		}
 	}
@@ -471,16 +478,16 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 			return err
 		}
 		// A changed password logs out every other device; the current session stays.
-		cookie, err := r.Cookie(sessionCookie)
-		if err != nil {
-			return err
+		secret, ok := sessionSecretOf(r)
+		if !ok {
+			return errUnauthorized
 		}
 		if _, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1 AND NOT `+secretMatches("$2"),
-			me.ID, hashToken(cookie.Value)); err != nil {
+			me.ID, hashToken(secret)); err != nil {
 			return err
 		}
 		// The password just changed, so the window of the old one ends.
-		if _, err = tx.Exec(r.Context(), `UPDATE sessions SET sudo_until = NULL WHERE `+secretMatches("$1"), hashToken(cookie.Value)); err != nil {
+		if _, err = tx.Exec(r.Context(), `UPDATE sessions SET sudo_until = NULL WHERE `+secretMatches("$1"), hashToken(secret)); err != nil {
 			return err
 		}
 		return recordAudit(r.Context(), tx, auditEntry{
@@ -590,14 +597,32 @@ func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) er
 	return nil
 }
 
+// userIsDeactivated tells whether the user is deactivated; a user that does not exist is an
+// error (pgx.ErrNoRows).
+func userIsDeactivated(ctx context.Context, q querier, userID string) (bool, error) {
+	var isDeactivated bool
+	err := q.QueryRow(ctx, `SELECT deactivated FROM users WHERE id = $1`, userID).Scan(&isDeactivated)
+	return isDeactivated, err
+}
+
+// sessionSecretOf is the secret in the session cookie of the request, false for a request
+// without one.
+func sessionSecretOf(r *http.Request) (string, bool) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return "", false
+	}
+	return cookie.Value, true
+}
+
 // sessionAuth authenticates the session cookie of the request: an empty result for a logged-out
 // visitor.
 func (s *Server) sessionAuth(r *http.Request) (authResult, error) {
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
+	secret, ok := sessionSecretOf(r)
+	if !ok {
 		return authResult{}, nil
 	}
-	secretHash := hashToken(cookie.Value)
+	secretHash := hashToken(secret)
 	u, err := scanUser(s.db.QueryRow(r.Context(),
 		`SELECT `+userColumns+` FROM users
 		 WHERE NOT deactivated AND id = (SELECT user_id FROM sessions WHERE `+secretMatches("$1")+` AND expires_at > now())`,
@@ -621,14 +646,14 @@ func secretMatches(placeholder string) string {
 
 // hasSession tells whether the request's session cookie is a live session of the user.
 func hasSession(r *http.Request, q querier, userID string) (bool, error) {
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
+	secret, ok := sessionSecretOf(r)
+	if !ok {
 		return false, nil
 	}
 	var found bool
-	err = q.QueryRow(r.Context(),
+	err := q.QueryRow(r.Context(),
 		`SELECT EXISTS (SELECT 1 FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now())`,
-		hashToken(cookie.Value), userID).Scan(&found)
+		hashToken(secret), userID).Scan(&found)
 	return found, err
 }
 
