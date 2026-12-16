@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MemberIdentity } from "../components/MemberIdentity";
 import { Link, useNavigate } from "react-router";
 import { api } from "../api";
@@ -57,10 +57,10 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
   }, [canEdit]);
 
   const [photos, setPhotos] = useState<BackgroundPhoto[]>([]);
-  const loadPhotos = () => api.get<BackgroundPhoto[]>(`/boards/${boardId}/background-photos`).then(setPhotos, () => setPhotos([]));
+  const loadPhotos = useCallback(() => api.get<BackgroundPhoto[]>(`/boards/${boardId}/background-photos`).then(setPhotos, () => setPhotos([])), [boardId]);
   useEffect(() => {
     if (canEdit) void loadPhotos();
-  }, [canEdit, boardId]);
+  }, [canEdit, loadPhotos]);
 
   const changeBackground = (background: string) =>
     attempt(async () => {
