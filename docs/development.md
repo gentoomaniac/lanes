@@ -26,6 +26,16 @@ server), and a normal build has no such switch. The stack also has the generic O
 `make e2e` can run in several worktrees at once, and the script waits (60 s) for
 `/api/healthz` through the web server before the first page load and names what did not come
 up if it fails.
+The smoke test is a list of steps in `web/e2e/steps/` (one module per area: auth, cards, chat,
+offline, admin, ...; the order they run in is `steps/index.mjs`) over a shared context
+(`web/e2e/smoke.mjs`); the helpers the three scripts share are in `web/e2e/lib.mjs`. To debug one
+part without the whole run, filter the steps: `E2E_STEPS=chat,reactions make e2e` runs the steps
+whose id contains one of the comma separated words. A step builds on what earlier ones left behind
+(the user, the board, the page it stands on), and each step names those in its `needs`; the steps
+a selected one needs run first and are marked "(needed by a selected step)" in the output.
+`node web/e2e/smoke.mjs --list` prints the ids with their needs. A new step goes into
+`steps/index.mjs` at the place where it runs, with the ids of the steps it relies on; the first
+failing step ends the run.
 CI runs a shorter script, `web/e2e/ci-smoke.mjs` (register, log in, board, list, card), in the `smoke` job
 of `tests.yaml`; against any running Lanes: `BASE_URL=... CHROME=... node web/e2e/ci-smoke.mjs`.
 `make readme-shots` reuses that stack (`web/e2e/run.sh` with `E2E_SCRIPT=readme-shots.mjs`): the

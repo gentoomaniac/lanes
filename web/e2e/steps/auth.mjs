@@ -1,0 +1,211 @@
+// Steps of the login and the session: the app shell, the login page, registering, linked accounts, signing out everywhere.
+import { baseUrl, sleep, submitLoginForm } from "../lib.mjs";
+import { defineStep } from "../runner.mjs";
+
+export const manifest = defineStep("manifest", "web app manifest and icons", [], async (ctx) => {
+  const { page, problems } = ctx;
+  await page.goto(`${baseUrl}/register`);
+  const manifestUrl = await page.$eval('link[rel="manifest"]', (link) => link.href);
+  const manifestResponse = await fetch(manifestUrl);
+  const manifest = await manifestResponse.json();
+  if (manifest.name !== "Lanes" || manifest.display !== "standalone" || manifest.start_url !== "/") {
+    problems.push(`manifest fields: ${JSON.stringify(manifest)}`);
+  }
+  const expectedIcons = [["192x192", "any"], ["512x512", "any"], ["512x512", "maskable"]];
+  for (const [sizes, purpose] of expectedIcons) {
+    const icon = manifest.icons.find((candidate) => candidate.sizes === sizes && candidate.purpose === purpose);
+    if (!icon) {
+      problems.push(`manifest has no ${sizes} ${purpose} icon`);
+      continue;
+    }
+    const response = await fetch(new URL(icon.src, manifestUrl));
+    const png = Buffer.from(await response.arrayBuffer());
+    const [width, height] = sizes.split("x").map(Number);
+    if (response.status !== 200 || png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
+      problems.push(`icon ${icon.src}: status ${response.status}, not ${sizes}`);
+    }
+  }
+  const appleIconStatus = await page.$eval('link[rel="apple-touch-icon"]', (link) => fetch(link.href).then((response) => response.status));
+  if (appleIconStatus !== 200) problems.push(`apple-touch-icon: status ${appleIconStatus}`);
+});
+
+export const serviceWorker = defineStep("service-worker", "service worker: shell offline, API never from the cache", ["manifest"], async (ctx) => {
+  const { page, problems, setOffline, shot } = ctx;
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  // The first page load is controlled once the worker has claimed it.
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const fetchStatus = (path) => page.evaluate((path) => fetch(path).then((response) => response.status, () => "network error"), path);
+  const meStatusOnline = await fetchStatus("/api/me");
+  await setOffline(true);
+  const apiStatusOffline = await fetchStatus("/api/me");
+  if (apiStatusOffline !== "network error") problems.push(`offline /api/me answered ${apiStatusOffline} (online ${meStatusOnline}): served from a cache`);
+  await page.goto(`${baseUrl}/login`);
+  await page.waitForSelector('input[type="email"]');
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
+  await shot("00a-offline-shell");
+  // Every page of the app gets the shell, not only the login page (the workspace cards page once did not).
+  await page.goto(`${baseUrl}/cards`);
+  await page.waitForSelector("html[data-offline]", { timeout: 10000 });
+  await setOffline(false);
+  // Coming back online reloads the page.
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-offline"), { timeout: 20000 });
+});
+
+export const loginProviders = defineStep("login-providers", "login page with the configured providers", [], async (ctx) => {
+  const { page, problems, shot } = ctx;
+  await page.goto(`${baseUrl}/login`);
+  await page.waitForSelector(".provider-row");
+  const providerLabels = await page.$$eval(".provider-row a", (links) => links.map((link) => link.getAttribute("aria-label")));
+  const wantedLabels = ["Sign in with Corporate SSO", "Sign in with Google", "Sign in with GitHub"];
+  if (JSON.stringify(providerLabels) !== JSON.stringify(wantedLabels)) problems.push(`login page buttons: ${JSON.stringify(providerLabels)}`);
+  if (!(await page.$(".auth-divider"))) problems.push("login page: no divider between the provider buttons and the form");
+  await shot("00b-login-providers-light");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await shot("00b-login-providers-dark");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(300);
+  await shot("00b-login-providers-phone");
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.waitForSelector(".provider-row");
+});
+
+export const register = defineStep("register", "register", [], async (ctx) => {
+  const { email, page, shot, typeInto } = ctx;
+  await page.goto(`${baseUrl}/register`);
+  await typeInto('input[autocomplete="name"]', "Erin E2E");
+  await typeInto('input[type="email"]', email);
+  await typeInto('input[type="password"]', "correct horse battery");
+  await shot("00-register");
+  await page.click("button.primary");
+  await page.waitForSelector(".topbar .avatar");
+});
+
+export const logoutLoginPage = defineStep("logout-login-page", "login page after a logout is the same as a fresh one: provider buttons, links, text", ["register"], async (ctx) => {
+  const { browser, clickText, email, problems, shotsDir } = ctx;
+  const loggedOut = await browser.createBrowserContext();
+  const loggedOutPage = await loggedOut.newPage();
+  await loggedOutPage.goto(`${baseUrl}/login`);
+  await submitLoginForm(loggedOutPage, { email, password: "correct horse battery" });
+  await loggedOutPage.waitForSelector(".topbar .avatar-button");
+  await loggedOutPage.evaluate(() => navigator.serviceWorker.ready);
+  // The logout request is held until the login page has shown, so that the page reads the registration info while the logout is pending
+  // (the page's fetch is wrapped: the service worker's own requests are out of reach of the request interception). The wrapper also
+  // records what the registration reads ask of the cookie, which the browser adds only after any interception.
+  await loggedOutPage.evaluate(() => {
+    const originalFetch = window.fetch;
+    window.registrationCredentials = [];
+    window.isLogoutHeld = false;
+    window.releaseLogout = () => {};
+    window.fetch = (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/auth/registration")) window.registrationCredentials.push(init?.credentials);
+      if (!url.endsWith("/api/auth/logout")) return originalFetch(input, init);
+      window.isLogoutHeld = true;
+      return new Promise((resolve) => (window.releaseLogout = () => resolve(originalFetch(input, init))));
+    };
+  });
+  await loggedOutPage.click(".topbar .avatar-button");
+  await clickText(".popover .menu-item", "Log out", loggedOutPage);
+  await loggedOutPage.waitForSelector('input[type="email"]');
+  await loggedOutPage.waitForFunction(() => window.isLogoutHeld);
+  const loginPageOf = (target) => target.$eval(".auth-card", (card) => ({ text: card.innerText, links: [...card.querySelectorAll("a")].map((link) => `${link.textContent}|${link.getAttribute("href")}`) }));
+  // The provider buttons arrive after the page shows, so wait for them (a fresh visit gets them too).
+  await loggedOutPage.waitForSelector(".provider-row", { timeout: 5000 }).catch(() => problems.push("login page while the logout is pending: no provider buttons"));
+  // The read is public: it must not carry the session of the user who is logging out (the server would count it as activity).
+  const registrationCredentials = await loggedOutPage.evaluate(() => window.registrationCredentials);
+  if (registrationCredentials.length === 0 || registrationCredentials.some((mode) => mode !== "omit")) problems.push(`registration read while the logout is pending: credentials ${JSON.stringify(registrationCredentials)}`);
+  // Not through the app: a request that asks for the cookie and a query is answered by the worker's own canonical read, while anything authenticated is refused.
+  const rawAnswers = await loggedOutPage.evaluate(async () => {
+    const registration = await fetch("/api/auth/registration?raw=1", { credentials: "same-origin" });
+    const me = await fetch("/api/me", { credentials: "same-origin" });
+    return { registration: registration.status, providers: (await registration.json()).login_providers?.length, me: me.status };
+  });
+  if (rawAnswers.registration !== 200 || rawAnswers.providers !== 3 || rawAnswers.me !== 401) problems.push(`raw reads while the logout is pending: ${JSON.stringify(rawAnswers)}`);
+  await loggedOutPage.evaluate(() => window.releaseLogout());
+  await loggedOutPage.waitForFunction(() => localStorage.getItem("lanes-pending-logout") === null, { timeout: 10000 });
+  const afterLogout = await loginPageOf(loggedOutPage);
+  await loggedOutPage.screenshot({ path: `${shotsDir}/00c-login-after-logout.png` });
+  const freshVisit = await (await browser.createBrowserContext()).newPage();
+  await freshVisit.goto(`${baseUrl}/login`);
+  await freshVisit.waitForSelector(".provider-row");
+  const freshLogin = await loginPageOf(freshVisit);
+  await freshVisit.screenshot({ path: `${shotsDir}/00c-login-fresh.png` });
+  if (JSON.stringify(afterLogout) !== JSON.stringify(freshLogin)) problems.push(`login page after logout differs from a fresh one: ${JSON.stringify(afterLogout)} vs ${JSON.stringify(freshLogin)}`);
+  await loggedOut.close();
+  await freshVisit.browserContext().close();
+});
+
+export const linkedAccounts = defineStep("linked-accounts", "linked accounts: the profile offers Link for each provider with its mark, and a refused provider login leads there", ["card-front"], async (ctx) => {
+  const { browser, email, openSettingsPage, page, problems, shot, shotsDir } = ctx;
+  const boardPageUrl = page.url();
+  await openSettingsPage("/settings/profile");
+  await page.waitForSelector("#linked-accounts");
+  const linkRows = await page.$$eval("#linked-accounts .linked-account", (rows) =>
+    rows.map((row) => ({ provider: row.dataset.provider, hasIcon: !!row.querySelector("svg.provider-icon"), button: row.querySelector("button")?.getAttribute("aria-label") })),
+  );
+  const wantedRows = [
+    { provider: "oidc", hasIcon: true, button: "Link Corporate SSO" },
+    { provider: "google", hasIcon: true, button: "Link Google" },
+    { provider: "github", hasIcon: true, button: "Link GitHub" },
+  ];
+  if (JSON.stringify(linkRows) !== JSON.stringify(wantedRows)) problems.push(`linked accounts: ${JSON.stringify(linkRows)}`);
+  await shot("05-linked-accounts");
+  const linkContext = await browser.createBrowserContext();
+  const linkPage = await linkContext.newPage();
+  await linkPage.goto(`${baseUrl}/login?oidc_error=link_required&oidc_provider=google`);
+  await linkPage.waitForSelector(".form-error");
+  const linkMessage = await linkPage.$eval(".form-error", (el) => el.textContent);
+  if (!linkMessage.includes("link Google in your profile")) problems.push(`link_required message: ${linkMessage}`);
+  await submitLoginForm(linkPage, { email, password: "correct horse battery" });
+  await linkPage.waitForSelector(".linked-account.highlighted");
+  if ((await linkPage.$eval(".linked-account.highlighted", (row) => row.textContent)) !== "GoogleLink") problems.push("the highlighted row is not the Google one");
+  await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-light.png` });
+  await linkPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-dark.png` });
+  await linkPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await sleep(300);
+  await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-phone.png` });
+  if (!linkPage.url().endsWith("/settings/profile?link=google#linked-accounts")) problems.push(`after the password login: ${linkPage.url()}`);
+  await linkContext.close();
+  await page.goto(boardPageUrl);
+  await page.waitForSelector(".card-front");
+});
+
+export const signOutEverywhere = defineStep("sign-out-everywhere", "sign out everywhere: the profile button asks for the password and ends the session of a second browser too", ["card-front"], async (ctx) => {
+  const { apiSend, browser, clickText, openSettingsPage, problems, shotsDir, switchViewport, unique } = ctx;
+  const leaverContext = await browser.createBrowserContext();
+  const leaverPage = await leaverContext.newPage();
+  leaverPage.on("pageerror", (error) => problems.push(`leaver pageerror: ${error.message}`));
+  await leaverPage.goto(`${baseUrl}/register`);
+  const leaver = { email: `leaver-${unique}@example.com`, name: "Leaver", password: "correct horse battery" };
+  await apiSend("POST", "/auth/register", leaver, leaverPage);
+  const secondDeviceContext = await browser.createBrowserContext();
+  const secondDevicePage = await secondDeviceContext.newPage();
+  secondDevicePage.on("pageerror", (error) => problems.push(`second device pageerror: ${error.message}`));
+  await secondDevicePage.goto(`${baseUrl}/login`);
+  await apiSend("POST", "/auth/login", { email: leaver.email, password: leaver.password }, secondDevicePage);
+  await secondDevicePage.goto(`${baseUrl}/`);
+  await secondDevicePage.waitForSelector(".topbar .avatar-button");
+  await leaverPage.goto(`${baseUrl}/`);
+  await openSettingsPage("/settings/profile", leaverPage);
+  await leaverPage.click("#sign-out-everywhere button");
+  await leaverPage.waitForSelector(".confirm-dialog");
+  await leaverPage.screenshot({ path: `${shotsDir}/05h2-sign-out-everywhere-dialog.png` });
+  await clickText(".confirm-dialog button", "Cancel", leaverPage);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true }, leaverPage);
+  await leaverPage.waitForSelector("#sign-out-everywhere button");
+  await leaverPage.click("#sign-out-everywhere button");
+  await leaverPage.waitForSelector(".confirm-dialog");
+  await leaverPage.screenshot({ path: `${shotsDir}/05h2-sign-out-everywhere-dialog-phone.png` });
+  await clickText(".confirm-dialog button", "Sign out everywhere", leaverPage);
+  await leaverPage.waitForFunction(() => [...document.querySelectorAll(".confirm-dialog h2")].some((h) => h.textContent === "Confirm your password"));
+  await leaverPage.type(".confirm-dialog input[type=password]", leaver.password);
+  await clickText(".confirm-dialog button", "Confirm", leaverPage);
+  await leaverPage.waitForFunction(() => location.pathname === "/login", { timeout: 10000 });
+  await secondDevicePage.waitForFunction(() => location.pathname === "/login", { timeout: 15000 });
+  await leaverContext.close();
+  await secondDeviceContext.close();
+});
