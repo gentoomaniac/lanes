@@ -174,6 +174,10 @@ func listDueCards(ctx context.Context, c *Client, in listDueCardsIn) (listDueCar
 	}
 	out := listDueCardsOut{Cards: []dueCardOut{}, Truncated: page.Truncated}
 	for _, card := range page.Cards {
+		// Without a range the workspace list also holds cards that are not due at all.
+		if card.DueAt == nil {
+			continue
+		}
 		out.Cards = append(out.Cards, dueCardOut{
 			ID: card.ID, Title: card.Title, Board: card.BoardTitle, BoardID: card.BoardID, List: card.ListTitle,
 			Due: *card.DueAt, DueComplete: card.DueComplete,
