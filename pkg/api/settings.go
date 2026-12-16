@@ -252,19 +252,17 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	if err := body.oidcPatch.validate(); err != nil {
 		return err
 	}
-	clientPatches := []struct {
-		provider string
-		patch    clientPatch
-	}{
-		{googleProviderID, clientPatch(body.googlePatch)},
-		{githubProviderID, clientPatch(body.githubPatch)},
+	oidc := body.oidcPatch.provider()
+	clientPatches := []providerPatch{
+		clientPatch(body.googlePatch).provider(googleProviderID),
+		clientPatch(body.githubPatch).provider(githubProviderID),
 	}
 	areClientsChanging := false
-	for _, c := range clientPatches {
-		if err := c.patch.validate(c.provider); err != nil {
+	for _, patch := range clientPatches {
+		if err := patch.trim(); err != nil {
 			return err
 		}
-		areClientsChanging = areClientsChanging || c.patch.isChanging()
+		areClientsChanging = areClientsChanging || patch.isChanging()
 	}
 
 	var updated serverSettings
@@ -276,7 +274,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		// may join: a stolen admin cookie must not change them without the password.
 		// The OIDC provider decides who gets in, so it needs the password as well, and so does
 		// the retention of the audit log, which a thief would shorten to erase their traces.
-		if body.RegistrationMode != nil || body.AuditRetention != nil || body.mailPatch.isChanging() || body.oidcPatch.isChanging() || areClientsChanging {
+		if body.RegistrationMode != nil || body.AuditRetention != nil || body.mailPatch.isChanging() || oidc.isChanging() || areClientsChanging {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
@@ -328,21 +326,21 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		if err := body.oidcPatch.refuseEnvFields(current.EnvFields); err != nil {
+		if err := oidc.refuseEnvFields(current.EnvFields); err != nil {
 			return err
 		}
-		if err := body.oidcPatch.store(r.Context(), tx, me.ID); err != nil {
+		if err := storeProviderSettings(r.Context(), tx, me.ID, oidc); err != nil {
 			return err
 		}
-		for _, c := range clientPatches {
-			_, current, err := s.loadClientProvider(r.Context(), tx, c.provider)
+		for _, patch := range clientPatches {
+			_, current, err := s.loadClientProvider(r.Context(), tx, patch.providerID)
 			if err != nil {
 				return err
 			}
-			if err := c.patch.refuseEnvFields(c.provider, current.EnvFields); err != nil {
+			if err := patch.refuseEnvFields(current.EnvFields); err != nil {
 				return err
 			}
-			if err := c.patch.store(r.Context(), tx, c.provider, me.ID); err != nil {
+			if err := storeProviderSettings(r.Context(), tx, me.ID, patch); err != nil {
 				return err
 			}
 		}

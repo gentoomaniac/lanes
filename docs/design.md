@@ -1064,8 +1064,11 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   `google_env_fields` and `google_enabled`; environment `GOOGLE_CLIENT_ID`,
   `GOOGLE_CLIENT_SECRET`), with the same rules as the generic ones: the environment wins per
   field, the secret is write-only, changing needs sudo and drops the pending logins of that
-  provider. Unlike the generic provider the secret is required (Google issues one to web
-  clients), and without it the button stays away. The security rules are the generic ones
+  provider (the generic one too: saving one provider's settings leaves the others' pending
+  logins alone). All three read and store their settings through `login_provider_settings.go`
+  (`loadProviderFields`, `providerPatch`, `storeProviderSettings`); the provider files only list
+  fields and add their own validation. Unlike the generic provider the secret is required
+  (Google issues one to web clients), and without it the button stays away. The security rules are the generic ones
   (verified email, `link_required`, issuer scoping, `auth_time` freshness). If Google leaves the
   `auth_time` out, a login is a plain session and a re-authentication fails, so the person
   confirms with a password.
@@ -1131,7 +1134,7 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   answer from the provider's old session, or without `auth_time`, gives a normal session), and a
   re-authentication opens it like `POST /api/me/sudo` does (the session secret is replaced).
   The row also keeps the issuer and client id it started with: a callback after the OIDC
-  settings changed is refused (`unavailable`), and changing them deletes the pending rows, so a
+  settings changed is refused (`unavailable`), and changing them deletes the pending rows of that provider, so a
   former provider that knows a state cannot answer with a code of the new one.
 - **Errors** are browser navigations. A failed login redirects to `/login?oidc_error=<code>`; a
   failed link or re-authentication to the page it came from with `oidc_error=<code>` (the login

@@ -4,9 +4,6 @@ import (
 	"context"
 	"net/url"
 	"strings"
-	"unicode"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // Keys of the server_settings table for single sign-on with OIDC.
@@ -20,7 +17,6 @@ const (
 	defaultOIDCName   = "SSO"
 	defaultOIDCScopes = "openid email profile"
 	maxOIDCNameRunes  = 40
-	maxOIDCFieldBytes = 2048
 )
 
 // oidcCallbackPath is appended to the public URL to get the redirect address the provider is
@@ -60,28 +56,17 @@ func callbackURL(publicURL string) string {
 }
 
 func (s *Server) loadOIDCSettings(ctx context.Context, q rowQuerier) (oidcSettings, error) {
-	o := oidcSettings{EnvFields: []string{}}
-	for _, field := range []struct {
-		name    string
-		key     string
-		into    *string
-		fromEnv string
-	}{
+	var o oidcSettings
+	var err error
+	o.EnvFields, err = loadProviderFields(ctx, q, []loadedField{
 		{"issuer", settingOIDCIssuer, &o.Issuer, s.cfg.OIDCIssuer},
 		{"client_id", settingOIDCClientID, &o.ClientID, s.cfg.OIDCClientID},
 		{"client_secret", settingOIDCClientSecret, &o.ClientSecret, s.cfg.OIDCClientSecret},
 		{"name", settingOIDCName, &o.Name, s.cfg.OIDCName},
 		{"scopes", settingOIDCScopes, &o.Scopes, s.cfg.OIDCScopes},
-	} {
-		if field.fromEnv != "" {
-			*field.into = field.fromEnv
-			o.EnvFields = append(o.EnvFields, field.name)
-			continue
-		}
-		var err error
-		if *field.into, err = getSetting(ctx, q, field.key, ""); err != nil {
-			return oidcSettings{}, err
-		}
+	})
+	if err != nil {
+		return oidcSettings{}, err
 	}
 	if o.Name == "" {
 		o.Name = defaultOIDCName
@@ -103,21 +88,22 @@ type oidcPatch struct {
 	Scopes       *string `json:"oidc_scopes"`
 }
 
-func (p oidcPatch) isChanging() bool {
-	return p.Issuer != nil || p.ClientID != nil || p.ClientSecret != nil || p.Name != nil || p.Scopes != nil
+// provider is the patch in the shape every login provider's settings share.
+func (p oidcPatch) provider() providerPatch {
+	return providerPatch{providerID: oidcProviderID, label: "OIDC", fields: []patchedField{
+		{"issuer", settingOIDCIssuer, p.Issuer},
+		{"client_id", settingOIDCClientID, p.ClientID},
+		{"client_secret", settingOIDCClientSecret, p.ClientSecret},
+		{"name", settingOIDCName, p.Name},
+		{"scopes", settingOIDCScopes, p.Scopes},
+	}}
 }
 
 // validate trims the fields in place and refuses what cannot work. The issuer is kept exactly as
 // typed (no trailing slash is cut): the provider's tokens name it character for character.
 func (p *oidcPatch) validate() error {
-	for _, text := range []*string{p.Issuer, p.ClientID, p.ClientSecret, p.Name, p.Scopes} {
-		if text == nil {
-			continue
-		}
-		*text = strings.TrimSpace(*text)
-		if len(*text) > maxOIDCFieldBytes || strings.IndexFunc(*text, unicode.IsControl) >= 0 {
-			return badRequest("OIDC settings must be short and contain no control characters")
-		}
+	if err := p.provider().trim(); err != nil {
+		return err
 	}
 	if p.Issuer != nil && *p.Issuer != "" {
 		parsed, err := url.Parse(*p.Issuer)
@@ -130,56 +116,6 @@ func (p *oidcPatch) validate() error {
 	}
 	if p.Scopes != nil && *p.Scopes != "" && !strings.Contains(" "+*p.Scopes+" ", " openid ") {
 		return badRequest("oidc_scopes must include openid")
-	}
-	return nil
-}
-
-// refuseEnvFields fails for a field the environment fixes, so that an admin does not store a
-// value that would never take effect.
-func (p oidcPatch) refuseEnvFields(envFields []string) error {
-	for _, field := range []struct {
-		name  string
-		isSet bool
-	}{
-		{"issuer", p.Issuer != nil},
-		{"client_id", p.ClientID != nil},
-		{"client_secret", p.ClientSecret != nil},
-		{"name", p.Name != nil},
-		{"scopes", p.Scopes != nil},
-	} {
-		for _, fixed := range envFields {
-			if field.isSet && field.name == fixed {
-				return badRequest("oidc_" + field.name + " is set by the environment and cannot be changed here")
-			}
-		}
-	}
-	return nil
-}
-
-// store writes the fields that are set. Logins that are on their way to the provider are
-// dropped: they started under the old settings.
-func (p oidcPatch) store(ctx context.Context, tx pgx.Tx, userID string) error {
-	if p.isChanging() {
-		if _, err := tx.Exec(ctx, `DELETE FROM oidc_logins`); err != nil {
-			return err
-		}
-	}
-	for _, field := range []struct {
-		key   string
-		value *string
-	}{
-		{settingOIDCIssuer, p.Issuer},
-		{settingOIDCClientID, p.ClientID},
-		{settingOIDCClientSecret, p.ClientSecret},
-		{settingOIDCName, p.Name},
-		{settingOIDCScopes, p.Scopes},
-	} {
-		if field.value == nil {
-			continue
-		}
-		if err := setSetting(ctx, tx, field.key, *field.value, userID); err != nil {
-			return err
-		}
 	}
 	return nil
 }

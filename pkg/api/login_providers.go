@@ -5,10 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
-	"unicode"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 )
@@ -210,24 +207,14 @@ type clientSettings struct {
 // loadClientSettings reads the client id and secret of a provider with a fixed issuer: the keys of
 // the server_settings table are "<provider>_client_id" and "<provider>_client_secret".
 func (s *Server) loadClientSettings(ctx context.Context, q rowQuerier, provider, envID, envSecret string) (clientSettings, error) {
-	c := clientSettings{EnvFields: []string{}}
-	for _, field := range []struct {
-		name    string
-		into    *string
-		fromEnv string
-	}{
-		{"client_id", &c.ClientID, envID},
-		{"client_secret", &c.ClientSecret, envSecret},
-	} {
-		if field.fromEnv != "" {
-			*field.into = field.fromEnv
-			c.EnvFields = append(c.EnvFields, field.name)
-			continue
-		}
-		var err error
-		if *field.into, err = getSetting(ctx, q, clientSettingKey(provider, field.name), ""); err != nil {
-			return clientSettings{}, err
-		}
+	var c clientSettings
+	var err error
+	c.EnvFields, err = loadProviderFields(ctx, q, []loadedField{
+		{"client_id", clientSettingKey(provider, "client_id"), &c.ClientID, envID},
+		{"client_secret", clientSettingKey(provider, "client_secret"), &c.ClientSecret, envSecret},
+	})
+	if err != nil {
+		return clientSettings{}, err
 	}
 	mail, err := s.loadMailSettings(ctx, q)
 	c.PublicURL = mail.PublicURL
@@ -253,60 +240,10 @@ type githubPatch struct {
 	ClientSecret *string `json:"github_client_secret"`
 }
 
-func (p clientPatch) isChanging() bool { return p.ClientID != nil || p.ClientSecret != nil }
-
-// validate trims the fields in place and refuses what cannot work.
-func (p clientPatch) validate(provider string) error {
-	for _, text := range []*string{p.ClientID, p.ClientSecret} {
-		if text == nil {
-			continue
-		}
-		*text = strings.TrimSpace(*text)
-		if len(*text) > maxOIDCFieldBytes || strings.IndexFunc(*text, unicode.IsControl) >= 0 {
-			return badRequest(provider + " settings must be short and contain no control characters")
-		}
-	}
-	return nil
-}
-
-// refuseEnvFields fails for a field the environment fixes, so that an admin does not store a
-// value that would never take effect.
-func (p clientPatch) refuseEnvFields(provider string, envFields []string) error {
-	for _, field := range []struct {
-		name  string
-		isSet bool
-	}{
-		{"client_id", p.ClientID != nil},
-		{"client_secret", p.ClientSecret != nil},
-	} {
-		if field.isSet && slices.Contains(envFields, field.name) {
-			return badRequest(provider + "_" + field.name + " is set by the environment and cannot be changed here")
-		}
-	}
-	return nil
-}
-
-// store writes the fields that are set. Logins that are on their way to a provider are dropped,
-// like in oidcPatch.store: they started under the old settings.
-func (p clientPatch) store(ctx context.Context, tx pgx.Tx, provider, userID string) error {
-	if p.isChanging() {
-		if _, err := tx.Exec(ctx, `DELETE FROM oidc_logins WHERE provider = $1`, provider); err != nil {
-			return err
-		}
-	}
-	for _, field := range []struct {
-		key   string
-		value *string
-	}{
-		{clientSettingKey(provider, "client_id"), p.ClientID},
-		{clientSettingKey(provider, "client_secret"), p.ClientSecret},
-	} {
-		if field.value == nil {
-			continue
-		}
-		if err := setSetting(ctx, tx, field.key, *field.value, userID); err != nil {
-			return err
-		}
-	}
-	return nil
+// provider is the generic part of the patch, shared with OIDC.
+func (p clientPatch) provider(providerID string) providerPatch {
+	return providerPatch{providerID: providerID, label: providerID, fields: []patchedField{
+		{"client_id", clientSettingKey(providerID, "client_id"), p.ClientID},
+		{"client_secret", clientSettingKey(providerID, "client_secret"), p.ClientSecret},
+	}}
 }

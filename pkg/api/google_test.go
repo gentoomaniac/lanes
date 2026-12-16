@@ -198,3 +198,35 @@ func TestGoogleAndTheGenericProviderKeepSeparateIdentities(t *testing.T) {
 		t.Fatalf("login providers: %v", providers)
 	}
 }
+
+// Changing one provider's settings drops the logins on their way to that provider only.
+func TestSavingProviderSettingsKeepsThePendingLoginsOfOtherProviders(t *testing.T) {
+	t.Parallel()
+	generic, google := newFakeIdP(t), newFakeIdP(t)
+	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"},
+		api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true, GoogleIssuer: google.server.URL})
+	admin := e.register("admin")
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{
+		"oidc_issuer": generic.server.URL, "oidc_client_id": fakeClientID, "oidc_client_secret": fakeClientSecret,
+		"google_client_id": fakeClientID, "google_client_secret": fakeClientSecret,
+	})
+	viaGeneric := &oidcEnv{env: e, idp: generic}
+	viaGoogle := &oidcEnv{env: e, idp: google, provider: "google"}
+	pending := func(provider string) (count int) {
+		_ = e.pool.QueryRow(t.Context(), `SELECT count(*) FROM oidc_logins WHERE provider = $1`, provider).Scan(&count)
+		return count
+	}
+
+	viaGeneric.startLogin(t, e.browser(), loginOptions{})
+	viaGoogle.startLogin(t, e.browser(), loginOptions{})
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"oidc_name": "Renamed"})
+	if pending("oidc") != 0 || pending("google") != 1 {
+		t.Fatalf("after saving OIDC: %d OIDC and %d Google logins pending, want 0 and 1", pending("oidc"), pending("google"))
+	}
+
+	viaGeneric.startLogin(t, e.browser(), loginOptions{})
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"google_client_id": "another-client"})
+	if pending("oidc") != 1 || pending("google") != 0 {
+		t.Fatalf("after saving Google: %d OIDC and %d Google logins pending, want 1 and 0", pending("oidc"), pending("google"))
+	}
+}
