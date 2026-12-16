@@ -2151,7 +2151,7 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   itself on a logout or 401, and saves nothing after a login until the worker answers). A login
   also reads `/me` through the worker, so that the first offline start knows who the user is.
 - **What is kept** is an allowlist of GET reads (`sw.template.js`): `/api/me`, the board list and
-  archived boards, a board and its archived items, a card and its links, teams, the first page of
+  archived boards, a board and its archived items, a card, its links and the first page of its activity (only the plain URL, no query: a variant such as `only=comments` would outlive the refresh after a role change; the kept page can still hold changes from before a downgrade from editor until the plain URL is fetched again online, which the user's offline rule allows: what someone could read before stays readable offline, only no updates arrive), teams, the first page of
   the notifications. **Text first**: this JSON (descriptions, checklists, comments are in the
   card) is in the cache `lanes-data` with no size cap. Pictures (avatars, background photos,
   link-preview pictures, attachments that turn out to be images) are best effort in
