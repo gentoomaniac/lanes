@@ -61,17 +61,14 @@ export function followChat(onEvent: (event: ChatEvent) => void): () => void {
   };
 }
 
-/** A frame of the stream as the desktop notifications see it, next to the follower of the same kind. */
-export type ObservedFrame = { kind: "notification"; frame: NotificationFrame } | { kind: "chat"; event: ChatEvent };
-
-const observers = new Set<(frame: ObservedFrame) => void>();
+const observers = new Set<(frame: NotificationFrame) => void>();
 
 /**
- * Sends every notification and chat frame to `observer` until the returned function is called.
+ * Sends every notification frame to `observer` until the returned function is called.
  * Unlike a follower it does not open the stream and gets no resyncs: it only listens in, so it
  * can sit next to the chat and the bell, which hold the stream.
  */
-export function observeFrames(observer: (frame: ObservedFrame) => void): () => void {
+export function observeFrames(observer: (frame: NotificationFrame) => void): () => void {
   observers.add(observer);
   return () => void observers.delete(observer);
 }
@@ -154,12 +151,11 @@ function reopen() {
   opened.addEventListener("chat", (message) => {
     const event: ChatEvent = JSON.parse(message.data);
     chat?.onEvent(event);
-    observers.forEach((observer) => observer({ kind: "chat", event }));
   });
   opened.addEventListener("notification", (message) => {
     const frame: NotificationFrame = JSON.parse(message.data);
     notifications?.onEvent(frame);
-    observers.forEach((observer) => observer({ kind: "notification", frame }));
+    observers.forEach((observer) => observer(frame));
   });
 }
 

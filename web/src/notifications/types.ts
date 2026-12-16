@@ -10,7 +10,7 @@ export interface NotificationEntry {
   /** The activity kind, such as comment_added. */
   kind: string;
   /** Why the user got it. */
-  reason: "mention" | "added" | "due" | "watching";
+  reason: "mention" | "added" | "due" | "chat" | "watching";
   is_read: boolean;
   created_at: string;
   /** Null for system notifications such as a due date coming up. */
@@ -20,7 +20,7 @@ export interface NotificationEntry {
   team: NotificationTarget | null;
   /** The list a card was moved to. */
   to_list: NotificationTarget | null;
-  /** The chat channel of a chat mention. */
+  /** The chat channel of a chat mention or chat message. */
   channel_id: string | null;
   data: Record<string, unknown>;
 }

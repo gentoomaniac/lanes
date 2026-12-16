@@ -24,6 +24,10 @@ type activityEntry struct {
 	// Direct are the users the activity is about (added to a card, mentioned): they are
 	// notified whether or not they watch anything.
 	Direct []string
+	// AllChatReaders adds every user who asked for all chat messages (browser_chat_messages) as
+	// a recipient, except those in ExceptUsers (they got a mention of the same message).
+	AllChatReaders bool
+	ExceptUsers    []string
 }
 
 // watcherKinds are the kinds that also notify the watchers of the card, its list and its board.
@@ -67,7 +71,7 @@ func canReadSQL(user string) string {
 	return `(EXISTS (SELECT 1 FROM users u WHERE u.id = ` + user + ` AND NOT u.deactivated) AND CASE
 	  WHEN a.chat_message_id IS NOT NULL THEN EXISTS (
 	    SELECT 1 FROM chat_messages m JOIN chat_channels ch ON ch.id = m.channel_id
-	    WHERE m.id = a.chat_message_id AND (
+	    WHERE m.id = a.chat_message_id AND m.deleted_at IS NULL AND (
 	      EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ` + user + ` AND tm.team_id = ch.team_id)
 	      OR (ch.board_id IS NOT NULL AND ` + boardRoleAtLeastSQL("ch.board_id", user, roleViewer) + `)))
 	  WHEN a.board_id IS NOT NULL THEN ` + boardRoleAtLeastSQL("a.board_id", user, roleReader) + `
@@ -90,10 +94,8 @@ func recordActivity(ctx context.Context, tx pgx.Tx, e activityEntry) error {
 	if err != nil {
 		return err
 	}
-	direct := slices.Compact(slices.Sorted(slices.Values(e.Direct)))
-	if direct == nil {
-		direct = []string{}
-	}
+	direct := uuidArray(e.Direct)
+	except := uuidArray(e.ExceptUsers)
 	_, err = tx.Exec(ctx,
 		`WITH a AS (
 		   INSERT INTO activity (board_id, team_id, card_id, chat_message_id, user_id, kind, data)
@@ -105,15 +107,26 @@ func recordActivity(ctx context.Context, tx pgx.Tx, e activityEntry) error {
 		        (w.object_kind = 'board' AND w.object_id = a.board_id)
 		     OR (w.object_kind = 'card' AND w.object_id = a.card_id)
 		     OR (w.object_kind = 'list' AND w.object_id = (SELECT list_id FROM cards WHERE id = a.card_id)))
+		   UNION
+		   SELECT id FROM users WHERE $10 AND browser_chat_messages
 		 ), inserted AS (
 		   INSERT INTO notifications (user_id, activity_id)
 		   SELECT r.user_id, a.id FROM a CROSS JOIN recipients r
-		   WHERE r.user_id <> a.user_id AND `+canReadSQL("r.user_id")+`
+		   WHERE r.user_id <> a.user_id AND r.user_id <> ALL($11::uuid[]) AND `+canReadSQL("r.user_id")+`
 		   RETURNING id, user_id
 		 )
 		 `+notifyOnCommitSQL,
-		e.BoardID, e.TeamID, e.CardID, e.ChatMessageID, e.ActorID, e.Kind, data, direct, watcherKinds[e.Kind])
+		e.BoardID, e.TeamID, e.CardID, e.ChatMessageID, e.ActorID, e.Kind, data, direct, watcherKinds[e.Kind], e.AllChatReaders, except)
 	return err
+}
+
+// uuidArray is the sorted, duplicate-free ids, never nil, so that pgx sends an empty array.
+func uuidArray(ids []string) []string {
+	sorted := slices.Compact(slices.Sorted(slices.Values(ids)))
+	if sorted == nil {
+		return []string{}
+	}
+	return sorted
 }
 
 // mentionedUserIDs are the people a message body mentions with @user:<id>.

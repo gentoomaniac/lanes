@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +32,9 @@ type notification struct {
 	ID int64 `json:"id"`
 	// Kind is the activity kind, such as comment_added.
 	Kind string `json:"kind"`
-	// Reason is why the reader got it: mention, added, due or watching.
-	Reason    string              `json:"reason" enum:"mention,added,due,watching"`
+	// Reason is why the reader got it: mention, added, due, chat (a chat message they asked to
+	// get) or watching.
+	Reason    string              `json:"reason" enum:"mention,added,due,chat,watching"`
 	IsRead    bool                `json:"is_read"`
 	CreatedAt time.Time           `json:"created_at"`
 	Actor     *notificationActor  `json:"actor"`
@@ -41,7 +43,7 @@ type notification struct {
 	Team      *notificationTarget `json:"team"`
 	// ToList is the list a card_moved notification moved the card to.
 	ToList *notificationTarget `json:"to_list"`
-	// ChannelID is the chat channel of a chat_mentioned notification.
+	// ChannelID is the chat channel of a chat_mentioned or chat_message notification.
 	ChannelID *string         `json:"channel_id"`
 	Data      json.RawMessage `json:"data"`
 }
@@ -58,13 +60,18 @@ type notificationTarget struct {
 	Title string `json:"title"`
 }
 
+// notificationReasonSQL is the reason of a notification, from its activity row a and its
+// recipient n.
+const notificationReasonSQL = `CASE WHEN a.kind IN ('card_member_added', 'board_member_added', 'team_member_added') THEN 'added'
+	       WHEN a.kind = 'card_due_soon' THEN 'due'
+	       WHEN a.kind = 'chat_mentioned' OR a.data->'mentioned' @> to_jsonb(n.user_id::text) THEN 'mention'
+	       WHEN a.kind = 'chat_message' THEN 'chat'
+	       ELSE 'watching' END`
+
 // notificationQuery selects the notifications of the user in $1. It ends in "AND " for the
 // caller to append canReadSQL("n.user_id"), further conditions on n and a, and an ORDER BY.
 var notificationQuery = `SELECT n.id, a.kind,
-	  CASE WHEN a.kind IN ('card_member_added', 'board_member_added', 'team_member_added') THEN 'added'
-	       WHEN a.kind = 'card_due_soon' THEN 'due'
-	       WHEN a.kind = 'chat_mentioned' OR a.data->'mentioned' @> to_jsonb(n.user_id::text) THEN 'mention'
-	       ELSE 'watching' END,
+	  ` + notificationReasonSQL + `,
 	  n.read_at IS NOT NULL, n.created_at,
 	  u.id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, c.id, c.title, b.id, b.title, t.id, t.name, tl.id, tl.title,
 	  m.channel_id, a.data
@@ -167,10 +174,15 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *u
 			return badRequest("before must be a notification id")
 		}
 	}
+	reason := query.Get("reason")
+	if !slices.Contains([]string{"", "mention", "added", "due", "chat", "watching"}, reason) {
+		return badRequest("reason must be mention, added, due, chat or watching")
+	}
 	rows, err := s.db.Query(r.Context(),
 		notificationQuery+canReadSQL("n.user_id")+`
 		   AND ($2::bigint = 0 OR n.id < $2) AND (NOT $3 OR n.read_at IS NULL)
-		 ORDER BY n.id DESC LIMIT $4`, me.ID, before, query.Get("unread") == "1", limit+1)
+		   AND ($4 = '' OR `+notificationReasonSQL+` = $4)
+		 ORDER BY n.id DESC LIMIT $5`, me.ID, before, query.Get("unread") == "1", reason, limit+1)
 	if err != nil {
 		return err
 	}
