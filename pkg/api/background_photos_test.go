@@ -94,7 +94,7 @@ func TestBoardsOfOneOwnerShareThePhotoLibrary(t *testing.T) {
 	second := createBoard(ada, obj{"title": "Second"})
 	other := createBoard(bob, obj{"title": "Bob's"})
 
-	photoID := photoIDOf(t, ada.upload2(first, picture))
+	photoID := photoIDOf(t, ada.uploadBackgroundPhoto(first, picture))
 	listed := ada.expectList(http.StatusOK, "GET", photosPath(second), nil)
 	if len(listed) != 1 || id(listed[0]) != photoID {
 		t.Fatalf("the second board lists %v", listed)
@@ -162,7 +162,7 @@ func TestTransferredBoardKeepsItsPhoto(t *testing.T) {
 	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
 	boardID := createBoard(ada, obj{"title": "Moving"})
-	original := photoIDOf(t, ada.upload2(boardID, picture))
+	original := photoIDOf(t, ada.uploadBackgroundPhoto(boardID, picture))
 
 	board := ada.expect(http.StatusOK, "POST", "/api/boards/"+boardID+"/transfer", obj{"team_id": teamID})
 	copied := photoIDOf(t, board)
@@ -205,7 +205,7 @@ func TestTransfersReuseTheCopyAndStayWithinTheLimit(t *testing.T) {
 	// Two boards that use one photo of Ada's share one copy in the team's library.
 	first := createBoard(ada, obj{"title": "First"})
 	second := createBoard(ada, obj{"title": "Second"})
-	photoID := photoIDOf(t, ada.upload2(first, picture))
+	photoID := photoIDOf(t, ada.uploadBackgroundPhoto(first, picture))
 	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+second, obj{"background": "image:" + photoID})
 	copyOfFirst, copyOfSecond := photoIDOf(t, transfer(first)), photoIDOf(t, transfer(second))
 	if copyOfFirst != copyOfSecond || copyOfFirst == photoID {
@@ -217,10 +217,10 @@ func TestTransfersReuseTheCopyAndStayWithinTheLimit(t *testing.T) {
 
 	// A full library takes no copy: the transfer succeeds and the board gets the default background.
 	for range 49 {
-		ada.upload2(first, picture)
+		ada.uploadBackgroundPhoto(first, picture)
 	}
 	third := createBoard(ada, obj{"title": "Third"})
-	ada.upload2(third, picture)
+	ada.uploadBackgroundPhoto(third, picture)
 	moved := transfer(third)
 	if moved["background"] != "color:#5c5878" {
 		t.Errorf("a board moved into a full library has the background %v, want the default", moved["background"])
@@ -239,11 +239,11 @@ func TestConcurrentTransfersWithMixedCaseIdsStayWithinTheLimit(t *testing.T) {
 	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	teamBoard := createBoard(ada, obj{"title": "Team", "owner_team_id": teamID})
 	for range 49 {
-		ada.upload2(teamBoard, picture)
+		ada.uploadBackgroundPhoto(teamBoard, picture)
 	}
 	boards := []string{createBoard(ada, obj{"title": "A"}), createBoard(ada, obj{"title": "B"})}
 	for _, boardID := range boards {
-		ada.upload2(boardID, picture)
+		ada.uploadBackgroundPhoto(boardID, picture)
 	}
 
 	var wg sync.WaitGroup
@@ -273,7 +273,7 @@ func TestTransferReuseRacingADeleteNeverLeavesADanglingBackground(t *testing.T) 
 	for round := range 12 {
 		first := createBoard(ada, obj{"title": "First"})
 		second := createBoard(ada, obj{"title": "Second"})
-		photoID := photoIDOf(t, ada.upload2(first, picture))
+		photoID := photoIDOf(t, ada.uploadBackgroundPhoto(first, picture))
 		ada.expect(http.StatusOK, "PATCH", "/api/boards/"+second, obj{"background": "image:" + photoID})
 		moved := ada.expect(http.StatusOK, "POST", "/api/boards/"+first+"/transfer", obj{"team_id": teamID})
 		sharedCopy := photoIDOf(t, moved)
@@ -318,8 +318,8 @@ func TestPhotoLibraryHasALimit(t *testing.T) {
 	}
 }
 
-// upload2 uploads a photo to the board and returns the board.
-func (c *client) upload2(boardID string, picture []byte) obj {
+// uploadBackgroundPhoto uploads a photo to the board and returns the board.
+func (c *client) uploadBackgroundPhoto(boardID string, picture []byte) obj {
 	c.t.Helper()
 	return c.uploadOK("/api/boards/"+boardID+"/background-image", "bg.png", picture)
 }
