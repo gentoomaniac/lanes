@@ -319,3 +319,24 @@ func TestEmailsAreHiddenFromLoggedOutViewers(t *testing.T) {
 	assertEmails(e.newClient(), false)
 	assertEmails(f.owner, true)
 }
+
+func TestCardSummaryCarriesUpdatedAtOfTheLastEdit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	cardID := f.addCard(f.todo, "Edit me")
+	updatedAt := func() string {
+		for _, c := range f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any) {
+			if card := c.(obj); card["id"] == cardID {
+				return card["updated_at"].(string)
+			}
+		}
+		t.Fatal("card missing from the board")
+		return ""
+	}
+	created := updatedAt()
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+cardID, obj{"title": "Edited"})
+	if edited := updatedAt(); edited <= created {
+		t.Errorf("updated_at after an edit is %s, not after %s", edited, created)
+	}
+}

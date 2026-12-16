@@ -382,6 +382,8 @@ knows nothing about it.
   hidden cards would not map to a position among all cards, so the simplest correct behaviour
   is to disable card dragging (tooltip "Clear the filter to move cards"). Lists can still be
   dragged. Cards can still be created; a new card that does not match is hidden.
+  The table and calendar views (see "Board views") show the same filtered cards, and `?view=` stays
+  in the query when the filter changes.
 - **Shortcuts** (`useShortcut`): `/` focuses the search box, `f` opens the filter panel, `Esc`
   closes the panel, the search dropdown or a dialog. They do not fire while typing in an input,
   textarea or select, with modifier keys, or while a dialog is open.
@@ -2036,6 +2038,44 @@ features, not the look one to one:
 Per board and across boards (user card "Calendar and table views, workspace-wide views",
 2026-12-16). Both are other ways to look at the cards a page already holds; they add no data
 model.
+
+### Board views
+
+A switcher in the board header (Board, Table, Calendar; icons only on phones) changes how the
+board's cards are shown. The board path stays `/b/:id`, the view is the query parameter
+`?view=table|calendar|board`, so the card route `/b/:id/c/:cardId`, the board filter and shared
+links keep working: opening or closing a card and changing the filter keep `?view=`.
+
+- **Remembered per person and board** in localStorage (`lanes.view.<user id or visitor>.<board
+  id>`, always in try/catch: private windows just forget). Without `?view=` the board opens in the
+  remembered view; a `?view=` in the address wins and becomes the remembered one. The board view
+  is the default.
+- **Same data as the lanes.** Both views are drawn from the `BoardView` the page already holds, so
+  they follow the live events (the page refetches) and work from the offline copy, read-only
+  offline like the lanes. There is no separate request.
+- **The board filter applies** (keyword, labels, members, due, links); the header's "N cards
+  match" counts the cards shown.
+- **Table.** One row per open card (archived cards and lists are not in the view): title, list,
+  labels, members, due date (the card front's overdue, soon and done colours), checklist
+  progress and the date of the last change (`updated_at` of the card, which the card summary now
+  carries; it changes when the card itself is edited, not on moves, comments or checklist changes). Every column sorts, a second click
+  reverses; cards without a due date or checklist sort last in both directions; the default is
+  due date. A row opens the card dialog. The table scrolls sideways inside its own panel, never
+  the page.
+- **Calendar.** A month grid (week view by the toggle) of the cards on their due day, local time.
+  Prev, next and Today buttons; the first day of the week comes from the browser's locale
+  (`Intl.Locale` week info, Monday when it cannot say). Today is marked. Cards without a due date
+  are not shown and a note counts them. Done cards are struck through, overdue and soon-due
+  ones get the card front's colours. An editor (and not offline) drags a card to another day with
+  the browser's own drag and drop; the due time of day is kept (`moveToDay`), the change goes out
+  as `PATCH /api/cards/{id}` and is applied at once, with a reload and a toast when it fails.
+  Viewers and readers cannot drag. Dragging has no keyboard path and touch screens do not drag
+  (the browser's drag and drop does not start from a touch); there Enter or a tap opens the card
+  and the date is changed in its dialog. Each day cell is a labelled group with its full date for
+  screen readers. An offline copy saved before cards had `updated_at` shows an empty last-change
+  cell and sorts those cards last.
+- **Code:** `web/src/cardviews/` holds the shared table, calendar, sorting and date arithmetic
+  (pure functions with tests); `board/BoardCardViews.tsx` feeds them from the board.
 
 ### Workspace cards API
 

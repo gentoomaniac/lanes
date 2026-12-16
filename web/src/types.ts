@@ -174,6 +174,7 @@ export interface CardSummary {
   link_preview: LinkPreview | null;
   /** The user watches this card itself. */
   watching: boolean;
+  updated_at: string;
 }
 
 export interface BoardView {
@@ -287,7 +288,6 @@ export interface CardDetail extends CardSummary {
   description: string;
   created_by: string;
   created_at: string;
-  updated_at: string;
   labels: Label[];
   members: Person[];
   checklists: Checklist[];

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, errorMessage } from "../api";
+import { ViewSwitch } from "../cardviews/ViewSwitch";
 import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
 import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
@@ -14,7 +15,7 @@ import { BoardMembers } from "./BoardMembers";
 import { BoardSettings } from "./BoardSettings";
 
 export function BoardHeader() {
-  const { view, canEdit, isOwner, canWatch, setView, showError, settings, setSettings } = useBoard();
+  const { view, canEdit, isOwner, canWatch, setView, showError, settings, setSettings, viewKind, setViewKind } = useBoard();
   const { user } = useSession();
   const { board } = view;
 
@@ -70,6 +71,16 @@ export function BoardHeader() {
           <BoardMembers onManage={() => setSettings({ section: "people" })} />
         </span>
       )}
+      <ViewSwitch
+        label="View"
+        options={[
+          { value: "board", label: "Board", icon: "board" },
+          { value: "table", label: "Table", icon: "table" },
+          { value: "calendar", label: "Calendar", icon: "calendar" },
+        ]}
+        value={viewKind}
+        onChange={setViewKind}
+      />
       <BoardFilter />
       {user && canWatch && (
         <button className={`board-button icon ${board.starred ? "starred" : ""}`} aria-label={board.starred ? "Unstar board" : "Star board"} title="Star" onClick={() => void toggleStar()}>

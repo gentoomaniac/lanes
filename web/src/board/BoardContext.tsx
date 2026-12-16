@@ -1,5 +1,6 @@
 import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
 import { errorMessage } from "../api";
+import type { BoardViewKind } from "../cardviews/viewKind";
 import type { BoardView, CardSummary } from "../types";
 import type { CardFilter } from "./filter";
 import type { BoardEvent } from "./liveUpdates";
@@ -16,6 +17,9 @@ export interface BoardContextValue {
   /** Refetches the board, e.g. after the server renumbered positions or a change failed. */
   reload: () => Promise<void>;
   showError: (message: string) => void;
+  /** How the board's cards are shown: as lanes, a table or a calendar (`?view=`, else the last one used on this board). */
+  viewKind: BoardViewKind;
+  setViewKind: (kind: BoardViewKind) => void;
   /** The card filter from the URL; cards it does not match are hidden. */
   filter: CardFilter;
   setFilter: (filter: CardFilter) => void;

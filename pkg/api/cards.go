@@ -38,6 +38,7 @@ type cardSummary struct {
 	LinkCount int  `json:"link_count"`
 	// LinkPreview is the first preview of the addresses in the title and description, if one was fetched.
 	LinkPreview *linkPreview `json:"link_preview"`
+	UpdatedAt   time.Time    `json:"updated_at"`
 	// Watching tells whether the viewer watches the card itself; the board and card detail
 	// responses set it, queryCards does not know the viewer.
 	Watching bool `json:"watching" db:"-"`
@@ -69,7 +70,7 @@ func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]c
 		                WHERE k.from_card_id = c.id AND NOT `+cardIsDone("oc", "ol")+`),
 		        (SELECT count(*) FROM card_links k WHERE k.from_card_id = c.id)
 		          + (SELECT count(*) FROM card_links k WHERE k.to_card_id = c.id),
-		        `+firstLinkPreviewSQL+`
+		        `+firstLinkPreviewSQL+`, c.updated_at
 		 FROM cards c JOIN lists l ON l.id = c.list_id
 		 WHERE `+where+` ORDER BY c.position`, args...)
 	if err != nil {
@@ -109,7 +110,6 @@ type cardDetail struct {
 	Description string       `json:"description" doc:"Markdown."`
 	CreatedBy   *string      `json:"created_by"`
 	CreatedAt   time.Time    `json:"created_at"`
-	UpdatedAt   time.Time    `json:"updated_at"`
 	Labels      []label      `json:"labels"`
 	Members     []cardMember `json:"members"`
 	Checklists  []checklist  `json:"checklists"`
@@ -226,8 +226,8 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 	}
 	card := cardDetail{cardSummary: summaries[0]}
 	err = s.db.QueryRow(ctx,
-		`SELECT board_id, description, created_by, created_at, updated_at FROM cards WHERE id = $1`, cardID).
-		Scan(&card.BoardID, &card.Description, &card.CreatedBy, &card.CreatedAt, &card.UpdatedAt)
+		`SELECT board_id, description, created_by, created_at FROM cards WHERE id = $1`, cardID).
+		Scan(&card.BoardID, &card.Description, &card.CreatedBy, &card.CreatedAt)
 	if err != nil {
 		return err
 	}

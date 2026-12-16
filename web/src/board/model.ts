@@ -59,6 +59,7 @@ export function toSummary(detail: CardDetail): CardSummary {
     link_count: detail.link_count,
     link_preview: detail.link_previews[0] ?? null,
     watching: detail.watching,
+    updated_at: detail.updated_at,
   };
 }
 
