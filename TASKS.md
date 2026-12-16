@@ -23,8 +23,7 @@ go-other.md, web.md). No visible change for users.
 5. **Split long handlers and mixed files.** patchUser, deleteTeam, createBoard, patchCard,
    login; oidc.go, link_previews.go, events.go and auth.go by concern; one pagination scheme
    where the API allows it.
-6. **Card numbers and board slugs** (user, 2026-12-16: after the refactorings and 0.5.1;
-   released as 0.6.0). Board slugs
+6. **Card numbers and board slugs** (user, 2026-12-16: after the refactorings). Board slugs
    (changeable, old ones stay aliases, found only by members), card numbers per board,
    references made with the `#` completion in descriptions, comments and chat, numbers on the
    card face, in search, routes and MCP. Plan: "Card numbers and board slugs" in docs/design.md.

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
+import { FormError } from "../components/FormError";
 import { Logo } from "../components/Logo";
 import { useSession } from "../session";
 import type { User } from "../types";
@@ -36,7 +37,7 @@ export function ForcedPasswordChange() {
           <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
         </label>
         <p className="hint">At least 8 characters.</p>
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <button className="button primary wide">Change password</button>
         <p className="auth-switch">
           <button type="button" className="link-button" onClick={() => void logout()}>

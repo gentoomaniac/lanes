@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { BrowserNotificationSettings } from "../browserNotifications/BrowserNotificationSettings";
 import { SETTINGS_CHANNEL } from "../browserNotifications/support";
+import { FormError } from "../components/FormError";
+import { useAction } from "../useAction";
 import type { NotificationSettings } from "./types";
 
 const WATCH_OPTIONS: { key: keyof NotificationSettings; label: string }[] = [
@@ -13,15 +15,14 @@ const WATCH_OPTIONS: { key: keyof NotificationSettings; label: string }[] = [
 /** The notification switches of the profile dialog; each change is saved at once. */
 export function NotificationSettingsSection() {
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
-  const [error, setError] = useState("");
+  const { run, error, setError } = useAction();
 
   useEffect(() => {
     api.get<NotificationSettings>("/me/notification-settings").then(setSettings, (e) => setError(errorMessage(e)));
-  }, []);
+  }, [setError]);
 
-  const change = async (key: keyof NotificationSettings, value: boolean) => {
-    setError("");
-    try {
+  const change = (key: keyof NotificationSettings, value: boolean) =>
+    run(async () => {
       const saved = await api.patch<NotificationSettings>("/me/notification-settings", { [key]: value });
       setSettings(saved);
       // The tab that shows the desktop notifications may be another one.
@@ -30,10 +31,7 @@ export function NotificationSettingsSection() {
         channel.postMessage(saved);
         channel.close();
       }
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+    });
 
   return (
     <fieldset id="notification-settings">
@@ -45,7 +43,7 @@ export function NotificationSettingsSection() {
           </label>
         ))}
         <BrowserNotificationSettings settings={settings} change={change} />
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
       </div>
     </fieldset>
   );

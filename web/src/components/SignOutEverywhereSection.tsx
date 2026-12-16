@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { errorMessage } from "../api";
 import { useSession } from "../session";
 import { Dialog } from "./Dialog";
+import { FormError } from "./FormError";
 
 /**
  * The breach button of the profile: ends every session, token and invite link of the user. The
@@ -61,7 +62,7 @@ function SignOutEverywhereDialog({ canUnlinkProviders, onClose }: { canUnlinkPro
             Also unlink Google, GitHub and single sign-on
           </label>
         )}
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <div className="dialog-footer">
           <button type="button" className="button" onClick={onClose} autoFocus>
             Cancel

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
+import { FormError } from "../components/FormError";
 import type { ServerSettings } from "../types";
 
 const TLS_MODES = [
@@ -142,7 +143,7 @@ function MailForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
         </button>
       </div>
       {status && <p className="hint">{status}</p>}
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
     </form>
   );
 }

@@ -3,6 +3,7 @@ import { api, errorMessage } from "../../api";
 import { useSearchParams } from "react-router";
 import { Avatar } from "../../components/Avatar";
 import { AVATAR_TYPES, avatarFileProblem } from "../../components/avatarFile";
+import { FormError } from "../../components/FormError";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SignOutEverywhereSection } from "../../components/SignOutEverywhereSection";
 import { StorageSection } from "../../components/StorageSection";
@@ -204,7 +205,7 @@ export function ProfilePage() {
 
       <StorageSection />
 
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       {message && <p className="form-ok">{message}</p>}
     </div>
   );

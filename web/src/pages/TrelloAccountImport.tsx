@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api, errorMessage } from "../api";
+import { FormError } from "../components/FormError";
 import { ApiError } from "../httpResult";
 import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
 import type { Team, TrelloAccount, TrelloBoard, TrelloImport, TrelloImportBoard, TrelloMember } from "../types";
+import { useAction } from "../useAction";
 import { trelloAuthorizeUrl, trelloManualTokenUrl } from "./TrelloConnectPage";
 
 const POLL_MS = 1500;
@@ -30,8 +32,7 @@ export function TrelloAccountImport() {
   const [importView, setImportView] = useState<TrelloImport | null>(null);
   const [pastedKey, setPastedKey] = useState("");
   const [pastedToken, setPastedToken] = useState("");
-  const [isBusy, setIsBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { run: attempt, error, setError, isBusy } = useAction();
 
   const loadAccount = () => api.get<TrelloAccount>("/import/trello/account").then(setAccount);
 
@@ -43,7 +44,7 @@ export function TrelloAccountImport() {
       if (isRecent) setImportView(latest);
     }, (e) => setError(errorMessage(e)));
     loadAccount().catch((e) => setError(errorMessage(e)));
-  }, []);
+  }, [setError]);
 
   const importId = importView?.id;
   // A queued import counts as running: it starts when a worker is free.
@@ -57,7 +58,7 @@ export function TrelloAccountImport() {
       }, (e) => setError(errorMessage(e)));
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [importId, isRunning]);
+  }, [importId, isRunning, setError]);
 
   const isConnected = account?.connected === true;
   useEffect(() => {
@@ -73,19 +74,7 @@ export function TrelloAccountImport() {
         if (e instanceof ApiError && e.status === 409) void loadAccount();
       },
     );
-  }, [isConnected, isRunning]);
-
-  const attempt = async (action: () => Promise<void>) => {
-    setError("");
-    setIsBusy(true);
-    try {
-      await action();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setIsBusy(false);
-    }
-  };
+  }, [isConnected, isRunning, setError]);
 
   const connectWithPastedToken = () =>
     attempt(async () => {
@@ -136,7 +125,7 @@ export function TrelloAccountImport() {
   return (
     <section className="home-section trello-account">
       <h2>Import your Trello account</h2>
-      {error && <p className="form-error" role="alert">{error}</p>}
+      <FormError message={error} role="alert" />
 
       {importView && <ImportProgress view={importView} teams={teams} connectionExpiresAt={account.expires_at} isBusy={isBusy} onCancel={() => void cancelImport(importView)} onDismiss={() => setImportView(null)} />}
 

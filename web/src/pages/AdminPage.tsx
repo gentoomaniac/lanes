@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
+import { FormError } from "../components/FormError";
 import { DEFAULT_PRESET_ID, PRESETS, findPreset } from "../theme/presets";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { useSession } from "../session";
@@ -122,7 +123,7 @@ function GeneralTab() {
       <p className="hint">Older entries are deleted every hour. Changing this needs your password again.</p>
       <h2>Integrations</h2>
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       <p className="hint build-info">{buildLabel(settings.version, settings.commit)}</p>
     </section>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
+import { FormError } from "../components/FormError";
 import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
 import { VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
 import type { Team, TrelloImportResult, TrelloPreview, Visibility } from "../types";
@@ -119,7 +120,7 @@ export function ImportTrelloPage() {
           <span>{file ? file.name : "Drop the exported .json file here, or click to choose it"}</span>
           <input type="file" accept=".json,application/json" disabled={isBusy} onChange={(event) => void chooseFile(event.target.files?.[0])} />
         </label>
-        {error && <p className="form-error" role="alert">{error}</p>}
+        <FormError message={error} role="alert" />
       </section>
 
       {preview && (

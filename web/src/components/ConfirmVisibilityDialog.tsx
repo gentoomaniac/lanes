@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import type { Visibility } from "../types";
 import { Dialog } from "./Dialog";
+import { FormError } from "./FormError";
 import { useCancelOnEscape } from "./useCancelOnEscape";
 
 /** Widening goes members -> instance -> world. */
@@ -93,7 +94,7 @@ export function ConfirmVisibilityDialog({ board, next, onConfirm, onCancel }: Pr
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
           </label>
         )}
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <div className="dialog-footer">
           <button type="button" className="button" onClick={onCancel}>
             Cancel

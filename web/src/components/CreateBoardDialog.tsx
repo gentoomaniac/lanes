@@ -6,6 +6,7 @@ import type { Board, BoardGroups, Team, Visibility } from "../types";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { createBoardRequest } from "./createBoardRequest";
 import { Dialog, DialogHeader } from "./Dialog";
+import { FormError } from "./FormError";
 import { VISIBILITIES, VISIBILITY_LABELS } from "./visibility";
 import "./create-board.css";
 
@@ -109,7 +110,7 @@ export function CreateBoardDialog({ initialTeamId, onClose }: CreateBoardDialogP
             ))}
           </select>
         </label>
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <div className="dialog-footer">
           <button type="button" className="button" onClick={onClose}>
             Cancel

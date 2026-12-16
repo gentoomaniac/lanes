@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { Avatar } from "../components/Avatar";
+import { FormError } from "../components/FormError";
 import { InviteLinks } from "../components/InviteLinks";
 import { formatBytes } from "../formatBytes";
 import { useRegistrationInfo } from "../registration";
@@ -123,7 +124,7 @@ export function UsersTab() {
         <button className="button primary">Create user</button>
       </form>
       <p className="hint">The user has to choose a new password at the first login.</p>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       {notice && <p className="hint">{notice}</p>}
 
       <h2>Invite links</h2>

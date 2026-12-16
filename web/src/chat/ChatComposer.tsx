@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { api, errorMessage } from "../api";
 import { CardPicker, type CardPickerHandle } from "../components/CardPicker";
+import { FormError } from "../components/FormError";
 import { Icon } from "../components/Icon";
 import { useOnline } from "../online";
 import { useSession } from "../session";
@@ -347,7 +348,7 @@ export function ChatComposer({ channelId, members, placeholder, initial, autoFoc
         suppressContentEditableWarning
       />
       <ComposerFiles files={files} uploading={uploading} isLocked={isSending} onRemove={(file) => void removeFile(file)} />
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
       <div className="chat-composer-actions">
         <input
           ref={fileInputRef}

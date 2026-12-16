@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { api, errorMessage } from "../api";
 import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
 import { Dialog, DialogHeader } from "../components/Dialog";
+import { FormError } from "../components/FormError";
 import { Popover } from "../components/Popover";
 import { UserSearch } from "../components/UserSearch";
 import { VISIBILITIES, VISIBILITY_NAMES } from "../components/visibility";
@@ -110,7 +111,7 @@ export function BoardsTab() {
           </select>
         </label>
       </div>
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
 
       <table className="admin-boards">
         <thead>
@@ -263,7 +264,7 @@ function ConfirmJoin({ board, onClose, onJoined }: BoardDialogProps & { onJoined
           You become an editor of <strong>{board.title}</strong> and can read everything on it. The join is recorded in the board's
           activity log.
         </p>
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <div className="dialog-footer">
           <button className="button" onClick={onClose}>
             Cancel
@@ -299,7 +300,7 @@ function ConfirmDelete({ board, onClose, onDeleted }: BoardDialogProps & { onDel
           This deletes <strong>{board.title}</strong> with all its lists, cards and files for good. Type the board's title to confirm.
         </p>
         <input aria-label="Board title" value={typedTitle} onChange={(e) => setTypedTitle(e.target.value)} autoFocus />
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <div className="dialog-footer">
           <button type="button" className="button" onClick={onClose}>
             Cancel
@@ -346,7 +347,7 @@ function TransferToTeam({ board, teams, change, onClose }: ChangeDialogProps & {
           </select>
         </label>
         <p className="hint">The previous owner stays on the board as an editor.</p>
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <div className="dialog-footer">
           <button type="button" className="button" onClick={onClose}>
             Cancel
@@ -387,7 +388,7 @@ function TransferToUser({ board, change, onClose }: ChangeDialogProps) {
             Selected: <strong>{owner.name}</strong> <span className="hint">{owner.email}</span>
           </p>
         )}
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <div className="dialog-footer">
           <button className="button" onClick={onClose}>
             Cancel

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { Dialog, DialogHeader } from "../components/Dialog";
+import { FormError } from "../components/FormError";
 import { UserSearch } from "../components/UserSearch";
 import type { Team, User } from "../types";
 
@@ -68,7 +69,7 @@ export function TransferBoardDialog({ boardId, boardTitle, onClose, onTransferre
             New owner: <strong>{target.kind === "user" ? target.user.name : target.team.name}</strong>
           </p>
         )}
-        {error && <p className="form-error" role="alert">{error}</p>}
+        <FormError message={error} role="alert" />
         <div className="dialog-footer">
           <button className="button" onClick={onClose}>
             Cancel

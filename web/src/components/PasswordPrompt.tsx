@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage, setPasswordPrompt } from "../api";
 import type { Identities } from "../types";
 import { Dialog } from "./Dialog";
+import { FormError } from "./FormError";
 import { useCancelOnEscape } from "./useCancelOnEscape";
 
 /**
@@ -82,7 +83,7 @@ function PasswordDialog({ onConfirmed, onCancel }: { onConfirmed: () => void; on
           Your password
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus autoComplete="current-password" />
         </label>
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         {provider && (
           <button type="button" className="button" onClick={() => void confirmWithProvider()}>
             Confirm with {provider.name}

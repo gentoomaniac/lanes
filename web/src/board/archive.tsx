@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
 import { useConfirm } from "../components/Confirm";
 import type { ArchiveKind, ArchivedCard, ArchivedList, ArchivedPage, CardDetail } from "../types";
-import { useBoard } from "./BoardContext";
+import { useAttempt, useBoard } from "./BoardContext";
 import { toSummary, upsertCard } from "./model";
 
 const PAGE_SIZE = 50;
@@ -119,20 +119,14 @@ interface ArchiveActionsProps {
 
 /** Restore and "Delete for good", for editors. Restoring and deleting both take the item out of the archive. */
 export function ArchiveActions({ kind, item, onGone }: ArchiveActionsProps) {
-  const { canEdit, setView, reload, showError, archiveChanged } = useBoard();
+  const { canEdit, setView, reload, archiveChanged } = useBoard();
   const confirm = useConfirm();
+  const attempt = useAttempt();
   if (!canEdit) return null;
 
-  /** The action says whether it took the item out of the archive (it does not when the user declines). */
-  const attempt = async (action: () => Promise<boolean>) => {
-    try {
-      if (await action()) {
-        onGone(item.id);
-        archiveChanged(); // the other view of the archive
-      }
-    } catch (e) {
-      showError(errorMessage(e));
-    }
+  const gone = () => {
+    onGone(item.id);
+    archiveChanged(); // the other view of the archive
   };
 
   const restore = () =>
@@ -144,7 +138,7 @@ export function ArchiveActions({ kind, item, onGone }: ArchiveActionsProps) {
         await api.patch(`/lists/${item.id}`, { archived: false });
         await reload(); // the list brings its cards back
       }
-      return true;
+      gone();
     });
 
   const deleteForGood = () =>
@@ -156,9 +150,9 @@ export function ArchiveActions({ kind, item, onGone }: ArchiveActionsProps) {
         confirmLabel: isCard ? "Delete card" : "Delete list",
         danger: true,
       });
-      if (!confirmed) return false;
+      if (!confirmed) return;
       await api.delete(`/${kind}/${item.id}`);
-      return true;
+      gone();
     });
 
   return (

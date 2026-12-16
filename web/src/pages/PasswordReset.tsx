@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
+import { FormError } from "../components/FormError";
 import { Logo } from "../components/Logo";
 
 /** Asks for a reset link by mail. The server answers the same for every address. */
@@ -31,7 +32,7 @@ export function ForgotPasswordPage() {
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required autoFocus />
         </label>
         {message && <p className="hint">{message}</p>}
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <button className="button primary wide" disabled={Boolean(message)}>
           Send reset link
         </button>
@@ -90,7 +91,7 @@ export function ResetPasswordPage() {
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required autoFocus />
         </label>
         <p className="hint">At least 8 characters. You are logged out everywhere, and linked Google, GitHub and single sign-on logins are unlinked.</p>
-        {error && <p className="form-error">{error}</p>}
+        <FormError message={error} />
         <button className="button primary wide" disabled={!token}>
           Change password
         </button>

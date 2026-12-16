@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FormError } from "../components/FormError";
 import type { NotificationSettings } from "../notifications/types";
 import { canShowNotifications } from "./support";
 
@@ -15,7 +16,7 @@ const KINDS: { key: keyof NotificationSettings; label: string }[] = [
 interface Props {
   settings: NotificationSettings | null;
   /** Saves the change and shows a failure itself. */
-  change: (key: keyof NotificationSettings, value: boolean) => Promise<void>;
+  change: (key: keyof NotificationSettings, value: boolean) => Promise<unknown>;
 }
 
 /** The desktop notification switches inside the Notifications fieldset of the profile dialog. */
@@ -63,7 +64,7 @@ export function BrowserNotificationSettings({ settings, change }: Props) {
           <p className="hint">One open Lanes tab shows them for the whole browser; your own actions never notify you.</p>
         </>
       )}
-      {error && <p className="form-error">{error}</p>}
+      <FormError message={error} />
     </div>
   );
 }
