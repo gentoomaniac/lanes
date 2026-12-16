@@ -8,6 +8,7 @@ import { fromWorkspaceCard, type ViewCard, type WorkspaceCardPage } from "../car
 import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
 import type { Team } from "../types";
+import { useLoad } from "../useLoad";
 import "../cardviews/cardviews.css";
 
 type WorkspaceView = "table" | "calendar";
@@ -27,7 +28,7 @@ export function CardsPage() {
   const scope = params.get("scope") ?? "all";
   const isAssignedOnly = params.get("assigned") === "true";
 
-  const [teams, setTeams] = useState<Team[]>([]);
+  const { data: teams } = useLoad<Team[]>("/teams", []);
   const [cards, setCards] = useState<ViewCard[] | null>(null);
   const [isTruncated, setIsTruncated] = useState(false);
   const [range, setRange] = useState<DueRange | null>(null);
@@ -44,10 +45,6 @@ export function CardsPage() {
       },
       { replace: true },
     );
-
-  useEffect(() => {
-    api.get<Team[]>("/teams").then(setTeams, () => {});
-  }, []);
 
   // The calendar asks for the days it shows; it reports them after its first render.
   const isWaitingForRange = view === "calendar" && range === null;

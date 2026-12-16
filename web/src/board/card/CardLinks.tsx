@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { api } from "../../api";
 import { CardPicker, type CardPickerHandle } from "../../components/CardPicker";
 import { Icon } from "../../components/Icon";
 import { Popover } from "../../components/Popover";
 import type { CardDetail, CardLink, LinkType } from "../../types";
+import { useLoad } from "../../useLoad";
 import { useAttempt, useBoard } from "../BoardContext";
 
 /** One way to add a link: a type read from this card's end ("blocks" or "is blocked by"). */
@@ -25,11 +26,11 @@ function choicesOf(types: LinkType[]): LinkChoice[] {
 export function CardLinks({ card }: { card: CardDetail }) {
   const { canEdit, reload, subscribe } = useBoard();
   const attempt = useAttempt();
-  const [links, setLinks] = useState<CardLink[] | null>(null);
   const { search } = useLocation();
 
-  const refresh = useCallback(() => api.get<CardLink[]>(`/cards/${card.id}/links`).then(setLinks, () => setLinks([])), [card.id]);
-  useEffect(() => void refresh(), [refresh]);
+  const { data: loadedLinks, error: loadError, reload: refresh } = useLoad<CardLink[]>(`/cards/${card.id}/links`);
+  // A failed load shows an empty list, so that the card can still get its first link.
+  const links = loadedLinks ?? (loadError ? [] : null);
   useEffect(
     () =>
       subscribe((event) => {
@@ -111,14 +112,11 @@ export function CardLinks({ card }: { card: CardDetail }) {
 
 function AddLink({ card, onAdded }: { card: CardDetail; onAdded: () => void }) {
   const attempt = useAttempt();
-  const [choices, setChoices] = useState<LinkChoice[]>([]);
+  const { data: linkTypes } = useLoad<LinkType[]>(`/link-types?board_id=${card.board_id}`, []);
+  const choices = useMemo(() => choicesOf(linkTypes), [linkTypes]);
   const [choiceIndex, setChoiceIndex] = useState(0);
   const [query, setQuery] = useState("");
   const pickerRef = useRef<CardPickerHandle>(null);
-
-  useEffect(() => {
-    api.get<LinkType[]>(`/link-types?board_id=${card.board_id}`).then((types) => setChoices(choicesOf(types)));
-  }, [card.board_id]);
 
   const add = (otherCardId: string) =>
     attempt(async () => {

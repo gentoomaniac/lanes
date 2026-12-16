@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MemberIdentity } from "../components/MemberIdentity";
 import { Link, useNavigate } from "react-router";
 import { api } from "../api";
@@ -12,6 +12,7 @@ import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_LABELS } from "../components/
 import { teamPath } from "../pages/settings/sections";
 import { useSession } from "../session";
 import type { ActivityVisibility, BackgroundPhoto, Board, BoardTeam, MemberRole, Team, Visibility } from "../types";
+import { useLoad } from "../useLoad";
 import { useAttempt, useBoard } from "./BoardContext";
 import { LabelList } from "./LabelList";
 import { TransferBoardDialog } from "./TransferBoardDialog";
@@ -44,7 +45,7 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
   const [pendingVisibility, setPendingVisibility] = useState<Visibility | null>(null);
   const navigate = useNavigate();
   const boardId = view.board.id;
-  const [myTeams, setMyTeams] = useState<Team[]>([]);
+  const { data: myTeams } = useLoad<Team[]>(canEdit ? "/teams" : null, []);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
 
   const peopleSection = useRef<HTMLElement>(null);
@@ -52,15 +53,7 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
     if (section === "people") peopleSection.current?.scrollIntoView({ block: "nearest" });
   }, [section]);
 
-  useEffect(() => {
-    if (canEdit) api.get<Team[]>("/teams").then(setMyTeams, () => setMyTeams([]));
-  }, [canEdit]);
-
-  const [photos, setPhotos] = useState<BackgroundPhoto[]>([]);
-  const loadPhotos = useCallback(() => api.get<BackgroundPhoto[]>(`/boards/${boardId}/background-photos`).then(setPhotos, () => setPhotos([])), [boardId]);
-  useEffect(() => {
-    if (canEdit) void loadPhotos();
-  }, [canEdit, loadPhotos]);
+  const { data: photos, reload: loadPhotos } = useLoad<BackgroundPhoto[]>(canEdit ? `/boards/${boardId}/background-photos` : null, []);
 
   const changeBackground = (background: string) =>
     attempt(async () => {
