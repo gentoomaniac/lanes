@@ -4,8 +4,13 @@
 // this one uses, so that a run of only some steps can run those first.
 import { logStep } from "./lib.mjs";
 
-export function defineStep(id, name, needs, run) {
-  return { id, name, needs, run };
+/**
+ * `expects` lists the console errors (patterns) that the step provokes on purpose and that are no
+ * problem while it runs, like the 401 that a logged-out page gets from GET /api/me; a block of a
+ * step can say so for itself with `ctx.expectErrorsDuring`.
+ */
+export function defineStep(id, name, needs, run, { expects = [] } = {}) {
+  return { id, name, needs, run, expects };
 }
 
 /** Checks that the steps have unique ids and only need steps that run before them. */
@@ -43,16 +48,24 @@ export function selectSteps(steps, filter) {
   return steps.filter((step) => wanted.has(step)).map((step) => ({ step, isSetup: !matched.includes(step) }));
 }
 
-/** Runs the steps one after the other; the first failure ends the run, as the steps after it build on it. */
+/**
+ * Runs the steps one after the other; the first failure ends the run, as the steps after it build
+ * on it. What goes wrong while a step runs is reported with the id of the step.
+ */
 export async function runSteps(ctx, selected) {
   for (const { step, isSetup } of selected) {
     logStep(isSetup ? `${step.name} (needed by a selected step)` : step.name);
+    const firstProblem = ctx.problems.length;
+    const stopExpecting = step.expects.map((pattern) => ctx.expectErrors(pattern));
     try {
       await step.run(ctx);
     } catch (error) {
-      ctx.problems.push(`script (step "${step.id}"): ${error.stack}`);
+      ctx.problems.push(`script: ${error.stack}`);
       await ctx.shot("99-failure").catch(() => {});
       return;
+    } finally {
+      stopExpecting.forEach((stop) => stop());
+      for (let i = firstProblem; i < ctx.problems.length; i++) ctx.problems[i] = `[${step.id}] ${ctx.problems[i]}`;
     }
   }
 }

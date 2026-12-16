@@ -27,7 +27,7 @@ export const manifest = defineStep("manifest", "web app manifest and icons", [],
   }
   const appleIconStatus = await page.$eval('link[rel="apple-touch-icon"]', (link) => fetch(link.href).then((response) => response.status));
   if (appleIconStatus !== 200) problems.push(`apple-touch-icon: status ${appleIconStatus}`);
-});
+}, { expects: [/401/] });
 
 export const serviceWorker = defineStep("service-worker", "service worker: shell offline, API never from the cache", ["manifest"], async (ctx) => {
   const { page, problems, setOffline, shot } = ctx;
@@ -49,7 +49,7 @@ export const serviceWorker = defineStep("service-worker", "service worker: shell
   await setOffline(false);
   // Coming back online reloads the page.
   await page.waitForFunction(() => !document.documentElement.hasAttribute("data-offline"), { timeout: 20000 });
-});
+}, { expects: [/401/] });
 
 export const loginProviders = defineStep("login-providers", "login page with the configured providers", [], async (ctx) => {
   const { page, problems, shot } = ctx;
@@ -69,7 +69,7 @@ export const loginProviders = defineStep("login-providers", "login page with the
   await shot("00b-login-providers-phone");
   await page.setViewport({ width: 1280, height: 800 });
   await page.waitForSelector(".provider-row");
-});
+}, { expects: [/401/] });
 
 export const register = defineStep("register", "register", [], async (ctx) => {
   const { email, page, shot, typeInto } = ctx;
@@ -80,7 +80,7 @@ export const register = defineStep("register", "register", [], async (ctx) => {
   await shot("00-register");
   await page.click("button.primary");
   await page.waitForSelector(".topbar .avatar");
-});
+}, { expects: [/401/] });
 
 export const logoutLoginPage = defineStep("logout-login-page", "login page after a logout is the same as a fresh one: provider buttons, links, text", ["register"], async (ctx) => {
   const { browser, clickText, email, problems, shotsDir } = ctx;
@@ -156,8 +156,9 @@ export const linkedAccounts = defineStep("linked-accounts", "linked accounts: th
   const linkPage = await linkContext.newPage();
   await linkPage.goto(`${baseUrl}/login?oidc_error=link_required&oidc_provider=google`);
   await linkPage.waitForSelector(".form-error");
-  const linkMessage = await linkPage.$eval(".form-error", (el) => el.textContent);
-  if (!linkMessage.includes("link Google in your profile")) problems.push(`link_required message: ${linkMessage}`);
+  // The provider's name arrives with the registration info, after the message first shows.
+  const isGoogleNamed = await linkPage.waitForFunction(() => document.querySelector(".form-error")?.textContent.includes("link Google in your profile"), { timeout: 5000 }).then(() => true, () => false);
+  if (!isGoogleNamed) problems.push(`link_required message: ${await linkPage.$eval(".form-error", (el) => el.textContent)}`);
   await submitLoginForm(linkPage, { email, password: "correct horse battery" });
   await linkPage.waitForSelector(".linked-account.highlighted");
   if ((await linkPage.$eval(".linked-account.highlighted", (row) => row.textContent)) !== "GoogleLink") problems.push("the highlighted row is not the Google one");

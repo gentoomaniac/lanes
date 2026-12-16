@@ -106,7 +106,7 @@ export const savedDataCleared = defineStep("saved-data-cleared", "saved data is 
   await page.goto(savedBoardUrl);
   await page.waitForSelector(".card-front");
   Object.assign(ctx, { openAndSave });
-});
+}, { expects: [/401/] });
 
 export const savedBoardsLost = defineStep("saved-boards-lost", "saved boards lost while offline are dropped when the app is back online, and live when the board is open", ["saved-data-cleared"], async (ctx) => {
   const { apiSend, browser, expectErrorsDuring, openAndSave, page, problems, savedBoardUrl, setOffline, unique, waitForSavedData } = ctx;
@@ -310,7 +310,7 @@ export const reconnect = defineStep("reconnect", "reconnect: the page that faile
   if (!(await page.$(".topbar .avatar-button"))) problems.push("reconnect: a 401 followed by an error page of the web server logged the user out");
   await page.goto(`${baseUrl}/`);
   await page.waitForSelector(".home-section");
-});
+}, { expects: [/401/] });
 
 export const logoutOffline = defineStep("logout-offline", "logout, even offline, clears what the device saved: nothing of the board is left", ["offline-reading"], async (ctx) => {
   const { browser, clickText, page, problems, savedBoardPath, savedBoardUrl, setOffline, waitForSavedData } = ctx;
@@ -349,4 +349,4 @@ export const logoutOffline = defineStep("logout-offline", "logout, even offline,
   await page.waitForFunction(() => localStorage.getItem("lanes-pending-logout") === null, { timeout: 20000 });
   const statusAfterReconnect = await page.evaluate(() => fetch("/api/me").then((response) => response.status));
   if (statusAfterReconnect !== 401) problems.push(`after a logout offline and the reconnect, /api/me answers ${statusAfterReconnect}, not 401`);
-});
+}, { expects: [/401/] });

@@ -9,7 +9,8 @@ const problems = [];
 const browser = await launchBrowser();
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
-watchPage(page, problems);
+// Logged-out visitors get a 401 from GET /api/me.
+watchPage(page, problems, { isExpected: (text) => text.includes("401") });
 const { clickText, typeInto } = createHelpers(page);
 
 try {
