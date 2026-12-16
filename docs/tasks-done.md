@@ -299,3 +299,10 @@
    read marks. Chat messages now become notifications for readers who opted in (one switch with
    the desktop popup, off by default), so every desktop notification is in the list; reading a
    channel marks its entries read. Reviewed by Sonnet (three rounds) and GPT 6.1 Sol.
+63. **Bot icons, shown with their owner** (2026-12-16, the user's card: "Personal bot accounts
+   should show in the activities and assignment as the user with the bots icon ... in the Github
+   style overlapping"). Bots get their own icon (uploaded by whoever manages the bot, or a
+   generated robot), and every user summary carries a bot badge: a personal bot shows as its
+   owner's avatar with the bot's icon overlapping, named "Bot (bot of Owner)", in activity,
+   comments, members, chat, notifications and the admin list. Visitors never see the owner.
+   Reviewed by Sonnet (two rounds) and GPT 6.1 Sol.
