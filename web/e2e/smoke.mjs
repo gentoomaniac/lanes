@@ -1,15 +1,13 @@
 // Browser smoke test: walks through the main flows against a running Lanes (BASE_URL), reports
 // console errors and saves screenshots to SHOTS_DIR. Run it with `make e2e`.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { crc32, deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import puppeteer, { TimeoutError } from "puppeteer-core";
+import { TimeoutError } from "puppeteer-core";
+import { baseUrl, createHelpers, finish, launchBrowser, logStep as step, registerThroughForm, sleep, submitLoginForm, watchPage } from "./lib.mjs";
 
-const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
 const shotsDir = process.env.SHOTS_DIR ?? `${process.env.HOME}/.cache/trello-work/e2e-shots`;
-const chrome = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
-mkdirSync(shotsDir, { recursive: true });
 
 const fixture = fileURLToPath(new URL("../../testdata/trello/board.json", import.meta.url));
 const problems = [];
@@ -20,18 +18,18 @@ const expectedStatus = [];
 const unique = Date.now().toString(36);
 const email = `e2e-${unique}@example.com`;
 
-const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox"] });
+const browser = await launchBrowser();
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
 let isForbiddenExpected = false; // the wrong password of the visibility dialog
-page.on("console", (message) => {
-  // The 401 of GET /api/me for logged-out visitors is expected, and so are the failures of requests while the test cut the connection.
-  // The browser can deliver the message of a request that failed while cut just after the restore (more often on a busy machine).
-  const isLateCutFailure = message.text().includes("ERR_INTERNET_DISCONNECTED") && Date.now() - connectionRestoredAt < 2000;
-  const isExpected = message.text().includes("401") || (isConnectionCut && /ERR_INTERNET_DISCONNECTED|ERR_FAILED/.test(message.text())) || isLateCutFailure || expectedStatus.some((status) => message.text().includes(status)) || (isForbiddenExpected && message.text().includes("403"));
-  if (message.type() === "error" && !isExpected) problems.push(`console: ${message.text()}`);
-});
-page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+// The failures of requests while the test cut the connection are expected. The browser can deliver the message of a request that
+// failed while cut just after the restore (more often on a busy machine).
+const isExpectedError = (text) => {
+  const isLateCutFailure = text.includes("ERR_INTERNET_DISCONNECTED") && Date.now() - connectionRestoredAt < 2000;
+  return (isConnectionCut && /ERR_INTERNET_DISCONNECTED|ERR_FAILED/.test(text)) || isLateCutFailure || expectedStatus.some((status) => text.includes(status)) || (isForbiddenExpected && text.includes("403"));
+};
+watchPage(page, problems, { isExpected: isExpectedError });
+const { clickText, typeInto, shot, api, apiSend } = createHelpers(page, { shotsDir });
 // The preview server sends the content security policy of nginx; a blocked resource is a problem, whatever the page does with it.
 await page.evaluateOnNewDocument(() => {
   document.addEventListener("securitypolicyviolation", (event) => console.error(`CSP violation: ${event.violatedDirective} ${event.blockedURI}`));
@@ -89,29 +87,6 @@ async function startPreviewSite() {
   // run.sh gives the port: the server was built to fetch from exactly this address and no other local one.
   await new Promise((resolve) => server.listen(Number(process.env.PREVIEW_PORT), "127.0.0.1", resolve));
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
-}
-
-const step = (name) => console.log(`- ${name}`);
-const shot = (name) => page.screenshot({ path: `${shotsDir}/${name}.png` });
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * Clicks the first element of the selector whose text contains the given text, waiting up to
- * 5 seconds for it to render (the UI often updates right after an API call). `target` is the
- * page or a frame.
- */
-async function clickText(selector, text, target = page) {
-  const handle = await target
-    .waitForFunction(
-      (selector, text) => [...document.querySelectorAll(selector)].find((el) => el.textContent.includes(text)),
-      { timeout: 5000 },
-      selector,
-      text,
-    )
-    .catch((error) => error);
-  const element = handle instanceof Error ? null : handle.asElement();
-  if (!element) throw new Error(`no ${selector} with text "${text}"${handle instanceof Error ? ` (${handle.message})` : ""}`);
-  await element.click();
 }
 
 /**
@@ -185,11 +160,6 @@ async function answerConfirm(buttonText) {
   await page.waitForSelector(".confirm-dialog", { hidden: true });
 }
 
-async function typeInto(selector, text) {
-  await page.waitForSelector(selector);
-  await page.type(selector, text);
-}
-
 /** Real mouse drag in small steps; @hello-pangea/dnd needs movement to start a drag. */
 async function drag(from, to) {
   const source = await from.boundingBox();
@@ -219,26 +189,6 @@ async function filterBoardsByUser(name, pickerShot) {
   const relation = await page.waitForSelector('.board-filters select:has(option[value="owner"])');
   await relation.select("owner");
   await page.waitForFunction(() => document.querySelectorAll(".admin-boards tbody tr").length === 1);
-}
-
-async function api(path) {
-  return page.evaluate(async (path) => (await fetch(`/api${path}`)).json(), path);
-}
-
-async function apiSend(method, path, body, target = page) {
-  return target.evaluate(
-    async (method, path, body) => {
-      const response = await fetch(`/api${path}`, {
-        method,
-        headers: { "X-Requested-With": "lanes", "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return response.status === 204 ? null : response.json();
-    },
-    method,
-    path,
-    body,
-  );
 }
 
 /** Opens the import page from the Create menu and uploads the fixture export. */
@@ -296,10 +246,7 @@ const fakeImportView = (phase) => {
 async function trelloAccountScreens(label, viewport) {
   const mock = { account: { api_key: "", connected: false }, latest: null };
   const trelloPage = await browser.newPage();
-  trelloPage.on("pageerror", (error) => problems.push(`pageerror (trello ${label}): ${error.message}`));
-  trelloPage.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("401")) problems.push(`console (trello ${label}): ${message.text()}`);
-  });
+  watchPage(trelloPage, problems, { label: `trello ${label}` });
   await trelloPage.setViewport(viewport);
   await trelloPage.setRequestInterception(true);
   trelloPage.on("request", (request) => {
@@ -485,9 +432,7 @@ try {
   const loggedOut = await browser.createBrowserContext();
   const loggedOutPage = await loggedOut.newPage();
   await loggedOutPage.goto(`${baseUrl}/login`);
-  await loggedOutPage.type('input[type="email"]', email);
-  await loggedOutPage.type('input[type="password"]', "correct horse battery");
-  await loggedOutPage.click("button.primary");
+  await submitLoginForm(loggedOutPage, { email, password: "correct horse battery" });
   await loggedOutPage.waitForSelector(".topbar .avatar-button");
   await loggedOutPage.evaluate(() => navigator.serviceWorker.ready);
   // The logout request is held until the login page has shown, so that the page reads the registration info while the logout is pending
@@ -970,9 +915,7 @@ try {
   await linkPage.waitForSelector(".form-error");
   const linkMessage = await linkPage.$eval(".form-error", (el) => el.textContent);
   if (!linkMessage.includes("link Google in your profile")) problems.push(`link_required message: ${linkMessage}`);
-  await linkPage.type('input[type="email"]', email);
-  await linkPage.type('input[type="password"]', "correct horse battery");
-  await linkPage.click("button.primary");
+  await submitLoginForm(linkPage, { email, password: "correct horse battery" });
   await linkPage.waitForSelector(".linked-account.highlighted");
   if ((await linkPage.$eval(".linked-account.highlighted", (row) => row.textContent)) !== "GoogleLink") problems.push("the highlighted row is not the Google one");
   await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-light.png` });
@@ -1485,13 +1428,7 @@ try {
   const otherPage = await other.newPage();
   await otherPage.setViewport({ width: 1280, height: 800 });
   otherPage.on("pageerror", (error) => problems.push(`other pageerror: ${error.message}`));
-  await otherPage.goto(`${baseUrl}/register`);
-  await otherPage.waitForSelector('input[autocomplete="name"]');
-  await otherPage.type('input[autocomplete="name"]', "Olive Observer");
-  await otherPage.type('input[type="email"]', `obs-${unique}@example.com`);
-  await otherPage.type('input[type="password"]', "correct horse battery");
-  await otherPage.click("button.primary");
-  await otherPage.waitForSelector(".topbar .avatar");
+  await registerThroughForm(otherPage, { name: "Olive Observer", email: `obs-${unique}@example.com`, password: "correct horse battery" });
   await openBoardSettings("people");
   await page.type('.settings-page input[aria-label="Search people"]', `obs-${unique}`);
   // Keyboard only: the person comes first, then the role (viewer unless changed), then Add. The matches float over the page.
@@ -3251,9 +3188,4 @@ try {
   await shot("99-failure").catch(() => {});
 }
 
-await browser.close();
-if (problems.length) {
-  console.log(`\n${problems.length} problem(s):\n${problems.join("\n")}`);
-  process.exit(1);
-}
-console.log("\nno problems");
+await finish(browser, problems);

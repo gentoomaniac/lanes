@@ -1,0 +1,138 @@
+// What the browser scripts of this folder share (smoke.mjs, ci-smoke.mjs, readme-shots.mjs): the
+// browser, the page helpers, the API clients and the problem report.
+import { mkdirSync } from "node:fs";
+import puppeteer from "puppeteer-core";
+
+export const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
+const chromePath = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
+const waitForTextMs = 10000;
+
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const logStep = (name) => console.log(`- ${name}`);
+
+export function launchBrowser() {
+  return puppeteer.launch({ executablePath: chromePath, headless: true, args: ["--no-sandbox"] });
+}
+
+/**
+ * Collects what the page does wrong into `problems`: uncaught errors and console errors. The 401 of
+ * GET /api/me for logged-out visitors is always expected; `isExpected(text)` says what else is.
+ * `label` names the page in the messages when a script has several.
+ */
+export function watchPage(page, problems, { label = "", isExpected = () => false } = {}) {
+  const where = label ? ` (${label})` : "";
+  page.on("console", (message) => {
+    const text = message.text();
+    if (message.type() === "error" && !text.includes("401") && !isExpected(text)) problems.push(`console${where}: ${text}`);
+  });
+  page.on("pageerror", (error) => problems.push(`pageerror${where}: ${error.message}`));
+}
+
+/**
+ * Helpers that work on `page` by default; most take `target` (another page or a frame) as the last
+ * argument. Screenshots go to `shotsDir`.
+ */
+export function createHelpers(page, { shotsDir } = {}) {
+  if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+  /**
+   * Clicks the first element of the selector whose text contains the given text, waiting for it to
+   * render (the UI often updates right after an API call).
+   */
+  async function clickText(selector, text, target = page) {
+    const handle = await target
+      .waitForFunction(
+        (selector, text) => [...document.querySelectorAll(selector)].find((el) => el.textContent.includes(text)),
+        { timeout: waitForTextMs },
+        selector,
+        text,
+      )
+      .catch((error) => error);
+    const element = handle instanceof Error ? null : handle.asElement();
+    if (!element) throw new Error(`no ${selector} with text "${text}"${handle instanceof Error ? ` (${handle.message})` : ""}`);
+    await element.click();
+  }
+
+  async function typeInto(selector, text) {
+    await page.waitForSelector(selector);
+    await page.type(selector, text);
+  }
+
+  const shot = (name) => page.screenshot({ path: `${shotsDir}/${name}.png` });
+
+  /** Reads from the API with the session of the page. */
+  const api = (path) => page.evaluate(async (path) => (await fetch(`/api${path}`)).json(), path);
+
+  /** Sends a JSON request to the API with the session of `target`. */
+  const apiSend = (method, path, body, target = page) =>
+    target.evaluate(
+      async (method, path, body) => {
+        const response = await fetch(`/api${path}`, {
+          method,
+          headers: { "X-Requested-With": "lanes", "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        return response.status === 204 ? null : response.json();
+      },
+      method,
+      path,
+      body,
+    );
+
+  return { clickText, typeInto, shot, api, apiSend };
+}
+
+/** The registration form: the user is logged in once the top bar shows their avatar. */
+export async function registerThroughForm(page, { name, email, password }) {
+  await page.goto(`${baseUrl}/register`);
+  await page.waitForSelector('input[autocomplete="name"]');
+  await page.type('input[autocomplete="name"]', name);
+  await page.type('input[type="email"]', email);
+  await page.type('input[type="password"]', password);
+  await page.click("button.primary");
+  await page.waitForSelector(".topbar .avatar");
+}
+
+/** Fills in and sends the login form; what follows depends on where the login leads. */
+export async function submitLoginForm(page, { email, password }) {
+  await page.waitForSelector('input[type="email"]');
+  await page.type('input[type="email"]', email);
+  await page.type('input[type="password"]', password);
+  await page.click("button.primary");
+}
+
+/** A client of the API with its own login, for seeding through the real endpoints (no browser). */
+export class Client {
+  cookie = "";
+
+  async request(method, path, body) {
+    const isForm = body instanceof FormData;
+    const response = await fetch(`${baseUrl}/api${path}`, {
+      method,
+      headers: { "X-Requested-With": "lanes", ...(isForm ? {} : { "Content-Type": "application/json" }), Cookie: this.cookie },
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text}`);
+    const sessionCookie = response.headers.getSetCookie().find((header) => header.startsWith("lanes_session="));
+    if (sessionCookie) this.cookie = sessionCookie.split(";")[0];
+    return text ? JSON.parse(text) : null;
+  }
+
+  upload(method, path, bytes, filename, type) {
+    const form = new FormData();
+    form.set("file", new Blob([bytes], { type }), filename);
+    return this.request(method, path, form);
+  }
+}
+
+/** Closes the browser and ends the process with the list of problems, if there are any. */
+export async function finish(browser, problems) {
+  await browser.close();
+  if (problems.length) {
+    console.log(`\n${problems.length} problem(s):\n${problems.join("\n")}`);
+    process.exit(1);
+  }
+  console.log("\nno problems");
+}

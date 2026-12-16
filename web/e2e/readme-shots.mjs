@@ -5,15 +5,13 @@
 import { statSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import puppeteer from "puppeteer-core";
+import { baseUrl, Client, launchBrowser } from "./lib.mjs";
 
-const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
-const chrome = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
 const shotsDir = fileURLToPath(new URL("../../docs/assets/screenshots", import.meta.url));
 const maxShotBytes = 400 * 1024;
 const password = "correct horse battery";
 
-const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox"] });
+const browser = await launchBrowser();
 const page = await browser.newPage();
 await page.goto(`${baseUrl}/login`);
 
@@ -91,31 +89,6 @@ async function paint(kind, width, height, options = {}) {
     options,
   );
   return Buffer.from(base64, "base64");
-}
-
-/** A client of the API with its own login, for seeding the demo through the real endpoints. */
-class Client {
-  cookie = "";
-
-  async request(method, path, body) {
-    const isForm = body instanceof FormData;
-    const response = await fetch(`${baseUrl}/api${path}`, {
-      method,
-      headers: { "X-Requested-With": "lanes", ...(isForm ? {} : { "Content-Type": "application/json" }), Cookie: this.cookie },
-      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text}`);
-    const sessionCookie = response.headers.getSetCookie().find((header) => header.startsWith("lanes_session="));
-    if (sessionCookie) this.cookie = sessionCookie.split(";")[0];
-    return text ? JSON.parse(text) : null;
-  }
-
-  upload(method, path, bytes, filename, type) {
-    const form = new FormData();
-    form.set("file", new Blob([bytes], { type }), filename);
-    return this.request(method, path, form);
-  }
 }
 
 const people = [
