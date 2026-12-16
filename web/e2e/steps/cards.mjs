@@ -1,6 +1,5 @@
 // Steps of the team, the board and its cards: creating them, the card dialog, attachments, search, filters and links.
 import { writeFileSync } from "node:fs";
-import { sleep } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const team = defineStep("team", "create team", ["register"], async (ctx) => {
@@ -23,12 +22,12 @@ export const board = defineStep("board", "create board in the team", ["team"], a
 });
 
 export const listsAndCards = defineStep("lists-and-cards", "add lists and cards", ["board"], async (ctx) => {
-  const { clickText, page, shot, typeInto } = ctx;
+  const { clickText, page, shot, typeInto, waitForText } = ctx;
   for (const title of ["To do", "Doing", "Done"]) {
     if (title === "To do") await clickText(".composer-open", "Add a list");
     await typeInto(".add-list .composer-input", title);
     await page.keyboard.press("Enter");
-    await sleep(300);
+    await page.waitForSelector(`.list[aria-label="${title}"]`);
   }
   await page.keyboard.press("Escape");
   const cardTitles = ["Write the spec", "Build the thing", "Ship it"];
@@ -36,7 +35,7 @@ export const listsAndCards = defineStep("lists-and-cards", "add lists and cards"
     if (!(await page.$(".list-footer .composer-input"))) await clickText(".list-footer .composer-open", "Add a card");
     await page.type(".list-footer .composer-input", title);
     await page.keyboard.press("Enter");
-    await sleep(300);
+    await waitForText(".card-front", title);
   }
   await page.keyboard.press("Escape");
   await shot("02-board");
@@ -62,7 +61,7 @@ export const cardDetail = defineStep("card-detail", "open the card detail", ["dr
 });
 
 export const cardEdit = defineStep("card-edit", "edit description, labels, members, dates and cover", ["card-detail"], async (ctx) => {
-  const { clickText, page, problems, step } = ctx;
+  const { clickText, page, problems, step, waitForApi } = ctx;
   await page.click(".description-placeholder");
   await page.type(".card-dialog textarea", "Some **bold** text\n\n- one\n- two");
   await clickText(".card-dialog .segmented button", "Preview");
@@ -70,11 +69,12 @@ export const cardEdit = defineStep("card-edit", "edit description, labels, membe
   step("Ctrl+Enter saves the description");
   await clickText(".card-dialog .segmented button", "Write");
   await page.focus('.card-dialog textarea[aria-label="Description"]');
+  const descriptionSaved = waitForApi("PATCH", "/cards/");
   await page.keyboard.down("Control");
   await page.keyboard.press("Enter");
   await page.keyboard.up("Control");
   await page.waitForSelector(".card-dialog .description-view strong");
-  await sleep(300);
+  await descriptionSaved;
   await clickText(".quick-action", "Labels");
   await page.click(".popover .label-row:nth-child(1) input");
   await page.click(".popover .label-row:nth-child(4) input");
@@ -83,20 +83,22 @@ export const cardEdit = defineStep("card-edit", "edit description, labels, membe
   await page.click(".popover .picker-row input");
   await page.keyboard.press("Escape");
   await clickText(".quick-action", "Dates");
+  const dateSaved = waitForApi("PATCH", "/cards/");
   await page.$eval('.popover label:nth-child(2) input', (input) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     setter.call(input, new Date(Date.now() + 3600_000 * 5).toISOString().slice(0, 16));
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await sleep(400);
+  await dateSaved;
   await page.keyboard.press("Escape");
   await clickText(".quick-action", "Cover");
+  const coverSaved = waitForApi("PATCH", "/cards/");
   await page.click('.popover [aria-label="Cover blue"]');
-  await sleep(300);
+  await coverSaved;
 });
 
 export const checklistComment = defineStep("checklist-comment", "checklist and comment", ["card-edit"], async (ctx) => {
-  const { clickText, page, shot, step } = ctx;
+  const { clickText, page, settle, shot, step, waitForText } = ctx;
   await clickText(".quick-action", "Checklist");
   await page.click(".popover button.primary");
   await page.waitForSelector(".checklist");
@@ -104,7 +106,7 @@ export const checklistComment = defineStep("checklist-comment", "checklist and c
     if (!(await page.$(".checklist .composer-input"))) await clickText(".checklist .composer-open", "Add an item");
     await page.type(".checklist .composer-input", item);
     await page.keyboard.press("Enter");
-    await sleep(300);
+    await waitForText(".checklist-item", item);
   }
   await page.keyboard.press("Escape");
   await page.click(".checklist-item input");
@@ -114,7 +116,7 @@ export const checklistComment = defineStep("checklist-comment", "checklist and c
   await page.keyboard.press("Enter");
   await page.keyboard.up("Control");
   await page.waitForSelector(".comment");
-  await sleep(300);
+  await settle();
   await shot("04-card-light");
 });
 
@@ -261,7 +263,7 @@ export const filterByLabel = defineStep("filter-by-label", "filter by label hide
   await page.keyboard.press("f");
   await page.waitForSelector(".filter-panel");
   await page.click(".filter-panel fieldset:nth-of-type(1) .picker-row:nth-of-type(2) input");
-  await sleep(300);
+  await page.waitForFunction(() => location.search.includes("labels="));
   await shot("05a2-filter-panel");
   await page.keyboard.press("Escape");
   if ((await cardCount()) !== 1) problems.push(`label filter should leave 1 card, found ${await cardCount()}`);
@@ -279,7 +281,7 @@ export const filterByLabel = defineStep("filter-by-label", "filter by label hide
   await page.waitForSelector(".card-dialog", { hidden: true });
   if (!page.url().includes("labels=")) problems.push("closing a card dropped the filter");
   await clickText(".filter-status button", "Clear");
-  await sleep(200);
+  await page.waitForSelector(".filter-status", { hidden: true });
   if ((await cardCount()) !== 3 || (await page.$(".filter-status"))) problems.push("clearing the filter did not bring the cards back");
   Object.assign(ctx, { cardCount });
 });
@@ -308,25 +310,25 @@ export const cardLinks = defineStep("card-links", "card links: a blocker marks t
   await shot("05g-card-links-light");
   await page.keyboard.press("Escape");
   await page.waitForSelector(".card-dialog", { hidden: true });
-  await sleep(300);
+  await page.waitForSelector(".card-front .badge.blocked", { timeout: 5000 }).catch(() => {}); // the check below reports it
   if (!(await hasBlockedBadge("Ship it"))) problems.push("links: the blocked card has no Blocked badge");
   if (await hasBlockedBadge("Build the thing")) problems.push("links: the blocker shows a Blocked badge");
   await shot("05h-blocked-badge");
   await page.keyboard.press("f");
   await page.waitForSelector(".filter-panel");
   await clickText(".filter-panel .picker-row", "Blocked by another card");
-  await sleep(300);
+  await page.waitForFunction(() => document.querySelectorAll(".card-front").length === 1, { timeout: 5000 }).catch(() => {}); // the check below reports it
   if ((await cardCount()) !== 1) problems.push(`links: the blocked filter should leave 1 card, found ${await cardCount()}`);
   await page.keyboard.press("Escape");
   await clickText(".filter-status button", "Clear");
-  await sleep(200);
+  await page.waitForSelector(".filter-status", { hidden: true });
 
   await page.click(".list-slot:nth-child(3) .icon-button");
   await clickText(".popover .menu-item", "Mark as Done list");
-  await sleep(300);
+  await page.waitForSelector(".list-done-mark", { timeout: 5000 }).catch(() => {}); // the check below reports it
   if (!(await page.$(".list-done-mark"))) problems.push("links: the Done list has no marker");
   await drag(await cardFrontWithTitle("Build the thing"), (await page.$$(".list-cards"))[2]);
-  await sleep(500);
+  await page.waitForSelector(".card-front .badge.blocked", { hidden: true, timeout: 5000 }).catch(() => {}); // the check below reports it
   if (await hasBlockedBadge("Ship it")) problems.push("links: the Blocked badge stays after the blocker moved to a Done list");
   Object.assign(ctx, { boardId, cardFrontWithTitle });
 });

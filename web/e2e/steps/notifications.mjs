@@ -79,7 +79,7 @@ export const notifications = defineStep("notifications", "notifications: a watch
   Object.assign(ctx, { waitForBadge, watchedCard });
 });
 
-export const notificationsPage = defineStep("notifications-page", "notifications page: grouped by day, filtered, live, read one by one, linked from the bell", ["notifications","chat-hidden-card"], async (ctx) => {
+export const notificationsPage = defineStep("notifications-page", "notifications page: grouped by day, filtered, live, read one by one, linked from the bell", ["notifications", "chat-hidden-card"], async (ctx) => {
   const { apiSend, otherPage, problems, shotsDir, sprintChannel, waitForBadge, watchedCard } = ctx;
   const notificationsReturnUrl = otherPage.url();
   const unreadOnServer = () => otherPage.evaluate(async () => (await (await fetch("/api/notifications/unread-count")).json()).unread);

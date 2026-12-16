@@ -99,7 +99,7 @@ export const fiveTabs = defineStep("five-tabs", "five tabs in one browser: reque
   Object.assign(ctx, { tabs });
 });
 
-export const backForwardCache = defineStep("back-forward-cache", "back/forward cache: a restored board still gets live updates", ["five-tabs","live-updates"], async (ctx) => {
+export const backForwardCache = defineStep("back-forward-cache", "back/forward cache: a restored board still gets live updates", ["five-tabs", "live-updates"], async (ctx) => {
   const { api, apiSend, boardId, cardInList, page, problems, tabs } = ctx;
   await page.evaluate(() => {
     window.lanesBeforeLeaving = true;

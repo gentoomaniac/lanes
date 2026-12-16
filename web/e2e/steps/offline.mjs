@@ -3,18 +3,20 @@ import { baseUrl, sleep } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const offlineReading = defineStep("offline-reading", "offline: the saved board and card can be read, nothing can be changed, nothing is sent", ["card-front"], async (ctx) => {
-  const { page, problems, setOffline, shot, waitForSavedData } = ctx;
+  const { page, problems, setOffline, settle, shot, switchViewport, waitForSavedData } = ctx;
   const savedBoardUrl = page.url();
   const savedBoardPath = `/api/boards/${savedBoardUrl.split("/b/")[1].split(/[/?]/)[0]}`;
   // In a browser tab nothing is saved unless the user chooses so.
   await page.goto(savedBoardUrl);
   await page.waitForSelector(".card-front");
+  // Kept: that nothing is saved has no moment to wait for; this is the time a wrong save would take.
   await sleep(1000);
   await waitForSavedData(false, null);
   await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "on"));
   // The first load tells the worker to save, the second one is saved.
   await page.reload();
   await page.waitForSelector(".card-front");
+  // Kept: the worker takes the switch from the first load's message, and nothing in the page shows that it did.
   await sleep(500);
   await page.reload();
   await page.waitForSelector(".card-front");
@@ -33,7 +35,9 @@ export const offlineReading = defineStep("offline-reading", "offline: the saved 
   await shot("05h-offline-board-light");
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
   await shot("05h-offline-board-dark");
-  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".card-front");
+  await settle();
   await shot("05h-offline-board-phone");
   // On a phone the archive button sits above the chat launcher, so both stay clickable.
   const coveredOnPhone = await page.evaluate(() =>
@@ -45,11 +49,8 @@ export const offlineReading = defineStep("offline-reading", "offline: the saved 
     }),
   );
   if (coveredOnPhone.length) problems.push(`phone board: covered buttons ${coveredOnPhone.join(", ")}`);
-  await page.setViewport({ width: 1280, height: 800 });
-  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
-  // Leaving the phone emulation reloads the page.
+  await switchViewport({ width: 1280, height: 800 });
   await page.waitForSelector(".card-front");
-  await sleep(500);
   await page.click(".card-front");
   await page.waitForSelector(".card-dialog");
   if ((await page.$eval(".card-dialog .inline-edit", (el) => el.textContent)) !== savedTitle) problems.push("offline: the card does not show its saved title");
@@ -71,6 +72,7 @@ export const savedDataCleared = defineStep("saved-data-cleared", "saved data is 
   const openAndSave = async (url, path) => {
     await page.goto(url);
     await page.waitForSelector('[aria-label="Board menu"]');
+    // Kept: the worker finishes dropping the other user's data without showing it in the page.
     await sleep(800);
     await page.reload();
     await page.waitForSelector('[aria-label="Board menu"]');
@@ -266,6 +268,7 @@ export const reconnect = defineStep("reconnect", "reconnect: the page that faile
     window.holdMe = false;
     window.releaseMe();
   });
+  // Kept: the answer must have no effect, which has no moment to wait for; this is the time a wrong effect would take.
   await sleep(500);
   if (!(await page.$('input[type="email"]'))) problems.push("reconnect: a /me answer that came after the logout brought the user back");
   await logInAgain();
@@ -289,6 +292,7 @@ export const reconnect = defineStep("reconnect", "reconnect: the page that faile
     }, answer);
     await goHomeInTheApp();
     await page.waitForSelector(".page-message.form-error");
+    // Kept: a read loop must not start, which has no moment to wait for; the app's retry delay is a few seconds.
     await sleep(5000);
     const reads = await page.evaluate(() => window.boardReads);
     if (reads !== 1) problems.push(`reconnect: ${kind} made the page read the boards ${reads} times, not once`);
@@ -317,6 +321,7 @@ export const logoutOffline = defineStep("logout-offline", "logout, even offline,
   await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "on"));
   await page.goto(savedBoardUrl);
   await page.waitForSelector(".card-front");
+  // Kept: the worker takes the switch from the first load's message, and nothing in the page shows that it did.
   await sleep(500);
   await page.reload();
   await page.waitForSelector(".card-front");

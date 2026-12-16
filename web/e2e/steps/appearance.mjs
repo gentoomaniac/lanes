@@ -1,5 +1,5 @@
 // Steps that look at screens in light, dark and phone layouts.
-import { baseUrl, sleep } from "../lib.mjs";
+import { baseUrl } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const homePage = defineStep("home-page", "home page", ["register"], async (ctx) => {
@@ -9,7 +9,7 @@ export const homePage = defineStep("home-page", "home page", ["register"], async
   await shot("05f-home-light");
 });
 
-export const settingsShell = defineStep("settings-shell", "settings shell: personal, server and board settings look alike, light and dark, desktop and phone", ["card-front"], async (ctx) => {
+export const settingsShell = defineStep("settings-shell", "settings shell: personal, server and board settings look alike, light and dark, desktop and phone", ["admin-overview", "card-links"], async (ctx) => {
   const { boardId, page, shot, switchViewport } = ctx;
   const shellPages = [
     ["personal", "/settings/preferences"],
@@ -48,11 +48,11 @@ export const phoneWidthLight = defineStep("phone-width-light", "phone width, lig
 });
 
 export const darkTheme = defineStep("dark-theme", "dark theme", ["register"], async (ctx) => {
-  const { clickText, openSettingsPage, page, shot } = ctx;
+  const { clickText, openSettingsPage, page, settle, shot } = ctx;
   await page.waitForSelector(".topbar .avatar-button");
   await openSettingsPage("/settings/preferences");
   await clickText(".settings-page .segmented button", "Dark");
-  await sleep(300);
+  await settle();
   await shot("06-profile-dark");
   await page.goBack();
   await shot("06b-home-dark");

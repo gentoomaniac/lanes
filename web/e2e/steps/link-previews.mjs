@@ -1,9 +1,9 @@
 // Steps of the link previews fetched by the server.
-import { baseUrl, sleep } from "../lib.mjs";
+import { baseUrl } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 import { startPreviewSite } from "../fixtures.mjs";
 
-export const linkPreviews = defineStep("link-previews", "link previews", ["chat","card-links"], async (ctx) => {
+export const linkPreviews = defineStep("link-previews", "link previews", ["chat", "card-links"], async (ctx) => {
   const { apiSend, cardFrontWithTitle, closeChat, page, problems, shot } = ctx;
   const previewSite = await startPreviewSite();
   // Previews are fetched by the server: the browser must never contact the linked site.
@@ -19,12 +19,12 @@ export const linkPreviews = defineStep("link-previews", "link previews", ["chat"
     await page.goto(`${baseUrl}/b/${previewBoard.id}`);
     await page.waitForSelector(".card-front .link-preview.compact");
     await page.waitForFunction(() => document.querySelectorAll(".card-front .link-preview.compact").length === 2);
-    await sleep(300);
+    await page.waitForFunction(() => [...document.querySelectorAll(".card-front .link-preview img")].every((image) => image.complete));
     if (await page.$(".chat-panel:not([hidden])")) await closeChat(page);
     await shot(`12-link-preview-board-${name}`);
     await (await cardFrontWithTitle("Keyboards to try")).click();
     await page.waitForSelector(".card-dialog .link-preview.large");
-    await sleep(300);
+    await page.waitForFunction(() => [...document.querySelectorAll(".card-dialog .link-preview img")].every((image) => image.complete));
     await shot(`12-link-preview-card-${name}`);
     await page.keyboard.press("Escape");
   };
@@ -46,7 +46,7 @@ export const linkPreviews = defineStep("link-previews", "link previews", ["chat"
   Object.assign(ctx, { previewSite, showLinkPreviews });
 });
 
-export const linkPreviewsPhoneDark = defineStep("link-previews-phone-dark", "link previews on a phone and in dark", ["link-previews"], async (ctx) => {
+export const linkPreviewsPhoneDark = defineStep("link-previews-phone-dark", "link previews on a phone and in dark", ["link-previews", "server-invite"], async (ctx) => {
   const { filterBoardsByUser, goToSettingsPage, page, previewSite, shot, showLinkPreviews } = ctx;
   await showLinkPreviews("phone");
   await page.setViewport({ width: 1280, height: 800 });

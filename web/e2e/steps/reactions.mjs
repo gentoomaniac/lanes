@@ -1,9 +1,9 @@
 // Steps of the emoji reactions on cards, comments and chat messages.
-import { baseUrl, sleep } from "../lib.mjs";
+import { baseUrl } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
-export const reactions = defineStep("reactions", "reactions: a card, a comment and a chat message; chips toggle, the second user sees them live", ["chat-typing","live-updates"], async (ctx) => {
-  const { api, apiSend, boardId, closeChat, lists, openChat, otherPage, page, problems, shot, shotsDir } = ctx;
+export const reactions = defineStep("reactions", "reactions: a card, a comment and a chat message; chips toggle, the second user sees them live", ["chat-typing", "live-updates"], async (ctx) => {
+  const { api, apiSend, boardId, closeChat, lists, openChat, otherPage, page, problems, settle, shot, shotsDir, switchViewport } = ctx;
   const reactCard = await apiSend("POST", `/lists/${lists[0].id}/cards`, { title: "React to me" });
   await apiSend("POST", `/cards/${reactCard.id}/comments`, { body: "A comment to react to" });
   const cardUrl = `${baseUrl}/b/${boardId}/c/${reactCard.id}`;
@@ -64,14 +64,16 @@ export const reactions = defineStep("reactions", "reactions: a card, a comment a
   await chip(otherPage, onComment, "🎉 1");
   await pickEmoji(page, onCard, "red heart");
   await chip(otherPage, onCard, "❤️ 1");
-  await sleep(300);
+  await settle();
   await shot("16-reactions-card-light");
-  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await sleep(500);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".card-dialog .comment");
+  await settle();
   await shot("17-reactions-card-phone");
-  await page.setViewport({ width: 1280, height: 800 });
+  await switchViewport({ width: 1280, height: 800 });
+  await page.waitForSelector(".card-dialog .comment");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle();
   await shot("18-reactions-card-dark");
   await page.click(`${onCard} .reaction-add`);
   await page.waitForSelector(".emoji-picker .emoji-list section");

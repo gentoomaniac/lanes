@@ -1,5 +1,5 @@
 // Steps of the Trello import.
-import { baseUrl, sleep } from "../lib.mjs";
+import { baseUrl } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const importPageLight = defineStep("import-page-light", "import page in light", ["register"], async (ctx) => {
@@ -9,14 +9,14 @@ export const importPageLight = defineStep("import-page-light", "import page in l
   await shot("06a-import-trello-light");
 });
 
-export const accountImportLight = defineStep("account-import-light", "account import in light", ["card-front"], async (ctx) => {
+export const accountImportLight = defineStep("account-import-light", "account import in light", ["card-links"], async (ctx) => {
   const { boardId, page, trelloAccountScreens } = ctx;
   await trelloAccountScreens("light", { width: 1280, height: 1500 });
   await page.goto(`${baseUrl}/b/${boardId}`);
   await page.waitForSelector(".card-front");
 });
 
-export const accountImportDarkPhone = defineStep("account-import-dark-phone", "account import in dark and on a phone", ["chat","card-links"], async (ctx) => {
+export const accountImportDarkPhone = defineStep("account-import-dark-phone", "account import in dark and on a phone", ["chat", "card-links"], async (ctx) => {
   const { boardId, cardFrontWithTitle, clickText, openChat, page, shot, trelloAccountScreens } = ctx;
   await trelloAccountScreens("dark", { width: 1280, height: 1500 });
   await trelloAccountScreens("phone", { width: 390, height: 2000, isMobile: true, hasTouch: true });
@@ -32,13 +32,13 @@ export const accountImportDarkPhone = defineStep("account-import-dark-phone", "a
   await shot("08a-chat-dark");
   await page.keyboard.press("f");
   await page.waitForSelector(".filter-panel");
-  await sleep(200);
+  await page.waitForFunction(() => document.activeElement?.matches(".filter-panel input"));
   await page.keyboard.type("ship");
-  await sleep(300);
+  await page.waitForSelector(".filter-status");
   await shot("08b-filter-dark");
   await page.keyboard.press("Escape");
   await clickText(".filter-status button", "Clear");
-  await sleep(300);
+  await page.waitForSelector(".filter-status", { hidden: true });
   await (await cardFrontWithTitle("Ship it")).click();
   await page.waitForSelector(".card-links");
   await shot("08c-card-links-dark");
@@ -54,8 +54,7 @@ export const importTrelloBoard = defineStep("import-trello-board", "import a Tre
   // The export has notes (unsupported attachments), so the page lists them before the board opens.
   await page.waitForSelector(".import-page .import-warnings");
   await clickText(".import-page a", "Website Relaunch");
-  await page.waitForSelector(".board-page .list");
-  await sleep(500);
+  await page.waitForFunction(() => document.querySelectorAll(".board-page .list").length === 3);
   const importedLists = await page.$$eval(".list", (lists) => lists.map((list) => list.getAttribute("aria-label")));
   if (importedLists.join() !== "Backlog,Doing,Done") problems.push(`imported lists: ${importedLists}`);
   const importedTitles = await page.$$eval(".card-title", (titles) => titles.map((title) => title.textContent));

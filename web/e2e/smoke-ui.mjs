@@ -7,7 +7,7 @@ import { FAKE_TRELLO_BOARDS, fakeImportView } from "./fixtures.mjs";
 
 const fixture = fileURLToPath(new URL("../../testdata/trello/board.json", import.meta.url));
 
-export function createUiHelpers({ browser, clickText, expectErrors, page, problems, shot, shotsDir }) {
+export function createUiHelpers({ browser, clickText, expectErrors, page, problems, settle, shot, shotsDir, waitForApi }) {
   /**
    * Sets a viewport that switches between phone and desktop emulation and waits until the page has
    * reloaded, which puppeteer does some time after setViewport returns. Without the wait, a
@@ -87,9 +87,12 @@ export function createUiHelpers({ browser, clickText, expectErrors, page, proble
     await page.mouse.down();
     await page.mouse.move(source.x + source.width / 2 + 5, source.y + source.height / 2 + 5, { steps: 3 });
     await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 15 });
+    // Kept: the library settles on the drop target over a few animation frames after the last move, and shows nothing that says when.
     await sleep(300);
+    const moved = waitForApi("POST", "/cards/");
     await page.mouse.up();
-    await sleep(500);
+    await moved;
+    await settle();
   }
 
   /** Picks a user in the admin Boards tab's user filter; Ines owns exactly one board. */

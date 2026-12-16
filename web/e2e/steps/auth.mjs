@@ -1,5 +1,5 @@
 // Steps of the login and the session: the app shell, the login page, registering, linked accounts, signing out everywhere.
-import { baseUrl, sleep, submitLoginForm } from "../lib.mjs";
+import { baseUrl, submitLoginForm } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const manifest = defineStep("manifest", "web app manifest and icons", [], async (ctx) => {
@@ -52,7 +52,7 @@ export const serviceWorker = defineStep("service-worker", "service worker: shell
 }, { expects: [/401/] });
 
 export const loginProviders = defineStep("login-providers", "login page with the configured providers", [], async (ctx) => {
-  const { page, problems, shot } = ctx;
+  const { page, problems, settle, shot, switchViewport } = ctx;
   await page.goto(`${baseUrl}/login`);
   await page.waitForSelector(".provider-row");
   const providerLabels = await page.$$eval(".provider-row a", (links) => links.map((link) => link.getAttribute("aria-label")));
@@ -61,13 +61,14 @@ export const loginProviders = defineStep("login-providers", "login page with the
   if (!(await page.$(".auth-divider"))) problems.push("login page: no divider between the provider buttons and the form");
   await shot("00b-login-providers-light");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle();
   await shot("00b-login-providers-dark");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
-  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await sleep(300);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".provider-row");
+  await settle();
   await shot("00b-login-providers-phone");
-  await page.setViewport({ width: 1280, height: 800 });
+  await switchViewport({ width: 1280, height: 800 });
   await page.waitForSelector(".provider-row");
 }, { expects: [/401/] });
 
@@ -138,7 +139,7 @@ export const logoutLoginPage = defineStep("logout-login-page", "login page after
 });
 
 export const linkedAccounts = defineStep("linked-accounts", "linked accounts: the profile offers Link for each provider with its mark, and a refused provider login leads there", ["card-front"], async (ctx) => {
-  const { browser, email, openSettingsPage, page, problems, shot, shotsDir } = ctx;
+  const { browser, email, openSettingsPage, page, problems, settle, shot, shotsDir, switchViewport } = ctx;
   const boardPageUrl = page.url();
   await openSettingsPage("/settings/profile");
   await page.waitForSelector("#linked-accounts");
@@ -164,10 +165,11 @@ export const linkedAccounts = defineStep("linked-accounts", "linked accounts: th
   if ((await linkPage.$eval(".linked-account.highlighted", (row) => row.textContent)) !== "GoogleLink") problems.push("the highlighted row is not the Google one");
   await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-light.png` });
   await linkPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle(linkPage);
   await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-dark.png` });
-  await linkPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await sleep(300);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true }, linkPage);
+  await linkPage.waitForSelector(".linked-account.highlighted");
+  await settle(linkPage);
   await linkPage.screenshot({ path: `${shotsDir}/05-linked-accounts-highlight-phone.png` });
   if (!linkPage.url().endsWith("/settings/profile?link=google#linked-accounts")) problems.push(`after the password login: ${linkPage.url()}`);
   await linkContext.close();
