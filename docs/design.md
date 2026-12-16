@@ -967,8 +967,10 @@ Decisions:
   re-checks inside its transaction that the caller is still an active admin with a live session,
   because the check at the top of the handler ran before the body was read.
 - `REGISTRATION_OPEN=false` stays as an alias of `REGISTRATION_MODE=admin`.
-- Frontend: "Server settings" (`/admin`, avatar menu, instance admins) has the tabs General
-  (registration mode, upload limit), Email, Users and Invites. The Invites tab offers the whole server or the admin's
+- Frontend: "Server settings" (`/admin`, avatar menu, instance admins) opens on the Overview
+  tab (user, 2026-12-16: "Overview should be the first tab"), then General (registration mode,
+  upload limit and the other server settings), Email, Single sign-on, Users, Boards, Invites,
+  Link types and Audit log. The Invites tab offers the whole server or the admin's
   own teams (there is no endpoint listing all teams). Team admins find "Invite links" on the team
   page. `/register?invite=<token>` shows the team; in `invite` or `admin` mode without a valid link
   the register page explains that registration is closed. A user with `must_change_password`

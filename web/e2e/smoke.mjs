@@ -1728,6 +1728,9 @@ try {
   step("server settings: invite mode, an invite link for the team, a new user registers with it");
   await page.click(".topbar .avatar-button");
   await clickText(".popover .menu-item", "Server settings");
+  // The server settings open on the Overview.
+  await page.waitForSelector(".overview-list");
+  await clickText(".admin-tabs button", "General");
   await page.waitForSelector(".mode-option");
   await shot("05g-admin-general-light");
   await page.setViewport({ width: 1280, height: 1400 });
@@ -2166,6 +2169,8 @@ try {
   await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   previewSite.close();
   await page.goto(`${baseUrl}/admin`);
+  await page.waitForSelector(".overview-list");
+  await clickText(".admin-tabs button", "General");
   await page.waitForSelector(".mode-option");
   await clickText(".admin-tabs button", "Users");
   await page.waitForSelector(".user-row");
@@ -2178,6 +2183,8 @@ try {
 
   step("server settings in dark");
   await page.goto(`${baseUrl}/admin`);
+  await page.waitForSelector(".overview-list");
+  await clickText(".admin-tabs button", "General");
   await page.waitForSelector(".mode-option");
   await shot("08c-admin-general-dark");
   await page.setViewport({ width: 1280, height: 1400 });
