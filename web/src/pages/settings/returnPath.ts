@@ -6,7 +6,7 @@ let lastOutsidePath: string | null = null;
 // Only pages that are safe and useful to reopen. Others are left out on purpose: /t/<id> only
 // redirects into the team's settings, and the Trello connect page carries its token in the hash
 // and would connect again. The path alone is kept, never the query or hash.
-const RETURNABLE = [/^\/$/, /^\/b\/[^/]+(\/c\/[^/]+)?$/, /^\/admin$/, /^\/import\/trello$/];
+const RETURNABLE = [/^\/$/, /^\/b\/[^/]+(\/c\/[^/]+)?$/, /^\/cards$/, /^\/admin$/, /^\/import\/trello$/];
 
 /** Remembers the current page if the close button may lead back to it. */
 export function rememberSettingsReturn(pathname: string) {

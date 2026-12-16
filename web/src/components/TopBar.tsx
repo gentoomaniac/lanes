@@ -36,6 +36,9 @@ export function TopBar() {
           <Link to="/" className="topbar-link">
             Boards
           </Link>
+          <Link to="/cards" className="topbar-link wide-only">
+            Cards
+          </Link>
           {!isOffline && (
             <Popover button="Create" buttonClassName="button primary" title="Create">
               {(close) => (
@@ -72,6 +75,9 @@ export function TopBar() {
             {(close) => (
               <div className="menu">
                 <div className="menu-note">{user.email}</div>
+                <Link className="menu-item phone-only" to="/cards" onClick={close}>
+                  Cards
+                </Link>
                 <Link className="menu-item" to={PROFILE_PATH} onClick={close}>
                   Profile and settings
                 </Link>

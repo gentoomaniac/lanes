@@ -1,0 +1,141 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
+import { api, errorMessage } from "../api";
+import { CardCalendar } from "../cardviews/CardCalendar";
+import { CardTable } from "../cardviews/CardTable";
+import { ViewSwitch } from "../cardviews/ViewSwitch";
+import { fromWorkspaceCard, type ViewCard, type WorkspaceCardPage } from "../cardviews/viewCard";
+import { newestRequestGuard } from "../newestRequest";
+import { useOnline } from "../online";
+import type { Team } from "../types";
+import "../cardviews/cardviews.css";
+
+type WorkspaceView = "table" | "calendar";
+interface DueRange {
+  from: string;
+  to: string;
+}
+
+const MAX_SHOWN_NOTE = "Only the first 500 cards are shown; narrow them down with the scope or by showing the cards assigned to you.";
+
+/** The cards of all boards the user is a member of as a table or a calendar. Needs the server, nothing of it is saved for offline reading. */
+export function CardsPage() {
+  const { isOffline } = useOnline();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const view: WorkspaceView = params.get("view") === "calendar" ? "calendar" : "table";
+  const scope = params.get("scope") ?? "all";
+  const isAssignedOnly = params.get("assigned") === "true";
+
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [cards, setCards] = useState<ViewCard[] | null>(null);
+  const [isTruncated, setIsTruncated] = useState(false);
+  const [range, setRange] = useState<DueRange | null>(null);
+  const [error, setError] = useState("");
+  const beginRequest = useMemo(newestRequestGuard, []);
+
+  const setParam = (name: string, value: string | null) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value === null) next.delete(name);
+        else next.set(name, value);
+        return next;
+      },
+      { replace: true },
+    );
+
+  useEffect(() => {
+    api.get<Team[]>("/teams").then(setTeams, () => {});
+  }, []);
+
+  // The calendar asks for the days it shows; it reports them after its first render.
+  const isWaitingForRange = view === "calendar" && range === null;
+  const load = useCallback(async () => {
+    if (isWaitingForRange || isOffline) return;
+    const query = new URLSearchParams();
+    if (scope !== "all") query.set("scope", scope);
+    if (isAssignedOnly) query.set("assigned", "true");
+    if (view === "calendar" && range) {
+      query.set("due_from", range.from);
+      query.set("due_to", range.to);
+    }
+    const isNewest = beginRequest();
+    try {
+      const page = await api.get<WorkspaceCardPage>(`/me/cards?${query}`);
+      if (!isNewest()) return;
+      setCards(page.cards.map((card) => fromWorkspaceCard(card)));
+      setIsTruncated(page.truncated);
+      setError("");
+    } catch (e) {
+      if (isNewest()) setError(errorMessage(e));
+    }
+  }, [scope, isAssignedOnly, view, range, isWaitingForRange, isOffline, beginRequest]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Cards loaded before the connection dropped stay readable but cannot be dragged.
+  const shownCards = useMemo(() => cards && cards.map((card) => ({ ...card, canEdit: card.canEdit && !isOffline })), [cards, isOffline]);
+
+  const openCard = (card: ViewCard) => navigate(`/b/${card.boardId}/c/${card.id}`);
+
+  const moveDue = async (card: ViewCard, dueAt: string) => {
+    setCards((current) => current && current.map((existing) => (existing.id === card.id ? { ...existing, dueAt } : existing)));
+    try {
+      await api.patch(`/cards/${card.id}`, { due_at: dueAt });
+    } catch (e) {
+      setError(errorMessage(e));
+      await load();
+    }
+  };
+
+  return (
+    <main className="cards-page">
+      <div className="cards-page-bar">
+        <h1>Cards</h1>
+        <label>
+          <select aria-label="Which boards" value={scope} onChange={(event) => setParam("scope", event.target.value === "all" ? null : event.target.value)}>
+            <option value="all">All my boards</option>
+            <option value="personal">Personal boards</option>
+            {teams.map((team) => (
+              <option key={team.id} value={`team:${team.id}`}>
+                Team: {team.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="picker-row">
+          <input type="checkbox" checked={isAssignedOnly} onChange={(event) => setParam("assigned", event.target.checked ? "true" : null)} />
+          Only cards assigned to me
+        </label>
+        <span className="spacer" />
+        <ViewSwitch
+          label="View"
+          options={[
+            { value: "table", label: "Table", icon: "table" },
+            { value: "calendar", label: "Calendar", icon: "calendar" },
+          ]}
+          value={view}
+          onChange={(next) => {
+            // The calendar loads by the days it shows and reports them once it is on screen.
+            setCards(null);
+            setRange(null);
+            setParam("view", next === "table" ? null : next);
+          }}
+        />
+      </div>
+      {isOffline && <p className="cards-page-note">Cards across boards are not available offline. Open a board to read its saved copy.</p>}
+      {error && <p className="form-error cards-page-note">{error}</p>}
+      {isTruncated && <p className="cards-page-note">{MAX_SHOWN_NOTE}</p>}
+      <div className="cardviews-panel">
+        {view === "table" ? (
+          shownCards === null ? <p className="cardviews-empty">{isOffline ? "" : "Loading…"}</p> : <CardTable cards={shownCards} showBoard onOpen={openCard} />
+        ) : (
+          // Shown before the cards arrive: the calendar reports the days it needs, which starts the load.
+          <CardCalendar cards={shownCards ?? []} showBoard onOpen={openCard} onMoveDue={(card, dueAt) => void moveDue(card, dueAt)} onRangeChange={setRange} />
+        )}
+      </div>
+    </main>
+  );
+}

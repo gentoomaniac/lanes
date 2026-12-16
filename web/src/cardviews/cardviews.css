@@ -1,0 +1,280 @@
+/* The table and calendar views of a board and of the workspace. The panel scrolls inside itself,
+   so a wide table never scrolls the page. */
+.cardviews-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0 12px 12px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.cardviews-empty {
+  padding: 24px;
+  color: var(--text-muted);
+}
+
+/* Table */
+.card-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.card-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.card-table th,
+.card-table td {
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border);
+}
+
+.card-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+.card-table-sort,
+.card-table-open {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.card-table-sort {
+  font-weight: 600;
+}
+
+.card-table-open {
+  text-align: left;
+}
+
+.card-table-open:hover {
+  text-decoration: underline;
+}
+
+.card-table-row {
+  cursor: pointer;
+}
+
+.card-table-row:hover {
+  background: var(--surface-hover);
+}
+
+.card-table-title {
+  min-width: 200px;
+  overflow-wrap: anywhere;
+}
+
+.card-table-labels {
+  margin: 0;
+  max-width: 220px;
+}
+
+/* Calendar */
+.calendar {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.calendar-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.calendar-bar .board-button {
+  background: var(--button-bg);
+  color: var(--text);
+}
+
+.calendar-bar .board-button:hover {
+  background: var(--button-hover);
+}
+
+.calendar-bar .board-button.active {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+
+.calendar-bar .spacer {
+  flex: 1;
+}
+
+.calendar-title {
+  margin: 0 6px;
+  font-size: 16px;
+}
+
+.calendar-forward {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+
+.calendar-undated {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.view-switch {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.calendar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(92px, 1fr));
+  min-width: 644px;
+}
+
+.calendar-grid.week {
+  height: 100%;
+  grid-template-rows: auto 1fr;
+}
+
+.calendar-weekday {
+  padding: 4px 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  border-bottom: 1px solid var(--border);
+}
+
+.calendar-day {
+  min-height: 96px;
+  padding: 2px 4px 4px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.calendar-day.other-month {
+  background: var(--surface-sunken);
+}
+
+.calendar-day.drop-target {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.calendar-day-number {
+  align-self: flex-end;
+  min-width: 22px;
+  height: 22px;
+  line-height: 22px;
+  border-radius: 11px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.calendar-day.today .calendar-day-number {
+  background: var(--primary);
+  color: var(--primary-text);
+  font-weight: 700;
+}
+
+.calendar-card {
+  border: 0;
+  border-left: 4px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 6px;
+  background: var(--button-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.calendar-card[draggable="true"] {
+  cursor: grab;
+}
+
+.calendar-card.due-overdue {
+  border-left-color: var(--danger);
+}
+
+.calendar-card.due-soon {
+  border-left-color: var(--warning);
+}
+
+.calendar-card.due-done {
+  border-left-color: var(--success);
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+/* Workspace page */
+.cards-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 0 0;
+}
+
+.cards-page-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 12px 10px;
+}
+
+.cards-page-bar h1 {
+  margin-right: 8px;
+  font-size: 20px;
+}
+
+.cards-page-note {
+  margin: 0 12px 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.cards-page .view-switch .board-button {
+  background: var(--button-bg);
+  color: var(--text);
+}
+
+.cards-page .view-switch .board-button.active {
+  background: var(--primary);
+  color: var(--primary-text);
+}

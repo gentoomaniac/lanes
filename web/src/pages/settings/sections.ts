@@ -26,7 +26,6 @@ export function settingsSections(teams: Team[], isAdmin: boolean): SettingsSecti
       items: [
         { path: PROFILE_PATH, label: "Profile" },
         { path: "/settings/activity", label: "Activity" },
-        { path: "/settings/cards", label: "Cards" },
         { path: PREFERENCES_PATH, label: "Settings" },
         { path: "/settings/applications", label: "Applications" },
       ],

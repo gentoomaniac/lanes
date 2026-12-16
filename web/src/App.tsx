@@ -8,13 +8,13 @@ import { BoardPage } from "./board/BoardPage";
 import { CardModal } from "./board/card/CardModal";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
+import { CardsPage } from "./pages/CardsPage";
 import { ForcedPasswordChange } from "./pages/ForcedPasswordChange";
 import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordReset";
 import { HomePage } from "./pages/HomePage";
 import { ImportTrelloPage } from "./pages/ImportTrelloPage";
 import { ActivityPage } from "./pages/settings/ActivityPage";
 import { ApplicationsPage } from "./pages/settings/ApplicationsPage";
-import { MyCardsPage } from "./pages/settings/MyCardsPage";
 import { PreferencesPage } from "./pages/settings/PreferencesPage";
 import { ProfilePage } from "./pages/settings/ProfilePage";
 import { SettingsLayout } from "./pages/settings/SettingsLayout";
@@ -78,12 +78,13 @@ export function App() {
           </Route>
           <Route element={<RequireLogin />}>
             <Route path="/" element={<HomePage />} />
+            <Route path="/cards" element={<CardsPage />} />
             <Route path="/t/:teamId" element={<TeamRedirect />} />
             <Route path="/settings" element={<SettingsLayout />}>
               <Route index element={<Navigate to="profile" replace />} />
               <Route path="profile" element={<ProfilePage />} />
               <Route path="activity" element={<ActivityPage />} />
-              <Route path="cards" element={<MyCardsPage />} />
+              <Route path="cards" element={<Navigate to="/cards" replace />} />
               <Route path="preferences" element={<PreferencesPage />} />
               <Route path="applications" element={<ApplicationsPage />} />
               <Route path="teams/:teamId" element={<TeamLayout />}>
