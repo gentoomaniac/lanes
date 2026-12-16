@@ -470,7 +470,13 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		return nil
 	}
 
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	// Linking and re-authenticating lock the person's row for update at once: it is what they
+	// take later, and a share lock upgraded to it deadlocks with a concurrent sudo.
+	locks := userLocks{}
+	if pending.userID != nil {
+		locks[*pending.userID] = lockNoKeyUpdate
+	}
+	err = s.inTxWithLocks(withoutAuthentication(r.Context()), locks, func(tx pgx.Tx) error {
 		switch pending.purpose {
 		case purposeLink:
 			return s.linkIdentity(r, tx, settings, claims, *pending.userID)
@@ -626,8 +632,13 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider provide
 		}
 	}
 	if found {
-		_, err = tx.Exec(ctx, `UPDATE external_identities SET email = $4, last_login_at = now() WHERE provider = $1 AND issuer = $2 AND subject = $3`,
+		// A new statement, after the user row is locked: a password reset that held the lock may
+		// have deleted the identity meanwhile, and such a login must not get a session.
+		tag, err := tx.Exec(ctx, `UPDATE external_identities SET email = $4, last_login_at = now() WHERE provider = $1 AND issuer = $2 AND subject = $3`,
 			provider.ID, provider.Issuer, claims.Subject, claims.Email)
+		if err == nil && tag.RowsAffected() == 0 {
+			return "", oidcFailed
+		}
 		return userID, err
 	}
 

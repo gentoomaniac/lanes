@@ -205,6 +205,28 @@ func retireBots(ctx context.Context, tx pgx.Tx, condition string, arg any) (reti
 	return retired, nil
 }
 
+// revokeBotTokensOf ends the tokens of the personal bots of a person, when their account is
+// taken back with a password reset: the bots stay, and their owner makes new tokens.
+func revokeBotTokensOf(ctx context.Context, tx pgx.Tx, ownerID string) error {
+	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE bot_owner_user_id = $1`, ownerID)
+	if err != nil {
+		return err
+	}
+	botIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, botID := range botIDs {
+		if err := revokeAPITokens(ctx, tx, botID); err != nil {
+			return err
+		}
+		if err := notifyUserRevoked(ctx, tx, botID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // notifyRetired refreshes the boards and teams a retired bot was a member of, in the transaction.
 func notifyRetired(r *http.Request, tx pgx.Tx, retired retiredBots) error {
 	for _, boardID := range retired.boardIDs {

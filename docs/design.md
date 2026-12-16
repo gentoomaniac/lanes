@@ -1172,6 +1172,11 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   Linking from the profile (the `link` purpose) does not look at the email: the person is logged
   in and signs in at the provider, which proves both accounts; a subject that is linked to
   somebody else is refused (`already_linked`).
+  **A password reset through the emailed link unlinks every external login** of the account and
+  ends the tokens of its personal bots (the sessions and the account's own tokens end anyway):
+  the link proves the mailbox, not who registered the account, so a login someone linked while
+  squatting on the address would otherwise survive the recovery (the pre-hijacking route around
+  `link_required`). The person links their providers again in the profile. See "Email" below.
   Trust assumption: creating accounts and linking into accounts without a password by email
   means the admin trusts the issuer to verify addresses and never to hand out an address to
   someone who does not own it; a provider that lets people choose unverified addresses must not
@@ -1407,7 +1412,7 @@ Built: the mailer and settings, invite mails, password reset links.
   `width`/`height`, so a blocked image leaves a tidy, branded header. Text and
   button label come from the Go code, are escaped by `html/template`, and `html/template` also drops
   links that are not http(s). The plain text version is the same words wrapped at 72 columns, with
-  the button's link on a line of its own. Mails: password reset (also the admin reset link),
+  the button's link on a line of its own. Mails: password reset (also the admin reset link; it warns that using it unlinks external logins),
   invite (to the instance or a team) and the SMTP test mail; a new mail is a function in
   `mails.go`. `make mail-preview` writes all of them with sample data. The layout and voice are in
   [brand.md](brand.md#mails).
@@ -1438,7 +1443,15 @@ Built: the mailer and settings, invite mails, password reset links.
   `POST /api/auth/reset {token, password}`: a too short password is refused before the token is
   used; then, in one transaction (user row locked first, like every other writer), the token is
   consumed, the password set, `must_change_password` cleared, all sessions deleted and
-  `user.revoked` sent, like the admin reset. A successful reset also clears the account's failed
+  `user.revoked` sent, like the admin reset. The same transaction ends the account's API tokens,
+  deletes its `external_identities` (Google, GitHub, OIDC; a provider login that waited for the
+  user row updates its identity again once it has the row and is refused if the reset removed
+  it), revokes the tokens of its personal bots (the bots stay; team bots are the teams') and the
+  invite links the account created (a squatter's invites would let others register later), and
+  the audit entry `password.reset` lists the unlinked providers and the counts. The reset page
+  and the mail say so (signed out everywhere, tokens and invites ended, logins unlinked, link
+  them again in the profile). Bot tokens are revoked without locking the bot rows, which is
+  enough: a bot's new token needs its owner's sudo session, which the reset has ended. A successful reset also clears the account's failed
   logins (see "Abuse limits"), so "reset your password" gets a locked-out owner back in at once;
   it does not log in. The token also dies with a password change, an admin
   password reset, deactivation or reactivation, and is refused for a deactivated user. Issuing a

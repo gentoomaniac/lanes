@@ -28,6 +28,7 @@ func PasswordReset(site Site, name, link string) (mail.Message, error) {
 		Intro: []string{
 			"Hello " + name + ",",
 			"Someone asked to reset the password of your Lanes account. Use this button within one hour to choose a new one.",
+			"Choosing a new password signs you out everywhere, ends your API tokens, those of your bots and the invite links you made, and unlinks Google, GitHub and other single sign-on logins from your account. Link them again in your profile afterwards.",
 		},
 		Button: &Button{Label: "Choose a new password", URL: link},
 		Outro:  []string{"If this was not you, ignore this mail. Your password stays as it is."},

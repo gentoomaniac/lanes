@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/mail/mailtest"
 )
@@ -295,4 +297,73 @@ func TestUnknownAddressesDoNotUseUpAnAccountsMailLimit(t *testing.T) {
 	}
 	m.forgot("bob@example.com")
 	m.smtp.WaitForMessages(t, 1)
+}
+
+// TestResetLinkUnlinksLoginsAndEndsBotTokens: the link proves the mailbox but not who registered
+// the account, so a login someone linked earlier and the tokens of their bots must not survive.
+func TestResetLinkUnlinksLoginsAndEndsBotTokens(t *testing.T) {
+	t.Parallel()
+	m := newMailEnv(t)
+	bob := m.register("bob")
+	botID, botToken := newBot(t, m.env, bob, "Triage", "")
+	_, adminBotToken := newBot(t, m.env, m.admin, "Other", "")
+	_, err := m.pool.Exec(t.Context(), `INSERT INTO invites (token_hash, created_by, expires_at, max_uses)
+		SELECT sha256(email::bytea), id, now() + interval '1 day', 1 FROM users WHERE email IN ('bob@example.com', 'ada@example.com')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range [][2]string{{"google", "bob"}, {"github", "bob"}, {"google", "ada"}} {
+		_, err := m.pool.Exec(t.Context(),
+			`INSERT INTO external_identities (provider, issuer, subject, user_id)
+			 SELECT $1, 'issuer', 'subject-' || $2::text, id FROM users WHERE email = $2::text || '@example.com'`, link[0], link[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The browser still carries a cookie of a session that has ended; that must not stop the reset.
+	token := m.requestResetToken("bob@example.com")
+	if _, err := m.pool.Exec(t.Context(), `DELETE FROM sessions`); err != nil {
+		t.Fatal(err)
+	}
+	bob.expect(http.StatusNoContent, "POST", "/api/auth/reset", obj{"token": token, "password": "a-brand-new-password"})
+
+	var bobLogins, adminLogins int
+	err = m.pool.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM external_identities WHERE subject = 'subject-bob'),
+		(SELECT count(*) FROM external_identities WHERE subject = 'subject-ada')`).Scan(&bobLogins, &adminLogins)
+	if err != nil || bobLogins != 0 || adminLogins != 1 {
+		t.Errorf("linked logins left: bob %d (want 0), ada %d (want 1), error %v", bobLogins, adminLogins, err)
+	}
+	if status, _ := m.withToken(botToken, "GET", "/api/me", nil); status != http.StatusUnauthorized {
+		t.Errorf("token of bob's bot after the reset: %d, want 401", status)
+	}
+	if status, _ := m.withToken(adminBotToken, "GET", "/api/me", nil); status != http.StatusOK {
+		t.Errorf("token of another person's bot after the reset: %d, want 200", status)
+	}
+	// The bot stays; its owner makes a new token.
+	bobAgain := m.newClient()
+	bobAgain.expect(http.StatusOK, "POST", "/api/auth/login", obj{"email": "bob@example.com", "password": "a-brand-new-password"})
+	bobAgain.expect(http.StatusOK, "POST", "/api/me/sudo", obj{"password": "a-brand-new-password"})
+	bobAgain.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "new"})
+
+	var liveInvitesOf []string
+	rows, err := m.pool.Query(t.Context(), `SELECT u.name FROM invites i JOIN users u ON u.id = i.created_by WHERE i.revoked_at IS NULL`)
+	if err == nil {
+		liveInvitesOf, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil || !reflect.DeepEqual(liveInvitesOf, []string{"ada"}) {
+		t.Errorf("invites left after the reset: %v (want only ada's), error %v", liveInvitesOf, err)
+	}
+
+	var unlinked []string
+	var botTokensRevoked bool
+	var invitesRevoked int
+	err = m.pool.QueryRow(t.Context(), `SELECT
+		ARRAY(SELECT jsonb_array_elements_text(details -> 'identities_unlinked') ORDER BY 1),
+		(details ->> 'bot_tokens_revoked')::boolean, (details ->> 'invites_revoked')::int
+		FROM audit_log WHERE kind = 'password.reset'`).Scan(&unlinked, &botTokensRevoked, &invitesRevoked)
+	if err != nil || !reflect.DeepEqual(unlinked, []string{"github", "google"}) || !botTokensRevoked || invitesRevoked != 1 {
+		t.Errorf("audit details: unlinked %v, bot tokens revoked %v, invites revoked %d, error %v", unlinked, botTokensRevoked, invitesRevoked, err)
+	}
 }
