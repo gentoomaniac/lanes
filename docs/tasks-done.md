@@ -337,3 +337,12 @@
    no longer cancels the other providers' pending logins; fetch and uploads classify answers in
    one module, so only a real 401 logs you out and a failing `/me` is retried with backoff.
    Reviewed by Sonnet (two rounds) and Claude Opus (provider settings, standing in for Sol).
+69. **Resource limits from the content audit** (2026-12-16, GPT 6.1 Sol audits). Titles are at
+   most 512 characters and descriptions and comments 65,536; boards and cards have count budgets
+   (5,000 open cards, 1,000 lists and labels, 50 labels and 100 members per card, ...) checked
+   under the board lock, also when a card leaves an archived list; Trello file imports and
+   previews are admitted before their body is read (one per user, 30 an hour); avatars decode
+   through the shared hardened image pipeline (`pkg/safeimage`); request bodies have an absolute
+   read deadline and logins count before reading theirs; anonymous avatar reads are rate limited;
+   deactivating an account stops its Trello imports. Reviewed by Sonnet and Claude Opus (two
+   rounds, standing in for Sol).
