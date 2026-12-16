@@ -83,6 +83,8 @@ type Server struct {
 	oidcDiscovery oidcDiscovery
 	// googleIssuer is Google's OIDC issuer, replaced in tests.
 	googleIssuer string
+	// github holds GitHub's addresses, replaced in tests.
+	github GitHubEndpoints
 	// loginLocks serialise the logins of one email.
 	loginLocks *emailLocks
 	// hashSlots holds a token while a bcrypt hash or compare runs, see hash_slots.go.
@@ -143,6 +145,8 @@ type Options struct {
 	NoWorkers bool
 	// GoogleIssuer replaces Google's OIDC issuer address, so that tests can sign in with a fake.
 	GoogleIssuer string
+	// GitHubEndpoints replace GitHub's addresses, so that tests can sign in with a fake.
+	GitHubEndpoints GitHubEndpoints
 	// Now is the clock of the last-active tracking; tests give a fake one. Nil: the real clock.
 	Now func() time.Time
 }
@@ -164,6 +168,9 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	}
 	if opts.GoogleIssuer == "" {
 		opts.GoogleIssuer = defaultGoogleIssuer
+	}
+	if opts.GitHubEndpoints == (GitHubEndpoints{}) {
+		opts.GitHubEndpoints = defaultGitHubEndpoints
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -193,6 +200,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		throttleLog:            newThrottleLogger(log.Logger, lim.LoginWindow),
 		oidcByAddress:          newRateLimiter(oidcRequestsPerAddressPerHour, rateWindow),
 		googleIssuer:           opts.GoogleIssuer,
+		github:                 opts.GitHubEndpoints,
 		loginLocks:             newEmailLocks(),
 		registrationsByAddress: newKeepingRateLimiter(lim.RegistrationsPerAddress, rateWindow),
 		hashSlots:              make(chan struct{}, lim.HashSlots),

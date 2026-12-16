@@ -22,6 +22,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `TLS_CERT`, `TLS_KEY` | empty | Serve HTTPS with this certificate chain and private key (PEM files) instead |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | empty | Login with an OIDC provider (Keycloak, Authentik, Zitadel, ...); see [Single sign-on](#single-sign-on-oidc). The login button shows while the issuer, client id and `PUBLIC_URL` are set |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty | "Sign in with Google" (fixed issuer `https://accounts.google.com`); see [Google](#google). Both and `PUBLIC_URL` are needed |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | "Sign in with GitHub" (an OAuth app); see [GitHub](#github). Both and `PUBLIC_URL` are needed |
 | `OIDC_NAME`, `OIDC_SCOPES` | `SSO`, `openid email profile` | Name on the button ("Sign in with ...") and the scopes asked for |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
 | `METRICS_TOKEN` | empty | Bearer token that opens `GET /metrics` for Prometheus; without it the endpoint answers 404. See [Metrics](#metrics) |
@@ -96,6 +97,17 @@ shown again, changing it needs your password, `PUBLIC_URL` is required). The aut
 URI to register at Google is the same address as for the generic provider. People who sign in
 with Google get the same treatment as above: verified email only, an account with a password
 needs the link in the profile.
+
+### GitHub
+
+GitHub is OAuth2, not OIDC; Lanes uses the authorization code flow with PKCE and reads the user's
+numeric id and primary verified email. Set the client id and secret of an OAuth app in the
+environment (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`) or in Server settings, tab Single
+sign-on, with the same rules as Google. Only a verified primary email creates or matches an
+account. GitHub cannot show that you are at the keyboard right now, so a GitHub sign-in never opens
+"sudo mode" (the password prompt for sensitive changes) and cannot confirm your identity: such
+actions ask for your password. An account made by a GitHub sign-in has no password, so choose
+one with "Forgot password" (needs mail) or ask an admin to set one.
 
 ## Public URL and HTTPS
 

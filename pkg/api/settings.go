@@ -72,12 +72,16 @@ type serverSettings struct {
 	OIDCRedirectURL string `json:"oidc_redirect_url"`
 	// OIDCEnabled is true while the login button is shown.
 	OIDCEnabled bool `json:"oidc_enabled"`
-	// The client secrets of Google are never sent either; its client id, the fields the environment
-	// fixes and whether the button is shown are.
+	// The client secrets of Google and GitHub are never sent either; their client ids, the fields the
+	// environment fixes and whether the button is shown are.
 	GoogleClientID        string   `json:"google_client_id"`
 	GoogleClientSecretSet bool     `json:"google_client_secret_set"`
 	GoogleEnvFields       []string `json:"google_env_fields"`
 	GoogleEnabled         bool     `json:"google_enabled"`
+	GitHubClientID        string   `json:"github_client_id"`
+	GitHubClientSecretSet bool     `json:"github_client_secret_set"`
+	GitHubEnvFields       []string `json:"github_env_fields"`
+	GitHubEnabled         bool     `json:"github_enabled"`
 	// MailEnabled is false until the SMTP host, sender address and public URL are set.
 	MailEnabled bool `json:"mail_enabled"`
 }
@@ -137,11 +141,11 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 	if err != nil {
 		return serverSettings{}, err
 	}
-	google, err := s.providerSettings(ctx, q, googleProviderID)
+	google, googleClient, err := s.loadClientProvider(ctx, q, googleProviderID)
 	if err != nil {
 		return serverSettings{}, err
 	}
-	googleClient, err := s.loadClientSettings(ctx, q, googleProviderID, s.cfg.GoogleClientID, s.cfg.GoogleClientSecret)
+	github, githubClient, err := s.loadClientProvider(ctx, q, githubProviderID)
 	return serverSettings{
 		Version:             s.cfg.BuildVersion,
 		Commit:              s.cfg.BuildCommit,
@@ -165,6 +169,10 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 		GoogleClientSecretSet: googleClient.ClientSecret != "",
 		GoogleEnvFields:       googleClient.EnvFields,
 		GoogleEnabled:         google.isEnabled(),
+		GitHubClientID:        githubClient.ClientID,
+		GitHubClientSecretSet: githubClient.ClientSecret != "",
+		GitHubEnvFields:       githubClient.EnvFields,
+		GitHubEnabled:         github.isEnabled(),
 	}, err
 }
 
@@ -205,6 +213,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		mailPatch
 		oidcPatch
 		googlePatch
+		githubPatch
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -243,9 +252,19 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	if err := body.oidcPatch.validate(); err != nil {
 		return err
 	}
-	google := clientPatch(body.googlePatch)
-	if err := google.validate(googleProviderID); err != nil {
-		return err
+	clientPatches := []struct {
+		provider string
+		patch    clientPatch
+	}{
+		{googleProviderID, clientPatch(body.googlePatch)},
+		{githubProviderID, clientPatch(body.githubPatch)},
+	}
+	areClientsChanging := false
+	for _, c := range clientPatches {
+		if err := c.patch.validate(c.provider); err != nil {
+			return err
+		}
+		areClientsChanging = areClientsChanging || c.patch.isChanging()
 	}
 
 	var updated serverSettings
@@ -257,7 +276,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		// may join: a stolen admin cookie must not change them without the password.
 		// The OIDC provider decides who gets in, so it needs the password as well, and so does
 		// the retention of the audit log, which a thief would shorten to erase their traces.
-		if body.RegistrationMode != nil || body.AuditRetention != nil || body.mailPatch.isChanging() || body.oidcPatch.isChanging() || google.isChanging() {
+		if body.RegistrationMode != nil || body.AuditRetention != nil || body.mailPatch.isChanging() || body.oidcPatch.isChanging() || areClientsChanging {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
@@ -315,15 +334,17 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		if err := body.oidcPatch.store(r.Context(), tx, me.ID); err != nil {
 			return err
 		}
-		googleCurrent, err := s.loadClientSettings(r.Context(), tx, googleProviderID, s.cfg.GoogleClientID, s.cfg.GoogleClientSecret)
-		if err != nil {
-			return err
-		}
-		if err := google.refuseEnvFields(googleProviderID, googleCurrent.EnvFields); err != nil {
-			return err
-		}
-		if err := google.store(r.Context(), tx, googleProviderID, me.ID); err != nil {
-			return err
+		for _, c := range clientPatches {
+			_, current, err := s.loadClientProvider(r.Context(), tx, c.provider)
+			if err != nil {
+				return err
+			}
+			if err := c.patch.refuseEnvFields(c.provider, current.EnvFields); err != nil {
+				return err
+			}
+			if err := c.patch.store(r.Context(), tx, c.provider, me.ID); err != nil {
+				return err
+			}
 		}
 		updated, err = s.loadSettings(r.Context(), tx)
 		return err
@@ -351,7 +372,7 @@ func getSetting[T any](ctx context.Context, q rowQuerier, key string, fallback T
 }
 
 // secretSettings are the settings whose value the audit log never keeps, only that it changed.
-var secretSettings = map[string]bool{settingSMTPPassword: true, settingOIDCClientSecret: true, "google_client_secret": true}
+var secretSettings = map[string]bool{settingSMTPPassword: true, settingOIDCClientSecret: true, clientSettingKey(googleProviderID, "client_secret"): true, clientSettingKey(githubProviderID, "client_secret"): true}
 
 // setSetting stores a setting and records the change, with the old and the new value, in the
 // audit log. A setting that was never stored has no old value (null), the default applies then.

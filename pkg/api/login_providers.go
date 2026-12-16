@@ -9,11 +9,13 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
 )
 
 // The login providers (see "Login with OIDC" in docs/design.md). Google is OIDC with a fixed
-// issuer, so it takes the generic flow with only a client id and secret to configure.
+// issuer, so it takes the generic flow with only a client id and secret to configure; GitHub is
+// OAuth2 and has its own claims in github.go.
 const (
 	googleProviderID = "google"
 	// defaultGoogleIssuer is Google's OIDC issuer; Options.GoogleIssuer replaces it in tests.
@@ -23,12 +25,54 @@ const (
 )
 
 // loginProviderIDs are the providers in the order the login page lists them.
-var loginProviderIDs = []string{oidcProviderID, googleProviderID}
+var loginProviderIDs = []string{oidcProviderID, googleProviderID, githubProviderID}
 
 func isLoginProvider(id string) bool { return slices.Contains(loginProviderIDs, id) }
 
 // errProviderUnavailable means the provider's endpoints could not be reached or read.
 var errProviderUnavailable = errors.New("the provider is not available")
+
+// claimsRefusal is an error whose text is ours and safe to log. Everything else a provider
+// exchange returns can carry the provider's raw answer (oauth2.RetrieveError holds the response
+// body, which may echo codes, tokens or secrets), so providerFailure never logs it.
+type claimsRefusal string
+
+func (r claimsRefusal) Error() string { return string(r) }
+
+// oauthErrorCodes are the error codes of RFC 6749 sections 4.1.2.1 and 5.2 (plus the
+// OIDC ones a provider may answer with at the authorize step), the only provider text that is logged.
+var oauthErrorCodes = []string{
+	"invalid_request", "unauthorized_client", "access_denied", "unsupported_response_type", "invalid_scope",
+	"server_error", "temporarily_unavailable", "invalid_client", "invalid_grant", "unsupported_grant_type",
+	"login_required", "consent_required", "interaction_required", "account_selection_required",
+}
+
+func allowlistedOAuthError(code string) string {
+	if slices.Contains(oauthErrorCodes, code) {
+		return code
+	}
+	return "other"
+}
+
+// providerFailure adds to a log event what may be said about a failed provider exchange: a fixed
+// reason, the HTTP status and an allowlisted OAuth error code, never the error text.
+func providerFailure(event *zerolog.Event, err error) *zerolog.Event {
+	var retrieve *oauth2.RetrieveError
+	var refusal claimsRefusal
+	switch {
+	case errors.As(err, &retrieve):
+		event = event.Str("reason", "token_exchange_failed").Str("oauth_error", allowlistedOAuthError(retrieve.ErrorCode))
+		if retrieve.Response != nil {
+			event = event.Int("status", retrieve.Response.StatusCode)
+		}
+		return event
+	case errors.As(err, &refusal):
+		return event.Str("reason", string(refusal))
+	case errors.Is(err, errProviderUnavailable):
+		return event.Str("reason", "provider_unreachable")
+	}
+	return event.Str("reason", "invalid_provider_answer")
+}
 
 // providerSettings are the settings of one login provider in force, whichever kind it is.
 type providerSettings struct {
@@ -50,8 +94,8 @@ func (p providerSettings) isEnabled() bool {
 }
 
 // isOIDC is true for the providers that answer with an ID token: signature, nonce and auth_time
-// are checked on it.
-func (p providerSettings) isOIDC() bool { return p.ID == oidcProviderID || p.ID == googleProviderID }
+// are checked on it. GitHub is plain OAuth2.
+func (p providerSettings) isOIDC() bool { return p.ID != githubProviderID }
 
 // canConfirmIdentity tells whether a sign-in at the provider proves the person is at the
 // keyboard now (OIDC: prompt=login and auth_time), which sudo mode needs.
@@ -66,18 +110,35 @@ func (s *Server) providerSettings(ctx context.Context, q rowQuerier, id string) 
 			ID: id, Name: o.Name, Issuer: o.Issuer, ClientID: o.ClientID, ClientSecret: o.ClientSecret,
 			Scopes: o.Scopes, RedirectURL: o.redirectURL(),
 		}, err
-	case googleProviderID:
-		c, err := s.loadClientSettings(ctx, q, id, s.cfg.GoogleClientID, s.cfg.GoogleClientSecret)
-		return providerSettings{
-			ID: id, Name: googleName, Issuer: s.googleIssuer, ClientID: c.ClientID, ClientSecret: c.ClientSecret,
-			Scopes: googleScopes, RedirectURL: callbackURL(c.PublicURL),
-		}, err
+	case googleProviderID, githubProviderID:
+		provider, _, err := s.loadClientProvider(ctx, q, id)
+		return provider, err
 	}
 	return providerSettings{}, errNotFound
 }
 
+// loadClientProvider reads the client settings of Google or GitHub once and returns them both as
+// the provider's settings and as they are stored, with the fields the environment fixes.
+func (s *Server) loadClientProvider(ctx context.Context, q rowQuerier, id string) (providerSettings, clientSettings, error) {
+	if id == googleProviderID {
+		c, err := s.loadClientSettings(ctx, q, id, s.cfg.GoogleClientID, s.cfg.GoogleClientSecret)
+		return providerSettings{
+			ID: id, Name: googleName, Issuer: s.googleIssuer, ClientID: c.ClientID, ClientSecret: c.ClientSecret,
+			Scopes: googleScopes, RedirectURL: callbackURL(c.PublicURL),
+		}, c, err
+	}
+	c, err := s.loadClientSettings(ctx, q, id, s.cfg.GitHubClientID, s.cfg.GitHubClientSecret)
+	return providerSettings{
+		ID: id, Name: githubName, Issuer: githubIssuer, ClientID: c.ClientID, ClientSecret: c.ClientSecret,
+		Scopes: githubScopes, RedirectURL: callbackURL(c.PublicURL),
+	}, c, err
+}
+
 // providerEndpoint returns where the browser authorizes and the code is exchanged.
 func (s *Server) providerEndpoint(ctx context.Context, settings providerSettings) (oauth2.Endpoint, error) {
+	if !settings.isOIDC() {
+		return s.github.oauthEndpoint(), nil
+	}
 	provider, err := s.oidcDiscovery.get(ctx, settings.Issuer)
 	if err != nil {
 		return oauth2.Endpoint{}, errors.Join(errProviderUnavailable, err)
@@ -87,6 +148,9 @@ func (s *Server) providerEndpoint(ctx context.Context, settings providerSettings
 
 // providerClaims exchanges the code of a login and returns the verified claims of the person.
 func (s *Server) providerClaims(ctx context.Context, settings providerSettings, pending pendingOIDCLogin, code string) (oidcClaims, error) {
+	if !settings.isOIDC() {
+		return s.githubClaims(ctx, settings, pending, code)
+	}
 	provider, err := s.oidcDiscovery.get(ctx, settings.Issuer)
 	if err != nil {
 		return oidcClaims{}, errors.Join(errProviderUnavailable, err)
@@ -132,8 +196,7 @@ func (s *Server) describeIdentity(ctx context.Context, providers map[string]prov
 	return nil
 }
 
-// Keys of the server_settings table for a provider with a fixed issuer are "<provider>_client_id"
-// and "<provider>_client_secret".
+func clientSettingKey(provider, field string) string { return provider + "_" + field }
 
 // clientSettings are the client id and secret of Google (and GitHub), whose endpoints are fixed.
 type clientSettings struct {
@@ -144,6 +207,8 @@ type clientSettings struct {
 	PublicURL string
 }
 
+// loadClientSettings reads the client id and secret of a provider with a fixed issuer: the keys of
+// the server_settings table are "<provider>_client_id" and "<provider>_client_secret".
 func (s *Server) loadClientSettings(ctx context.Context, q rowQuerier, provider, envID, envSecret string) (clientSettings, error) {
 	c := clientSettings{EnvFields: []string{}}
 	for _, field := range []struct {
@@ -160,7 +225,7 @@ func (s *Server) loadClientSettings(ctx context.Context, q rowQuerier, provider,
 			continue
 		}
 		var err error
-		if *field.into, err = getSetting(ctx, q, provider+"_"+field.name, ""); err != nil {
+		if *field.into, err = getSetting(ctx, q, clientSettingKey(provider, field.name), ""); err != nil {
 			return clientSettings{}, err
 		}
 	}
@@ -176,10 +241,16 @@ type clientPatch struct {
 	ClientSecret *string
 }
 
-// googlePatch is the Google part of the request body; the conversion to clientPatch drops the tags.
+// googlePatch and githubPatch are their parts of the request body; the conversion to clientPatch
+// drops the tags.
 type googlePatch struct {
 	ClientID     *string `json:"google_client_id"`
 	ClientSecret *string `json:"google_client_secret"`
+}
+
+type githubPatch struct {
+	ClientID     *string `json:"github_client_id"`
+	ClientSecret *string `json:"github_client_secret"`
 }
 
 func (p clientPatch) isChanging() bool { return p.ClientID != nil || p.ClientSecret != nil }
@@ -227,8 +298,8 @@ func (p clientPatch) store(ctx context.Context, tx pgx.Tx, provider, userID stri
 		key   string
 		value *string
 	}{
-		{provider + "_client_id", p.ClientID},
-		{provider + "_client_secret", p.ClientSecret},
+		{clientSettingKey(provider, "client_id"), p.ClientID},
+		{clientSettingKey(provider, "client_secret"), p.ClientSecret},
 	} {
 		if field.value == nil {
 			continue

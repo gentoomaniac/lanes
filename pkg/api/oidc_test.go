@@ -131,6 +131,8 @@ func signToken(key *rsa.PrivateKey, claims map[string]any) string {
 type oidcEnv struct {
 	*env
 	idp *fakeIdP
+	// github plays GitHub instead of idp when the provider is "github".
+	github *fakeGitHub
 	// provider is the provider the helpers log in with; empty is the generic one.
 	provider string
 }
@@ -155,6 +157,8 @@ type loginOptions struct {
 	key *rsa.PrivateKey
 	// state replaces the state the callback is called with.
 	state string
+	// githubUser is who GitHub says is signing in; nil is the default user.
+	githubUser *githubUser
 }
 
 // startLogin calls the start endpoint and plays the provider's authorize step: it takes the
@@ -173,7 +177,13 @@ func (e *oidcEnv) startLogin(t *testing.T, b *client, opts loginOptions) (callba
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("start: status %d", resp.StatusCode)
 	}
-	if !strings.HasPrefix(resp.Header.Get("Location"), e.idp.server.URL+"/authorize?") {
+	authorizeURL := ""
+	if e.github != nil {
+		authorizeURL = e.github.server.URL
+	} else {
+		authorizeURL = e.idp.server.URL
+	}
+	if !strings.HasPrefix(resp.Header.Get("Location"), authorizeURL+"/authorize?") {
 		return b.url + resp.Header.Get("Location") // refused before the provider: the login page
 	}
 	return e.authorize(t, b, resp.Header.Get("Location"), opts)
@@ -188,6 +198,9 @@ func (e *oidcEnv) authorize(t *testing.T, b *client, authURL string, opts loginO
 		t.Fatal(err)
 	}
 	params := location.Query()
+	if e.github != nil {
+		return b.url + "/api/auth/oidc/callback?" + e.github.authorize(t, params, opts)
+	}
 	if params.Get("code_challenge_method") != "S256" || params.Get("redirect_uri") != "http://lanes.test/api/auth/oidc/callback" ||
 		params.Get("client_id") != fakeClientID || params.Get("response_type") != "code" || !strings.Contains(params.Get("scope"), "openid") {
 		t.Fatalf("authorize request: %v", params)

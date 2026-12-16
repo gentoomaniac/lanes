@@ -983,7 +983,7 @@ Local email and password accounts stay as the fallback and the only way to make 
 Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries are
 `github.com/coreos/go-oidc/v3` (discovery, JWKS, ID token checks) and `golang.org/x/oauth2`.
 
-- **Providers.** `oidc` (generic) and `google`; GitHub is planned.
+- **Providers.** `oidc` (generic), `google` and `github`.
   `login_providers` of `GET /api/auth/registration` lists `{id, name}` of the configured ones, the
   start endpoint takes `provider=`, and the identity table is keyed by the provider id. Each
   provider is configured on its own and all share one callback address: the login row (found by
@@ -1002,6 +1002,25 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   (verified email, `link_required`, issuer scoping, `auth_time` freshness). If Google leaves the
   `auth_time` out, a login is a plain session and a re-authentication fails, so the person
   confirms with a password.
+- **GitHub** (pkg/api/github.go) is OAuth2, not OIDC: authorization code with state and PKCE
+  (S256, which GitHub supports), the token exchange, then `GET /user` and `GET /user/emails`
+  with the access token, which is dropped afterwards. Provider id `github`, fixed issuer string
+  `https://github.com` (it only names the account space of the identities); its addresses are
+  replaced in tests through `Options.GitHubEndpoints`. Scope `user:email`, name `GitHub`; settings
+  `github_*` and `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` work like Google's, the secret is required.
+  The subject is the numeric `id` of `/user`, never the login name, which can be changed and given
+  to someone else. The email is the one marked primary and verified; with none (or the emails
+  endpoint failing the login), a first login is refused with `unverified`, while an already linked
+  identity still logs in. There is no ID token, nonce or `auth_time`, and GitHub has no
+  `prompt=login` or `max_age`, so a GitHub sign-in cannot prove the person is at the keyboard
+  now: **it never opens sudo mode** (the login gets a normal session, `isFreshSignIn` is false
+  without an `auth_time`) and **it cannot re-authenticate** (`POST /api/me/sudo/oidc` with
+  `provider: github` is a 409, `can_confirm_identity` is false in the identities list, and the
+  password dialog only offers providers that can). Consequence: a GitHub-only account (created by
+  a GitHub login, no password) cannot reach sudo mode through GitHub; it chooses its first
+  password with the "forgot password" mail (or an admin sets one), and then confirms with the
+  password like everybody. Linking GitHub from the profile works as for the others (the password
+  was confirmed first).
 - **Audit.** The events of the flow (`auth.login` and `auth.oidc_failed`, `account.registered`,
   `oidc.linked`, `oidc.unlinked`, and `sudo` by re-authentication) carry `provider` in their
   details; a refusal before the provider is known has an empty one.
@@ -1105,7 +1124,11 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   `oidcByAddress`, in memory like the others); the discovery request has a 10 second timeout.
   The provider's address is set by an instance admin and may be internal (a Keycloak on the LAN),
   so unlike link previews it is not checked against private addresses.
-- **Not built:** GitHub, single logout, group claims.
+- **Logs.** A failed exchange logs only the provider id, a fixed reason, the HTTP status and an
+  allowlisted OAuth error code (RFC 6749). Never the error text (`oauth2.RetrieveError` holds the
+  provider's response body), the body or `error_description`: they can echo codes and tokens.
+  Our own refusals (`claimsRefusal`) are logged by their text.
+- **Not built:** single logout, group claims.
 
 ## Metrics, audit log and board activity (planned)
 
