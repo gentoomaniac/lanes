@@ -515,7 +515,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, token string, expires t
 		Path:     "/",
 		Expires:  expires,
 		HttpOnly: true,
-		Secure:   s.cfg.CookieSecure,
+		Secure:   s.cfg.SecureCookies(),
 		SameSite: http.SameSiteLaxMode,
 	})
 }

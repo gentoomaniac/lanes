@@ -6,7 +6,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 |----------|---------|---------|
 | `DATABASE_URL` | required by `serve` and `migrate` | PostgreSQL connection URL |
 | `LISTEN_ADDR` | `:8000` | Address the HTTP server listens on |
-| `COOKIE_SECURE` | `false` | Mark the session cookie Secure (set `true` behind HTTPS) |
+| `COOKIE_SECURE` | `false` | Always mark the session cookie Secure. Not needed when `PUBLIC_URL` is an `https://` address, which does it too; see [Public URL and HTTPS](#public-url-and-https) |
 | `ATTACHMENTS_DIR` | `/var/lib/lanes/files` | Directory where uploaded files are stored |
 | `MIN_FREE_DISK_MB` | `512` | Free space that uploads must leave on the filesystem of `ATTACHMENTS_DIR`. A file that would leave less is refused with `507 Insufficient Storage` ("the server is low on disk space ..."); `0` turns the check off. Applies to every write to the file store; uploads, photos and avatars get the 507, link previews are skipped and a Trello import records the error |
 | `MAX_UPLOAD_MB` | `25` | Initial largest accepted upload in megabytes. Instance admins change it (1 to 1024) in the server settings, and the stored value wins |
@@ -18,7 +18,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | empty | SMTP login; no username means no authentication |
 | `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
 | `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
-| `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail |
+| `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
 | `TRUSTED_PROXIES` | empty (the pod sets loopback) | Comma separated IP addresses and CIDR ranges of the reverse proxies in front of Lanes; their `X-Forwarded-For` is believed, so rate limits and logs see the real client; see [Client address](#client-address) |
 | `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
 
@@ -42,6 +42,53 @@ failed attempts per account and 30 per client address (per /64 for IPv6) in 15 m
 password reset lets a locked-out owner back in at once. Sign-up allows 10 attempts per client
 address and hour. These limits are fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
 below.
+
+**Public URL and HTTPS.** Set `PUBLIC_URL` to the address people type in the browser. Links in
+mails start with it, and when it begins with `https://` the session cookie is marked `Secure`
+(the browser then sends it over HTTPS only), so behind a TLS-terminating proxy you need nothing
+else. The cookie flag follows the `PUBLIC_URL` of the environment, not the value an admin stores
+in the server settings. The proxy must pass `X-Forwarded-For` and be listed in
+`TRUSTED_PROXIES` (see below), and must not buffer or time out `GET /api/me/events`, the live
+update stream. Minimal examples for a proxy on the same host in front of `127.0.0.1:8000`, with
+`PUBLIC_URL=https://lanes.example.com` and `TRUSTED_PROXIES=127.0.0.1/32,::1/128` set for Lanes
+(a proxy on another host or in a container: list its address as the server sees it instead):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name lanes.example.com;
+    # Lanes: PUBLIC_URL=https://lanes.example.com  TRUSTED_PROXIES=127.0.0.1/32,::1/128
+    # ssl_certificate and ssl_certificate_key here
+    client_max_body_size 25m;
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;            # keepalive to Lanes and unbuffered streaming need 1.1
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+```
+# Caddy (Caddyfile): certificates and HTTP/2 come for free.
+# Lanes: PUBLIC_URL=https://lanes.example.com  TRUSTED_PROXIES=127.0.0.1/32,::1/128
+lanes.example.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+```yaml
+# Traefik (dynamic configuration). Lanes: PUBLIC_URL=https://lanes.example.com
+# TRUSTED_PROXIES=<address Traefik connects from, e.g. 127.0.0.1/32 or its container address>
+http:
+  routers:
+    lanes: { rule: Host(`lanes.example.com`), service: lanes, tls: { certResolver: letsencrypt } }
+  services:
+    lanes: { loadBalancer: { servers: [{ url: "http://127.0.0.1:8000" }] } }
+```
 
 **Client address.** Rate limits and the request log count clients by address. nginx adds the
 address it sees to `X-Forwarded-For`; behind another reverse proxy (Traefik, Caddy, ...) that

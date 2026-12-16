@@ -2202,6 +2202,15 @@ trade-off is that nginx must still append its peer to `X-Forwarded-For` (it does
 The old `X-Real-IP` header (used for the logged-out event streams) is no longer read: it is
 the proxy's address behind Traefik and can be set by any client that reaches the server directly.
 
+## Public URL and secure cookies
+
+`PUBLIC_URL` was already the base of mail links (an initial value for the admin setting
+`public_url`); it is also what decides the `Secure` flag: `Config.SecureCookies()` is true when
+`COOKIE_SECURE` is set or the environment's `PUBLIC_URL` has the scheme `https`. The stored admin
+setting is deliberately not consulted: the cookie flag is read on every login and must not depend
+on a database round trip or change at runtime. Behind a TLS proxy the URL is therefore enough.
+The proxy examples (nginx, Caddy, Traefik) are in docs/configuration.md.
+
 ## Known limitations
 
 Accepted for now (low impact, found in review 2026-12-15):
