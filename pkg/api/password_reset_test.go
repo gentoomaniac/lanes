@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/netip"
 	"reflect"
@@ -37,7 +38,21 @@ func (m mailEnv) requestResetToken(email string) string {
 	m.t.Helper()
 	before := len(m.smtp.Messages())
 	m.forgot(email)
-	return resetTokenIn(m.t, m.smtp.WaitForMessages(m.t, before+1)[before])
+	// Other mail sent in the background (the sign-out notice, say) can arrive in between, so this
+	// waits for the message that holds a reset link rather than taking the next one.
+	var token string
+	waitForState(m.t, "a reset mail", func() (bool, any) {
+		messages := m.smtp.Messages()
+		for _, message := range messages[before:] {
+			if _, rest, found := strings.Cut(message.Text(m.t), resetLinkPrefix); found {
+				token, _, _ = strings.Cut(rest, "\n")
+				token = strings.TrimSpace(token)
+				return true, nil
+			}
+		}
+		return false, fmt.Sprintf("%d new messages without a reset link", len(messages)-before)
+	})
+	return token
 }
 
 func (m mailEnv) reset(status int, token, password string) {
