@@ -24,8 +24,8 @@ var operationDocs = map[string]operationDoc{
 		ID: "streamEvents", Desc: "Open a Server-Sent Events stream of live changes: board events for ?board=<id>, new notifications and chat events. The stream ends when the token or session is revoked.",
 		Query: []queryParam{{"board", "string", "Also stream the changes of this board (id)."}}, RawContentType: "text/event-stream",
 	},
-	"GET /api/me/notification-settings":   {ID: "getNotificationSettings", Desc: "Get which things the user watches automatically.", Response: notificationSettings{}},
-	"PATCH /api/me/notification-settings": {ID: "updateNotificationSettings", Desc: "Change which things the user watches automatically; absent fields stay as they are.", Body: patchNotificationSettingsRequest{}, Response: notificationSettings{}},
+	"GET /api/me/notification-settings":   {ID: "getNotificationSettings", Desc: "Get which things the user watches automatically and which events their browser shows as desktop notifications.", Response: notificationSettings{}},
+	"PATCH /api/me/notification-settings": {ID: "updateNotificationSettings", Desc: "Change the watching and desktop notification switches; absent fields stay as they are.", Body: patchNotificationSettingsRequest{}, Response: notificationSettings{}},
 
 	// API tokens
 	"GET /api/me/tokens":         {ID: "listApiTokens", Desc: "List the user's active API tokens (never the secrets). Not available with an API token.", Response: []apiToken{}},

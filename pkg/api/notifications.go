@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -244,18 +246,62 @@ func (s *Server) markAllNotificationsRead(w http.ResponseWriter, r *http.Request
 	return nil
 }
 
+// notificationSettings are the user's watching and desktop notification switches. The JSON
+// names are the column names of users.
 type notificationSettings struct {
-	WatchCreatedBoards bool `json:"watch_created_boards"`
-	WatchCreatedCards  bool `json:"watch_created_cards"`
-	WatchCardsAddedTo  bool `json:"watch_cards_added_to"`
+	WatchCreatedBoards   bool `json:"watch_created_boards"`
+	WatchCreatedCards    bool `json:"watch_created_cards"`
+	WatchCardsAddedTo    bool `json:"watch_cards_added_to"`
+	BrowserNotifications bool `json:"browser_notifications"`
+	BrowserChatMessages  bool `json:"browser_chat_messages"`
+	BrowserMentions      bool `json:"browser_mentions"`
+	BrowserCardUpdates   bool `json:"browser_card_updates"`
+	BrowserAdded         bool `json:"browser_added"`
+	BrowserDueSoon       bool `json:"browser_due_soon"`
+	BrowserOnlyHidden    bool `json:"browser_only_hidden"`
+}
+
+type patchNotificationSettingsRequest struct {
+	WatchCreatedBoards   *bool `json:"watch_created_boards"`
+	WatchCreatedCards    *bool `json:"watch_created_cards"`
+	WatchCardsAddedTo    *bool `json:"watch_cards_added_to"`
+	BrowserNotifications *bool `json:"browser_notifications"`
+	BrowserChatMessages  *bool `json:"browser_chat_messages"`
+	BrowserMentions      *bool `json:"browser_mentions"`
+	BrowserCardUpdates   *bool `json:"browser_card_updates"`
+	BrowserAdded         *bool `json:"browser_added"`
+	BrowserDueSoon       *bool `json:"browser_due_soon"`
+	BrowserOnlyHidden    *bool `json:"browser_only_hidden"`
+}
+
+// notificationSettingColumns lists the columns in the field order of the two structs above.
+var notificationSettingColumns = []string{
+	settingWatchCreatedBoards, settingWatchCreatedCards, settingWatchCardsAddedTo,
+	"browser_notifications", "browser_chat_messages", "browser_mentions", "browser_card_updates",
+	"browser_added", "browser_due_soon", "browser_only_hidden",
+}
+
+func (n *notificationSettings) fields() []any {
+	return []any{
+		&n.WatchCreatedBoards, &n.WatchCreatedCards, &n.WatchCardsAddedTo,
+		&n.BrowserNotifications, &n.BrowserChatMessages, &n.BrowserMentions, &n.BrowserCardUpdates,
+		&n.BrowserAdded, &n.BrowserDueSoon, &n.BrowserOnlyHidden,
+	}
+}
+
+func (p *patchNotificationSettingsRequest) fields() []any {
+	return []any{
+		p.WatchCreatedBoards, p.WatchCreatedCards, p.WatchCardsAddedTo,
+		p.BrowserNotifications, p.BrowserChatMessages, p.BrowserMentions, p.BrowserCardUpdates,
+		p.BrowserAdded, p.BrowserDueSoon, p.BrowserOnlyHidden,
+	}
 }
 
 func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request, me *user) error {
 	var settings notificationSettings
 	err := s.db.QueryRow(r.Context(),
-		`SELECT `+settingWatchCreatedBoards+`, `+settingWatchCreatedCards+`, `+settingWatchCardsAddedTo+`
-		 FROM users WHERE id = $1`, me.ID).
-		Scan(&settings.WatchCreatedBoards, &settings.WatchCreatedCards, &settings.WatchCardsAddedTo)
+		`SELECT `+strings.Join(notificationSettingColumns, ", ")+` FROM users WHERE id = $1`, me.ID).
+		Scan(settings.fields()...)
 	if err != nil {
 		return err
 	}
@@ -263,27 +309,21 @@ func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request,
 	return nil
 }
 
-type patchNotificationSettingsRequest struct {
-	WatchCreatedBoards *bool `json:"watch_created_boards"`
-	WatchCreatedCards  *bool `json:"watch_created_cards"`
-	WatchCardsAddedTo  *bool `json:"watch_cards_added_to"`
-}
-
 func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Request, me *user) error {
 	var body patchNotificationSettingsRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
+	assignments := make([]string, len(notificationSettingColumns))
+	for i, column := range notificationSettingColumns {
+		assignments[i] = fmt.Sprintf("%s = coalesce($%d, %s)", column, i+2, column)
+	}
 	var settings notificationSettings
 	err := s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
 		return tx.QueryRow(r.Context(),
-			`UPDATE users SET `+settingWatchCreatedBoards+` = coalesce($2, `+settingWatchCreatedBoards+`),
-			        `+settingWatchCreatedCards+` = coalesce($3, `+settingWatchCreatedCards+`),
-			        `+settingWatchCardsAddedTo+` = coalesce($4, `+settingWatchCardsAddedTo+`)
-			 WHERE id = $1
-			 RETURNING `+settingWatchCreatedBoards+`, `+settingWatchCreatedCards+`, `+settingWatchCardsAddedTo,
-			me.ID, body.WatchCreatedBoards, body.WatchCreatedCards, body.WatchCardsAddedTo).
-			Scan(&settings.WatchCreatedBoards, &settings.WatchCreatedCards, &settings.WatchCardsAddedTo)
+			`UPDATE users SET `+strings.Join(assignments, ", ")+` WHERE id = $1 RETURNING `+strings.Join(notificationSettingColumns, ", "),
+			append([]any{me.ID}, body.fields()...)...).
+			Scan(settings.fields()...)
 	})
 	if err != nil {
 		return err
