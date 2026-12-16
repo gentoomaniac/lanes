@@ -3,6 +3,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"fmt"
 	"io/fs"
@@ -52,19 +53,30 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return MigrateTo(ctx, pool, goose.MaxVersion)
 }
 
+// newProvider returns the goose provider for the embedded migrations. The caller closes the
+// returned *sql.DB, which does not close the pool.
+func newProvider(pool *pgxpool.Pool) (*goose.Provider, *sql.DB, error) {
+	sub, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return nil, nil, err
+	}
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, sub)
+	if err != nil {
+		sqlDB.Close()
+		return nil, nil, fmt.Errorf("create migration provider: %w", err)
+	}
+	return provider, sqlDB, nil
+}
+
 // RollbackTo undoes the applied migrations above the version, newest first.
 func RollbackTo(ctx context.Context, pool *pgxpool.Pool, version int64) error {
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer sqlDB.Close() // does not close the pool
-
-	sub, err := fs.Sub(migrations, "migrations")
+	provider, sqlDB, err := newProvider(pool)
 	if err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, sub)
-	if err != nil {
-		return fmt.Errorf("create migration provider: %w", err)
-	}
+	defer sqlDB.Close()
+
 	if _, err := provider.DownTo(ctx, version); err != nil {
 		return fmt.Errorf("roll back migrations: %w", err)
 	}
@@ -74,17 +86,12 @@ func RollbackTo(ctx context.Context, pool *pgxpool.Pool, version int64) error {
 // MigrateTo applies the pending migrations up to and including the version, so that a test can
 // seed a database as an older release left it before it applies the next migration.
 func MigrateTo(ctx context.Context, pool *pgxpool.Pool, version int64) error {
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer sqlDB.Close() // does not close the pool
-
-	sub, err := fs.Sub(migrations, "migrations")
+	provider, sqlDB, err := newProvider(pool)
 	if err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, sub)
-	if err != nil {
-		return fmt.Errorf("create migration provider: %w", err)
-	}
+	defer sqlDB.Close()
+
 	results, err := provider.UpTo(ctx, version)
 	if err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
