@@ -63,6 +63,11 @@ type trelloImportOptions struct {
 // previewTrelloImport parses the uploaded export and reports what an import would create,
 // with Lanes users that might be the Trello members.
 func (s *Server) previewTrelloImport(w http.ResponseWriter, r *http.Request, me *user) error {
+	r, leave, err := s.admitFileImport(w, r, me)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	export, _, err := readTrelloUpload(r)
 	if err != nil {
 		return err
@@ -171,6 +176,11 @@ func matchKey(name string) string {
 // they must also be team members, for a personal board anybody is fine: they become board
 // members, which is how a personal board is shared.
 func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) error {
+	r, leave, err := s.admitFileImport(w, r, me)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	export, rawOptions, err := readTrelloUpload(r)
 	if err != nil {
 		return err

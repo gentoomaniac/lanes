@@ -20,16 +20,28 @@ type limits struct {
 	// logins cannot pin every CPU. A request waits HashSlotWait for a slot, then gets a 503.
 	HashSlots    int
 	HashSlotWait time.Duration
+	// FileImportSlots Trello export files (imports and previews) are handled at once, and up to
+	// FileImportQueue more wait FileImportWait for a place; a user has one at a time, starts at
+	// most FileImportsPerUserPerHour, and each must finish within FileImportDeadline.
+	FileImportSlots, FileImportQueue int
+	FileImportWait                   time.Duration
+	FileImportsPerUserPerHour        int
+	FileImportDeadline               time.Duration
 }
 
 func defaultLimits() limits {
 	return limits{
-		LoginFailuresPerAccount: 10,
-		LoginFailuresPerAddress: 30,
-		LoginWindow:             15 * time.Minute,
-		LoginUnknownEmailKeys:   rateLimiterMaxKeys,
-		RegistrationsPerAddress: 10,
-		HashSlots:               4,
-		HashSlotWait:            2 * time.Second,
+		LoginFailuresPerAccount:   10,
+		LoginFailuresPerAddress:   30,
+		LoginWindow:               15 * time.Minute,
+		LoginUnknownEmailKeys:     rateLimiterMaxKeys,
+		RegistrationsPerAddress:   10,
+		HashSlots:                 4,
+		HashSlotWait:              2 * time.Second,
+		FileImportSlots:           2,
+		FileImportQueue:           8,
+		FileImportWait:            30 * time.Second,
+		FileImportsPerUserPerHour: 30,
+		FileImportDeadline:        5 * time.Minute,
 	}
 }

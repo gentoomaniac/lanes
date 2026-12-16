@@ -3142,6 +3142,14 @@ counted by `Server.clientIP`, see "Client address" below.
   gets `503 busy, try again`, so a burst cannot pin every CPU. Cheap checks (limits, validation)
   run before the wait.
 
+- **Trello file imports and previews** (`fileImportGate`, pkg/api/file_import_gate.go): both
+  parse an export in memory and the import writes for a long time, so they are admitted before
+  the body is read. A user has one at a time (`429`) and at most 30 starts per hour (`429`,
+  preview and import together). Of all users 2 run at once and 8 more wait up to 30 seconds for
+  a place; further ones get `503 busy, try again` at once. A started request has 5 minutes end to
+  end (its context, so a running import transaction is rolled back; the connection's read
+  deadline is the same 5 minutes, so a body that trickles in cannot hold a place longer). The account import keeps
+  its own queue and limits (see "Account import from Trello").
 - **Login throttling:** 10 failed logins per account and 30 per client address within 15
   minutes; beyond that `429` "Too many attempts. Try again in N minutes." with `Retry-After`, also
   for the right password until the window frees. The attempt is reserved before the password is
