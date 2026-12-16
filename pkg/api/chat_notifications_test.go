@@ -57,6 +57,20 @@ func TestMentionedUserGetsTheMentionNotTheMessageToo(t *testing.T) {
 	}
 }
 
+func TestExcerptDoesNotReadAReplacedNameAsAReference(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newChatFixture(e)
+	wantsChat(f.bob)
+	cardRef := "#card:00000000-0000-0000-0000-000000000000"
+	f.ada.expect(http.StatusOK, "PATCH", "/api/me", obj{"name": cardRef})
+	f.ada.say(f.teamChannel, "ping @user:"+f.ada.id+" and "+cardRef)
+	excerpts := notificationsOf(f.bob, "?reason=chat")
+	if got := excerpts[0]["data"].(obj)["excerpt"]; got != "ping @"+cardRef+" and a card" {
+		t.Fatalf("excerpt: %v", got)
+	}
+}
+
 func TestLosingTheChannelHidesItsChatNotifications(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
