@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -367,38 +366,35 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 	preview, err := s.previews.fetcher.Fetch(fetchCtx, job.URL)
 	s.metrics.jobRan("link preview fetch", resultOf(err))
 	if err != nil {
-		// A failure clears what an earlier fetch found, so that retries cannot keep old content
-		// alive; the failure entry itself stops new fetches for a day.
-		var imageKey, faviconKey string
-		err = s.db.QueryRow(ctx,
-			`INSERT INTO link_previews AS p (board_id, url, expires_at, error) VALUES ($1, $2, $3, $4)
-			 ON CONFLICT (board_id, url) DO UPDATE SET fetched_at = now(), expires_at = $3, error = $4,
-			   title = '', description = '', site_name = '', image_key = NULL, favicon_key = NULL, size_bytes = 0
-			 RETURNING coalesce((SELECT o.image_key FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), ''),
-			           coalesce((SELECT o.favicon_key FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), '')`,
-			job.BoardID, job.URL, time.Now().Add(linkPreviewFailureTTL), truncate(err.Error(), 300)).Scan(&imageKey, &faviconKey)
-		if err != nil {
-			log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("record failed link preview")
-		}
-		s.removeFiles(ctx, nonEmpty([]string{imageKey, faviconKey}))
+		s.recordFailedLinkPreview(ctx, job, err)
 		return
 	}
 
 	imageKey, imageSize := s.storePreviewImage(ctx, preview.Image)
 	faviconKey, faviconSize := s.storePreviewImage(ctx, preview.Favicon)
 	var oldImageKey, oldFaviconKey *string
-	err = s.db.QueryRow(ctx, `SELECT image_key, favicon_key FROM link_previews WHERE board_id = $1 AND url = $2`, job.BoardID, job.URL).
-		Scan(&oldImageKey, &oldFaviconKey)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("read link preview")
-	}
-	_, err = s.db.Exec(ctx,
-		`INSERT INTO link_previews (board_id, url, expires_at, title, description, site_name, image_key, favicon_key, size_bytes)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		 ON CONFLICT (board_id, url) DO UPDATE SET fetched_at = now(), last_used_at = now(), expires_at = $3, error = NULL,
-		   title = $4, description = $5, site_name = $6, image_key = $7, favicon_key = $8, size_bytes = $9`,
-		job.BoardID, job.URL, time.Now().Add(linkPreviewTTL), preview.Title, preview.Description, preview.SiteName,
-		imageKey, faviconKey, imageSize+faviconSize)
+	// The row and the event are one transaction: the viewers hear of the preview exactly when it
+	// is stored. The old files go after the commit, the new ones if it fails.
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		oldImageKey, oldFaviconKey = nil, nil
+		err := tx.QueryRow(ctx, `SELECT image_key, favicon_key FROM link_previews WHERE board_id = $1 AND url = $2`, job.BoardID, job.URL).
+			Scan(&oldImageKey, &oldFaviconKey)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`INSERT INTO link_previews (board_id, url, expires_at, title, description, site_name, image_key, favicon_key, size_bytes)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			 ON CONFLICT (board_id, url) DO UPDATE SET fetched_at = now(), last_used_at = now(), expires_at = $3, error = NULL,
+			   title = $4, description = $5, site_name = $6, image_key = $7, favicon_key = $8, size_bytes = $9`,
+			job.BoardID, job.URL, time.Now().Add(linkPreviewTTL), preview.Title, preview.Description, preview.SiteName,
+			imageKey, faviconKey, imageSize+faviconSize)
+		if err != nil {
+			return err
+		}
+		// One event for the board: its viewers refetch the board, and an open card with it.
+		return emitBoardEvent(ctx, tx, "", event{BoardID: job.BoardID, Type: "board.updated"})
+	})
 	if err != nil {
 		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("store link preview")
 		s.removeFiles(ctx, nonEmpty([]string{deref(imageKey), deref(faviconKey)}))
@@ -406,11 +402,33 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 	}
 	s.removeFiles(ctx, nonEmpty([]string{deref(oldImageKey), deref(oldFaviconKey)}))
 	s.evictLinkPreviews(ctx)
-	// One event for the board: its viewers refetch the board, and an open card with it.
-	payload, _ := json.Marshal(event{BoardID: job.BoardID, Type: "board.updated"})
-	if _, err := s.db.Exec(ctx, `SELECT pg_notify($1, $2)`, notifyChannel, string(payload)); err != nil {
-		log.Error().Err(err).Msg("send link preview event")
+}
+
+// recordFailedLinkPreview stores the failure entry of a page. It clears what an earlier fetch
+// found, so that retries cannot keep old content alive; the entry itself stops new fetches for
+// a day. If a preview was showing, the viewers hear of it going away in the same transaction.
+func (s *Server) recordFailedLinkPreview(ctx context.Context, job previewJob, fetchErr error) {
+	var imageKey, faviconKey string
+	var wasShowing bool
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx,
+			`INSERT INTO link_previews AS p (board_id, url, expires_at, error) VALUES ($1, $2, $3, $4)
+			 ON CONFLICT (board_id, url) DO UPDATE SET fetched_at = now(), expires_at = $3, error = $4,
+			   title = '', description = '', site_name = '', image_key = NULL, favicon_key = NULL, size_bytes = 0
+			 RETURNING coalesce((SELECT o.image_key FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), ''),
+			           coalesce((SELECT o.favicon_key FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), ''),
+			           coalesce((SELECT o.error IS NULL FROM link_previews o WHERE o.board_id = $1 AND o.url = $2), false)`,
+			job.BoardID, job.URL, time.Now().Add(linkPreviewFailureTTL), truncate(fetchErr.Error(), 300)).Scan(&imageKey, &faviconKey, &wasShowing)
+		if err != nil || !wasShowing {
+			return err
+		}
+		return emitBoardEvent(ctx, tx, "", event{BoardID: job.BoardID, Type: "board.updated"})
+	})
+	if err != nil {
+		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("record failed link preview")
+		return
 	}
+	s.removeFiles(ctx, nonEmpty([]string{imageKey, faviconKey}))
 }
 
 // storePreviewImage puts a downloaded picture in the file store and returns its key and size, or nil.

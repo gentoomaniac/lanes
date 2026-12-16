@@ -53,17 +53,24 @@ type event struct {
 	ClientID string `json:"client_id,omitempty"`
 }
 
-// notify sends the event to every server process (including this one) through Postgres. It
-// runs in the transaction of the change, so that Postgres delivers it exactly when the change
-// commits: a rolled-back change never notifies and a committed one always does.
-func notify(r *http.Request, tx pgx.Tx, e event) error {
-	e.ClientID = clientID(r)
+// emitBoardEvent sends the event to every server process (including this one) through Postgres.
+// It runs in the transaction of the change, so that Postgres delivers it exactly when the change
+// commits: a rolled-back change never notifies and a committed one always does. Workers without
+// a request use it too, with an empty clientID. Nothing else may call pg_notify on the pool
+// (TestPgNotifyOnlyInTheEmittersAndInTransactions).
+func emitBoardEvent(ctx context.Context, tx pgx.Tx, clientID string, e event) error {
+	e.ClientID = clientID
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(r.Context(), `SELECT pg_notify($1, $2)`, notifyChannel, string(payload))
+	_, err = tx.Exec(ctx, `SELECT pg_notify($1, $2)`, notifyChannel, string(payload))
 	return err
+}
+
+// notify is emitBoardEvent for a request: the event carries the tab id of the request.
+func notify(r *http.Request, tx pgx.Tx, e event) error {
+	return emitBoardEvent(r.Context(), tx, clientID(r), e)
 }
 
 // clientID is the tab id the frontend sends so that it can skip its own events. Longer values
