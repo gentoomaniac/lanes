@@ -45,12 +45,7 @@ var adminBoardSelect = `
 	SELECT b.id, b.title, ou.id AS owner_user_id, ou.name AS owner_user_name, ot.id AS owner_team_id,
 	       ot.name AS owner_team_name, cb.id AS created_by, cb.name AS created_by_name,
 	       b.visibility, b.archived,
-	       (SELECT count(*) FROM (
-	            SELECT b.owner_user_id AS user_id
-	            UNION SELECT user_id FROM board_members WHERE board_id = b.id
-	            UNION SELECT user_id FROM team_members WHERE team_id = b.owner_team_id
-	            UNION SELECT tm.user_id FROM board_member_teams bt JOIN team_members tm ON tm.team_id = bt.team_id
-	                  WHERE bt.board_id = b.id) members WHERE user_id IS NOT NULL) AS member_count,
+	       (SELECT count(*) FROM (` + boardMemberIDsSQL + `) members WHERE user_id IS NOT NULL) AS member_count,
 	       (SELECT count(*) FROM cards c WHERE c.board_id = b.id AND NOT c.archived) AS card_count,
 	       greatest(b.created_at,
 	                (SELECT max(a.created_at) FROM activity a WHERE a.board_id = b.id),
