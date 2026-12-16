@@ -199,6 +199,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
 | `GET /api/cards/{id}/comments?before=&limit=` | older comments: `{comments, has_more}`, at most 50, oldest first, those before the comment `before`; the card dialog's "Show older comments" |
+| `GET /api/cards/{id}/activity?before=&before_at=&limit=&only=comments` | the card's activity, newest first: `{items, has_more, changes_included}` (`changes_included` is false when the changes were left out, so a client that loaded some drops them), at most 50, those before the item `before`, whose `created_at` goes in `before_at` (both required together; the time keeps paging working when that item was deleted meanwhile, and a missing or malformed pair is `400`). An item is a comment (`kind` `comment`, with `body` and `edited_at`) or a recorded change (`kind` = the activity kind, `data` its details, e.g. `card_moved` has `from_list_id` and `to_list_id`); `comment_added` rows are left out because the comment is in the feed. `user_*` fields are null once the actor's account is gone. Comments are read like the comments endpoint (anyone who can read the card). The changes are only returned to editors and above, until the planned owner-set "activity visibility" exists (its default is editors only); viewers, readers and logged-out visitors get the comments alone. `only=comments` drops the changes for editors too |
 | `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
 | `GET /api/cards/{id}/link-preview-image?url=&kind=image\|favicon` | the stored picture or icon of a link preview of the card (reader of its board); see "Link previews" |
@@ -348,7 +349,7 @@ result at `/b/{board}/c/{card}`.
 
 **Activity.** Card created/moved/archived, list created and comment added are written to the
 `activity` table (`kind` = `card_created`, `card_moved`, `card_archived`, `list_created`,
-`comment_added`); there is no endpoint to read it yet.
+`comment_added`). `GET /api/cards/{id}/activity` reads a card's rows (see the API table).
 
 ### Board filter and shortcuts
 

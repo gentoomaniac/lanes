@@ -10,11 +10,8 @@ import (
 // pageParams reads the limit and before query parameters of a list that is paged backwards
 // from the newest entry: before is the id of the oldest entry the client has.
 func pageParams(r *http.Request, defaultLimit, maxLimit int) (limit int, before *string, err error) {
-	limit = defaultLimit
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if limit, err = strconv.Atoi(raw); err != nil || limit < 1 || limit > maxLimit {
-			return 0, nil, badRequest("limit must be between 1 and " + strconv.Itoa(maxLimit))
-		}
+	if limit, err = pageLimit(r, defaultLimit, maxLimit); err != nil {
+		return 0, nil, err
 	}
 	if raw := r.URL.Query().Get("before"); raw != "" {
 		var parsed pgtype.UUID
@@ -24,4 +21,17 @@ func pageParams(r *http.Request, defaultLimit, maxLimit int) (limit int, before 
 		before = &raw
 	}
 	return limit, before, nil
+}
+
+// pageLimit reads the limit query parameter.
+func pageLimit(r *http.Request, defaultLimit, maxLimit int) (int, error) {
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return defaultLimit, nil
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < 1 || limit > maxLimit {
+		return 0, badRequest("limit must be between 1 and " + strconv.Itoa(maxLimit))
+	}
+	return limit, nil
 }
