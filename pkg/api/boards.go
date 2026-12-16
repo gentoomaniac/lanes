@@ -106,6 +106,8 @@ type boardListing struct {
 	Teams    []teamBoards `json:"teams"`
 	Shared   []board      `json:"shared"`
 	Starred  []board      `json:"starred"`
+	// Recent are the boards the user opened last, newest first, see recentBoardsShown.
+	Recent []board `json:"recent"`
 	// Templates are the boards marked as templates; they are not repeated in the other groups.
 	Templates []board `json:"templates"`
 }
@@ -159,7 +161,7 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	boardsByTeam := make(map[string][]board)
-	listing := boardListing{Personal: []board{}, Teams: []teamBoards{}, Shared: []board{}, Starred: []board{}, Templates: []board{}}
+	listing := boardListing{Personal: []board{}, Teams: []teamBoards{}, Shared: []board{}, Starred: []board{}, Recent: []board{}, Templates: []board{}}
 
 	rows, err := s.db.Query(r.Context(),
 		`SELECT `+boardColumns+`
@@ -194,6 +196,9 @@ func (s *Server) listBoards(w http.ResponseWriter, r *http.Request, me *user) er
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	if listing.Recent, err = s.recentBoards(r.Context(), me.ID); err != nil {
 		return err
 	}
 	for _, t := range teams {
@@ -459,6 +464,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return err
 	}
 	view.CanSeeActivity = view.Board.ActivityVisibility.shownTo(role)
+	s.recordBoardVisit(r.Context(), me, boardID)
 	if view.Members, err = boardMembers(r.Context(), s.db, boardID, nil); err != nil {
 		return err
 	}

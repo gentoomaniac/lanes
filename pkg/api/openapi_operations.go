@@ -69,7 +69,7 @@ var operationDocs = map[string]operationDoc{
 	"GET /api/invites/{token}": {ID: "getInviteInfo", Desc: "Check an invite link and see which team it leads to.", Response: inviteInfo{}},
 
 	// Boards
-	"GET /api/boards":                          {ID: "listBoards", Desc: "List the boards the user is a member of, grouped into personal, team, shared and starred. Start here to find a board id.", Response: boardListing{}},
+	"GET /api/boards":                          {ID: "listBoards", Desc: "List the boards the user is a member of, grouped into personal, team, shared and starred, plus the recently viewed ones. Start here to find a board id.", Response: boardListing{}},
 	"POST /api/boards":                         {ID: "createBoard", Desc: "Create a board owned by the caller or by a team the caller is in (owner_team_id); visibility defaults to members.", Body: createBoardRequest{}, Required: []string{"title"}, Response: board{}, Status: http.StatusCreated},
 	"GET /api/boards/archived":                 {ID: "listArchivedBoards", Desc: "List the user's closed boards, for restoring or deleting them.", Response: []archivedBoard{}},
 	"GET /api/boards/{id}":                     {ID: "getBoard", Desc: "Get a whole board in one call: lists, open cards (summaries), labels, people, teams and the caller's role. Use to see what is on a board; open a card for its details.", Response: boardView{}},

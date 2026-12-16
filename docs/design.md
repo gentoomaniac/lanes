@@ -87,6 +87,7 @@ boards(id, title, owner_user_id NULL, owner_team_id NULL, created_by, visibility
 board_members(board_id, user_id, role: editor|viewer)
 board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
+board_visits(user_id, board_id, visited_at, pk(user_id,board_id))
 lists(id, board_id, title, position, archived, is_done)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
       start_at, cover_color, cover_attachment_id NULL, archived, is_template, created_by, created_at, updated_at)
@@ -183,7 +184,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET/PATCH/DELETE /api/teams/{id}` | team with members |
 | `POST /api/teams/{id}/members` | `{user_id or email, role}`; a deactivated person or a deleted bot is `400 "no such user"`, here, on boards and cards, and as the target of a board transfer |
 | `PATCH/DELETE /api/teams/{id}/members/{userId}` | change role / remove (also leave) |
-| `GET /api/boards` | boards I am a member of: `{personal, teams: [{team, boards}], shared, starred, templates}` (boards marked as templates are in `templates` only, see "Templates") |
+| `GET /api/boards` | boards I am a member of: `{personal, teams: [{team, boards}], shared, starred, recent, templates}` (boards marked as templates are in `templates` only, see "Templates") |
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members`. With `template_id` (a board I can read that is marked as a template) and `keep_due_dates?`: a copy of its labels, lists and cards; `title` and `background` default to the template's, see "Templates" |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts, reactions (`[{emoji, count, mine}]`, no names) |
@@ -338,6 +339,7 @@ shared, starred}`: `personal` are the boards I own, `teams` has every team I am 
 boards) with the boards that team owns, `shared` are the other boards I am a member of (added
 explicitly, or through a member team), `starred` repeats starred boards from the other groups
 (the home page shows "(team name)" after the title of starred team boards whose team I am in).
+`recent` is the "Recently viewed" section, see "Recently viewed boards".
 Archived boards are not listed there; `GET /api/boards/archived` lists them (the home page shows
 them under "Archived boards", with restore for editors and delete for the owner). Boards I only
 read (`instance` and `world`) are part of neither list. Ownership changes only through
@@ -911,6 +913,23 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   member, a member team, a person from a team, deleting a team (`dropWatchesWithoutMembership`
   now asks the access function, including boards where the team is only a member).
   `canReadSQL` uses the same function, so a notification vanishes with the access.
+- **Recently viewed boards.** The home page shows the last 5 boards (`recentBoardsShown`) the user
+  opened, under "Starred boards" (also boards that are starred), as `recent` of `GET /api/boards`. Kept on
+  the server (`board_visits(user_id, board_id, visited_at)`, both foreign keys `ON DELETE CASCADE`) so
+  that it follows the user across devices. `getBoard` records a visit (`recordBoardVisit`) for a
+  logged-in person only: no API token, no bot, no anonymous reader. The write is throttled to one a
+  minute per user and board (in the upsert itself, so concurrent views write once), runs in a planned
+  transaction that locks the user FOR NO KEY UPDATE (this serialises one user's visit writes, so the
+  trim to the newest 20 visits cannot race; every request also holds the actor and its session FOR
+  SHARE) and takes no board lock. The insert's foreign key takes a KEY SHARE on the board row, which
+  waits for an editor that holds the board FOR UPDATE, so the first view of a minute can wait for a
+  board writer or hold one up for a moment. The trim deletes with `FOR UPDATE SKIP LOCKED`, so it never
+  waits for a visit row that a cascading delete (a team or board delete) holds, which keeps it from
+  crossing that delete's lock order. A failed write is logged, not
+  returned. The listing filters by access at read time (`board_access_level` at least reader, not
+  archived), so a board the user left or lost access to disappears without any cleanup, and a deleted
+  board or account takes its visits along. The section has a clock icon in its heading and uses the same
+  tiles as the other sections (the star toggle works there too).
 - **Starring** needs membership: the home page lists member boards only.
 - **Search.** `include_public=true` adds the instance and world boards the user only reads.
 - **Logged-out visitors.** See "API details". The read-only board is the normal `/b/:id` route:
