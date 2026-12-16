@@ -97,3 +97,12 @@
 .archive-lane-item .card-title {
   overflow-wrap: anywhere;
 }
+
+/* The card filter of the activity side panel, which shares the list styles above. */
+.activity-card-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}

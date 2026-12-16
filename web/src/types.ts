@@ -93,8 +93,17 @@ export interface Board {
   archived: boolean;
   /** The board shows its archived cards and lists as a last lane. */
   show_archive_lane: boolean;
+  /** Who sees the board's recorded changes besides the owner, who always does. */
+  activity_visibility: ActivityVisibility;
   created_at: string;
   starred: boolean;
+}
+
+export interface ActivityVisibility {
+  editors: boolean;
+  viewers: boolean;
+  /** People who read an instance or world board without being a member, logged in or not. */
+  readers: boolean;
 }
 
 /** A closed board; editors can restore it, only its owner can delete it. */
@@ -170,6 +179,8 @@ export interface CardSummary {
 export interface BoardView {
   board: Board;
   my_role: BoardRole;
+  /** The viewer may read the board's recorded changes (the activity panel). */
+  can_see_activity: boolean;
   members: BoardMember[];
   teams: BoardTeam[];
   /** The user watches the board. */
@@ -223,6 +234,25 @@ export interface ActivityPage {
   items: ActivityItem[];
   has_more: boolean;
   changes_included: boolean;
+}
+
+/** A recorded change on a board; `card_id` and `card_title` are null for board-level changes and once the card is deleted. */
+export interface BoardActivityItem {
+  id: string;
+  kind: string;
+  user_id: string | null;
+  user_name: string | null;
+  avatar_color: string | null;
+  avatar_url: string | null;
+  created_at: string;
+  card_id: string | null;
+  card_title: string | null;
+  data: Record<string, unknown> | null;
+}
+
+export interface BoardActivityPage {
+  items: BoardActivityItem[];
+  has_more: boolean;
 }
 
 export interface Attachment {
