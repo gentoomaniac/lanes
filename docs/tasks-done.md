@@ -282,3 +282,7 @@
    pages; per-provider forms with setup guides in the Single sign-on tab. Provider errors are
    logged only as fixed reasons and allowlisted OAuth codes. Reviewed by Sonnet and GPT 6.1 Sol
    (two rounds).
+60. **Ctrl+Enter saves** (2026-12-16, the user's card: "ctrl + enter to send/save"). Ctrl+Enter,
+   or Cmd+Enter on macOS, saves the card description and new or edited comments and submits the
+   team description and invite forms; plain Enter is unchanged and IME composition (Safari's
+   keyCode 229 too) never submits. Reviewed by Haiku (two rounds).
