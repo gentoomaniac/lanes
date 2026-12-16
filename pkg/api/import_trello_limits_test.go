@@ -12,6 +12,7 @@ import (
 )
 
 func TestTrelloUploadLimits(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 
@@ -44,6 +45,7 @@ func TestTrelloUploadLimits(t *testing.T) {
 }
 
 func TestTrelloPreviewSuggestionsHideEmailAndAdminFlag(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	e.register("bobbuilder")
@@ -60,6 +62,7 @@ func TestTrelloPreviewSuggestionsHideEmailAndAdminFlag(t *testing.T) {
 
 // Worst case for the suggestions: every member and every candidate user have the same name.
 func TestTrelloPreviewWithManyMembersAndCandidatesIsFast(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	_, err := e.pool.Exec(context.Background(),

@@ -74,3 +74,9 @@ previews) with `api.Options.NoWorkers`; tests that need them use `newEnvWithWork
 Tests never change package-level variables: settings that tests vary (bcrypt cost, download
 budgets of Trello imports, the link preview quota) are fields of `api.Options`, so that each test
 server carries its own and tests can run side by side.
+
+Every test in `pkg/api` calls `t.Parallel()` and has its own database, so `go test` runs as many
+at once as `GOMAXPROCS` (`-parallel` changes that). Each test pool is capped at 4 connections;
+`make test` starts Postgres with `max_connections=300` for a many-core machine (CI has 4 cores
+and the default 100). Do not add package-level state to tests; put it in the test's `env`. Times
+under `-race`: `pkg/api` took 15 minutes before this work, about 25 seconds on 4 cores now.

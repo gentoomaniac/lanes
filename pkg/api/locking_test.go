@@ -26,6 +26,7 @@ func raceStatuses(requests ...func() int) []int {
 // board lock first, its insert and deleteList locked list and board in opposite orders and
 // deadlocked (a 500).
 func TestCreatingCardsRacingListDeletionDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	const creators = 8
@@ -55,6 +56,7 @@ func TestCreatingCardsRacingListDeletionDoesNotDeadlock(t *testing.T) {
 }
 
 func TestDeletingTeamRacingBoardCreationLeavesNoBoards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	owner := e.register("owner")
 	for range 25 {
@@ -83,6 +85,7 @@ func TestDeletingTeamRacingBoardCreationLeavesNoBoards(t *testing.T) {
 // Transferring a team's board takes team locks before the board lock, like deleteTeam and the
 // team membership changes do. Taking the board first deadlocked with them (a 503 "busy").
 func TestTransferringATeamBoardRacingTeamChangesDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	isExpected := func(status int) bool {

@@ -13,6 +13,7 @@ import (
 // in the same order, so running them at once neither deadlocks nor fails, and a sign-up either
 // joins the team or is refused.
 func TestRevokingATeamInviteWhileSomeoneRegistersWithIt(t *testing.T) {
+	t.Parallel()
 	// Every round registers once from the same address, so the sign-up limit must not get in the way.
 	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) { l.RegistrationsPerAddress = 1000 }))
 	e.register("ada") // the instance admin, so that bob is not

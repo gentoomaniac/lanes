@@ -17,6 +17,7 @@ func registeredServer() *Server {
 }
 
 func TestEveryDocumentedRouteHasAnOperationDescriptor(t *testing.T) {
+	t.Parallel()
 	s := registeredServer()
 	registered := map[string]bool{}
 	ids := map[string]string{}
@@ -50,6 +51,7 @@ func TestEveryDocumentedRouteHasAnOperationDescriptor(t *testing.T) {
 }
 
 func TestOpenAPISpecIsConsistent(t *testing.T) {
+	t.Parallel()
 	s := registeredServer()
 	var spec struct {
 		OpenAPI    string                    `json:"openapi"`
@@ -118,6 +120,7 @@ func collectRefs(nodes ...any) []string {
 }
 
 func TestSchemasComeFromTheGoTypes(t *testing.T) {
+	t.Parallel()
 	var spec struct {
 		Components struct {
 			Schemas map[string]struct {
@@ -149,6 +152,7 @@ func TestSchemasComeFromTheGoTypes(t *testing.T) {
 }
 
 func TestOpenAPIIsServedWithoutLogin(t *testing.T) {
+	t.Parallel()
 	s := registeredServer()
 	response := httptest.NewRecorder()
 	s.mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/openapi.json", nil))

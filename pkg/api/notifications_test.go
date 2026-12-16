@@ -43,6 +43,7 @@ func watchRows(e *env, user *client) []string {
 }
 
 func TestNotificationPanelShowsResolvedEntriesAndMarksThemRead(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -77,6 +78,7 @@ func TestNotificationPanelShowsResolvedEntriesAndMarksThemRead(t *testing.T) {
 }
 
 func TestNotificationsArePaged(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -100,6 +102,7 @@ func TestNotificationsArePaged(t *testing.T) {
 }
 
 func TestNotificationsBelongToTheirRecipient(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob, cy := e.register("bob"), e.register("cy")
@@ -124,6 +127,7 @@ func TestNotificationsBelongToTheirRecipient(t *testing.T) {
 }
 
 func TestWatchNeedsRealMembership(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "open to all")
@@ -151,6 +155,7 @@ func TestWatchNeedsRealMembership(t *testing.T) {
 }
 
 func TestWatchStateAppearsInBoardListsAndCards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -187,6 +192,7 @@ func TestWatchStateAppearsInBoardListsAndCards(t *testing.T) {
 }
 
 func TestNotificationSettingsControlAutoWatch(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	settings := ada.expect(http.StatusOK, "GET", "/api/me/notification-settings", nil)
@@ -227,6 +233,7 @@ func TestNotificationSettingsControlAutoWatch(t *testing.T) {
 }
 
 func TestLosingBoardAccessDropsWatchesAndHidesNotifications(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -255,6 +262,7 @@ func TestLosingBoardAccessDropsWatchesAndHidesNotifications(t *testing.T) {
 }
 
 func TestLosingTeamMembershipDropsWatches(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
@@ -274,6 +282,7 @@ func TestLosingTeamMembershipDropsWatches(t *testing.T) {
 }
 
 func TestDeletingWatchedObjectsRemovesTheirWatches(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "doomed")

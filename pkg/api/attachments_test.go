@@ -18,6 +18,7 @@ import (
 )
 
 func TestConcurrentBoardPhotosLeaveAConsistentSetOfPhotos(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	photoPath := "/api/boards/" + f.boardID + "/background-image"
 	picture := pngBytes(t)
@@ -143,6 +144,7 @@ func newAttachmentFixture(t *testing.T) attachmentFixture {
 }
 
 func TestAttachmentPermissions(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	uploadPath := "/api/cards/" + f.cardID + "/attachments"
 	picture := pngBytes(t)
@@ -182,6 +184,7 @@ func TestAttachmentPermissions(t *testing.T) {
 }
 
 func TestPublicBoardAttachmentsAreReadableLoggedOut(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, f.owner.makeWorld())
 	uploaded := f.owner.uploadOK("/api/cards/"+f.cardID+"/attachments", "a.png", pngBytes(t))
@@ -196,6 +199,7 @@ func TestPublicBoardAttachmentsAreReadableLoggedOut(t *testing.T) {
 }
 
 func TestDownloadHeadersAndCaching(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	picture := pngBytes(t)
 	uploaded := f.owner.uploadOK("/api/cards/"+f.cardID+"/attachments", "pic.png", picture)
@@ -227,6 +231,7 @@ func TestDownloadHeadersAndCaching(t *testing.T) {
 }
 
 func TestContentTypeIsSniffedAndOnlyRasterImagesAreInline(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	uploadPath := "/api/cards/" + f.cardID + "/attachments"
 	files := map[string][]byte{
@@ -251,6 +256,7 @@ func TestContentTypeIsSniffedAndOnlyRasterImagesAreInline(t *testing.T) {
 }
 
 func TestUploadSizeLimit(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t) // limit: 1 MB
 	uploadPath := "/api/cards/" + f.cardID + "/attachments"
 	const limit = 1 << 20
@@ -268,6 +274,7 @@ func TestUploadSizeLimit(t *testing.T) {
 }
 
 func TestCardCover(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	uploadPath := "/api/cards/" + f.cardID + "/attachments"
 	cardPath := "/api/cards/" + f.cardID
@@ -305,6 +312,7 @@ func TestCardCover(t *testing.T) {
 }
 
 func TestDeletingThingsDeletesTheirFiles(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	picture := pngBytes(t)
 	upload := func(cardID string) string {

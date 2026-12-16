@@ -10,6 +10,7 @@ import (
 )
 
 func TestConnectStoresTheTokenEncryptedAndNeverReturnsIt(t *testing.T) {
+	t.Parallel()
 	fake := newFakeTrello(t)
 	e := newEnvWithConfig(t, fake.config())
 	ada := e.register("ada")
@@ -52,6 +53,7 @@ func TestConnectStoresTheTokenEncryptedAndNeverReturnsIt(t *testing.T) {
 }
 
 func TestConnectionIsPrivateAndExpires(t *testing.T) {
+	t.Parallel()
 	fake := newFakeTrello(t)
 	e := newEnvWithConfig(t, fake.config())
 	ada, bob := e.register("ada"), e.register("bob")
@@ -71,6 +73,7 @@ func TestConnectionIsPrivateAndExpires(t *testing.T) {
 }
 
 func TestConnectNeedsTheStateOfTheSameUserOnce(t *testing.T) {
+	t.Parallel()
 	fake := newFakeTrello(t)
 	e := newEnvWithConfig(t, fake.config())
 	ada, bob := e.register("ada"), e.register("bob")
@@ -105,6 +108,7 @@ func TestConnectNeedsTheStateOfTheSameUserOnce(t *testing.T) {
 }
 
 func TestConnectWithoutInstanceKeyNeedsOwnKey(t *testing.T) {
+	t.Parallel()
 	fake := newFakeTrello(t)
 	cfg := fake.config()
 	cfg.TrelloAPIKey = ""
@@ -119,6 +123,7 @@ func TestConnectWithoutInstanceKeyNeedsOwnKey(t *testing.T) {
 }
 
 func TestConnectReportsUnreachableTrello(t *testing.T) {
+	t.Parallel()
 	e := newEnvWithConfig(t, config.Config{TrelloAPIKey: fakeTrelloKey, TrelloBaseURL: "http://127.0.0.1:1"})
 	ada := e.register("ada")
 	ada.expect(http.StatusBadGateway, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken, "state": ada.newTrelloState()})

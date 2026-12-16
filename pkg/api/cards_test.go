@@ -46,6 +46,7 @@ func (f boardFixture) cardTitles(listID string) []string {
 }
 
 func TestCardMoveOrdersCardsAcrossLists(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	a, b, c := f.addCard(f.todo, "a"), f.addCard(f.todo, "b"), f.addCard(f.todo, "c")
@@ -80,6 +81,7 @@ func TestCardMoveOrdersCardsAcrossLists(t *testing.T) {
 }
 
 func TestRenumberKeepsOrderWhenGapIsTiny(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	first := f.addCard(f.todo, "first")
@@ -102,6 +104,7 @@ func TestRenumberKeepsOrderWhenGapIsTiny(t *testing.T) {
 }
 
 func TestListMoveAndArchive(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 
@@ -125,6 +128,7 @@ func TestListMoveAndArchive(t *testing.T) {
 }
 
 func TestCardCanOnlyBeDeletedWhenArchived(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "doomed")
@@ -139,6 +143,7 @@ func TestCardCanOnlyBeDeletedWhenArchived(t *testing.T) {
 }
 
 func TestCardPatchSetsAndClearsNullableFields(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "dated")
@@ -159,6 +164,7 @@ func TestCardPatchSetsAndClearsNullableFields(t *testing.T) {
 }
 
 func TestCardLabelsMembersChecklistsAndComments(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "detailed")
@@ -213,6 +219,7 @@ func TestCardLabelsMembersChecklistsAndComments(t *testing.T) {
 }
 
 func TestMainMutationsWriteActivity(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "tracked")
@@ -240,6 +247,7 @@ func TestMainMutationsWriteActivity(t *testing.T) {
 }
 
 func TestCardEndpointsRejectForeignAndForbiddenRequests(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "guarded")
@@ -287,6 +295,7 @@ func TestCardEndpointsRejectForeignAndForbiddenRequests(t *testing.T) {
 }
 
 func TestEmailsAreHiddenFromLoggedOutViewers(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, f.owner.makeWorld())

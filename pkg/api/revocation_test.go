@@ -6,6 +6,7 @@ import (
 )
 
 func TestDeactivationAndResetEndOpenStreams(t *testing.T) {
+	t.Parallel()
 	for _, change := range []obj{{"deactivated": true}, {"password": "reset-password"}} {
 		e := newEnv(t)
 		admin := e.register("ada")
@@ -21,6 +22,7 @@ func TestDeactivationAndResetEndOpenStreams(t *testing.T) {
 }
 
 func TestReactivationDoesNotRevivePreviousSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	bob := e.register("bob")
@@ -32,6 +34,7 @@ func TestReactivationDoesNotRevivePreviousSessions(t *testing.T) {
 }
 
 func TestPasswordChangeMustDifferAndNeedsLiveSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	created := admin.expect(http.StatusCreated, "POST", "/api/admin/users",

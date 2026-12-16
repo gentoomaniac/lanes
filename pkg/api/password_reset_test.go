@@ -50,12 +50,14 @@ func (m mailEnv) canLogIn(email, password string) bool {
 }
 
 func TestForgotPasswordIsOffWithoutMail(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.register("ada")
 	e.newClient().expect(http.StatusNotFound, "POST", "/api/auth/forgot", obj{"email": "ada@example.com"})
 }
 
 func TestForgotPasswordAnswersTheSameForEveryone(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.register("bob")
 	carol := m.register("carol")
@@ -79,6 +81,7 @@ func TestForgotPasswordAnswersTheSameForEveryone(t *testing.T) {
 }
 
 func TestResetLinkSetsPasswordOnceAndEndsSessions(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	bob := m.register("bob")
 	created := m.admin.expect(http.StatusCreated, "POST", "/api/admin/users",
@@ -107,6 +110,7 @@ func TestResetLinkSetsPasswordOnceAndEndsSessions(t *testing.T) {
 }
 
 func TestResetLinkExpiresAfterAnHour(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.register("bob")
 	token := m.requestResetToken("bob@example.com")
@@ -126,6 +130,7 @@ func TestResetLinkExpiresAfterAnHour(t *testing.T) {
 }
 
 func TestResetLinkIsReplacedByTheNextOne(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.register("bob")
 	first := m.requestResetToken("bob@example.com")
@@ -136,6 +141,7 @@ func TestResetLinkIsReplacedByTheNextOne(t *testing.T) {
 }
 
 func TestResetLinkDiesWithPasswordChangeAndDeactivation(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	bob := m.register("bob")
 
@@ -154,6 +160,7 @@ func TestResetLinkDiesWithPasswordChangeAndDeactivation(t *testing.T) {
 }
 
 func TestDeactivatedAccountCannotUseAnIssuedLink(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.register("bob")
 	token := m.requestResetToken("bob@example.com")
@@ -166,6 +173,7 @@ func TestDeactivatedAccountCannotUseAnIssuedLink(t *testing.T) {
 }
 
 func TestForgotPasswordIsRateLimited(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.register("bob")
 	m.register("carol")
@@ -195,6 +203,7 @@ func TestForgotPasswordIsRateLimited(t *testing.T) {
 // The test server is reached over loopback, which this test trusts like the pod does, so the
 // last X-Forwarded-For entry is the client.
 func TestForgotPasswordLimitIsPerClientBehindAProxy(t *testing.T) {
+	t.Parallel()
 	m := newMailEnvWithConfig(t, config.Config{
 		RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1,
 		TrustedProxies: config.TrustedProxies{netip.MustParsePrefix("127.0.0.1/32")},
@@ -214,6 +223,7 @@ func TestForgotPasswordLimitIsPerClientBehindAProxy(t *testing.T) {
 }
 
 func TestForgotPasswordHidesSMTPFailures(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.register("bob")
 	m.admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"smtp_port": 1})
@@ -223,6 +233,7 @@ func TestForgotPasswordHidesSMTPFailures(t *testing.T) {
 }
 
 func TestAdminSendsResetLink(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	bob := m.register("bob")
 	carol := m.register("carol")
@@ -247,6 +258,7 @@ func TestAdminSendsResetLink(t *testing.T) {
 }
 
 func TestAdminResetLinkNeedsMail(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	bob := e.register("bob")
@@ -254,6 +266,7 @@ func TestAdminResetLinkNeedsMail(t *testing.T) {
 }
 
 func TestResetAttemptsAreRateLimitedAndNeedAWellFormedToken(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	anonymous := m.newClient()
 	for _, malformed := range []string{"", "short", strings.Repeat("a", 44), strings.Repeat("!", 43)} {
@@ -267,12 +280,14 @@ func TestResetAttemptsAreRateLimitedAndNeedAWellFormedToken(t *testing.T) {
 }
 
 func TestForgotPasswordRefusesOverlongEmail(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	long := strings.Repeat("a", 250) + "@example.com"
 	m.newClient().expect(http.StatusBadRequest, "POST", "/api/auth/forgot", obj{"email": long})
 }
 
 func TestUnknownAddressesDoNotUseUpAnAccountsMailLimit(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.register("bob")
 	for i := range 5 {

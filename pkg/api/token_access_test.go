@@ -8,6 +8,7 @@ import (
 // TestTokensGetTheSameBoardAccessAsSessions: a token acts as its user, so the roles apply to it
 // exactly as to the user's browser session, and a demotion reaches it at once.
 func TestTokensGetTheSameBoardAccessAsSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob, eve := e.register("ada"), e.register("bob"), e.register("eve")
 	boardID := createBoard(ada, obj{"title": "Roadmap"})

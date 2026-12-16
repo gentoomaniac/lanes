@@ -19,6 +19,7 @@ func (e *env) runJobs() {
 func dueIn(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
 
 func TestDueSoonNotifiesCardMembersOncePerDueDate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -72,6 +73,7 @@ func countKind(kinds []string, kind string) int {
 }
 
 func TestDueSoonSkipsMembersWhoCannotReadTheBoard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -88,6 +90,7 @@ func TestDueSoonSkipsMembersWhoCannotReadTheBoard(t *testing.T) {
 }
 
 func TestNotificationJobsRunOnOneProcessAtATime(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "soon")
@@ -123,6 +126,7 @@ func TestNotificationJobsRunOnOneProcessAtATime(t *testing.T) {
 }
 
 func TestCleanupDeletesNotificationsOlderThanNinetyDays(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -147,6 +151,7 @@ func TestCleanupDeletesNotificationsOlderThanNinetyDays(t *testing.T) {
 }
 
 func TestDueSoonRemindsOncePerDueDateEvenWhenItComesBack(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "flipping")

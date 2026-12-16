@@ -10,6 +10,7 @@ import (
 )
 
 func TestHubCapsStreamsPerOwnerAndInTotal(t *testing.T) {
+	t.Parallel()
 	h := newHub()
 	for range maxStreamsPerUser {
 		if _, err := h.subscribe("ada", "", ""); err != nil {
@@ -30,6 +31,7 @@ func TestHubCapsStreamsPerOwnerAndInTotal(t *testing.T) {
 }
 
 func TestDroppedStreamIsDoneWithEventsStillQueued(t *testing.T) {
+	t.Parallel()
 	h := newHub()
 	sub, err := h.subscribe("ada", "", "board")
 	if err != nil {
@@ -49,6 +51,7 @@ func TestDroppedStreamIsDoneWithEventsStillQueued(t *testing.T) {
 }
 
 func TestBoardEventsReachOnlyStreamsOfThatBoard(t *testing.T) {
+	t.Parallel()
 	h := newHub()
 	onBoard, _ := h.subscribe("ada", "", "board")
 	offBoard, _ := h.subscribe("ada", "", "")
@@ -82,6 +85,7 @@ func (w *stalledWriter) Write([]byte) (int, error) {
 }
 
 func TestStreamToAStalledReaderEndsAtTheWriteDeadline(t *testing.T) {
+	t.Parallel()
 	s := &Server{ctx: t.Context(), hub: newHub()}
 	close(s.hub.listening)
 	w := &stalledWriter{ResponseRecorder: httptest.NewRecorder()}

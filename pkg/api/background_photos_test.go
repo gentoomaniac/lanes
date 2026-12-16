@@ -12,6 +12,7 @@ func photosPath(boardID string) string { return "/api/boards/" + boardID + "/bac
 func photoIDOf(board obj) string { return strings.TrimPrefix(board["background"].(string), "image:") }
 
 func TestBoardBackgroundPhotoLibrary(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	uploadPath := "/api/boards/" + f.boardID + "/background-image"
 	picture := pngBytes(t)
@@ -83,6 +84,7 @@ func TestBoardBackgroundPhotoLibrary(t *testing.T) {
 }
 
 func TestBoardsOfOneOwnerShareThePhotoLibrary(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	picture := pngBytes(t)
@@ -112,6 +114,7 @@ func TestBoardsOfOneOwnerShareThePhotoLibrary(t *testing.T) {
 }
 
 func TestTeamPhotosAreManagedByTeamAdmins(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, dee, bob, eve := e.register("ada"), e.register("dee"), e.register("bob"), e.register("eve")
 	picture := pngBytes(t)
@@ -150,6 +153,7 @@ func TestTeamPhotosAreManagedByTeamAdmins(t *testing.T) {
 }
 
 func TestTransferredBoardKeepsItsPhoto(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	picture := pngBytes(t)
@@ -187,6 +191,7 @@ func TestTransferredBoardKeepsItsPhoto(t *testing.T) {
 }
 
 func TestTransfersReuseTheCopyAndStayWithinTheLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	picture := pngBytes(t)
@@ -225,6 +230,7 @@ func TestTransfersReuseTheCopyAndStayWithinTheLimit(t *testing.T) {
 
 // The spelling of the team id in a transfer must not matter to the library limit.
 func TestConcurrentTransfersWithMixedCaseIdsStayWithinTheLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	picture := pngBytes(t)
@@ -256,6 +262,7 @@ func TestConcurrentTransfersWithMixedCaseIdsStayWithinTheLimit(t *testing.T) {
 // A delete that races the reuse of a copy by a transfer either wins (the board gets a copy of its
 // own) or is refused; the board never points at a deleted photo.
 func TestTransferReuseRacingADeleteNeverLeavesADanglingBackground(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	picture := pngBytes(t)
@@ -293,6 +300,7 @@ func TestTransferReuseRacingADeleteNeverLeavesADanglingBackground(t *testing.T) 
 }
 
 func TestPhotoLibraryHasALimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	picture := pngBytes(t)

@@ -177,6 +177,7 @@ func wantStatus(a matrixAction, level int, isAnonymous bool) int {
 }
 
 func TestAccessMatrix(t *testing.T) {
+	t.Parallel()
 	f := newMatrixFixture(t)
 	for _, b := range f.boards {
 		for _, relation := range relations {
@@ -203,6 +204,7 @@ func TestAccessMatrix(t *testing.T) {
 
 // TestMyRoleNamesTheEffectiveRole checks the role the board view reports for each relation.
 func TestMyRoleNamesTheEffectiveRole(t *testing.T) {
+	t.Parallel()
 	f := newMatrixFixture(t)
 	for _, b := range f.boards {
 		for _, relation := range relations {
@@ -221,6 +223,7 @@ func TestMyRoleNamesTheEffectiveRole(t *testing.T) {
 // TestOnlyMembersSeeEmailAddresses: people who merely read an instance or world board never get
 // the e-mail addresses of its members, neither in the board view nor in the card detail.
 func TestOnlyMembersSeeEmailAddresses(t *testing.T) {
+	t.Parallel()
 	f := newMatrixFixture(t)
 	owner := f.clients[relOwner]
 	for _, b := range f.boards {

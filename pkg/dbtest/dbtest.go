@@ -24,6 +24,9 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/db"
 )
 
+// maxConnsPerTest is the size of each test pool.
+const maxConnsPerTest = 4
+
 // The template database is made on first use; templateErr is what that attempt returned.
 var (
 	templateOnce sync.Once
@@ -170,7 +173,13 @@ func create(t *testing.T, serverURL, template string) *pgxpool.Pool {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
 	})
 
-	pool, err := pgxpool.New(ctx, urlFor(serverURL, name))
+	config, err := pgxpool.ParseConfig(urlFor(serverURL, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Parallel tests each hold a pool, and the server allows 100 connections by default.
+	config.MaxConns = maxConnsPerTest
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
 	}

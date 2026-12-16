@@ -9,6 +9,7 @@ import (
 )
 
 func TestNormalizeColorTheme(t *testing.T) {
+	t.Parallel()
 	valid := map[string]string{
 		"":                        "",
 		"  ":                      "",
@@ -37,6 +38,7 @@ func TestNormalizeColorTheme(t *testing.T) {
 
 // The browser knows the presets, the server must accept exactly those ids.
 func TestPresetIDsMatchTheFrontend(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile("../../web/src/theme/presets.ts")
 	if err != nil {
 		t.Fatal(err)

@@ -38,6 +38,7 @@ func importOneBoard(t *testing.T, ada *client) obj {
 }
 
 func TestAccountImportCopiesThePhotoBackground(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	picture := pngBytes(t)
 	fake.handlePublic("/photos/big.png", func(w http.ResponseWriter, r *http.Request) { w.Write(picture) })
@@ -60,6 +61,7 @@ func TestAccountImportCopiesThePhotoBackground(t *testing.T) {
 }
 
 func TestAccountImportKeepsAGradientWhenThePhotoIsNotAnImage(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	fake.handlePublic("/photos/big.png", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("<html>not a photo</html>")) })
 	serveBoard(t, fake, photoBoard(fakeBoardOne, fake.server.URL+"/photos/small.png", fake.server.URL+"/photos/big.png?sig=secret"), "")
@@ -76,6 +78,7 @@ func TestAccountImportKeepsAGradientWhenThePhotoIsNotAnImage(t *testing.T) {
 }
 
 func TestAccountImportDoesNotFetchPhotosFromOtherHosts(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("the photo was fetched from another host: %s", r.URL)
@@ -94,6 +97,7 @@ func TestAccountImportDoesNotFetchPhotosFromOtherHosts(t *testing.T) {
 }
 
 func TestFileImportCopiesThePublicPhotoBackground(t *testing.T) {
+	t.Parallel()
 	fake := newFakeTrello(t)
 	e := newEnvWithWorkers(t, fake.config(), nil)
 	ada := e.register("ada")

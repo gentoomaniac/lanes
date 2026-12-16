@@ -19,6 +19,7 @@ import (
 )
 
 func TestAvatarSlotsGiveUpWithServiceUnavailableWhenFull(t *testing.T) {
+	t.Parallel()
 	s := &Server{avatarSlots: make(chan struct{}, 1), avatarSlotWait: 20 * time.Millisecond}
 	release, err := s.acquireAvatarSlot(t.Context())
 	if err != nil {
@@ -38,6 +39,7 @@ func TestAvatarSlotsGiveUpWithServiceUnavailableWhenFull(t *testing.T) {
 // The tests below call replaceAvatar as a request does that was authenticated before its
 // credentials were revoked, a window that HTTP tests cannot hit reliably.
 func TestReplaceAvatarRechecksTheCallerInsideTheTransaction(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	store, err := storage.NewFilesystem(t.TempDir())
 	if err != nil {
@@ -114,6 +116,7 @@ func TestReplaceAvatarRechecksTheCallerInsideTheTransaction(t *testing.T) {
 }
 
 func TestStalledUploadsDoNotBlockOtherUsers(t *testing.T) {
+	t.Parallel()
 	avatarUploadTimeout = 500 * time.Millisecond
 	t.Cleanup(func() { avatarUploadTimeout = 30 * time.Second })
 	pool := dbtest.New(t)

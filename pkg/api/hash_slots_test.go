@@ -22,6 +22,7 @@ func limitsOf(change func(*api.Limits)) api.Limits {
 }
 
 func TestBusyHashingAnswersQuicklyWith503(t *testing.T) {
+	t.Parallel()
 	// At the production cost, so that a hash holds its slot long enough for the others to find it taken.
 	e := newEnvWithOptions(t, openRegistration, api.Options{PasswordCost: bcrypt.DefaultCost, Limits: limitsOf(func(l *api.Limits) {
 		l.HashSlots = 1

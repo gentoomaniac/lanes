@@ -15,6 +15,7 @@ func (f boardFixture) archivedTitles(kind, query string) (titles []string, next 
 }
 
 func TestShowArchiveLaneIsABoardSettingForEditors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	editor, viewer := e.register("editor"), e.register("viewer")
@@ -38,6 +39,7 @@ func TestShowArchiveLaneIsABoardSettingForEditors(t *testing.T) {
 }
 
 func TestArchivedSearchAndPagination(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	for _, title := range []string{"apple pie", "banana 100%", "cherry", "date"} {
@@ -95,6 +97,7 @@ func TestArchivedSearchAndPagination(t *testing.T) {
 }
 
 func TestArchivedCardsShowWhoArchivedThem(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "gone")
@@ -107,6 +110,7 @@ func TestArchivedCardsShowWhoArchivedThem(t *testing.T) {
 }
 
 func TestRestoreFallsBackToTheFirstOpenList(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.done, "in a closed list")
@@ -133,6 +137,7 @@ func TestRestoreFallsBackToTheFirstOpenList(t *testing.T) {
 }
 
 func TestViewersCannotRestoreOrDeleteArchivedCards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	viewer := e.register("viewer")
@@ -149,6 +154,7 @@ func TestViewersCannotRestoreOrDeleteArchivedCards(t *testing.T) {
 }
 
 func TestArchivedWithoutKindReturnsEverythingAsBefore(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	closed := f.addCard(f.todo, "closed itself")

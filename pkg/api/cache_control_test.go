@@ -10,6 +10,7 @@ import (
 // TestResponsesAreNotCacheable: answers depend on who asks, so no shared cache and no browser
 // keeps them; only attachments of world boards may be kept (and revalidated).
 func TestResponsesAreNotCacheable(t *testing.T) {
+	t.Parallel()
 	f := newWorldBoardFixture(t)
 	privateBoard := f.hiddenBoard
 	list := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+privateBoard+"/lists", obj{"title": "L"}))
@@ -35,6 +36,7 @@ func TestResponsesAreNotCacheable(t *testing.T) {
 }
 
 func TestEventStreamIsNotCacheableEither(t *testing.T) {
+	t.Parallel()
 	f := newWorldBoardFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

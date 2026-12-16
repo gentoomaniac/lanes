@@ -9,6 +9,7 @@ import (
 // team, the owning team) the effective role is the strongest, and removing one source leaves
 // the others.
 func TestStrongestSourceWins(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	crew := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))

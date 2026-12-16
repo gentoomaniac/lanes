@@ -12,6 +12,7 @@ import (
 )
 
 func TestConcurrentLoginsOfOneUserAllSucceed(t *testing.T) {
+	t.Parallel()
 	// The race detector makes bcrypt slow enough for ten logins to outwait the default slot wait.
 	// At the production cost: the logins must queue for the slots to make the wait matter.
 	e := newEnvWithOptions(t, openRegistration, api.Options{PasswordCost: bcrypt.DefaultCost, Limits: limitsOf(func(l *api.Limits) { l.HashSlotWait = time.Minute })})

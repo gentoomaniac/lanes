@@ -50,6 +50,7 @@ func (e *env) withTokenAndClient(c *client, token, method, path string, body any
 }
 
 func TestTokenAuthenticatesAsItsUser(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	token := createToken(t, ada, "ci", nil)
@@ -73,6 +74,7 @@ func TestTokenAuthenticatesAsItsUser(t *testing.T) {
 }
 
 func TestBearerTokenWinsOverCookies(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -108,6 +110,7 @@ func TestBearerTokenWinsOverCookies(t *testing.T) {
 }
 
 func TestRevokedExpiredAndDeactivatedTokensAreRejected(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("admin")
 	bob := e.register("bob")
@@ -140,6 +143,7 @@ func TestRevokedExpiredAndDeactivatedTokensAreRejected(t *testing.T) {
 }
 
 func TestPasswordResetRevokesTokens(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("admin")
 	bob := e.register("bob")
@@ -151,6 +155,7 @@ func TestPasswordResetRevokesTokens(t *testing.T) {
 }
 
 func TestNoTokenCanBeCreatedAfterAPasswordReset(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("admin")
 	bob := e.register("bob")
@@ -159,6 +164,7 @@ func TestNoTokenCanBeCreatedAfterAPasswordReset(t *testing.T) {
 }
 
 func TestTokensCannotManageAccountSecurity(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("admin")
 	token := createToken(t, admin, "admin's", nil)
@@ -195,6 +201,7 @@ func TestTokensCannotManageAccountSecurity(t *testing.T) {
 }
 
 func TestTokenLastUsedIsWrittenOncePerMinute(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	token := createToken(t, ada, "ci", nil)
@@ -230,6 +237,7 @@ func TestTokenLastUsedIsWrittenOncePerMinute(t *testing.T) {
 }
 
 func TestTokenRateLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	token := createToken(t, ada, "ci", nil)
@@ -255,6 +263,7 @@ func TestTokenRateLimit(t *testing.T) {
 }
 
 func TestTokenSecretIsShownOnceAndStoredHashed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	created := ada.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": " ci ", "expires_in_days": 30})
@@ -283,6 +292,7 @@ func TestTokenSecretIsShownOnceAndStoredHashed(t *testing.T) {
 }
 
 func TestTokenValidationAndCap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	ada.expect(http.StatusBadRequest, "POST", "/api/me/tokens", obj{"name": "  "})
@@ -300,6 +310,7 @@ func TestTokenValidationAndCap(t *testing.T) {
 }
 
 func TestTokenCanOpenTheEventStream(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	token := createToken(t, ada, "agent", nil)

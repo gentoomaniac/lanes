@@ -26,6 +26,7 @@ func (e *env) signup(status int, name, token string) *client {
 }
 
 func TestRegistrationModes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	anonymous := e.newClient()
@@ -54,6 +55,7 @@ func TestRegistrationModes(t *testing.T) {
 }
 
 func TestFirstAccountRegistersInEveryMode(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"open", "invite", "admin"} {
 		e := newEnvWithConfig(t, config.Config{RegistrationMode: mode})
 		anonymous := e.newClient()
@@ -68,6 +70,7 @@ func TestFirstAccountRegistersInEveryMode(t *testing.T) {
 }
 
 func TestInviteUsesExpiryAndRevoke(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	e.setRegistrationMode(admin, "invite")
@@ -114,6 +117,7 @@ func TestInviteUsesExpiryAndRevoke(t *testing.T) {
 }
 
 func TestInviteInfoIsPublic(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	team := admin.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"})
@@ -134,6 +138,7 @@ func TestInviteInfoIsPublic(t *testing.T) {
 }
 
 func TestInviteAddsNewUserToTeam(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	e.setRegistrationMode(admin, "invite")
@@ -152,6 +157,7 @@ func TestInviteAddsNewUserToTeam(t *testing.T) {
 }
 
 func TestWhoMayCreateAndRevokeInvites(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	teamAdmin := e.register("tia")

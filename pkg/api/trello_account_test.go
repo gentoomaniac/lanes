@@ -9,6 +9,7 @@ import (
 )
 
 func TestStoredCredentialsRoundTripAndAreBoundToTheUser(t *testing.T) {
+	t.Parallel()
 	s := &Server{db: dbtest.New(t), cfg: config.Config{}}
 	secret := trelloCredentials{APIKey: "the-key", Token: "the-secret-token"}
 

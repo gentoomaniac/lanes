@@ -33,6 +33,7 @@ func (f teamBoardFixture) roleOf(c *client) string {
 }
 
 func TestMemberTeamsGiveTheirPeopleARole(t *testing.T) {
+	t.Parallel()
 	f := newTeamBoardFixture(t)
 	f.bob.expect(http.StatusNotFound, "GET", "/api/boards/"+f.boardID, nil)
 
@@ -56,6 +57,7 @@ func TestMemberTeamsGiveTheirPeopleARole(t *testing.T) {
 }
 
 func TestBoardViewListsTeamsAndTheirPeople(t *testing.T) {
+	t.Parallel()
 	f := newTeamBoardFixture(t)
 	f.ada.expect(http.StatusCreated, "POST", f.teamsPath, obj{"team_id": f.teamID, "role": "viewer"})
 
@@ -76,6 +78,7 @@ func TestBoardViewListsTeamsAndTheirPeople(t *testing.T) {
 }
 
 func TestAddingAMemberTeamHasRules(t *testing.T) {
+	t.Parallel()
 	f := newTeamBoardFixture(t)
 	other := id(f.dee.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Others"}))
 	owning := id(f.ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Owners"}))
@@ -102,6 +105,7 @@ func TestAddingAMemberTeamHasRules(t *testing.T) {
 }
 
 func TestLosingAMemberTeamDropsWatchesStreamsAndChannels(t *testing.T) {
+	t.Parallel()
 	f := newTeamBoardFixture(t)
 	f.ada.expect(http.StatusCreated, "POST", f.teamsPath, obj{"team_id": f.teamID, "role": "editor"})
 	f.bob.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+f.boardID+"/watch", nil)
@@ -133,6 +137,7 @@ func TestLosingAMemberTeamDropsWatchesStreamsAndChannels(t *testing.T) {
 }
 
 func TestDeletingAMemberTeamDropsItsPeoplesWatches(t *testing.T) {
+	t.Parallel()
 	f := newTeamBoardFixture(t)
 	f.ada.expect(http.StatusCreated, "POST", f.teamsPath, obj{"team_id": f.teamID, "role": "viewer"})
 	f.cy.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+f.boardID+"/watch", nil)

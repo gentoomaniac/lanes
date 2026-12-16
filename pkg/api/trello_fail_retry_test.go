@@ -13,6 +13,7 @@ import (
 // finds staged files and is aborted as a deadlock; before the retry the import finishes and its
 // files become committed attachments. The retry finds nothing to fail, and so nothing to delete.
 func TestFailingAnImportNeverDeletesFilesOfARolledBackAttempt(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	s := &Server{db: pool}
 	ctx := t.Context()

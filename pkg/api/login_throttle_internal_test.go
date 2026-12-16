@@ -13,6 +13,7 @@ import (
 )
 
 func TestDummyPasswordHashCostsAsMuchAsARealOne(t *testing.T) {
+	t.Parallel()
 	cost, err := bcrypt.Cost([]byte(dummyPasswordHash))
 	if err != nil || cost != bcrypt.DefaultCost {
 		t.Errorf("cost %d, error %v, want %d", cost, err, bcrypt.DefaultCost)
@@ -20,6 +21,7 @@ func TestDummyPasswordHashCostsAsMuchAsARealOne(t *testing.T) {
 }
 
 func TestAddressBucket(t *testing.T) {
+	t.Parallel()
 	tests := map[string]string{
 		"203.0.113.7":          "203.0.113.7",
 		"2001:db8:1:2::1":      "2001:db8:1:2::/64",
@@ -47,6 +49,7 @@ func newLoginTestServer() *Server {
 // A client over its address limit must not be able to churn made-up emails through the account
 // limiter: the account is not even looked at.
 func TestThrottledAddressDoesNotTouchTheAccountLimiter(t *testing.T) {
+	t.Parallel()
 	s := newLoginTestServer()
 	for i := range 2 {
 		if _, err := s.takeLoginAttempt(accountKey(fmt.Sprint("a", i)), "203.0.113.7"); err != nil {
@@ -66,6 +69,7 @@ func TestThrottledAddressDoesNotTouchTheAccountLimiter(t *testing.T) {
 
 // Filling the limiters with made-up emails and addresses must not lock out everyone else.
 func TestFullLimitersDoNotBlockAFreshLogin(t *testing.T) {
+	t.Parallel()
 	s := newLoginTestServer()
 	s.loginByAddress = newKeepingRateLimiter(30, time.Hour)
 	for i := range rateLimiterMaxKeys {
@@ -83,6 +87,7 @@ func TestFullLimitersDoNotBlockAFreshLogin(t *testing.T) {
 }
 
 func TestRefusedAccountGivesTheAddressAttemptBack(t *testing.T) {
+	t.Parallel()
 	s := newLoginTestServer()
 	s.loginByAccount = newKeepingRateLimiter(1, time.Hour)
 	account := accountKey("a@example.com")
@@ -98,6 +103,7 @@ func TestRefusedAccountGivesTheAddressAttemptBack(t *testing.T) {
 }
 
 func TestEmailLocksSerialiseOneEmailOnly(t *testing.T) {
+	t.Parallel()
 	locks := newEmailLocks()
 	first, other := accountKey("a@example.com"), accountKey("b@example.com")
 	if first[:2] == other[:2] {
@@ -120,6 +126,7 @@ func TestEmailLocksSerialiseOneEmailOnly(t *testing.T) {
 }
 
 func TestThrottleLogLinesAreBounded(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	logger := newThrottleLogger(zerolog.New(&out), time.Hour)
 	account := accountKey("a@example.com")

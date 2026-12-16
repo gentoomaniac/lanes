@@ -7,6 +7,7 @@ import (
 )
 
 func TestClientIP(t *testing.T) {
+	t.Parallel()
 	loopback := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("::1/128")}
 	traefik := append([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}, loopback...)
 	tests := []struct {

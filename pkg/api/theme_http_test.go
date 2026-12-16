@@ -6,6 +6,7 @@ import (
 )
 
 func TestColorThemeOfAUserAndTheInstanceDefault(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	bob := e.register("bob")

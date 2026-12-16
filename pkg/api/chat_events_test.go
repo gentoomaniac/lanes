@@ -6,6 +6,7 @@ import (
 )
 
 func TestChatStreamDeliversMessagesOfReadableChannelsOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	createBoard(f.ada, obj{"title": "Secret"})
@@ -26,6 +27,7 @@ func TestChatStreamDeliversMessagesOfReadableChannelsOnly(t *testing.T) {
 }
 
 func TestChatStreamReportsEditsDeletesAndReplies(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	stream := f.bob.mustOpenStream("")
@@ -45,6 +47,7 @@ func TestChatStreamReportsEditsDeletesAndReplies(t *testing.T) {
 }
 
 func TestChatStreamRechecksAccessPerEvent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	stream := f.bob.mustOpenStream("")
@@ -60,6 +63,7 @@ func TestChatStreamRechecksAccessPerEvent(t *testing.T) {
 }
 
 func TestChatStreamFollowsMembershipChanges(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	stream := f.cy.mustOpenStream("")

@@ -8,6 +8,7 @@ import (
 )
 
 func TestServerSettingsAreAdminOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	bob := e.register("bob")
@@ -22,6 +23,7 @@ func TestServerSettingsAreAdminOnly(t *testing.T) {
 }
 
 func TestServerSettingsPatchOverridesConfig(t *testing.T) {
+	t.Parallel()
 	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationInvite})
 	admin := e.register("ada")
 
@@ -41,6 +43,7 @@ func TestServerSettingsPatchOverridesConfig(t *testing.T) {
 }
 
 func TestUploadLimitSettingApplies(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	admin, bob := f.owner, f.bob
 	uploadPath := path("/api/cards/%s/attachments", f.cardID)
@@ -70,6 +73,7 @@ func TestUploadLimitSettingApplies(t *testing.T) {
 }
 
 func TestTrelloAPIKeySettingOverridesConfig(t *testing.T) {
+	t.Parallel()
 	e := newEnvWithConfig(t, config.Config{TrelloAPIKey: "env-key"})
 	admin := e.register("ada")
 

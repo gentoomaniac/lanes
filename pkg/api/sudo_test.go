@@ -100,6 +100,7 @@ func statusOf(isAllowed bool, success int) int {
 }
 
 func TestSudoGatedActionsNeedAFreshPasswordConfirmation(t *testing.T) {
+	t.Parallel()
 	for name, setup := range sudoGatedActions {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -120,6 +121,7 @@ func TestSudoGatedActionsNeedAFreshPasswordConfirmation(t *testing.T) {
 }
 
 func TestMilderChangesNeedNoSudo(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	session := e.login("ada")
@@ -132,6 +134,7 @@ func TestMilderChangesNeedNoSudo(t *testing.T) {
 }
 
 func TestAPITokensNeedNoSudoToPublishButCannotEnterIt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	path := "/api/boards/" + createBoard(ada, obj{"title": "Roadmap"})
@@ -150,6 +153,7 @@ func TestAPITokensNeedNoSudoToPublishButCannotEnterIt(t *testing.T) {
 }
 
 func TestAdminChangesNeedSudoOnlyToPublishOrTransfer(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	admin := f.e.login("ada")
 
@@ -165,6 +169,7 @@ func TestAdminChangesNeedSudoOnlyToPublishOrTransfer(t *testing.T) {
 }
 
 func TestPasswordChangeEndsTheSudoWindow(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	ada.expect(http.StatusOK, "PATCH", "/api/me", obj{"password": "a-new-password", "current_password": ada.password})
@@ -172,6 +177,7 @@ func TestPasswordChangeEndsTheSudoWindow(t *testing.T) {
 }
 
 func TestWrongPasswordsCountPerAccountAcrossRoutes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada") // its sudo confirmation was the first check
 	for range 5 {
@@ -186,6 +192,7 @@ func TestWrongPasswordsCountPerAccountAcrossRoutes(t *testing.T) {
 }
 
 func TestAnEmptyPasswordIsNotACheck(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	for range 2 * checksPerHour {
@@ -195,6 +202,7 @@ func TestAnEmptyPasswordIsNotACheck(t *testing.T) {
 }
 
 func TestOtherAdminSettingsNeedNoSudo(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.register("ada")
 	session := e.login("ada")
@@ -223,6 +231,7 @@ func (e *env) withSecret(secret string) *client {
 }
 
 func TestEnteringSudoReplacesTheSessionSecretAndKeepsTheOldOneForAGrace(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.register("ada")
 	session := e.login("ada")
@@ -253,6 +262,7 @@ func TestEnteringSudoReplacesTheSessionSecretAndKeepsTheOldOneForAGrace(t *testi
 }
 
 func TestLoggingOutWithEitherSecretEndsTheSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.register("ada")
 	session := e.login("ada")
@@ -264,6 +274,7 @@ func TestLoggingOutWithEitherSecretEndsTheSession(t *testing.T) {
 }
 
 func TestALogoutRacingSudoLeavesNoLiveSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.register("ada")
 	for range 8 {
@@ -286,6 +297,7 @@ func TestALogoutRacingSudoLeavesNoLiveSession(t *testing.T) {
 }
 
 func TestSudoRacingAPasswordChangeNeverLeavesAWindowTheOldPasswordOpened(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for i := range 5 {
 		name := fmt.Sprintf("racer%d", i)
@@ -311,6 +323,7 @@ func TestSudoRacingAPasswordChangeNeverLeavesAWindowTheOldPasswordOpened(t *test
 }
 
 func TestTeamGrantsAndAdminUserChangesDoNotDeadlock(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	member := e.register("member")
