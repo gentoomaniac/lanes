@@ -19,12 +19,6 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
    connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
    replacing the team page layout. Sections for unbuilt features appear when they are built.
-5. **Offline copies drop boards that lost access** (user, 2026-12-16: "When the app comes online
-   the server might want to send an event that lets the app remove the board ... Important is
-   that there's no more updates"). Today a saved board is only cleared when the app reads it
-   and gets 403/404. When the app comes back online (and on a live access-revoked event), check
-   the saved boards against the boards the user can still open and delete the others; make sure
-   no update for a revoked board reaches the device.
 ## Later
 
 - **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way
