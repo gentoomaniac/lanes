@@ -21,7 +21,7 @@ On SIGINT or SIGTERM the server stops in one sequence (`cmd/lanes/lifecycle.go`)
 1. `http.Server.Shutdown` closes the listener, so no new connections arrive.
 2. The one jobs context, which `api.New` was given, is cancelled. It ends the live event streams
    and every background job: event listener, notification jobs, link preview fetch and sweep,
-   Trello import workers, heartbeat and cleanup, and the mails of password resets.
+   Trello import workers and cleanup, and the mails of password resets.
 3. The server waits for the HTTP drain and for the jobs (`App.Wait`; the jobs are a named
    registry owned by the `Server`, not global state), both within **one deadline of 10 seconds**.
    That is podman's default stop timeout, after which it kills the container anyway; the
@@ -34,7 +34,7 @@ On SIGINT or SIGTERM the server stops in one sequence (`cmd/lanes/lifecycle.go`)
 
 A Trello import that is stopped records "The server stopped during the import." (with its
 deadline of 5 seconds, `importFinishTimeout`). If the process dies before that, the next start
-fails the abandoned import in `reapAbandonedTrelloImports`, as after a crash.
+fails the interrupted import in `failInterruptedTrelloImports`, as after a crash.
 
 ## Architecture
 
@@ -1620,9 +1620,8 @@ cards you create. Built as part of the activity log task. Defaults taken:
   or ownership takes nobody out of the members (a transfer keeps the previous owner as an
   editor), so it drops no watches; readers cannot watch anyway. What a user can read is checked
   again for every notification (`canReadSQL`), so no entry outlives the access. Deleting a card, list or board deletes its watches (triggers).
-- **Jobs** (`pkg/api/notification_jobs.go`). Every server process runs them at start and then
-  every 5 minutes, under the session advisory lock `NotificationJobsLockID` (a process that does
-  not get it skips the round). A run is capped at 30 s and works in batches of their own
+- **Jobs** (`pkg/api/notification_jobs.go`). The server runs them at start and then
+  every 5 minutes (one process, see "Scale target": no lock). A run is capped at 30 s and works in batches of their own
   transactions (1000 cards or 10,000 rows each, `statement_timeout` 10 s), so the `pg_notify`s
   of one transaction are bounded; what is left waits for the next run (so does a batch that
   lost a deadlock). A batch locks the boards and then the cards it reminds of (`FOR KEY SHARE`, id
@@ -1842,9 +1841,8 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   overspend it; reading stops at the reserved size, unused bytes are refunded, and every byte
   read counts towards the import's budget, also of failed or cut downloads. An import ends
   after 2 hours. Lanes runs as one instance (one pod): the queue and the per-user rate limit
-  live in that process's memory (a restart empties the queue, the reaper fails those rows),
-  while the daily budget, the heartbeat and the single active import per user are in the
-  database.
+  live in that process's memory (a restart empties the queue, see "Crashes and restarts"
+  below), while the daily budget and the single active import per user are in the database.
 - **Cancel, disconnect, expiry.** `POST .../imports/{id}/cancel` stops a queued import at once
   and a running one after the board it is on (the remaining boards stay pending). The job reads
   the token from the database before every request batch (a board, a download), so it stops
@@ -1855,10 +1853,10 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   waiting"; the page shows when the connection ends). A user has one queued or running import at
   a time. Pasted tokens have the same expiry as the
   ones from the authorize page.
-- **Several servers, crashes.** A job row names its server (`owner`) and carries a heartbeat
-  that the server refreshes every 30 seconds; every server fails jobs whose heartbeat is older
-  than 2 minutes (and drops their tokens and staged files), so a restart does not kill the jobs
-  of a live server. Nothing resumes an abandoned job.
+- **Crashes and restarts.** There is one server process, so a job row has no owner and no
+  heartbeat. At start the server fails every import still `queued` or `running` ("The import was
+  interrupted by a server restart. Start it again."; the page shows it like any failed import),
+  and drops its token and staged files. Nothing resumes an interrupted job.
 - **Attachment files.** Uploaded files (`isUpload`) are downloaded from
   `/1/cards/{card}/attachments/{id}/download/{name}` on the Trello host, with the
   `Authorization` header (the address inside the board data is not used). A file is skipped
@@ -1867,7 +1865,7 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
   hosts are never fetched. The type is sniffed from the first bytes, as for uploads, and the
   file is stored through `pkg/storage`. Its key is recorded on the job row (`staged_keys`) until
   the board's transaction, which writes the attachment rows and removes the keys, has committed;
-  the job deletes the files of a board that fails and the reaper those of an abandoned job. (A
+  the job deletes the files of a board that fails and the start-up check those of an interrupted job. (A
   crash between storing a file and recording its key can still leave one orphan file: the store
   chooses the key, so it cannot be recorded earlier.)
 - **Trello ids.** Every Trello import (file or account) records the Trello id of the board, its
@@ -1880,7 +1878,7 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
 - **Tests.** A fake Trello (`httptest`) covers connect and encryption, expiry, listing, a
   multi-board import with mapping and files (within and over the limit, redirected away), a
   failing board, one active import per user, the queue and cancel, disconnect and budgets, the
-  rate limit, staged files and the heartbeat rule; `pkg/trello` tests cover
+  rate limit, staged files and imports interrupted by a restart; `pkg/trello` tests cover
   429 retries, host checks and size limits. The e2e run screenshots the pages with mocked
   endpoints (no internet).
 
