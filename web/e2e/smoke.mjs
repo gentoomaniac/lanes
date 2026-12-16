@@ -324,12 +324,18 @@ let workerSession = null;
  * setOfflineMode only reaches the page, and the worker would still fetch from the network.
  */
 async function setOffline(isOffline) {
-  isConnectionCut = isOffline;
+  if (isOffline) isConnectionCut = true;
   await page.setOfflineMode(isOffline);
   // The worker's emulation lasts as long as the session is attached.
   await workerSession?.detach().catch(() => {});
   workerSession = null;
-  if (!isOffline) return;
+  if (!isOffline) {
+    // The console messages of requests that failed while cut can arrive after the connection is
+    // back (more often on a busy machine), so the flag falls only after a short grace period.
+    await sleep(1000);
+    isConnectionCut = false;
+    return;
+  }
   const workerTarget = browser.targets().find((target) => target.type() === "service_worker");
   workerSession = await workerTarget.createCDPSession();
   await workerSession.send("Network.enable");
