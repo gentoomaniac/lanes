@@ -1,6 +1,6 @@
 // Package budgets holds the size budgets of the content users store: how long a text may be and
 // how many parts a board or card may have. The API enforces them on every create and update,
-// the Trello import cuts to them, and the database checks the text lengths (migration 00040).
+// the Trello import cuts to them, and the database checks the text lengths (migration 00037).
 // Together they bound what a single board read has to materialise; see docs/design.md, "Content
 // limits".
 package budgets
