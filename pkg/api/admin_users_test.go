@@ -122,3 +122,15 @@ func TestLastActiveAdminCannotBeRemoved(t *testing.T) {
 	bob.expect(http.StatusConflict, "PATCH", "/api/admin/users/"+bob.id, obj{"is_admin": false})
 	bob.expect(http.StatusNotFound, "PATCH", "/api/admin/users/00000000-0000-0000-0000-000000000000", obj{"is_admin": true})
 }
+
+func TestPatchUserTypeErrorNamesNoGoType(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	admin := e.register("ada")
+
+	got := admin.expect(http.StatusBadRequest, "PATCH", "/api/admin/users/"+admin.id, obj{"is_admin": "x"})
+	want := "invalid JSON body: json: cannot unmarshal string into Go struct field .is_admin of type bool"
+	if got["error"] != want {
+		t.Fatalf("error = %q, want %q", got["error"], want)
+	}
+}
