@@ -12,8 +12,8 @@
 #   LANES_POD         pod name (default lanes); its containers are <pod>-postgres and <pod>-server
 #   PG_CONTAINER      the Postgres container (default <pod>-postgres)
 #   POSTGRES_USER, POSTGRES_DB   database login and name (default lanes, as in pod.yaml)
-#   PG_VOLUME, POSTGRES_IMAGE   the Postgres data volume (default lanes-pgdata) and image
-#                     (default docker.io/library/postgres:17), used with --if-present when the pod is down
+#   PG_VOLUME, POSTGRES_IMAGE   the Postgres data volume (default lanes-pgdata) and the image to
+#                     fall back to (default docker.io/library/postgres:17) when the pod is down
 #   FILES_DIR         host directory of the file store (default ~/.local/share/lanes/files)
 #   BACKUP_DIR        where backups go (default ~/.local/share/lanes-backups)
 #
@@ -30,7 +30,6 @@ db_user=${POSTGRES_USER:-lanes}
 db_name=${POSTGRES_DB:-lanes}
 files_dir=${FILES_DIR:-$HOME/.local/share/lanes/files}
 pg_volume=${PG_VOLUME:-lanes-pgdata}
-pg_image=${POSTGRES_IMAGE:-docker.io/library/postgres:17}
 backup_dir=${BACKUP_DIR:-$HOME/.local/share/lanes-backups}
 if_present=
 case "${1:-}" in
@@ -54,14 +53,30 @@ if [ -n "$if_present" ] && ! pg_running; then
     echo "backup skipped: no database to protect (no running $pg, no volume $pg_volume)" >&2
     exit 0
   fi
+  # Two Postgres servers on one data directory corrupt it, and Postgres' own lock file does not
+  # work across containers. So the volume must be unused, and only exited containers are fine.
+  # Leftovers of earlier runs of this script are ours and go.
+  for stale in $(podman ps -a --format '{{.Names}}' --filter "name=^lanes-backup-postgres-"); do
+    podman rm -f "$stale" > /dev/null
+  done
+  busy=$(podman ps -a --filter "volume=$pg_volume" --format '{{.Names}} ({{.State}})' | grep -v '(exited)' || true)
+  [ -z "$busy" ] || { echo "backup FAILED: the volume $pg_volume is in use by $busy; refusing to start a second Postgres on it" >&2; exit 1; }
+  pg_image=$(podman inspect -f '{{.ImageName}}' "$pg" 2> /dev/null || echo "${POSTGRES_IMAGE:-docker.io/library/postgres:17}")
+  # An empty volume (a first start that failed) would make Postgres run initdb: nothing to back up.
+  if ! podman run --rm -v "$pg_volume:/d:ro" --entrypoint test "$pg_image" -f /d/PG_VERSION; then
+    echo "backup skipped: the volume $pg_volume holds no database (no PG_VERSION)" >&2
+    exit 0
+  fi
   echo "the pod is down; starting a temporary Postgres on the volume $pg_volume for the backup"
   temp_pg=lanes-backup-postgres-$$
-  podman run -d --name "$temp_pg" -v "$pg_volume:/var/lib/postgresql/data" "$pg_image" > /dev/null
+  podman run -d --rm --name "$temp_pg" -v "$pg_volume:/var/lib/postgresql/data" "$pg_image" > /dev/null
   pg=$temp_pg
+  ready=
   for _ in $(seq 120); do
-    podman exec "$pg" pg_isready -q -h 127.0.0.1 -U "$db_user" && break
+    if podman exec "$pg" pg_isready -q -h 127.0.0.1 -U "$db_user"; then ready=1; break; fi
     sleep 0.5
   done
+  [ -n "$ready" ] || { echo "backup FAILED: the temporary Postgres on $pg_volume did not become ready within 60s" >&2; exit 1; }
 fi
 if [ -n "$if_present" ] && [ -z "$(psql_value "SELECT to_regclass('public.goose_db_version')")" ]; then
   echo "backup skipped: the database has no schema yet" >&2

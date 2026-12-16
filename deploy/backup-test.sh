@@ -20,6 +20,8 @@ postgres_image=${POSTGRES_IMAGE:-docker.io/library/postgres:17}
 cleanup() {
   podman pod rm -f "$pod_a" "$pod_b" > /dev/null 2>&1 || true
   podman rm -f "$pod_vol-init" > /dev/null 2>&1 || true
+  podman rm -f "$pod_vol-busy" > /dev/null 2>&1 || true
+  podman volume rm -f "$pod_vol-empty" > /dev/null 2>&1 || true
   podman volume rm -f "$pod_vol" > /dev/null 2>&1 || true
   podman rmi -f "$image" > /dev/null 2>&1 || true
   # The files belong to a sub-uid; only the user namespace may delete them.
@@ -161,5 +163,20 @@ LANES_POD=lanes-bt-missing-$id PG_VOLUME=$pod_vol FILES_DIR=$scratch/files-$pod_
 [ "$(ls "$BACKUP_DIR" | wc -l)" = 3 ] || fail "no backup of the database on the volume of a stopped pod"
 grep -q "migration: 7" "$BACKUP_DIR"/lanes-*/manifest.txt || fail "the backup of the stopped pod's volume lacks its data"
 check "--if-present backs up a running or stopped pod's database and skips when there is none"
+
+# Guards of the temporary Postgres: never on a volume another container uses, never on an empty one.
+podman run -d --name "$pod_vol-busy" -v "$pod_vol:/d" "$postgres_image" sleep 300 > /dev/null
+if LANES_POD=lanes-bt-missing-$id PG_VOLUME=$pod_vol FILES_DIR=$scratch/files-$pod_b deploy/backup.sh --if-present > "$scratch/busy.log" 2>&1; then
+  fail "a backup started a Postgres on a volume in use"
+fi
+grep -q "in use by" "$scratch/busy.log" || fail "busy volume: wrong message: $(cat "$scratch/busy.log")"
+podman rm -f "$pod_vol-busy" > /dev/null
+podman volume create "$pod_vol-empty" > /dev/null
+LANES_POD=lanes-bt-missing-$id PG_VOLUME=$pod_vol-empty FILES_DIR=$scratch/files-$pod_b deploy/backup.sh --if-present > "$scratch/empty.log" 2>&1 ||
+  fail "an empty volume made the backup fail: $(cat "$scratch/empty.log")"
+grep -q "no PG_VERSION" "$scratch/empty.log" || fail "empty volume: wrong message: $(cat "$scratch/empty.log")"
+[ "$(ls "$BACKUP_DIR" | wc -l)" = 3 ] || fail "a backup was taken of an empty volume"
+[ -z "$(podman ps -a --format '{{.Names}}' --filter name=lanes-backup-postgres-)" ] || fail "a temporary Postgres was left behind"
+check "the temporary Postgres refuses a volume in use and skips an empty one"
 
 echo "backup-test passed"

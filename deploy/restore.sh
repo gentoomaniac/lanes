@@ -79,16 +79,20 @@ if [ "$(podman inspect -f '{{.State.Running}}' "$server" 2>/dev/null || true)" =
   echo "stopping $server"
   podman stop "$server" > /dev/null
 fi
-# From here on the instance is being replaced. A failure leaves it as the message says, and
-# the server runs again if it ran before.
+# From here on the instance is being replaced. A failure leaves it as the message says, with
+# the server stopped; after a success the server runs again if it ran before.
 swapping=1
 on_exit() {
   status=$?
-  cleanup_staging
   if [ "$status" != 0 ] && [ -n "${swapping:-}" ]; then
+    # The staged files may be all that is left of the new file store: keep them, and keep the
+    # server stopped so that nothing runs on half replaced data.
     echo "restore FAILED while replacing the data: the database $db_name and the file store $files_dir may be half replaced." >&2
-    echo "The backup $backup is untouched; run the restore again (with --force) after fixing the error above." >&2
+    echo "The server stays stopped. The backup $backup and the unpacked files in $staging are untouched." >&2
+    echo "Fix the error above and run the restore again (with --force)." >&2
+    exit "$status"
   fi
+  cleanup_staging
   if [ -n "$server_was_running" ]; then
     echo "starting $server" >&2
     podman start "$server" > /dev/null || true
