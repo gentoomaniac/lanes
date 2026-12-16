@@ -136,7 +136,7 @@ func (e *env) register(name string) *client {
 	c := e.newClient()
 	user := c.expect(http.StatusCreated, "POST", "/api/auth/register",
 		obj{"email": name + "@example.com", "name": name, "password": "password-" + name})
-	c.id = user["id"].(string)
+	c.id = strOf(e.t, user, "id")
 	c.password = "password-" + name
 	c.expect(http.StatusOK, "POST", "/api/me/sudo", obj{"password": c.password})
 	return c
@@ -234,7 +234,70 @@ func (c *client) expectStatus(status int, method, path string, body any) {
 	}
 }
 
-func id(o obj) string { return o["id"].(string) }
+// The accessors read a field of a decoded JSON object and fail the test, naming the key, when it
+// is missing or has another type: a plain type assertion would panic without saying which field.
+
+// strOf returns the string under key.
+func strOf(t testing.TB, o obj, key string) string {
+	t.Helper()
+	s, ok := o[key].(string)
+	if !ok {
+		t.Fatalf("%q is %T (%v), want a string, in %v", key, o[key], o[key], o)
+	}
+	return s
+}
+
+// numOf returns the number under key; JSON numbers decode to float64.
+func numOf(t testing.TB, o obj, key string) float64 {
+	t.Helper()
+	n, ok := o[key].(float64)
+	if !ok {
+		t.Fatalf("%q is %T (%v), want a number, in %v", key, o[key], o[key], o)
+	}
+	return n
+}
+
+// objOf returns the object under key.
+func objOf(t testing.TB, o obj, key string) obj {
+	t.Helper()
+	sub, ok := o[key].(obj)
+	if !ok {
+		t.Fatalf("%q is %T (%v), want an object, in %v", key, o[key], o[key], o)
+	}
+	return sub
+}
+
+// listOf returns the array under key.
+func listOf(t testing.TB, o obj, key string) []any {
+	t.Helper()
+	list, ok := o[key].([]any)
+	if !ok {
+		t.Fatalf("%q is %T (%v), want an array, in %v", key, o[key], o[key], o)
+	}
+	return list
+}
+
+// objsOf returns the array of objects under key.
+func objsOf(t testing.TB, o obj, key string) []obj {
+	t.Helper()
+	var objs []obj
+	for i, item := range listOf(t, o, key) {
+		sub, ok := item.(obj)
+		if !ok {
+			t.Fatalf("%q[%d] is %T (%v), want an object", key, i, item, item)
+		}
+		objs = append(objs, sub)
+	}
+	return objs
+}
+
+func id(o obj) string {
+	s, ok := o["id"].(string)
+	if !ok {
+		panic(fmt.Sprintf(`"id" is %T (%v), want a string, in %v`, o["id"], o["id"], o))
+	}
+	return s
+}
 
 // waitTimeout is how long waitFor lets something take that happens in the background. It only
 // matters when a test fails, so it is generous for a slow machine.
@@ -330,10 +393,10 @@ func (f boardFixture) addCard(listID, title string) string {
 func (f boardFixture) cardTitles(listID string) []string {
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
 	titles := []string{}
-	for _, c := range view["cards"].([]any) {
-		card := c.(obj)
+	for _, c := range objsOf(f.owner.t, view, "cards") {
+		card := c
 		if card["list_id"] == listID {
-			titles = append(titles, card["title"].(string))
+			titles = append(titles, strOf(f.owner.t, card, "title"))
 		}
 	}
 	return titles
@@ -358,7 +421,7 @@ func (e *env) count(query string, args ...any) (n int) {
 func notificationKindsShownTo(c *client) []string {
 	kinds := []string{}
 	for _, n := range notificationsOf(c, "") {
-		kinds = append(kinds, n["kind"].(string))
+		kinds = append(kinds, strOf(c.t, n, "kind"))
 	}
 	return kinds
 }
@@ -395,10 +458,11 @@ func countKind(kinds []string, kind string) int {
 }
 
 // bodiesOf returns the bodies of the items under key (messages, comments) of a page, in page order.
-func bodiesOf(page obj, key string) []string {
+func bodiesOf(t testing.TB, page obj, key string) []string {
+	t.Helper()
 	var out []string
-	for _, item := range page[key].([]any) {
-		out = append(out, item.(obj)["body"].(string))
+	for _, item := range objsOf(t, page, key) {
+		out = append(out, strOf(t, item, "body"))
 	}
 	return out
 }

@@ -34,7 +34,7 @@ func unreadOf(c *client, channelName string) (unread, mentions float64) {
 	c.t.Helper()
 	for _, channel := range c.expectList(http.StatusOK, "GET", "/api/chat/channels", nil) {
 		if channel["name"] == channelName {
-			return channel["unread"].(float64), channel["unread_mentions"].(float64)
+			return numOf(c.t, channel, "unread"), numOf(c.t, channel, "unread_mentions")
 		}
 	}
 	c.t.Fatalf("no channel %q", channelName)
@@ -70,7 +70,7 @@ func TestChatChannelsFollowTeamAndBoardMembership(t *testing.T) {
 	names := func(c *client) []string {
 		var out []string
 		for _, channel := range c.expectList(http.StatusOK, "GET", "/api/chat/channels", nil) {
-			out = append(out, channel["name"].(string))
+			out = append(out, strOf(t, channel, "name"))
 		}
 		return out
 	}
@@ -179,7 +179,7 @@ func TestChatArchivedBoardChannelIsReadOnlyAndUnlisted(t *testing.T) {
 		}
 	}
 	page := f.ada.expect(http.StatusOK, "GET", "/api/chat/channels/"+channel+"/messages", nil)
-	if got := fmt.Sprint(bodiesOf(page, "messages")); got != "[history]" {
+	if got := fmt.Sprint(bodiesOf(t, page, "messages")); got != "[history]" {
 		t.Errorf("history: %s", got)
 	}
 	f.ada.expectStatus(http.StatusForbidden, "POST", "/api/chat/channels/"+channel+"/messages", obj{"body": "more"})
@@ -194,7 +194,7 @@ func TestChatBeforeCursorMustBelongToTheChannel(t *testing.T) {
 	other := id(f.ada.say(f.ada.channelNamed("Sprint"), "elsewhere"))
 
 	page := f.ada.expect(http.StatusOK, "GET", "/api/chat/channels/"+f.teamChannel+"/messages?before="+other, nil)
-	if len(page["messages"].([]any)) != 0 {
+	if len(listOf(t, page, "messages")) != 0 {
 		t.Errorf("foreign cursor was used: %v", page)
 	}
 }
@@ -217,12 +217,12 @@ func TestChatHidesCardTitlesFromReadersWithoutAccess(t *testing.T) {
 	adaRaw, adaPage := readAs(f.ada)
 	bobRaw, bobPage := readAs(f.bob)
 
-	refsOf := func(page obj) obj { return page["messages"].([]any)[0].(obj)["refs"].(obj) }
-	adaCards := refsOf(adaPage)["cards"].(obj)
+	refsOf := func(page obj) obj { return objOf(t, objsOf(t, page, "messages")[0], "refs") }
+	adaCards := objOf(t, refsOf(adaPage), "cards")
 	if adaCards[secretCard].(obj)["title"] != "Layoff plan" || adaCards[teamCard].(obj)["title"] != "Visible work" {
 		t.Errorf("owner refs: %v", adaCards)
 	}
-	bobCards := refsOf(bobPage)["cards"].(obj)
+	bobCards := objOf(t, refsOf(bobPage), "cards")
 	if v, present := bobCards[secretCard]; !present || v != nil {
 		t.Errorf("hidden card must be present as null, got %v (present %v)", v, present)
 	}
@@ -235,12 +235,12 @@ func TestChatHidesCardTitlesFromReadersWithoutAccess(t *testing.T) {
 	if !strings.Contains(adaRaw, "Layoff plan") {
 		t.Error("control failed: owner does not see the title")
 	}
-	if got := refsOf(bobPage)["users"].(obj)[f.bob.id].(obj)["name"]; got != "bob" {
+	if got := objOf(t, refsOf(bobPage), "users")[f.bob.id].(obj)["name"]; got != "bob" {
 		t.Errorf("mentioned user: %v", got)
 	}
 
 	// The single-message and reply endpoints resolve per reader too.
-	messageID := id(bobPage["messages"].([]any)[0].(obj))
+	messageID := id(objsOf(t, bobPage, "messages")[0])
 	single := f.bob.expect(http.StatusOK, "GET", "/api/chat/messages/"+messageID, nil)
 	if strings.Contains(fmt.Sprint(single), "Layoff plan") {
 		t.Errorf("hidden card title leaked: %v", single)
@@ -257,23 +257,23 @@ func TestChatPagingReturnsOldestFirstAndWalksBack(t *testing.T) {
 	base := "/api/chat/channels/" + f.teamChannel + "/messages"
 
 	newest := f.bob.expect(http.StatusOK, "GET", base+"?limit=3", nil)
-	if got := fmt.Sprint(bodiesOf(newest, "messages")); got != "[m5 m6 m7]" || newest["has_more"] != true {
+	if got := fmt.Sprint(bodiesOf(t, newest, "messages")); got != "[m5 m6 m7]" || newest["has_more"] != true {
 		t.Fatalf("newest page: %s has_more=%v", got, newest["has_more"])
 	}
-	oldestOfPage := id(newest["messages"].([]any)[0].(obj))
+	oldestOfPage := id(objsOf(t, newest, "messages")[0])
 	older := f.bob.expect(http.StatusOK, "GET", base+"?limit=3&before="+oldestOfPage, nil)
-	if got := fmt.Sprint(bodiesOf(older, "messages")); got != "[m2 m3 m4]" || older["has_more"] != true {
+	if got := fmt.Sprint(bodiesOf(t, older, "messages")); got != "[m2 m3 m4]" || older["has_more"] != true {
 		t.Fatalf("older page: %s has_more=%v", got, older["has_more"])
 	}
-	last := f.bob.expect(http.StatusOK, "GET", base+"?limit=3&before="+id(older["messages"].([]any)[0].(obj)), nil)
-	if got := fmt.Sprint(bodiesOf(last, "messages")); got != "[m1]" || last["has_more"] != false {
+	last := f.bob.expect(http.StatusOK, "GET", base+"?limit=3&before="+id(objsOf(t, older, "messages")[0]), nil)
+	if got := fmt.Sprint(bodiesOf(t, last, "messages")); got != "[m1]" || last["has_more"] != false {
 		t.Fatalf("last page: %s has_more=%v", got, last["has_more"])
 	}
 
 	for _, query := range []string{"?limit=0", "?limit=51", "?limit=x", "?before=nope"} {
 		f.bob.expectStatus(http.StatusBadRequest, "GET", base+query, nil)
 	}
-	if got := len(f.bob.expect(http.StatusOK, "GET", base, nil)["messages"].([]any)); got != 7 {
+	if got := len(listOf(t, f.bob.expect(http.StatusOK, "GET", base, nil), "messages")); got != 7 {
 		t.Errorf("default page has %d messages", got)
 	}
 }
@@ -288,18 +288,18 @@ func TestChatThreadsKeepRepliesOutOfTheChannel(t *testing.T) {
 	second := f.ada.reply(f.teamChannel, parent, "answer 2")
 
 	page := f.bob.expect(http.StatusOK, "GET", "/api/chat/channels/"+f.teamChannel+"/messages", nil)
-	if got := fmt.Sprint(bodiesOf(page, "messages")); got != "[question unrelated]" {
+	if got := fmt.Sprint(bodiesOf(t, page, "messages")); got != "[question unrelated]" {
 		t.Errorf("channel shows %s", got)
 	}
-	shown := page["messages"].([]any)[0].(obj)
+	shown := objsOf(t, page, "messages")[0]
 	if shown["reply_count"] != 2.0 || shown["last_reply_at"] == nil {
 		t.Errorf("thread summary: %v", shown)
 	}
-	if page["messages"].([]any)[1].(obj)["reply_count"] != 0.0 {
+	if objsOf(t, page, "messages")[1]["reply_count"] != 0.0 {
 		t.Error("message without replies has a reply count")
 	}
 
-	replies := f.bob.expect(http.StatusOK, "GET", "/api/chat/messages/"+parent+"/replies", nil)["messages"].([]any)
+	replies := listOf(t, f.bob.expect(http.StatusOK, "GET", "/api/chat/messages/"+parent+"/replies", nil), "messages")
 	if len(replies) != 2 || replies[0].(obj)["body"] != "answer 1" || replies[1].(obj)["parent_id"] != parent {
 		t.Errorf("replies: %v", replies)
 	}
@@ -315,7 +315,7 @@ func TestChatThreadsKeepRepliesOutOfTheChannel(t *testing.T) {
 	f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/chat/messages/"+id(second), nil)
 	f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/chat/messages/"+parent, nil)
 	page = f.bob.expect(http.StatusOK, "GET", "/api/chat/channels/"+f.teamChannel+"/messages", nil)
-	deleted := page["messages"].([]any)[0].(obj)
+	deleted := objsOf(t, page, "messages")[0]
 	if deleted["deleted"] != true || deleted["body"] != "" || deleted["reply_count"] != 1.0 {
 		t.Errorf("deleted parent: %v", deleted)
 	}
@@ -393,7 +393,7 @@ func TestChatMembersAreThePeopleOfTheChannel(t *testing.T) {
 	names := func(channel string) string {
 		var out []string
 		for _, m := range f.ada.expectList(http.StatusOK, "GET", "/api/chat/channels/"+channel+"/members", nil) {
-			out = append(out, m["name"].(string))
+			out = append(out, strOf(t, m, "name"))
 		}
 		return fmt.Sprint(out)
 	}

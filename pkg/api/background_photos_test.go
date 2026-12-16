@@ -9,7 +9,9 @@ import (
 
 func photosPath(boardID string) string { return "/api/boards/" + boardID + "/background-photos" }
 
-func photoIDOf(board obj) string { return strings.TrimPrefix(board["background"].(string), "image:") }
+func photoIDOf(t testing.TB, board obj) string {
+	return strings.TrimPrefix(strOf(t, board, "background"), "image:")
+}
 
 func TestBoardBackgroundPhotoLibrary(t *testing.T) {
 	t.Parallel()
@@ -27,12 +29,12 @@ func TestBoardBackgroundPhotoLibrary(t *testing.T) {
 
 	// Any editor uploads into the library of the board's owner.
 	status, first := f.owner.upload(uploadPath, "one.png", picture)
-	if status != http.StatusCreated || !strings.HasPrefix(first["background"].(string), "image:") {
+	if status != http.StatusCreated || !strings.HasPrefix(strOf(t, first, "background"), "image:") {
 		t.Fatalf("board photo: %d %v", status, first)
 	}
-	firstID := photoIDOf(first)
+	firstID := photoIDOf(t, first)
 	second := f.bob.uploadOK(uploadPath, "two.png", picture)
-	secondID := photoIDOf(second)
+	secondID := photoIDOf(t, second)
 	if secondID == firstID || storedFiles(f.e) != 2 {
 		t.Errorf("two uploads left %d files, want both kept", storedFiles(f.e))
 	}
@@ -92,7 +94,7 @@ func TestBoardsOfOneOwnerShareThePhotoLibrary(t *testing.T) {
 	second := createBoard(ada, obj{"title": "Second"})
 	other := createBoard(bob, obj{"title": "Bob's"})
 
-	photoID := photoIDOf(ada.upload2(first, picture))
+	photoID := photoIDOf(t, ada.upload2(first, picture))
 	listed := ada.expectList(http.StatusOK, "GET", photosPath(second), nil)
 	if len(listed) != 1 || id(listed[0]) != photoID {
 		t.Fatalf("the second board lists %v", listed)
@@ -108,7 +110,7 @@ func TestBoardsOfOneOwnerShareThePhotoLibrary(t *testing.T) {
 	if status := ada.do("DELETE", "/api/background-photos/"+photoID, nil, &body); status != http.StatusConflict {
 		t.Fatalf("deleting a photo of two boards: %d", status)
 	}
-	if !strings.Contains(body["error"].(string), "2 boards") {
+	if !strings.Contains(strOf(t, body, "error"), "2 boards") {
 		t.Errorf("the refusal should name the boards using the photo: %v", body)
 	}
 }
@@ -125,8 +127,8 @@ func TestTeamPhotosAreManagedByTeamAdmins(t *testing.T) {
 	uploadPath := "/api/boards/" + boardID + "/background-image"
 
 	// A team member edits the board and uploads into the team's library.
-	used := photoIDOf(bob.uploadOK(uploadPath, "used.png", picture))
-	unused := photoIDOf(bob.uploadOK(uploadPath, "unused.png", picture))
+	used := photoIDOf(t, bob.uploadOK(uploadPath, "used.png", picture))
+	unused := photoIDOf(t, bob.uploadOK(uploadPath, "unused.png", picture))
 	bob.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"background": "image:" + used})
 
 	photoURL := func(photoID string) string { return "/api/background-photos/" + photoID }
@@ -160,10 +162,10 @@ func TestTransferredBoardKeepsItsPhoto(t *testing.T) {
 	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
 	boardID := createBoard(ada, obj{"title": "Moving"})
-	original := photoIDOf(ada.upload2(boardID, picture))
+	original := photoIDOf(t, ada.upload2(boardID, picture))
 
 	board := ada.expect(http.StatusOK, "POST", "/api/boards/"+boardID+"/transfer", obj{"team_id": teamID})
-	copied := photoIDOf(board)
+	copied := photoIDOf(t, board)
 	if copied == original {
 		t.Fatal("the board still uses the photo of its previous owner")
 	}
@@ -203,9 +205,9 @@ func TestTransfersReuseTheCopyAndStayWithinTheLimit(t *testing.T) {
 	// Two boards that use one photo of Ada's share one copy in the team's library.
 	first := createBoard(ada, obj{"title": "First"})
 	second := createBoard(ada, obj{"title": "Second"})
-	photoID := photoIDOf(ada.upload2(first, picture))
+	photoID := photoIDOf(t, ada.upload2(first, picture))
 	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+second, obj{"background": "image:" + photoID})
-	copyOfFirst, copyOfSecond := photoIDOf(transfer(first)), photoIDOf(transfer(second))
+	copyOfFirst, copyOfSecond := photoIDOf(t, transfer(first)), photoIDOf(t, transfer(second))
 	if copyOfFirst != copyOfSecond || copyOfFirst == photoID {
 		t.Errorf("the boards use %s and %s, want one shared copy in the team library", copyOfFirst, copyOfSecond)
 	}
@@ -271,10 +273,10 @@ func TestTransferReuseRacingADeleteNeverLeavesADanglingBackground(t *testing.T) 
 	for round := range 12 {
 		first := createBoard(ada, obj{"title": "First"})
 		second := createBoard(ada, obj{"title": "Second"})
-		photoID := photoIDOf(ada.upload2(first, picture))
+		photoID := photoIDOf(t, ada.upload2(first, picture))
 		ada.expect(http.StatusOK, "PATCH", "/api/boards/"+second, obj{"background": "image:" + photoID})
 		moved := ada.expect(http.StatusOK, "POST", "/api/boards/"+first+"/transfer", obj{"team_id": teamID})
-		sharedCopy := photoIDOf(moved)
+		sharedCopy := photoIDOf(t, moved)
 		ada.expect(http.StatusOK, "PATCH", "/api/boards/"+first, obj{"background": "color:#5c5878"}) // the copy is unused now
 
 		var wg sync.WaitGroup
@@ -289,7 +291,7 @@ func TestTransferReuseRacingADeleteNeverLeavesADanglingBackground(t *testing.T) 
 		}()
 		wg.Wait()
 
-		background := ada.expect(http.StatusOK, "GET", "/api/boards/"+second, nil)["board"].(obj)["background"].(string)
+		background := strOf(t, objOf(t, ada.expect(http.StatusOK, "GET", "/api/boards/"+second, nil), "board"), "background")
 		if !strings.HasPrefix(background, "image:") {
 			continue // a colour cannot dangle
 		}
