@@ -40,7 +40,9 @@ type boardMember struct {
 	AvatarColor string  `json:"avatar_color"`
 	AvatarURL   *string `json:"avatar_url"`
 	IsBot       bool    `json:"is_bot"`
-	BotOwner    string  `json:"bot_owner,omitempty"`
+	// Bot is set for a bot: whose it is, to show it with its owner's avatar.
+	Bot      *botBadge `json:"bot"`
+	BotOwner string    `json:"bot_owner,omitempty"`
 	// BotOwnerKind is you, person, your_team or team, see botOwnerColumns.
 	BotOwnerKind string `json:"bot_owner_kind,omitempty" enum:"you,person,your_team,team"`
 	// Role is the effective role: owner, editor or viewer.

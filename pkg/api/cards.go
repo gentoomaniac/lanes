@@ -126,6 +126,8 @@ type cardMember struct {
 	AvatarColor string  `json:"avatar_color"`
 	AvatarURL   *string `json:"avatar_url"`
 	IsBot       bool    `json:"is_bot"`
+	// Bot is set for a bot: whose it is, to show it with its owner's avatar.
+	Bot *botBadge `json:"bot" db:"-"`
 }
 
 func (s *Server) registerCardRoutes() {
@@ -248,6 +250,12 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, sta
 		return err
 	}
 	if card.Members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[cardMember]); err != nil {
+		return err
+	}
+	err = attachBotBadges(ctx, s, viewerOf(ctx), card.Members, func(m *cardMember) (string, **botBadge) {
+		return m.UserID, &m.Bot
+	})
+	if err != nil {
 		return err
 	}
 	if card.Checklists, err = s.cardChecklists(ctx, cardID); err != nil {

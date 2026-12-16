@@ -909,7 +909,24 @@ contract. Plan, in three steps:
      nothing. An impostor can still name a bot after a trusted person, but not give it that
      person's email, and cannot make it show up as "your bot". Instance admins see the owner's
      name of every bot in the Users tab. Activity and comments by a bot name the bot,
-     which is what the author is. Settings the first plan had (allowed boards, may create
+     which is what the author is.
+   - **Bot badge (`bot`).** Every summary of a user that shows up as an actor or member carries
+     `bot`: `null` for a person, else `{kind: person|team, owner: {id, name, avatar_color,
+     avatar_url}|null, team_name: string|null}` (`botBadge`, `pkg/api/bot_badges.go`). The UI
+     draws a personal bot as its owner's avatar with the bot's icon as a small badge at the
+     bottom right, like GitHub's "app acting for a user". It is on the actor of the board and card
+     activity, comments (and the comment of a create or edit), card members, board and team
+     members, the user search, notifications' actors, chat authors, members and `@` mentions,
+     "archived by" and the admin user list. The my-activity page lists the changes of the person
+     asking, who is never a bot, so it has none. It is added once per list by `attachBotBadges`:
+     one query for all bots among the page's users (`botBadgesOf`), so no query per row. What it
+     shows is bounded by what the bot's other fields already expose: the owner's name and
+     avatar (never the email), to logged-in viewers only, the same people the user search
+     shows the owner's name and email to anyway; a visitor on a world board gets `owner: null`
+     and sees the bot's icon alone. A team's name goes to members of that team only (teams have
+     no mark, so a team bot shows its own icon with the bot badge); anybody else gets
+     `team_name: null`. A bot without an owner (its team was deleted) has `owner: null` as well.
+     Instance admins get the owner of every bot in the user list. Settings the first plan had (allowed boards, may create
      boards) are not built: the board and team memberships already say what a bot may touch.
      Scopes are read and write only (see above).
 3. **MCP server.** Built (`pkg/mcp`, user docs in [mcp.md](mcp.md)). `lanes mcp --url --token`

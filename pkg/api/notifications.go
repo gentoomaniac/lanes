@@ -49,10 +49,11 @@ type notification struct {
 }
 
 type notificationActor struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	AvatarColor string  `json:"avatar_color"`
-	AvatarURL   *string `json:"avatar_url"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	AvatarColor string    `json:"avatar_color"`
+	AvatarURL   *string   `json:"avatar_url"`
+	Bot         *botBadge `json:"bot"`
 }
 
 type notificationTarget struct {
@@ -85,6 +86,16 @@ var notificationQuery = `SELECT n.id, a.kind,
 	LEFT JOIN chat_messages m ON m.id = a.chat_message_id
 	WHERE n.user_id = $1 AND `
 
+// attachNotificationBots adds the badges of the actors that are bots, as the recipient may know them.
+func (s *Server) attachNotificationBots(ctx context.Context, recipientID string, notifications []notification) error {
+	return attachBotBadges(ctx, s, &recipientID, notifications, func(n *notification) (string, **botBadge) {
+		if n.Actor == nil {
+			return "", nil
+		}
+		return n.Actor.ID, &n.Actor.Bot
+	})
+}
+
 func scanNotification(row pgx.CollectableRow) (notification, error) {
 	var n notification
 	var actorID, actorName, actorColor, actorAvatarURL, cardID, cardTitle, boardID, boardTitle, teamID, teamName, listID, listTitle *string
@@ -94,7 +105,7 @@ func scanNotification(row pgx.CollectableRow) (notification, error) {
 		return n, err
 	}
 	if actorID != nil {
-		n.Actor = &notificationActor{*actorID, *actorName, *actorColor, actorAvatarURL}
+		n.Actor = &notificationActor{ID: *actorID, Name: *actorName, AvatarColor: *actorColor, AvatarURL: actorAvatarURL}
 	}
 	target := func(id, title *string) *notificationTarget {
 		if id == nil {
@@ -139,6 +150,9 @@ func (s *Server) newNotificationFrame(ctx context.Context, userID string, notifi
 	}
 	found, err := pgx.CollectRows(rows, scanNotification)
 	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	if err := s.attachNotificationBots(ctx, userID, found); err != nil {
 		return nil, err
 	}
 	frame := notificationFrame{Notification: found[0]}
@@ -188,6 +202,9 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *u
 	}
 	notifications, err := pgx.CollectRows(rows, scanNotification)
 	if err != nil {
+		return err
+	}
+	if err := s.attachNotificationBots(r.Context(), me.ID, notifications); err != nil {
 		return err
 	}
 	page := notificationPage{Notifications: notifications, HasMore: len(notifications) > limit}
