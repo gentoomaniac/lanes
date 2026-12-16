@@ -239,7 +239,7 @@ func (s *Server) replaceAvatar(w http.ResponseWriter, r *http.Request, caller *u
 
 // isCredentialLive tells whether the session or API token that authenticated the request still
 // exists; revoking it after authentication must stop the request.
-func isCredentialLive(r *http.Request, q rowQuerier, userID string) (bool, error) {
+func isCredentialLive(r *http.Request, q querier, userID string) (bool, error) {
 	tokenID := tokenIDOf(r)
 	if tokenID == "" {
 		return hasSession(r, q, userID)

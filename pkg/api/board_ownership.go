@@ -129,7 +129,7 @@ func recordBoardTransfer(ctx context.Context, tx pgx.Tx, boardID string, from, t
 
 // readBoardOwner is the owner of the board as it is now, read without a lock: the snapshot that
 // transferPlan locks for and transferBoardOwnership validates under the board lock.
-func readBoardOwner(ctx context.Context, q rowQuerier, boardID string) (boardOwner, error) {
+func readBoardOwner(ctx context.Context, q querier, boardID string) (boardOwner, error) {
 	var owner boardOwner
 	err := q.QueryRow(ctx, `SELECT owner_user_id, owner_team_id FROM boards WHERE id = $1`, boardID).Scan(&owner.UserID, &owner.TeamID)
 	return owner, err

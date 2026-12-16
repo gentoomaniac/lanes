@@ -55,7 +55,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	err = attachBotBadges(r.Context(), s, &me.ID, users, func(u *adminUser) (string, **botBadge) {
+	err = attachBotBadges(r.Context(), s.db, &me.ID, users, func(u *adminUser) (string, **botBadge) {
 		return u.ID, &u.Bot
 	})
 	if err != nil {

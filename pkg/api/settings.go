@@ -100,7 +100,7 @@ func requireInstanceAdmin(me *user) error {
 	return nil
 }
 
-func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings, error) {
+func (s *Server) loadSettings(ctx context.Context, q querier) (serverSettings, error) {
 	mode, err := s.registrationMode(ctx, q)
 	if err != nil {
 		return serverSettings{}, err
@@ -177,11 +177,11 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 }
 
 // trelloAPIKey is the key the Trello import uses: the stored setting, or TRELLO_API_KEY.
-func (s *Server) trelloAPIKey(ctx context.Context, q rowQuerier) (string, error) {
+func (s *Server) trelloAPIKey(ctx context.Context, q querier) (string, error) {
 	return getSetting(ctx, q, settingTrelloAPIKey, s.cfg.TrelloAPIKey)
 }
 
-func (s *Server) registrationMode(ctx context.Context, q rowQuerier) (string, error) {
+func (s *Server) registrationMode(ctx context.Context, q querier) (string, error) {
 	return getSetting(ctx, q, settingRegistrationMode, s.cfg.InitialRegistrationMode())
 }
 
@@ -355,7 +355,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 }
 
 // getSetting reads one setting, or returns fallback when it was never stored.
-func getSetting[T any](ctx context.Context, q rowQuerier, key string, fallback T) (T, error) {
+func getSetting[T any](ctx context.Context, q querier, key string, fallback T) (T, error) {
 	var raw []byte
 	err := q.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, key).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {

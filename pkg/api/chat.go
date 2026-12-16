@@ -193,11 +193,6 @@ func (s *Server) channelsOf(ctx context.Context, userID, onlyID string) ([]chatC
 	return channelsIn(ctx, s.db, userID, onlyID)
 }
 
-// querier is satisfied by both the pool and a transaction.
-type querier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}
-
 // channelsSQL selects the channels that the user may read, with their name and whether the user
 // writes in them: the one rule that channelsIn, and the reactions of messages, go by. user and
 // only are SQL expressions (a user id; a channel id or NULL for all); see channelsOf for what it
@@ -313,7 +308,7 @@ func (s *Server) queryChatMessages(ctx context.Context, db querier, readerID, cl
 	if err != nil {
 		return nil, err
 	}
-	err = attachBotBadges(ctx, s, &readerID, messages, func(m *chatMessage) (string, **botBadge) {
+	err = attachBotBadges(ctx, s.db, &readerID, messages, func(m *chatMessage) (string, **botBadge) {
 		return m.UserID, &m.Bot
 	})
 	if err != nil {
@@ -378,7 +373,7 @@ func (s *Server) resolveChatRefs(ctx context.Context, db querier, readerID strin
 	for id := range knownUsers {
 		mentioned = append(mentioned, id)
 	}
-	badges, err := s.botBadgesOf(ctx, &readerID, mentioned)
+	badges, err := botBadgesOf(ctx, s.db, &readerID, mentioned)
 	if err != nil {
 		return err
 	}
@@ -469,7 +464,7 @@ func (s *Server) listChatMembers(w http.ResponseWriter, r *http.Request, me *use
 	}
 	members := []chatMember{}
 	if boardID != nil {
-		boardMembers, err := s.boardMembers(r.Context(), *boardID, nil)
+		boardMembers, err := boardMembers(r.Context(), s.db, *boardID, nil)
 		if err != nil {
 			return err
 		}
@@ -486,7 +481,7 @@ func (s *Server) listChatMembers(w http.ResponseWriter, r *http.Request, me *use
 		if members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[chatMember]); err != nil {
 			return err
 		}
-		err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), members, func(m *chatMember) (string, **botBadge) {
+		err = attachBotBadges(r.Context(), s.db, viewerOf(r.Context()), members, func(m *chatMember) (string, **botBadge) {
 			return m.ID, &m.Bot
 		})
 		if err != nil {

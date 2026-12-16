@@ -88,7 +88,7 @@ var notificationQuery = `SELECT n.id, a.kind,
 
 // attachNotificationBots adds the badges of the actors that are bots, as the recipient may know them.
 func (s *Server) attachNotificationBots(ctx context.Context, recipientID string, notifications []notification) error {
-	return attachBotBadges(ctx, s, &recipientID, notifications, func(n *notification) (string, **botBadge) {
+	return attachBotBadges(ctx, s.db, &recipientID, notifications, func(n *notification) (string, **botBadge) {
 		if n.Actor == nil {
 			return "", nil
 		}

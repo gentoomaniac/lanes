@@ -26,7 +26,7 @@ type loadedField struct {
 }
 
 // loadProviderFields fills the fields and returns the names of those the environment fixes.
-func loadProviderFields(ctx context.Context, q rowQuerier, fields []loadedField) ([]string, error) {
+func loadProviderFields(ctx context.Context, q querier, fields []loadedField) ([]string, error) {
 	envFields := []string{}
 	for _, field := range fields {
 		if field.fromEnv != "" {

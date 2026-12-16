@@ -71,7 +71,7 @@ func (s *Server) requireTeamRole(ctx context.Context, me *user, teamID, minRole 
 
 // requireTeamRoleIn is requireTeamRole on the pool or inside a transaction. Inside a transaction
 // that holds the team lock (txPlan.Teams), it is the check a concurrent removal cannot get around.
-func requireTeamRoleIn(ctx context.Context, q rowQuerier, me *user, teamID, minRole string) (string, error) {
+func requireTeamRoleIn(ctx context.Context, q querier, me *user, teamID, minRole string) (string, error) {
 	var role string
 	err := q.QueryRow(ctx, `SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2`,
 		teamID, me.ID).Scan(&role)
@@ -191,42 +191,49 @@ func (s *Server) getTeam(w http.ResponseWriter, r *http.Request, me *user) error
 	if err != nil {
 		return err
 	}
-	return s.writeTeam(w, r, http.StatusOK, teamID, role)
-}
-
-func (s *Server) writeTeam(w http.ResponseWriter, r *http.Request, status int, teamID, myRole string) error {
-	t := team{MyRole: myRole}
-	err := s.db.QueryRow(r.Context(), `SELECT id, name, description, created_at FROM teams WHERE id = $1`,
-		teamID).Scan(&t.ID, &t.Name, &t.Description, &t.CreatedAt)
+	saved, err := loadTeam(r.Context(), s.db, teamID, role)
 	if err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(),
+	writeJSON(w, http.StatusOK, saved)
+	return nil
+}
+
+// loadTeam reads the team with its members as the viewer in ctx may see them. A mutation calls it
+// in its transaction, which checked that the user may still change the team, so that the answer
+// is what was committed and nothing is read after the access was lost.
+func loadTeam(ctx context.Context, db querier, teamID, myRole string) (team, error) {
+	t := team{MyRole: myRole}
+	err := db.QueryRow(ctx, `SELECT id, name, description, created_at FROM teams WHERE id = $1`,
+		teamID).Scan(&t.ID, &t.Name, &t.Description, &t.CreatedAt)
+	if err != nil {
+		return team{}, err
+	}
+	rows, err := db.Query(ctx,
 		`SELECT u.id, u.name, u.email, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, `+botOwnerColumns("u.", "$2::uuid", true)+`, tm.role
 		 FROM team_members tm JOIN users u ON u.id = tm.user_id
-		 WHERE tm.team_id = $1 ORDER BY lower(u.name)`, teamID, viewerOf(r.Context()))
+		 WHERE tm.team_id = $1 ORDER BY lower(u.name)`, teamID, viewerOf(ctx))
 	if err != nil {
-		return err
+		return team{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var m teamMember
 		if err := rows.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &m.IsBot, &m.BotOwnerKind, &m.BotOwner, &m.Role); err != nil {
-			return err
+			return team{}, err
 		}
 		t.Members = append(t.Members, m)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return team{}, err
 	}
-	err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), t.Members, func(m *teamMember) (string, **botBadge) {
+	err = attachBotBadges(ctx, db, viewerOf(ctx), t.Members, func(m *teamMember) (string, **botBadge) {
 		return m.UserID, &m.Bot
 	})
 	if err != nil {
-		return err
+		return team{}, err
 	}
-	writeJSON(w, status, t)
-	return nil
+	return t, nil
 }
 
 type patchTeamRequest struct {
@@ -252,8 +259,9 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 	if err := checkOptionalText("description", body.Description); err != nil {
 		return err
 	}
-	var role string
+	var saved team
 	err = s.inTxPlanned(r.Context(), teamChangePlan(teamID), func(tx pgx.Tx) error {
+		var role string
 		var err error
 		if role, err = requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
 			return err
@@ -282,12 +290,17 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 				return err
 			}
 		}
-		return notifyChannelsChanged(r, tx, "") // channel names follow the team name
+		if err := notifyChannelsChanged(r, tx, ""); err != nil { // channel names follow the team name
+			return err
+		}
+		saved, err = loadTeam(r.Context(), tx, teamID, role)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeTeam(w, r, http.StatusOK, teamID, role)
+	writeJSON(w, http.StatusOK, saved)
+	return nil
 }
 
 // boardsOfTeamSQL selects the boards b on which the team $1 matters: the boards it owns and the
@@ -441,7 +454,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	var actorRole string
+	var saved team
 	plan := teamChangePlan(teamID)
 	plan.Users = rowLocks{me.ID: lockKeyShare, userID: lockShare}
 	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
@@ -454,7 +467,8 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 			}
 		}
 		var err error
-		if actorRole, err = requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
+		actorRole, err := requireTeamRoleIn(r.Context(), tx, me, teamID, teamRoleAdmin)
+		if err != nil {
 			return err
 		}
 		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
@@ -481,12 +495,17 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		return notifyTeamMembersChanged(r, tx, teamID, userID)
+		if err := notifyTeamMembersChanged(r, tx, teamID, userID); err != nil {
+			return err
+		}
+		saved, err = loadTeam(r.Context(), tx, teamID, actorRole)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeTeam(w, r, http.StatusCreated, teamID, actorRole)
+	writeJSON(w, http.StatusCreated, saved)
+	return nil
 }
 
 type patchTeamMemberRequest struct {
@@ -526,7 +545,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 		plan.Users = rowLocks{me.ID: lockKeyShare, targetID: lockKeyShare}
 		return plan.readBoards(ownedBoardIDs...), nil
 	}
-	var actorRole, targetRole string
+	var saved team
 	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
 		// Admin and owner rights are handed out only with a recently confirmed password.
 		if body.Role != teamRoleMember {
@@ -537,7 +556,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 				return err
 			}
 		}
-		actorRole, targetRole, err = teamRolesOf(r.Context(), tx, teamID, me.ID, targetID)
+		actorRole, targetRole, err := teamRolesOf(r.Context(), tx, teamID, me.ID, targetID)
 		if err != nil {
 			return err
 		}
@@ -556,7 +575,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 				return err
 			}
 		}
-		_, err := tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
+		_, err = tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
 			teamID, targetID, body.Role)
 		if err != nil {
 			return err
@@ -568,12 +587,17 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 		if err != nil {
 			return err
 		}
-		return notifyTeamMembersChanged(r, tx, teamID, targetID)
+		if err := notifyTeamMembersChanged(r, tx, teamID, targetID); err != nil {
+			return err
+		}
+		saved, err = loadTeam(r.Context(), tx, teamID, actorRole)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeTeam(w, r, http.StatusOK, teamID, actorRole)
+	writeJSON(w, http.StatusOK, saved)
+	return nil
 }
 
 // deleteTeamMember removes a member; members may remove themselves (leave the team).

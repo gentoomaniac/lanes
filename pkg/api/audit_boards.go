@@ -43,7 +43,7 @@ type boardSettings struct {
 	Activity activityVisibility
 }
 
-func readBoardSettings(ctx context.Context, q rowQuerier, boardID string) (boardSettings, error) {
+func readBoardSettings(ctx context.Context, q querier, boardID string) (boardSettings, error) {
 	var settings boardSettings
 	err := q.QueryRow(ctx, `SELECT visibility, archived, activity_editors, activity_viewers, activity_readers FROM boards WHERE id = $1`, boardID).
 		Scan(&settings.Visibility, &settings.Archived, &settings.Activity.Editors, &settings.Activity.Viewers, &settings.Activity.Readers)

@@ -92,7 +92,7 @@ func (s *Server) requireLinkTypeEditor(ctx context.Context, me *user, typeID str
 	return t, err
 }
 
-func loadLinkType(ctx context.Context, db rowQuerier, typeID string) (linkType, error) {
+func loadLinkType(ctx context.Context, db querier, typeID string) (linkType, error) {
 	var t linkType
 	err := db.QueryRow(ctx, `SELECT `+linkTypeColumns+` FROM link_types t WHERE t.id = $1`, typeID).
 		Scan(&t.ID, &t.BoardID, &t.OutwardName, &t.InwardName, &t.Symmetric, &t.BlocksTarget, &t.LinkCount)
@@ -294,7 +294,7 @@ func (s *Server) deleteLinkType(w http.ResponseWriter, r *http.Request, me *user
 // meaningful: same flags (so directions and the cycle rule still hold), and a type that is
 // valid for every card the links connect (the links of a global type may span boards, so only
 // a global type can take them).
-func moveTarget(ctx context.Context, db rowQuerier, from linkType, targetID string) (linkType, error) {
+func moveTarget(ctx context.Context, db querier, from linkType, targetID string) (linkType, error) {
 	id, err := parseID(targetID)
 	if err != nil {
 		return linkType{}, badRequest("invalid move_to")

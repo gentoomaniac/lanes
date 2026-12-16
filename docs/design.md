@@ -1765,7 +1765,10 @@ Emoji reactions to cards, card comments and chat messages (user, 2026-12-16).
   hover says "and N others" for the rest. The answer of a `PUT`/`DELETE` is read in the
   transaction that re-checked the access, also when nothing changed, so somebody removed
   meanwhile gets `404` and no names. So are the answers to a changed comment or chat message
-  (`loadComment`, `loadChatMessage`). The reaction query of cards and comments also applies the
+  (`loadComment`, `loadChatMessage`), and to a changed or created card, a changed team or team
+  member, board member or member team, checklist title and card link (`loadCardDetail`,
+  `loadTeam`, `loadBoardMember`, `loadBoardTeam`, `cardChecklists`, `cardLinks`). A test fails
+  when a function calls one of these without `tx` unless it is a read-only handler on its list. The reaction query of cards and comments also applies the
   board's read rule itself (`readableSQL`), so a card or comment answer that is built after
   its request's own check names nobody to somebody whose access ended in between. The same list is `reactions` on the card
   (`GET /api/cards/{id}`), on each comment (card, comment list and the comments of the activity

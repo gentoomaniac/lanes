@@ -150,7 +150,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 	return nil
 }
 
-func isFirstAccount(ctx context.Context, q rowQuerier) (bool, error) {
+func isFirstAccount(ctx context.Context, q querier) (bool, error) {
 	var hasUsers bool
 	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&hasUsers)
 	return !hasUsers, err
@@ -573,7 +573,7 @@ func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) er
 			return err
 		}
 	}
-	err := attachBotBadges(r.Context(), s, viewerOf(r.Context()), found, func(u *userSearchResult) (string, **botBadge) {
+	err := attachBotBadges(r.Context(), s.db, viewerOf(r.Context()), found, func(u *userSearchResult) (string, **botBadge) {
 		return u.ID, &u.Bot
 	})
 	if err != nil {
@@ -613,7 +613,7 @@ func secretMatches(placeholder string) string {
 }
 
 // hasSession tells whether the request's session cookie is a live session of the user.
-func hasSession(r *http.Request, q rowQuerier, userID string) (bool, error) {
+func hasSession(r *http.Request, q querier, userID string) (bool, error) {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return false, nil

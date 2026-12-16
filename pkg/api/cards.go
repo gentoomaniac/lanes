@@ -55,8 +55,8 @@ func (s *Server) requireRoomForOpenCard(ctx context.Context, tx pgx.Tx, boardID 
 // c (cards) and l (their lists) with the arguments as $1... Blocked and blocking count linked
 // cards whether or not the viewer can read them (user decision 2026-12-15): the flags do reveal
 // when a hidden blocker is done, which is accepted.
-func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]cardSummary, error) {
-	rows, err := s.db.Query(ctx,
+func queryCards(ctx context.Context, db querier, where string, args ...any) ([]cardSummary, error) {
+	rows, err := db.Query(ctx,
 		`SELECT c.id, c.list_id, c.title, c.position, c.description <> '', c.due_at, c.due_complete, c.start_at,
 		        c.cover_color, c.archived,
 		        coalesce((SELECT array_agg(label_id::text) FROM card_labels WHERE card_id = c.id), '{}'),
@@ -90,7 +90,7 @@ func (s *Server) queryCards(ctx context.Context, where string, args ...any) ([]c
 	if err != nil {
 		return nil, err
 	}
-	enabled, err := s.linkPreviewsEnabled(ctx)
+	enabled, err := linkPreviewsEnabled(ctx, db)
 	if err != nil || enabled {
 		markTitleLinks(cards)
 		return cards, err
@@ -170,6 +170,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	var cardID string
+	var created cardDetail
 	// The board is locked before the insert takes its foreign key locks on list and board;
 	// deleteList locks in this order too.
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
@@ -206,13 +207,18 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.created", CardID: cardID, ListID: listID})
+		if err := notify(r, tx, event{BoardID: boardID, Type: "card.created", CardID: cardID, ListID: listID}); err != nil {
+			return err
+		}
+		created, err = loadCardDetail(r.Context(), tx, me, cardID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
 	s.queueCardPreviews(r.Context(), cardID)
-	return s.writeCard(w, r, me, http.StatusCreated, cardID)
+	writeJSON(w, http.StatusCreated, created)
+	return nil
 }
 
 func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -223,90 +229,96 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error
 	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
 		return err
 	}
-	return s.writeCard(w, r, me, http.StatusOK, cardID)
-}
-
-// writeCard writes the card with its details. me is nil for logged-out visitors of world boards;
-// like everybody who only reads the board, they do not get to see email addresses.
-func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, me *user, status int, cardID string) error {
-	ctx := r.Context()
-	summaries, err := s.queryCards(ctx, `c.id = $1`, cardID)
+	// A mutation answers with loadCardDetail in its own transaction instead.
+	card, err := loadCardDetail(r.Context(), s.db, me, cardID)
 	if err != nil {
 		return err
 	}
+	writeJSON(w, http.StatusOK, card)
+	return nil
+}
+
+// loadCardDetail reads the card with its details. A mutation calls it in its transaction, which
+// checked that the user may still change the card, so that the answer is what was committed and
+// nothing is read after the access was lost. me is nil for logged-out visitors of world boards;
+// like everybody who only reads the board, they do not get to see email addresses.
+func loadCardDetail(ctx context.Context, db querier, me *user, cardID string) (cardDetail, error) {
+	summaries, err := queryCards(ctx, db, `c.id = $1`, cardID)
+	if err != nil {
+		return cardDetail{}, err
+	}
 	if len(summaries) == 0 {
-		return errNotFound
+		return cardDetail{}, errNotFound
 	}
 	card := cardDetail{cardSummary: summaries[0]}
-	err = s.db.QueryRow(ctx,
+	err = db.QueryRow(ctx,
 		`SELECT board_id, description, created_by, created_at FROM cards WHERE id = $1`, cardID).
 		Scan(&card.BoardID, &card.Description, &card.CreatedBy, &card.CreatedAt)
 	if err != nil {
-		return err
+		return cardDetail{}, err
 	}
 
-	rows, err := s.db.Query(ctx,
+	rows, err := db.Query(ctx,
 		`SELECT l.id, l.name, l.color FROM card_labels cl JOIN labels l ON l.id = cl.label_id
 		 WHERE cl.card_id = $1 ORDER BY l.color, l.id`, cardID)
 	if err != nil {
-		return err
+		return cardDetail{}, err
 	}
 	if card.Labels, err = pgx.CollectRows(rows, pgx.RowToStructByPos[label]); err != nil {
-		return err
+		return cardDetail{}, err
 	}
-	rows, err = s.db.Query(ctx,
+	rows, err = db.Query(ctx,
 		`SELECT u.id, u.name, u.email, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot FROM card_members cm JOIN users u ON u.id = cm.user_id
 		 WHERE cm.card_id = $1 ORDER BY lower(u.name)`, cardID)
 	if err != nil {
-		return err
+		return cardDetail{}, err
 	}
 	if card.Members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[cardMember]); err != nil {
-		return err
+		return cardDetail{}, err
 	}
-	err = attachBotBadges(ctx, s, viewerOf(ctx), card.Members, func(m *cardMember) (string, **botBadge) {
+	err = attachBotBadges(ctx, db, viewerOf(ctx), card.Members, func(m *cardMember) (string, **botBadge) {
 		return m.UserID, &m.Bot
 	})
 	if err != nil {
-		return err
+		return cardDetail{}, err
 	}
-	if card.Checklists, err = s.cardChecklists(ctx, cardID); err != nil {
-		return err
+	if card.Checklists, err = cardChecklists(ctx, db, cardID); err != nil {
+		return cardDetail{}, err
 	}
-	commentPage, err := s.cardComments(ctx, cardID, userIDOf(me), nil, commentPageSize)
+	commentPage, err := cardComments(ctx, db, cardID, userIDOf(me), nil, commentPageSize)
 	if err != nil {
-		return err
+		return cardDetail{}, err
 	}
 	card.Comments = commentPage.Comments
-	if card.Reactions, err = reactionsOfOne(ctx, s.db, onCard, cardID, userIDOf(me)); err != nil {
-		return err
+	if card.Reactions, err = reactionsOfOne(ctx, db, onCard, cardID, userIDOf(me)); err != nil {
+		return cardDetail{}, err
 	}
-	if card.Attachments, err = s.cardAttachments(ctx, cardID); err != nil {
-		return err
+	if card.Attachments, err = cardAttachments(ctx, db, cardID); err != nil {
+		return cardDetail{}, err
 	}
-	if card.LinkPreviews, err = s.cardLinkPreviews(ctx, cardID, card.Title); err != nil {
-		return err
+	if card.LinkPreviews, err = cardLinkPreviews(ctx, db, cardID, card.Title); err != nil {
+		return cardDetail{}, err
 	}
 	userID := ""
 	if me != nil {
 		userID = me.ID
-		err := s.db.QueryRow(ctx,
+		err := db.QueryRow(ctx,
 			`SELECT EXISTS (SELECT 1 FROM watches WHERE user_id = $1 AND object_kind = 'card' AND object_id = $2)`,
 			me.ID, cardID).Scan(&card.Watching)
 		if err != nil {
-			return err
+			return cardDetail{}, err
 		}
 	}
-	role, err := boardRoleOf(ctx, s.db, userID, card.BoardID)
+	role, err := boardRoleOf(ctx, db, userID, card.BoardID)
 	if err != nil {
-		return err
+		return cardDetail{}, err
 	}
 	if role < roleViewer {
 		for i := range card.Members {
 			card.Members[i].Email = ""
 		}
 	}
-	writeJSON(w, status, card)
-	return nil
+	return card, nil
 }
 
 type patchCardRequest struct {
@@ -343,6 +355,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err := checkOptionalText("description", body.Description); err != nil {
 		return err
 	}
+	var saved cardDetail
 	// Under the board lock like attachment deletion, which would otherwise lock attachment and
 	// card in the opposite order.
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
@@ -421,13 +434,18 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 				return err
 			}
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.updated", CardID: cardID})
+		if err := notify(r, tx, event{BoardID: boardID, Type: "card.updated", CardID: cardID}); err != nil {
+			return err
+		}
+		saved, err = loadCardDetail(r.Context(), tx, me, cardID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
 	s.queueCardPreviews(r.Context(), cardID)
-	return s.writeCard(w, r, me, http.StatusOK, cardID)
+	writeJSON(w, http.StatusOK, saved)
+	return nil
 }
 
 // leaveArchivedList moves a card that is about to be restored to the end of the board's first

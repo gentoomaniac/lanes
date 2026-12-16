@@ -204,7 +204,7 @@ type photoAccess struct {
 
 // readPhotoAccess reads the photo and the user's access to it (userID is empty for visitors who
 // are not logged in); a photo that is gone is errNotFound.
-func readPhotoAccess(ctx context.Context, q rowQuerier, userID, photoID string) (photoAccess, error) {
+func readPhotoAccess(ctx context.Context, q querier, userID, photoID string) (photoAccess, error) {
 	var userParam *string
 	if userID != "" {
 		userParam = &userID

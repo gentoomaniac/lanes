@@ -118,17 +118,17 @@ const (
 )
 
 // linkPreviewsEnabled is the server setting; it defaults to on.
-func (s *Server) linkPreviewsEnabled(ctx context.Context) (bool, error) {
-	return getSetting(ctx, s.db, settingLinkPreviews, true)
+func linkPreviewsEnabled(ctx context.Context, db querier) (bool, error) {
+	return getSetting(ctx, db, settingLinkPreviews, true)
 }
 
 // cardLinkPreviews returns the previews of the card's addresses, in the order of the addresses.
-func (s *Server) cardLinkPreviews(ctx context.Context, cardID, title string) ([]linkPreview, error) {
-	enabled, err := s.linkPreviewsEnabled(ctx)
+func cardLinkPreviews(ctx context.Context, db querier, cardID, title string) ([]linkPreview, error) {
+	enabled, err := linkPreviewsEnabled(ctx, db)
 	if err != nil || !enabled {
 		return []linkPreview{}, err
 	}
-	rows, err := s.db.Query(ctx,
+	rows, err := db.Query(ctx,
 		`SELECT `+linkPreviewColumns+` FROM cards c, link_previews p WHERE c.id = $1 AND `+linkPreviewMatch+`
 		 ORDER BY array_position(c.link_urls, p.url)`, cardID)
 	if err != nil {
@@ -278,7 +278,7 @@ func (s *Server) sweepLinkPreviews(ctx context.Context) {
 	if !s.workOutCardLinks(ctx) {
 		return
 	}
-	if enabled, err := s.linkPreviewsEnabled(ctx); err != nil || !enabled {
+	if enabled, err := linkPreviewsEnabled(ctx, s.db); err != nil || !enabled {
 		return
 	}
 	const liveCard = `EXISTS (SELECT 1 FROM boards b WHERE b.id = c.board_id AND NOT b.archived) AND NOT c.archived`
@@ -353,7 +353,7 @@ func nonEmpty(values []string) []string {
 
 // fetchLinkPreview fetches one page and caches the result, a failure as well (for a shorter time).
 func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
-	if enabled, err := s.linkPreviewsEnabled(ctx); err != nil || !enabled {
+	if enabled, err := linkPreviewsEnabled(ctx, s.db); err != nil || !enabled {
 		return
 	}
 	// Over the quota of its board the job is dropped: waiting would hold a worker, and the
@@ -514,7 +514,7 @@ func (s *Server) linkPreviewImage(w http.ResponseWriter, r *http.Request, me *us
 	if !ok {
 		return badRequest("kind must be image or favicon")
 	}
-	enabled, err := s.linkPreviewsEnabled(r.Context())
+	enabled, err := linkPreviewsEnabled(r.Context(), s.db)
 	if err != nil {
 		return err
 	}

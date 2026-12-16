@@ -47,8 +47,8 @@ func (s *Server) registerLinkRoutes() {
 
 // cardLinks returns the links of the card as viewerID may see them (nil: logged out), or only
 // the link onlyLinkID when given.
-func (s *Server) cardLinks(ctx context.Context, viewerID *string, cardID string, onlyLinkID *string) ([]cardLink, error) {
-	rows, err := s.db.Query(ctx,
+func cardLinks(ctx context.Context, db querier, viewerID *string, cardID string, onlyLinkID *string) ([]cardLink, error) {
+	rows, err := db.Query(ctx,
 		`SELECT k.id, t.id, CASE WHEN k.from_card_id = $2 THEN t.outward_name ELSE t.inward_name END,
 		        CASE WHEN k.from_card_id = $2 THEN 'outward' ELSE 'inward' END, t.blocks_target,
 		        oc.id, oc.title, b.id, b.title, l.id, l.title, `+cardIsDone("oc", "l")+`,
@@ -100,7 +100,7 @@ func (s *Server) listCardLinks(w http.ResponseWriter, r *http.Request, me *user)
 	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
 		return err
 	}
-	links, err := s.cardLinks(r.Context(), viewerIDOf(me), cardID, nil)
+	links, err := cardLinks(r.Context(), s.db, viewerIDOf(me), cardID, nil)
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 	if otherID == cardID {
 		return badRequest("a card cannot be linked to itself")
 	}
-	var linkID, from, to string
+	var created cardLink
 	// The INSERT takes FK locks on both cards, so the boards are locked first, in id order, like
 	// every other writer of cards: otherwise a list or board delete could hold one card and wait
 	// for the other while this insert does the reverse.
@@ -167,7 +167,7 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 		if t.BoardID != nil && (*t.BoardID != boardID || *t.BoardID != otherBoardID) {
 			return badRequest("this link type only links cards of its own board")
 		}
-		from, to = cardID, otherID
+		from, to := cardID, otherID
 		if body.Direction == "inward" {
 			from, to = to, from
 		}
@@ -179,22 +179,27 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 				return err
 			}
 		}
+		var linkID string
 		err = tx.QueryRow(r.Context(),
 			`INSERT INTO card_links (from_card_id, to_card_id, link_type_id, created_by) VALUES ($1, $2, $3, $4) RETURNING id`,
 			from, to, t.ID, me.ID).Scan(&linkID)
 		if err != nil {
 			return err
 		}
-		return notifyCardLinks(r, tx, from, to)
+		if err := notifyCardLinks(r, tx, from, to); err != nil {
+			return err
+		}
+		links, err := cardLinks(r.Context(), tx, &me.ID, cardID, &linkID)
+		if err != nil {
+			return err
+		}
+		created = links[0]
+		return nil
 	})
 	if err != nil {
 		return err
 	}
-	links, err := s.cardLinks(r.Context(), &me.ID, cardID, &linkID)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusCreated, links[0])
+	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
 

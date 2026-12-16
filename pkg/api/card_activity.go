@@ -98,7 +98,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), items, func(item *activityItem) (string, **botBadge) {
+	err = attachBotBadges(r.Context(), s.db, viewerOf(r.Context()), items, func(item *activityItem) (string, **botBadge) {
 		return deref(item.UserID), &item.Bot
 	})
 	if err != nil {
@@ -110,7 +110,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 			commentIDs = append(commentIDs, item.ID)
 		}
 	}
-	byComment, err := s.attachmentsOfComments(r.Context(), commentIDs)
+	byComment, err := attachmentsOfComments(r.Context(), s.db, commentIDs)
 	if err != nil {
 		return err
 	}

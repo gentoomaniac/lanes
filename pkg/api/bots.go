@@ -72,7 +72,7 @@ func peopleOnly(h handler) handler {
 
 // refuseBotInCharge is for the places that give an account a role over a team: a bot only ever
 // gets what people give it, as a plain team member or a board editor or viewer.
-func refuseBotInCharge(ctx context.Context, q rowQuerier, userID string) error {
+func refuseBotInCharge(ctx context.Context, q querier, userID string) error {
 	var isBot bool
 	err := q.QueryRow(ctx, `SELECT is_bot FROM users WHERE id = $1`, userID).Scan(&isBot)
 	if err != nil {
@@ -88,7 +88,7 @@ func refuseBotInCharge(ctx context.Context, q rowQuerier, userID string) error {
 // transaction that holds the account's row FOR SHARE (planned in txPlan.Users). The plan of whoever
 // calls retireBots locks the bots FOR UPDATE before it removes their memberships, so this either
 // runs first and the memberships are removed afterwards, or sees the bot as deleted.
-func refuseRetiredBot(ctx context.Context, q rowQuerier, userID string) error {
+func refuseRetiredBot(ctx context.Context, q querier, userID string) error {
 	var isRetired bool
 	err := q.QueryRow(ctx, `SELECT bot_deleted FROM users WHERE id = $1`, userID).Scan(&isRetired)
 	if err != nil {

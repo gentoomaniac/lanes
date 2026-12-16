@@ -60,14 +60,14 @@ func (s *Server) registerAttachmentRoutes() {
 }
 
 // maxUploadBytes is the current upload limit: the server setting, or MAX_UPLOAD_MB until one is stored.
-func (s *Server) maxUploadBytes(ctx context.Context, q rowQuerier) (int64, error) {
+func (s *Server) maxUploadBytes(ctx context.Context, q querier) (int64, error) {
 	megabytes, err := getSetting(ctx, q, settingMaxUploadMB, s.cfg.MaxUploadMB)
 	return int64(megabytes) << 20, err
 }
 
 // cardAttachments returns the files of a card, oldest first.
-func (s *Server) cardAttachments(ctx context.Context, cardID string) ([]attachment, error) {
-	rows, err := s.db.Query(ctx,
+func cardAttachments(ctx context.Context, db querier, cardID string) ([]attachment, error) {
+	rows, err := db.Query(ctx,
 		`SELECT `+attachmentColumns+` FROM attachments WHERE card_id = $1 AND comment_id IS NULL AND NOT is_draft ORDER BY created_at, id`, cardID)
 	if err != nil {
 		return nil, err

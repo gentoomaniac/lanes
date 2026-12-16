@@ -23,7 +23,7 @@ func uploadedBytesSQL(prefix string) string {
 
 // storageLimitMB is the quota of the user in MiB, 0 for none: their own override, or the server
 // setting. A bot has its own row and so its own usage and override, with the same server default.
-func storageLimitMB(ctx context.Context, q rowQuerier, userID string) (int, error) {
+func storageLimitMB(ctx context.Context, q querier, userID string) (int, error) {
 	var override *int
 	if err := q.QueryRow(ctx, `SELECT storage_limit_mb FROM users WHERE id = $1`, userID).Scan(&override); err != nil {
 		return 0, err
@@ -35,7 +35,7 @@ func storageLimitMB(ctx context.Context, q rowQuerier, userID string) (int, erro
 }
 
 // storageUsage returns the bytes the user uploaded and their quota in MiB (0 for none).
-func storageUsage(ctx context.Context, q rowQuerier, userID string) (usedBytes int64, limitMB int, err error) {
+func storageUsage(ctx context.Context, q querier, userID string) (usedBytes int64, limitMB int, err error) {
 	if err := q.QueryRow(ctx, `SELECT `+uploadedBytesSQL("users.")+` FROM users WHERE id = $1`, userID).Scan(&usedBytes); err != nil {
 		return 0, 0, err
 	}

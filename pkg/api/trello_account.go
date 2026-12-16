@@ -209,7 +209,7 @@ func (s *Server) trelloBaseURL() string {
 
 // trelloClientFor returns a client with the person's stored credentials, or
 // errTrelloNotConnected once they are gone or have expired.
-func (s *Server) trelloClientFor(ctx context.Context, q rowQuerier, userID string) (*trello.Client, error) {
+func (s *Server) trelloClientFor(ctx context.Context, q querier, userID string) (*trello.Client, error) {
 	var sealed []byte
 	err := q.QueryRow(ctx, `SELECT credentials FROM trello_connections WHERE user_id = $1 AND expires_at > now()`, userID).Scan(&sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
