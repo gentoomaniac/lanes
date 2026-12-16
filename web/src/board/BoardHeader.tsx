@@ -63,6 +63,11 @@ export function BoardHeader() {
       <h1 className="board-title">
         <InlineEdit label="board title" value={board.title} isReadOnly={!canEdit} onSave={(title) => void patchBoard({ title })} />
       </h1>
+      {board.is_template && (
+        <span className="board-template-badge" title="New boards can be made from this board">
+          Template
+        </span>
+      )}
       <span className="spacer" />
       {/* Only yourself says nothing: the top bar already shows you. Phones hide it for logged-in people, who have the
           top bar and the board menu (see board.css). */}

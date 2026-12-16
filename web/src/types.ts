@@ -96,6 +96,8 @@ export interface Board {
   visibility: Visibility;
   background: string;
   archived: boolean;
+  /** New boards can be made as copies of this board. */
+  is_template: boolean;
   /** The board shows its archived cards and lists as a last lane. */
   show_archive_lane: boolean;
   /** Who sees the board's recorded changes besides the owner, who always does. */
@@ -121,6 +123,8 @@ export interface BoardGroups {
   teams: { team: Team; boards: Board[] }[];
   shared: Board[];
   starred: Board[];
+  /** Boards marked as templates; they are not repeated in the other groups. */
+  templates: Board[];
 }
 
 export interface Label {
