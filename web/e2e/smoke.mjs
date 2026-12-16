@@ -644,6 +644,60 @@ try {
   await page.goto(savedBoardUrl);
   await page.waitForSelector(".card-front");
 
+  step("saved boards lost while offline are dropped when the app is back online, and live when the board is open");
+  const grantor = await browser.createBrowserContext();
+  const grantorPage = await grantor.newPage();
+  grantorPage.on("pageerror", (error) => problems.push(`grantor pageerror: ${error.message}`));
+  await grantorPage.goto(`${baseUrl}/register`);
+  await apiSend("POST", "/auth/register", { email: `away-${unique}@example.com`, name: "Away", password: "correct horse battery" }, grantorPage);
+  const myId = (await apiSend("GET", "/me")).id;
+  // A board of the other user with a card, shared with me as a viewer.
+  const shareBoard = async (title) => {
+    const shared = await apiSend("POST", "/boards", { title, visibility: "members" }, grantorPage);
+    const sharedList = await apiSend("POST", `/boards/${shared.id}/lists`, { title: "Todo" }, grantorPage);
+    const sharedCard = await apiSend("POST", `/lists/${sharedList.id}/cards`, { title: `Card of ${title}` }, grantorPage);
+    await apiSend("POST", `/boards/${shared.id}/members`, { user_id: myId, role: "viewer" }, grantorPage);
+    return { url: `${baseUrl}/b/${shared.id}`, boardId: shared.id, boardPath: `/api/boards/${shared.id}`, cardPath: `/api/cards/${sharedCard.id}` };
+  };
+  const saveWithItsCard = async (shared) => {
+    await openAndSave(shared.url, shared.boardPath);
+    await page.click(".card-front");
+    await page.waitForSelector(".card-dialog");
+    await waitForSavedData(true, shared.cardPath);
+    await page.keyboard.press("Escape");
+  };
+  await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "on"));
+  const lostWhileOffline = await shareBoard("Lost while offline");
+  const kept = await shareBoard("Still shared");
+  await saveWithItsCard(lostWhileOffline);
+  await saveWithItsCard(kept);
+
+  await setOffline(true);
+  await apiSend("DELETE", `/boards/${lostWhileOffline.boardId}/members/${myId}`, undefined, grantorPage);
+  await setOffline(false);
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".topbar .avatar");
+  await waitForSavedData(false, lostWhileOffline.boardPath);
+  await waitForSavedData(false, lostWhileOffline.cardPath);
+  // Only that board goes, not everything the device saved.
+  await waitForSavedData(true, kept.boardPath);
+  await waitForSavedData(true, kept.cardPath);
+
+  // The live path: the board is open when access ends.
+  expectedStatus.push("404");
+  await page.goto(kept.url);
+  await page.waitForSelector(".card-front");
+  await page.waitForSelector(".live-status", { hidden: true });
+  await apiSend("DELETE", `/boards/${kept.boardId}/members/${myId}`, undefined, grantorPage);
+  await page.waitForSelector(".card-front", { hidden: true, timeout: 10000 });
+  await waitForSavedData(false, kept.boardPath);
+  await waitForSavedData(false, kept.cardPath);
+  expectedStatus.pop();
+  await grantor.close();
+  await page.evaluate(() => localStorage.setItem("lanes-offline-saving", "off"));
+  await page.goto(savedBoardUrl);
+  await page.waitForSelector(".card-front");
+
   step("avatar: upload in the profile, see it in the top bar and on the card, remove it");
   const avatarImage = (selector) => page.$eval(`${selector} img`, (img) => img.complete && img.naturalWidth > 0).catch(() => false);
   // A picture that is still loading right after the reload is not a failure.

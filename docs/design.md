@@ -2201,6 +2201,34 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   for an allowlisted read (access revoked, board deleted; the avatar endpoint also answers 404 for
   a denial) deletes **all** saved data, text and pictures: simpler and safer than finding the
   entries that depend on the board.
+- **Boards that were lost.** A board whose access ended while the device could not know (offline)
+  is dropped when the app is next online, without waiting for a read to be denied: the page
+  tells the worker (`check-board-access`) when it starts online with a login and whenever it turns
+  online again, and the worker also checks at activation. The worker asks
+  `GET /api/me/board-access?boards=` with the saved board ids (in chunks of 100; one cheap
+  request, which also covers closed boards and read-only boards the user only viewed) and deletes
+  what it saved for the others (`forgetBoards`): the board and its archive, its cards with links,
+  activity, link preview picture and attachment pictures (a card's saved answer names its board;
+  what is saved of a card without that answer goes too) and the board lists. Everything else stays.
+  No connection or an error answer deletes nothing. The same deletion runs at once when the
+  open board's stream sends `access.revoked` (see Live updates; `liveEvents.ts` tells the worker
+  and the page refetches, which closes the board). A purge or a forget bumps the generation, so an
+  answer for the board that was still on its way is not saved afterwards. No update for a revoked
+  board reaches the device: the stream ends at the first event after the loss (the access check
+  runs before every event, the loss itself sends `members.changed` or `board.deleted`), and the
+  worker saves only successful answers. A board the user was removed from while no stream was open
+  has no stream to end; its stream is refused on the next start.
+  The stream's access check reads after the event was delivered (so after its commit), which makes
+  the order safe without locking: an event that is sent committed before the access was revoked,
+  every later one finds it gone. What may stay, by the user's rule that what was readable before
+  the revocation may remain: that older content, including the titles of a revoked board's cards
+  in the saved links of a card that is still readable and in saved notifications.
+  What `forgetBoards` removes also covers the board's card covers and background photo (best
+  effort pictures; a photo another board still uses is saved again when that board is read).
+  The saved ids are collected from board answers and from saved cards (a card names its board),
+  and the worker compares paths as the server sees them (`/%61pi/...`), like its routing does. A
+  check whose answer comes after a purge (another user, a logout) deletes nothing, and the check
+  at activation does not hold up the activation.
 - **Logout offline.** The session cookie cannot be ended without the server, so the logout is
   marked pending (`pendingLogout.ts`) before the request goes out: the device is logged out and
   cleared first, then the request is sent with a 5 second limit, and on failure the mark stays
