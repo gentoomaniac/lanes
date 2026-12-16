@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
+	"github.com/gentoomaniac/lanes/pkg/emoji"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -41,6 +44,10 @@ func registerCardTools(server *mcp.Server, clients ClientSource) {
 	addTool(server, clients, "add_comment",
 		"Comment on a card (Markdown). Use it to report progress so that people see it in the card's history.",
 		false, addComment)
+	addTool(server, clients, "react",
+		"Add or remove your emoji reaction on a card, a comment of a card or a chat message (ids from get_card, post_chat_message). "+
+			"Use it as a light acknowledgement instead of a comment. Nobody is notified.",
+		false, react)
 }
 
 type searchCardsIn struct {
@@ -192,6 +199,7 @@ type getCardOut struct {
 	Due           string          `json:"due,omitempty"`
 	DueComplete   bool            `json:"due_complete,omitempty"`
 	Checklists    []checklistOut  `json:"checklists,omitempty"`
+	Reactions     []string        `json:"reactions,omitempty" jsonschema:"emoji with the people who reacted, for example '👍 2 (Ada, Bob)'"`
 	Comments      []commentOut    `json:"comments,omitempty"`
 	CommentsTotal int             `json:"comments_total"`
 	Links         []cardLinkOut   `json:"links,omitempty"`
@@ -217,6 +225,8 @@ type commentOut struct {
 	Body   string `json:"body"`
 	// Attachments are files added with the comment, as people see them under it.
 	Attachments []attachmentOut `json:"attachments,omitempty"`
+	// Reactions are shown like those of the card.
+	Reactions []string `json:"reactions,omitempty"`
 }
 
 type cardLinkOut struct {
@@ -283,9 +293,10 @@ func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
 	if maxComments <= 0 {
 		maxComments = defaultComments
 	}
+	out.Reactions = describeReactions(card.Reactions)
 	comments := card.Comments[max(0, len(card.Comments)-maxComments):]
 	for _, cm := range comments {
-		out.Comments = append(out.Comments, commentOut{ID: cm.ID, Author: cm.UserName, At: cm.CreatedAt, Body: cm.Body, Attachments: cm.Attachments})
+		out.Comments = append(out.Comments, commentOut{ID: cm.ID, Author: cm.UserName, At: cm.CreatedAt, Body: cm.Body, Attachments: cm.Attachments, Reactions: describeReactions(cm.Reactions)})
 	}
 	for _, l := range links {
 		out.Links = append(out.Links, cardLinkOut{
@@ -525,4 +536,52 @@ func addComment(ctx context.Context, c *Client, in addCommentIn) (idOut, error) 
 	var comment idOut
 	err := c.post(ctx, "/api/cards/"+in.CardID+"/comments", map[string]string{"body": in.Body}, &comment)
 	return comment, err
+}
+
+type reactIn struct {
+	Kind   string `json:"kind" jsonschema:"card, comment or chat_message"`
+	ID     string `json:"id" jsonschema:"id of the card, comment or chat message"`
+	Emoji  string `json:"emoji" jsonschema:"one emoji, for example 👍"`
+	Remove bool   `json:"remove,omitempty" jsonschema:"take your reaction back instead of adding it"`
+}
+
+type reactOut struct {
+	Reactions []string `json:"reactions" jsonschema:"all reactions of the item after the change"`
+}
+
+// reactPaths are the API paths of the items that take reactions, by the kind the tool names.
+var reactPaths = map[string]string{"card": "cards", "comment": "comments", "chat_message": "chat/messages"}
+
+func react(ctx context.Context, c *Client, in reactIn) (reactOut, error) {
+	collection, ok := reactPaths[in.Kind]
+	if !ok {
+		return reactOut{}, fmt.Errorf("kind %q is not card, comment or chat_message", in.Kind)
+	}
+	if err := requireID("id", in.ID); err != nil {
+		return reactOut{}, err
+	}
+	method := http.MethodPut
+	if in.Remove {
+		method = http.MethodDelete
+	}
+	emojiName, ok := emoji.Canonical(in.Emoji)
+	if !ok {
+		return reactOut{}, fmt.Errorf("emoji %q is not one emoji of the list", in.Emoji)
+	}
+	var groups []apiReaction
+	err := c.call(ctx, method, "/api/"+collection+"/"+in.ID+"/reactions/"+url.PathEscape(emojiName), nil, nil, &groups)
+	return reactOut{Reactions: describeReactions(groups)}, err
+}
+
+// describeReactions lists the groups as "👍 2 (Ada, Bob)".
+func describeReactions(groups []apiReaction) []string {
+	var lines []string
+	for _, group := range groups {
+		names := make([]string, len(group.Users))
+		for i, who := range group.Users {
+			names[i] = who.Name
+		}
+		lines = append(lines, fmt.Sprintf("%s %d (%s)", group.Emoji, group.Count, strings.Join(names, ", ")))
+	}
+	return lines
 }

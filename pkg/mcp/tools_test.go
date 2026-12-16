@@ -65,7 +65,27 @@ func TestToolsWorkflow(t *testing.T) {
 		t.Fatalf("get_board with list: %v", only)
 	}
 
-	tools.call("add_comment", obj{"card_id": cardID, "body": "Started"})
+	comment := tools.call("add_comment", obj{"card_id": cardID, "body": "Started"})
+	reacted := tools.call("react", obj{"kind": "comment", "id": str(comment, "id"), "emoji": "👍"})
+	tools.call("react", obj{"kind": "card", "id": cardID, "emoji": "🎉"})
+	message := tools.call("post_chat_message", obj{"board": "Roadmap", "body": "Docs are in progress"})
+	tools.call("react", obj{"kind": "chat_message", "id": str(message, "id"), "emoji": "👀"})
+	if fmt.Sprint(reacted["reactions"]) != "[👍 1 (ada)]" {
+		t.Fatalf("react: %v", reacted)
+	}
+	shown := tools.call("get_card", obj{"card_id": cardID})
+	if fmt.Sprint(shown["reactions"]) != "[🎉 1 (ada)]" || fmt.Sprint(list(shown, "comments")[0]["reactions"]) != "[👍 1 (ada)]" {
+		t.Fatalf("get_card does not show the reactions: %v", shown)
+	}
+	if failure := tools.fails("react", obj{"kind": "card", "id": cardID, "emoji": "ok"}); !strings.Contains(failure, "emoji") {
+		t.Fatalf("react with text: %q", failure)
+	}
+	if failure := tools.fails("react", obj{"kind": "board", "id": cardID, "emoji": "👍"}); !strings.Contains(failure, "not card") {
+		t.Fatalf("react to a board: %q", failure)
+	}
+	if removed := tools.call("react", obj{"kind": "comment", "id": str(comment, "id"), "emoji": "👍", "remove": true}); len(list(removed, "reactions")) != 0 {
+		t.Fatalf("react remove: %v", removed)
+	}
 	checklist := tools.call("add_checklist", obj{"card_id": cardID, "title": "Steps", "items": []string{"outline"}})
 	if fmt.Sprint(checklist["items"]) != "1" {
 		t.Fatalf("add_checklist: %v", checklist)
@@ -121,7 +141,6 @@ func TestToolsWorkflow(t *testing.T) {
 		t.Fatalf("list_due_cards with a bad date: %q", failure)
 	}
 
-	tools.call("post_chat_message", obj{"board": "Roadmap", "body": "Docs are in progress"})
 	tools.call("list_notifications", nil)
 
 	tools.call("rename_list", obj{"list": "To do", "board": "Roadmap", "title": "Backlog"})
@@ -160,6 +179,7 @@ func TestToolsRefuseBoardsTheUserCannotSee(t *testing.T) {
 		{"add_comment", obj{"card_id": cardID, "body": "hi"}},
 		{"create_list", obj{"board": boardID, "title": "Mine"}},
 		{"post_chat_message", obj{"board": boardID, "body": "hi"}},
+		{"react", obj{"kind": "card", "id": cardID, "emoji": "👍"}},
 	}
 	for _, attempt := range attempts {
 		failure := bobTools.fails(attempt.tool, attempt.args)
