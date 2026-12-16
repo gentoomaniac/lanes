@@ -312,3 +312,9 @@
    under it and are deleted with it. A comment's files are drafts, visible only to their uploader,
    until the comment is saved; unclaimed drafts are removed after a day. Reviewed by Sonnet and
    GPT 6.1 Sol.
+65. **Emoji reactions** (2026-12-16, the user's card "Emoticon reactions to cards and comments").
+   Cards, comments and chat messages take emoji reactions from the full Unicode emoji list: a
+   reaction bar under each with counts and who reacted, a picker with search, and a `react` tool in
+   the MCP server. Reacting needs write access; only readers of the item see its reactions. Display
+   names are now limited to 100 characters. Reviewed by Sonnet, GPT 6.1 Sol (three rounds) and
+   Claude Opus (standing in for Sol's last round).
