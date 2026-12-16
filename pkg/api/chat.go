@@ -321,7 +321,7 @@ func (s *Server) queryChatMessages(ctx context.Context, db querier, readerID, cl
 	if err != nil {
 		return nil, err
 	}
-	err = attachBotBadges(ctx, s.db, &readerID, messages, func(m *chatMessage) (string, **botBadge) {
+	err = attachBotBadges(ctx, db, &readerID, messages, func(m *chatMessage) (string, **botBadge) {
 		return m.UserID, &m.Bot
 	})
 	if err != nil {
@@ -389,7 +389,7 @@ func (s *Server) resolveChatRefs(ctx context.Context, db querier, readerID strin
 	for id := range knownUsers {
 		mentioned = append(mentioned, id)
 	}
-	badges, err := botBadgesOf(ctx, s.db, &readerID, mentioned)
+	badges, err := botBadgesOf(ctx, db, &readerID, mentioned)
 	if err != nil {
 		return err
 	}

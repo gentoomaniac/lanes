@@ -30,11 +30,7 @@ var readOnlyCallers = []string{
 // loader passes the identifier tx, unless it is in a function of readOnlyCallers.
 func TestMutationsAnswerFromTheirTransaction(t *testing.T) {
 	t.Parallel()
-	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, ".", func(info fs.FileInfo) bool { return !strings.HasSuffix(info.Name(), "_test.go") }, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	fset, pkgs := parseProductionFiles(t)
 	for _, pkg := range pkgs {
 		for _, file := range pkg.Files {
 			for _, decl := range file.Decls {
@@ -60,6 +56,71 @@ func TestMutationsAnswerFromTheirTransaction(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestFunctionsWithADatabaseParameterDoNotUseThePool keeps the loaders that are handed a
+// transaction (or the pool) on that handle: a nested read on the pool takes a second connection
+// while the transaction holds the first, and enough concurrent mutations then wait for each
+// other until the pool is empty. Functions and function literals count when a parameter is a
+// pgx.Tx or a querier, whatever its name; using any `.db` field inside them fails. Not covered:
+// a pool reached through another function that takes no database (a method that reads s.db
+// internally), and a transaction that is only captured by a closure.
+func TestFunctionsWithADatabaseParameterDoNotUseThePool(t *testing.T) {
+	t.Parallel()
+	fset, pkgs := parseProductionFiles(t)
+	for _, pkg := range pkgs {
+		for _, file := range pkg.Files {
+			ast.Inspect(file, func(n ast.Node) bool {
+				var params *ast.FieldList
+				switch fn := n.(type) {
+				case *ast.FuncDecl:
+					params = fn.Type.Params
+				case *ast.FuncLit:
+					params = fn.Type.Params
+				default:
+					return true
+				}
+				if !hasDatabaseParameter(params) {
+					return true
+				}
+				ast.Inspect(n, func(inner ast.Node) bool {
+					sel, ok := inner.(*ast.SelectorExpr)
+					if ok && sel.Sel.Name == "db" {
+						t.Errorf("%s: a function that takes its database as a parameter uses a pool (.db)", fset.Position(sel.Pos()))
+					}
+					return true
+				})
+				return true
+			})
+		}
+	}
+}
+
+func parseProductionFiles(t *testing.T) (*token.FileSet, map[string]*ast.Package) {
+	t.Helper()
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", func(info fs.FileInfo) bool { return !strings.HasSuffix(info.Name(), "_test.go") }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fset, pkgs
+}
+
+// hasDatabaseParameter is true when a parameter is a pgx.Tx or a querier.
+func hasDatabaseParameter(params *ast.FieldList) bool {
+	for _, field := range params.List {
+		switch typ := field.Type.(type) {
+		case *ast.Ident:
+			if typ.Name == "querier" {
+				return true
+			}
+		case *ast.SelectorExpr:
+			if pkg, ok := typ.X.(*ast.Ident); ok && pkg.Name == "pgx" && typ.Sel.Name == "Tx" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // calledName is the name of the function or method a call names.
