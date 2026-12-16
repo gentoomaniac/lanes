@@ -18,6 +18,11 @@ test("every team gets its own group after the personal pages", () => {
   );
 });
 
+test("the notifications page is one of the personal pages", () => {
+  const sections = settingsSections([], false);
+  assert.equal(currentSettingsItem(sections, "/settings/notifications")?.label, "Notifications");
+});
+
 test("only instance admins get the link to the server settings", () => {
   assert.equal(settingsSections([], false).some((section) => section.id === "admin"), false);
   const admin = settingsSections([], true).at(-1);

@@ -2295,7 +2295,19 @@ be read up on. The gap before: a chat message that raised a desktop notification
   reason (`400` for any other value), next to `unread=1`, `before` and `limit`. The page's filter
   groups are reasons: mentions, assigned/added, due, card updates on watched things (`watching`),
   chat. Reading marks stay own-only (`404` for another user's id).
-- **Retention.** 90 days, as before; the page says so at its end.
+- **The page** (`/settings/notifications`, "Notifications" in the personal group of the settings
+  sidebar; `NotificationsPage` in `web/src/notifications/`, linked from the bell panel's "View
+  all"). It lists the same entries as the panel, newest first, under a heading per day
+  (Today, Yesterday, the date), 30 per page with "Load more". Filters: one group at a time
+  (All, Mentions, Assigned and added, Due dates, Watched cards, Chat: the `reason` of the API)
+  and "Only show unread" (off, since the page is also the history). Each entry opens its card,
+  board, team or chat and marks itself read; a check button marks one read, "Mark all as read"
+  all. New notifications arrive on top through the `notification` frames (`followNotifications`
+  now allows several followers, so the bell and the page both follow), and the page reloads after
+  an interruption of the stream, keeping the entries that arrived live while it loaded (`liveEntries.ts`; a "Load more" answer of an outdated load is dropped). A read mark made in the bell or on the page reaches the other
+  through a window event (`readMarks.ts`). On a phone the filters wrap and the list is one
+  column. Not kept offline.
+- **Retention.** 90 days, as before; the page says so in its empty state and at the end of the list.
 
 ### Browser notifications
 
@@ -2817,6 +2829,7 @@ Built; sections of features that do not exist are not offered.
 - **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password, storage;
   the OIDC link returns here), `/settings/activity` (the changes I made, `GET /api/me/activity`,
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
+  `/settings/notifications` (the list of everything that concerns me, see "Personal notifications"),
   `/settings/preferences`, labelled "Settings" (appearance, colour theme, offline reading,
   notifications with the desktop notifications and auto-watch) and `/settings/applications` (API
   tokens, bots, and the Trello connection with Disconnect and a link to the import page). The

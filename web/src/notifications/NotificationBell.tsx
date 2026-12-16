@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
-import { formatAgo } from "../chat/time";
-import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { Popover } from "../components/Popover";
 import { followNotifications } from "../liveEvents";
-import { describe, entryPath } from "./describe";
+import { NOTIFICATIONS_PATH } from "../pages/settings/sections";
+import { entryPath } from "./describe";
+import { NotificationEntryRow } from "./NotificationEntryRow";
+import { announceRead, markedRead, onRead } from "./readMarks";
 import type { NotificationEntry, NotificationPage } from "./types";
 import "./notifications.css";
 
@@ -30,39 +31,6 @@ function EmptyState({ isFiltered }: { isFiltered: boolean }) {
       <p>{isFiltered ? "You're all caught up." : "Nothing yet."}</p>
       <p className="hint">{isFiltered ? "New notifications show up here as they happen." : "Watch cards and boards to hear about changes to them."}</p>
     </div>
-  );
-}
-
-function Entry({ entry, onOpen, onMarkRead }: { entry: NotificationEntry; onOpen: () => void; onMarkRead: () => void }) {
-  const { action, subject, suffix } = describe(entry);
-  return (
-    <li className={`notification-entry ${entry.is_read ? "" : "unread"}`}>
-      <button className="notification-main" onClick={onOpen}>
-        {entry.actor ? (
-          <Avatar name={entry.actor.name} color={entry.actor.avatar_color} url={entry.actor.avatar_url} />
-        ) : (
-          <span className="avatar avatar-md notification-system">
-            <Icon name="clock" size={16} />
-          </span>
-        )}
-        <span className="notification-text">
-          <span>
-            {entry.actor && <strong>{entry.actor.name} </strong>}
-            {action && `${action} `}
-            <strong>{subject}</strong>
-            {suffix && ` ${suffix}`}
-          </span>
-          <span className="hint">
-            {[entry.card && entry.board?.title, formatAgo(entry.created_at)].filter(Boolean).join(" · ")}
-          </span>
-        </span>
-      </button>
-      {!entry.is_read && (
-        <button className="icon-button" aria-label="Mark as read" title="Mark as read" onClick={onMarkRead}>
-          <Icon name="check" size={16} />
-        </button>
-      )}
-    </li>
   );
 }
 
@@ -99,6 +67,17 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
     });
   }, [loadUnread]);
 
+  // Read marks made on the notifications page.
+  useEffect(
+    () =>
+      onRead((mark) => {
+        setEntries((current) => current && markedRead(current, mark));
+        if (mark === "changed") setResyncs((count) => count + 1);
+        loadUnread();
+      }),
+    [loadUnread],
+  );
+
   useEffect(() => {
     if (!isOpen) return;
     setError("");
@@ -124,16 +103,16 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
 
   const markRead = (entry: NotificationEntry) => {
     if (entry.is_read) return;
-    setEntries((current) => current && current.map((other) => (other.id === entry.id ? { ...other, is_read: true } : other)));
+    setEntries((current) => current && markedRead(current, [entry.id]));
     setUnread((count) => Math.max(0, count - 1));
-    api.post(`/notifications/${entry.id}/read`).catch(() => loadUnread());
+    api.post(`/notifications/${entry.id}/read`).then(() => announceRead([entry.id]), () => loadUnread());
   };
 
   const markAllRead = () => {
     setIsMenuOpen(false);
-    setEntries((current) => current && current.map((entry) => ({ ...entry, is_read: true })));
+    setEntries((current) => current && markedRead(current, "all"));
     setUnread(0);
-    api.post("/notifications/read-all").catch(() => loadUnread());
+    api.post("/notifications/read-all").then(() => announceRead("all"), () => loadUnread());
   };
 
   const open = (entry: NotificationEntry, close: () => void) => {
@@ -194,7 +173,7 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
           {entries && entries.length > 0 && (
             <ul className="notification-list">
               {entries.map((entry) => (
-                <Entry key={entry.id} entry={entry} onOpen={() => open(entry, close)} onMarkRead={() => markRead(entry)} />
+                <NotificationEntryRow key={entry.id} entry={entry} onOpen={() => open(entry, close)} onMarkRead={() => markRead(entry)} />
               ))}
             </ul>
           )}
@@ -203,6 +182,9 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
               Load more
             </button>
           )}
+          <Link className="button wide" to={NOTIFICATIONS_PATH} onClick={close}>
+            View all
+          </Link>
         </div>
       )}
     </Popover>

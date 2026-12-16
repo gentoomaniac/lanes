@@ -13,6 +13,7 @@ export interface SettingsSection {
 
 export const PROFILE_PATH = "/settings/profile";
 export const PREFERENCES_PATH = "/settings/preferences";
+export const NOTIFICATIONS_PATH = "/settings/notifications";
 
 /** The pages of one team; the team page's old address /t/<id> leads to the first. */
 export const teamPath = (teamId: string, page: "boards" | "members" | "settings" = "boards") => `/settings/teams/${teamId}/${page}`;
@@ -26,6 +27,7 @@ export function settingsSections(teams: Team[], isAdmin: boolean): SettingsSecti
       items: [
         { path: PROFILE_PATH, label: "Profile" },
         { path: "/settings/activity", label: "Activity" },
+        { path: NOTIFICATIONS_PATH, label: "Notifications" },
         { path: PREFERENCES_PATH, label: "Settings" },
         { path: "/settings/applications", label: "Applications" },
       ],

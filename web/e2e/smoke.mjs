@@ -1563,6 +1563,72 @@ try {
   await otherPage.setViewport({ width: 1280, height: 800 });
   await apiSend("PATCH", "/me", { theme: "system" }, otherPage);
 
+  step("notifications page: grouped by day, filtered, live, read one by one, linked from the bell");
+  const notificationsReturnUrl = otherPage.url();
+  const unreadOnServer = () => otherPage.evaluate(async () => (await (await fetch("/api/notifications/unread-count")).json()).unread);
+  const entryCount = (selector = "") => otherPage.$$eval(`.notifications-day .notification-entry${selector}`, (entries) => entries.length);
+  const waitForEntries = (selector, count) =>
+    otherPage.waitForFunction((selector, count) => document.querySelectorAll(`.notifications-day .notification-entry${selector}`).length === count, { timeout: 5000 }, selector, count);
+  const pickGroup = (label) =>
+    otherPage.evaluate((label) => [...document.querySelectorAll(".notifications-filters button")].find((el) => el.textContent === label)?.click(), label);
+
+  await otherPage.click(".bell-button");
+  await otherPage.waitForSelector(".notification-panel");
+  await otherPage.evaluate(() => [...document.querySelectorAll(".notification-panel a")].find((el) => el.textContent === "View all")?.click());
+  await otherPage.waitForSelector(".notifications-page .notifications-day .notification-entry");
+  if (new URL(otherPage.url()).pathname !== "/settings/notifications") problems.push(`notifications page: "View all" went to ${otherPage.url()}`);
+  if ((await otherPage.$eval(".notifications-day h2", (el) => el.textContent)) !== "Today") problems.push("notifications page: the newest day is not called Today");
+  if ((await entryCount()) < 2 || (await entryCount(".unread")) !== 1) problems.push(`notifications page: ${await entryCount()} entries, ${await entryCount(".unread")} unread, expected the two comments with one unread`);
+  await otherPage.screenshot({ path: `${shotsDir}/15e-notifications-page.png` });
+
+  await pickGroup("Chat");
+  await otherPage.waitForFunction(() => document.querySelector(".notifications-page")?.textContent.includes("Nothing here yet"), { timeout: 5000 });
+  if (!(await otherPage.$eval(".notifications-page", (el) => el.textContent.includes("90 days")))) problems.push("notifications page: the empty state does not mention the 90 days");
+  await pickGroup("Watched cards");
+  await waitForEntries("", 2);
+  await pickGroup("All");
+  await otherPage.click(".notifications-toolbar input");
+  await waitForEntries("", 1);
+  await otherPage.click(".notifications-toolbar input");
+  await waitForEntries("", 4);
+
+  // A new notification arrives live; reading it one by one leaves the bell with the one unread entry the next step expects.
+  await apiSend("POST", `/cards/${watchedCard.id}/comments`, { body: "Seen on the page" });
+  await waitForEntries(".unread", 2);
+  await otherPage.click(".notifications-day .notification-entry .icon-button");
+  await waitForEntries(".unread", 1);
+  await waitForBadge("1");
+  if ((await unreadOnServer()) !== 1) problems.push("notifications page: marking one entry read did not reach the server");
+
+  // A chat message reaches someone who asked for all of them, live, and is found under Chat.
+  await apiSend("PATCH", "/me/notification-settings", { browser_chat_messages: true }, otherPage);
+  await apiSend("POST", `/chat/channels/${sprintChannel.id}/messages`, { body: "Standup in five" });
+  await waitForEntries(".unread", 2);
+  await pickGroup("Chat");
+  await waitForEntries("", 1);
+  const chatEntry = await otherPage.$eval(".notifications-day .notification-entry", (el) => el.textContent);
+  if (!chatEntry.includes("wrote in the chat of") || !chatEntry.includes("Standup in five")) problems.push(`notifications page: the chat entry reads "${chatEntry}"`);
+  // Reading the channel in the chat (panel open) reads its notifications: the row and the badge follow.
+  await waitForBadge("2");
+  if (!(await otherPage.$(".chat-panel:not([hidden])"))) await otherPage.click(".chat-rail-button");
+  await otherPage.waitForSelector(".chat-panel:not([hidden])");
+  await otherPage.evaluate(() => [...document.querySelectorAll(".chat-channel")].find((el) => el.textContent.includes("Sprint board"))?.click());
+  await waitForEntries(".unread", 0);
+  await waitForBadge("1");
+  await otherPage.click('.chat-panel [aria-label="Close chat"]');
+  await apiSend("PATCH", "/me/notification-settings", { browser_chat_messages: false }, otherPage);
+  await pickGroup("All");
+  await waitForBadge("1");
+
+  await otherPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await otherPage.waitForSelector(".notifications-page .notification-entry");
+  const overflow = await otherPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (overflow > 0) problems.push(`notifications page: scrolls sideways on a phone (${overflow}px)`);
+  await otherPage.screenshot({ path: `${shotsDir}/15f-notifications-page-phone.png` });
+  await otherPage.setViewport({ width: 1280, height: 800 });
+  await otherPage.goto(notificationsReturnUrl);
+  await otherPage.waitForSelector(".board-page");
+
   step("browser notifications: off until enabled, one tab shows them, another takes over");
   // Headless Chrome shows no system notifications; a stand-in records them. The browser context
   // is a secure one (127.0.0.1), so the app takes it for the real thing.
@@ -2255,6 +2321,7 @@ try {
   if (!(await page.$('nav[aria-label="Settings"]'))) problems.push("settings: the sidebar is not a labelled nav landmark");
   const pages = [
     ["/settings/activity", "Activity"],
+    ["/settings/notifications", "Notifications"],
     ["/settings/preferences", "Settings"],
     ["/settings/applications", "Applications"],
     [`/settings/teams/${platformId}/boards`, "Platform"],
