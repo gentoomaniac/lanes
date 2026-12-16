@@ -1983,13 +1983,13 @@ try {
   if ((await visibilityNow()) !== "members") problems.push("visibility: cancelling the dialog still changed the board");
 
   // Switching to a touch viewport reloads the page, so the phone shot opens the dialog again.
-  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await page.waitForSelector('.board-header [title="Change visibility"]');
   await page.click('.chat-panel [aria-label="Close chat"]'); // it covers the page on phones
   await chooseInHeader("Anyone with the link");
   await shot("09c-visibility-confirm-phone");
   await page.keyboard.press("Escape");
-  await page.setViewport({ width: 1280, height: 800 });
+  await switchViewport({ width: 1280, height: 800 });
   await page.waitForSelector('.board-header [title="Change visibility"]');
 
   await chooseInHeader("Public: everybody with an account");
