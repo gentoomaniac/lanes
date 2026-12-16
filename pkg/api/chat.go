@@ -27,6 +27,7 @@ const (
 var (
 	cardRefPattern = regexp.MustCompile(`#card:(` + uuidPattern + `)`)
 	userRefPattern = regexp.MustCompile(`@user:(` + uuidPattern + `)`)
+	anyRefPattern  = regexp.MustCompile(cardRefPattern.String() + `|` + userRefPattern.String())
 )
 
 // chatChannel is a channel the user can read. Name is the team's name or the board's title;
@@ -632,10 +633,13 @@ func chatExcerpt(ctx context.Context, tx pgx.Tx, body string) (string, error) {
 			return "", err
 		}
 	}
-	text := userRefPattern.ReplaceAllStringFunc(body, func(ref string) string {
-		return "@" + cmp.Or(names[strings.TrimPrefix(ref, "@user:")], "unknown user")
+	// One pass over the body: a replaced name that looks like a reference is not read as one.
+	text := anyRefPattern.ReplaceAllStringFunc(body, func(ref string) string {
+		if id, isUser := strings.CutPrefix(ref, "@user:"); isUser {
+			return "@" + cmp.Or(names[id], "unknown user")
+		}
+		return "a card"
 	})
-	text = cardRefPattern.ReplaceAllString(text, "a card")
 	if runes := []rune(text); len(runes) > chatExcerptRunes {
 		text = string(runes[:chatExcerptRunes]) + "…"
 	}

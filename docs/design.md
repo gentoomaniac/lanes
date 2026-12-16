@@ -2565,7 +2565,8 @@ be read up on. The gap before: a chat message that raised a desktop notification
   and reader would flood the list and the badge; mentions are in the list regardless. The
   switch is both "list them" and "show them as desktop notifications", so what fires a popup is
   always in the list. The excerpt (first 140 characters, Markdown kept, `@user:` as the name,
-  card references as "a card" because titles follow card access) is stored in
+  card references as "a card" because titles follow card access; one pass, so a name that looks
+  like a reference stays text) is stored in
   `activity.data.excerpt` when the message is sent and is **not updated when the message is
   edited**. The `chat_message` activity row is only written when some other user has the switch
   on, is not read by any feed (`chat_message_id` set) and is deleted with its notifications after
