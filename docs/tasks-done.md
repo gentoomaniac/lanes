@@ -266,3 +266,11 @@
    Cards, Settings, Applications) and per team Boards, Members, Settings; a phone menu at narrow
    widths; old team links redirect. New `GET /api/me/activity` and `GET /api/me/cards` follow
    board access and the activity setting. Reviewed by Sonnet and GPT 6.1 Sol (endpoints).
+58. **Instance audit log** (2026-12-16, the user's request: "an audit log so that you can see
+   recent activity", with setting changes). `audit_log` rows in the action's transaction:
+   logins and failures, logouts, sudo, sign-ups, passwords, tokens, bots, OIDC links, invites,
+   admin actions and every server, board, team and account setting change with old and new
+   value (secrets only as "changed"). Failed logins keep the account or "unknown email" and the
+   client address, never typed text. Admin "Audit log" tab with filters and paging; retention
+   365 days by default (changing it needs sudo), cleaned hourly in batches. Reviewed by Sonnet
+   and GPT 6.1 Sol (four rounds).
