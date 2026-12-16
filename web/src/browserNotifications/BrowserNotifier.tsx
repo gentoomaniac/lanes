@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { api } from "../api";
 import { keepOpenWhenHidden, observeFrames } from "../liveEvents";
 import { OPEN_CHAT_EVENT } from "../notifications/NotificationBell";
 import type { NotificationSettings } from "../notifications/types";
+import { useLoad } from "../useLoad";
 import { electLeader } from "./leader";
 import { isWanted, kindOfEntry, textOfEntry, type NotificationText } from "./policy";
 import { canShowNotifications, SETTINGS_CHANNEL } from "./support";
@@ -16,17 +16,16 @@ const isTabHidden = () => document.visibilityState === "hidden";
  */
 export function BrowserNotifier() {
   const navigate = useNavigate();
-  const [settings, setSettings] = useState<NotificationSettings | null>(null);
+  const { data: settings, setData: setSettings } = useLoad<NotificationSettings>(canShowNotifications() ? "/me/notification-settings" : null);
   const [isLeader, setIsLeader] = useState(false);
   const isOn = canShowNotifications() && !!settings?.browser_notifications;
 
   useEffect(() => {
     if (!canShowNotifications()) return;
-    api.get<NotificationSettings>("/me/notification-settings").then(setSettings, () => {});
     const channel = new BroadcastChannel(SETTINGS_CHANNEL);
     channel.onmessage = (message) => setSettings(message.data);
     return () => channel.close();
-  }, []);
+  }, [setSettings]);
 
   useEffect(() => (isOn ? electLeader(navigator.locks, setIsLeader) : undefined), [isOn]);
   useEffect(() => {
