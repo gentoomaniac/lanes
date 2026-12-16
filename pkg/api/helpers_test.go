@@ -408,8 +408,7 @@ func (f boardFixture) addCard(listID, title string) string {
 func (f boardFixture) cardTitles(listID string) []string {
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
 	titles := []string{}
-	for _, c := range objsOf(f.owner.t, view, "cards") {
-		card := c
+	for _, card := range objsOf(f.owner.t, view, "cards") {
 		if card["list_id"] == listID {
 			titles = append(titles, strOf(f.owner.t, card, "title"))
 		}
