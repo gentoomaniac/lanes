@@ -4,6 +4,7 @@ import type { Attachment, CardDetail } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
 import { useConfirm } from "../../components/Confirm";
+import { deletedFileLabel } from "../../deletedFiles";
 
 type SetCard = (update: (card: CardDetail) => CardDetail) => void;
 
@@ -80,9 +81,12 @@ export function CardAttachments({ card, setCard, uploads, onChooseFiles, onSetCo
       });
       if (!confirmed) return;
       await api.delete(`/attachments/${attachment.id}`);
+      // A file stays as a placeholder; deleting the placeholder removes it.
+      const without = (files: Attachment[]) => files.filter((existing) => existing.id !== attachment.id);
+      const asDeleted = (files: Attachment[]) => files.map((existing) => (existing.id === attachment.id ? { ...existing, is_deleted: true, size_bytes: 0 } : existing));
       setCard((current) => ({
         ...current,
-        attachments: current.attachments.filter((existing) => existing.id !== attachment.id),
+        attachments: (attachment.is_deleted ? without : asDeleted)(current.attachments),
         cover_attachment_id: current.cover_attachment_id === attachment.id ? null : current.cover_attachment_id,
       }));
     });
@@ -102,6 +106,22 @@ export function CardAttachments({ card, setCard, uploads, onChooseFiles, onSetCo
           const url = `/api/attachments/${attachment.id}`;
           const isImage = IMAGE_TYPES.includes(attachment.content_type);
           const isCover = card.cover_attachment_id === attachment.id;
+          if (attachment.is_deleted) {
+            return (
+              <li key={attachment.id} className="attachment-row">
+                <div className="attachment-info">
+                  <span className="deleted-file">{deletedFileLabel(attachment.content_type, attachment.filename)}</span>
+                  {canEdit && (
+                    <span className="attachment-buttons">
+                      <button className="button" onClick={() => void remove(attachment)}>
+                        Remove
+                      </button>
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          }
           return (
             <li key={attachment.id} className="attachment-row">
               <a className="attachment-thumb" href={url} download={attachment.filename} aria-label={`Download ${attachment.filename}`}>

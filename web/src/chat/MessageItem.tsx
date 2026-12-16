@@ -59,13 +59,13 @@ export function MessageItem({ message, members, canWrite, onOpenThread, onChange
             channelId={message.channel_id}
             members={members}
             placeholder="Edit message"
-            initial={{ body: message.body, refs: message.refs, files: message.files ?? [] }}
+            initial={{ body: message.body, refs: message.refs, files: (message.files ?? []).filter((file) => !file.is_deleted) }}
             autoFocus
             onSubmit={async (body, fileIds) => {
               onChanged(await api.patch<ChatMessage>(`/chat/messages/${message.id}`, { body, file_ids: fileIds }));
               setIsEditing(false);
             }}
-            onFileRemoved={(removed) => onChanged({ ...message, files: (message.files ?? []).filter((file) => file.id !== removed.id) })}
+            onFileRemoved={(removed) => onChanged({ ...message, files: (message.files ?? []).map((file) => (file.id === removed.id ? { ...file, is_deleted: true, size_bytes: 0 } : file)) })}
             onCancel={() => setIsEditing(false)}
           />
         ) : (

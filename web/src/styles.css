@@ -278,6 +278,17 @@ label input {
   flex: 1;
 }
 
+/* Stands where a deleted file was: in a comment, a message, a description or the attachment list. */
+.deleted-file {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-style: italic;
+}
+
 .row {
   display: flex;
   align-items: center;

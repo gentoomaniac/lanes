@@ -33,7 +33,7 @@ export function CommentEditor({ item, cardId, onSaved, onCancel, removeFile, onF
       <textarea aria-label="Edit comment" rows={3} value={body} autoFocus onChange={(e) => setBody(e.target.value)} {...uploads.fieldProps} onKeyDown={onSubmitShortcut(save)} />
       {uploads.status}
       <CommentFiles
-        attachments={[...(item.attachments ?? []), ...drafts]}
+        attachments={[...(item.attachments ?? []).filter((file) => !file.is_deleted), ...drafts]}
         onDelete={(file) =>
           removeFile(file, () => {
             forget(file.id);

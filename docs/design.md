@@ -2437,6 +2437,13 @@ Asked for by the user on 2026-12-16 ("how can a user clean up their files?"): th
   access, the library's managers for a photo), so the page never offers more than the card, chat
   or photo picker does; for a place the user cannot read, the uploader may delete the file, which
   is the one right this page adds.
+- **Placeholders in the web app.** The attachment list, a comment's files and a message's files
+  show `is_deleted` files as a dashed "Deleted image: name" / "Deleted file: name" note
+  (`deletedFileLabel`). Markdown text (descriptions, comments, messages) that embeds the file as
+  an image would show a broken image: `Markdown` catches the failed load of a file URL, asks it
+  with a `HEAD` request and, when the answer is `410`, puts the note in the image's place with
+  the name from the text's alt text; any other failure is left as it was. A link to a deleted
+  file is not rewritten; following it shows the `410` message.
 - **Delete.** `DELETE /api/me/files/{source}/{id}` (`source` as in the list: `attachment`,
   `chat_file`, `background_photo`) deletes one of the caller's own files. It runs the list's own
   `can_delete` test inside the transaction (`requireMyFileDeletable`), under the locks of the
@@ -3818,8 +3825,8 @@ Built; sections of features that do not exist are not offered.
   page per route: `/admin/overview` (`/admin` redirects here), `general`, `email`, `sso`, `users`,
   `boards`, `link-types` and `audit-log` (`adminSections`). They were segmented tabs on one
   page before; the page's name is the h1 of each.
-- **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password, storage;
-  the OIDC link returns here), `/settings/activity` (the changes I made, `GET /api/me/activity`,
+- **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password; the OIDC link returns here),
+  `/settings/storage` (the quota and the user's files, see "Storage page and my files"), `/settings/activity` (the changes I made, `GET /api/me/activity`,
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
   `/settings/notifications` (the list of everything that concerns me, see "Personal notifications"),
   `/settings/preferences`, labelled "Settings" (appearance, colour theme, offline reading,

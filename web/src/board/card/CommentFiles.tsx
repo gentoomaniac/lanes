@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { deletedFileLabel } from "../../deletedFiles";
 import { formatBytes } from "../../formatBytes";
 import type { Attachment } from "../../types";
 import { IMAGE_TYPES } from "./CardAttachments";
@@ -16,6 +17,13 @@ export function CommentFiles({ attachments, onDelete }: CommentFilesProps) {
     <ul className="comment-files">
       {attachments.map((attachment) => {
         const url = `/api/attachments/${attachment.id}`;
+        if (attachment.is_deleted) {
+          return (
+            <li key={attachment.id} className="comment-file">
+              <span className="deleted-file">{deletedFileLabel(attachment.content_type, attachment.filename)}</span>
+            </li>
+          );
+        }
         return (
           <li key={attachment.id} className="comment-file">
             {IMAGE_TYPES.includes(attachment.content_type) ? (

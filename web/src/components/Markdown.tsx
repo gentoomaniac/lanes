@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import { replaceDeletedImage } from "../deletedFiles";
 import { markdownSanitizer } from "./markdownSanitizer";
 import { renderMarkdown } from "./renderMarkdown";
 
@@ -14,5 +15,5 @@ export function Markdown({ source, decorate }: MarkdownProps) {
   const root = document.createElement("div");
   root.append(sanitize(renderMarkdown(source)));
   decorate?.(root);
-  return <div className="markdown" dangerouslySetInnerHTML={{ __html: root.innerHTML }} />;
+  return <div className="markdown" onErrorCapture={(event) => void replaceDeletedImage(event)} dangerouslySetInnerHTML={{ __html: root.innerHTML }} />;
 }

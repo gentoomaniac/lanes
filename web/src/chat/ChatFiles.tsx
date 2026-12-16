@@ -1,3 +1,4 @@
+import { deletedFileLabel } from "../deletedFiles";
 import { formatBytes } from "../formatBytes";
 import { Icon } from "../components/Icon";
 import type { ChatFile } from "./types";
@@ -23,7 +24,9 @@ export function MessageFiles({ files }: { files: ChatFile[] }) {
     <ul className="chat-files">
       {files.map((file) => (
         <li key={file.id}>
-          {IMAGE_TYPES.has(file.content_type) ? (
+          {file.is_deleted ? (
+            <span className="deleted-file">{deletedFileLabel(file.content_type, file.filename)}</span>
+          ) : IMAGE_TYPES.has(file.content_type) ? (
             <a href={chatFileUrl(file)} target="_blank" rel="noopener noreferrer" title={file.filename}>
               <img className="chat-thumbnail" src={chatFileUrl(file)} alt={file.filename} loading="lazy" />
             </a>
