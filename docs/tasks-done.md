@@ -459,3 +459,5 @@
 98. **Archive button on the board** (2026-12-16, user ask). A round button in the board's lower right corner opens the archive panel, hidden while a side panel is open. Reviewed by Haiku.
 
 99. **Split long handlers and mixed files** (2026-12-17, code-quality review area 5). patchUser, deleteTeam, createBoard, patchCard and login split into steps; oidc.go, link_previews.go, events.go and auth.go split by concern (profile endpoints in profile.go); behaviour, messages and lock plans unchanged. Reviewed by Sonnet and Sol.
+
+100. **Split the e2e suite** (2026-12-17, code-quality review area 4). smoke.mjs split into 14 step modules (81 steps) with a runner, `needs` between steps and `E2E_STEPS` filtering; one helper module for smoke, ci-smoke and readme-shots; expected errors scoped to the step that causes them; 67 sleeps replaced by waits for the result (e2e about 15% faster). Reviewed by Sonnet.
