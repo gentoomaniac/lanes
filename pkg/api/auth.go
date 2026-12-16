@@ -37,7 +37,11 @@ type user struct {
 	Theme       string  `json:"theme" enum:"system,light,dark"`
 	// ColorTheme is the user's own colour theme (see theme.go); empty follows the instance default.
 	ColorTheme string `json:"color_theme"`
-	IsAdmin    bool   `json:"is_admin"`
+	// UseBoardThemes lets a board's own colour theme replace ColorTheme while its page is open.
+	UseBoardThemes bool `json:"use_board_themes"`
+	// ShowBoardBackgrounds off shows the plain page background instead of a board's colour or photo.
+	ShowBoardBackgrounds bool `json:"show_board_backgrounds"`
+	IsAdmin              bool `json:"is_admin"`
 	// IsBot marks an account that only exists for API tokens, see bots.go.
 	IsBot     bool      `json:"is_bot"`
 	CreatedAt time.Time `json:"created_at"`
@@ -57,12 +61,12 @@ const noPasswordHash = "!"
 const hasPasswordSQL = `password_hash <> '` + noPasswordHash + `'`
 
 // userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn. Scan it with user.scanTargets.
-var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme`
+var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme, use_board_themes, show_board_backgrounds`
 
 // scanTargets are the fields userColumns selects, in its order: the one place that keeps a
 // query of userColumns and its Scan in step. Append the targets of extra columns after them.
 func (u *user) scanTargets() []any {
-	return []any{&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme}
+	return []any{&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme, &u.UseBoardThemes, &u.ShowBoardBackgrounds}
 }
 
 func scanUser(row pgx.Row) (*user, error) {
@@ -393,12 +397,14 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request, me *user) error {
 }
 
 type patchMeRequest struct {
-	Name            *string `json:"name"`
-	Theme           *string `json:"theme" enum:"system,light,dark"`
-	ColorTheme      *string `json:"color_theme" doc:"A colour theme string (a preset id or 2 or 3 #rrggbb colours); empty goes back to the instance default."`
-	AvatarColor     *string `json:"avatar_color"`
-	Password        *string `json:"password"`
-	CurrentPassword string  `json:"current_password"`
+	Name                 *string `json:"name"`
+	Theme                *string `json:"theme" enum:"system,light,dark"`
+	ColorTheme           *string `json:"color_theme" doc:"A colour theme string (a preset id or 2 or 3 #rrggbb colours); empty goes back to the instance default."`
+	UseBoardThemes       *bool   `json:"use_board_themes" doc:"Off: a board's own colour theme never replaces mine."`
+	ShowBoardBackgrounds *bool   `json:"show_board_backgrounds" doc:"Off: boards show the plain page background instead of their colour or photo."`
+	AvatarColor          *string `json:"avatar_color"`
+	Password             *string `json:"password"`
+	CurrentPassword      string  `json:"current_password"`
 }
 
 func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -468,9 +474,10 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 			`UPDATE users SET name = coalesce($2, name), theme = coalesce($3, theme),
 			        avatar_color = coalesce($4, avatar_color), password_hash = coalesce($5, password_hash),
 			        must_change_password = must_change_password AND $5::text IS NULL,
-			        color_theme = coalesce($6, color_theme)
+			        color_theme = coalesce($6, color_theme), use_board_themes = coalesce($7, use_board_themes),
+			        show_board_backgrounds = coalesce($8, show_board_backgrounds)
 			 WHERE id = $1 RETURNING `+userColumns,
-			me.ID, body.Name, body.Theme, body.AvatarColor, newHash, body.ColorTheme))
+			me.ID, body.Name, body.Theme, body.AvatarColor, newHash, body.ColorTheme, body.UseBoardThemes, body.ShowBoardBackgrounds))
 		if err != nil || newHash == nil {
 			return err
 		}
