@@ -16,7 +16,6 @@ The queue is empty; the next tasks come from the user or the "Later" ideas.
   labels, due dates and descriptions over the GraphQL API, outbound only; members and comments
   stay internal; mirroring a non-public board asks for confirmation. Later: issues and comments
   back from GitHub. Same sync engine as linked Trello boards.
-- Calendar and table views, workspace-wide views
 - Board and card templates
 - Personal inbox, automation rules
 - Chat reactions, chat attachments, typing indicators (user wants them, 2026-12-15)
