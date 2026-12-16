@@ -37,9 +37,9 @@ func newSecretFixture(t *testing.T) secretFixture {
 }
 
 func (f secretFixture) summary(c *client, card string) obj {
-	for _, candidate := range c.expect(http.StatusOK, "GET", f.openCardsViewURL, nil)["cards"].([]any) {
-		if candidate.(obj)["id"] == card {
-			return candidate.(obj)
+	for _, candidate := range objsOf(c.t, c.expect(http.StatusOK, "GET", f.openCardsViewURL, nil), "cards") {
+		if candidate["id"] == card {
+			return candidate
 		}
 	}
 	f.e.t.Fatalf("card %s not on the board", card)
@@ -65,7 +65,7 @@ func TestBlockedCountsCardsTheReaderCannotRead(t *testing.T) {
 		t.Fatalf("card detail: %v", got)
 	}
 	links := f.bob.expectList(http.StatusOK, "GET", "/api/cards/"+f.visible+"/links", nil)
-	if other := links[0]["other"].(obj); len(other) != 1 || other["hidden"] != true {
+	if other := objOf(t, links[0], "other"); len(other) != 1 || other["hidden"] != true {
 		t.Fatalf("placeholder carries more than hidden: %v", other)
 	}
 }
@@ -90,7 +90,7 @@ func TestLinkTypeCountsOnlyShowWhatTheViewerMayKnow(t *testing.T) {
 	t.Parallel()
 	f := newSecretFixture(t)
 	countOf := func(c *client, path string) float64 {
-		return typeNamed(t, c.expectList(http.StatusOK, "GET", path, nil), "blocks")["link_count"].(float64)
+		return numOf(t, typeNamed(t, c.expectList(http.StatusOK, "GET", path, nil), "blocks"), "link_count")
 	}
 
 	// ada is the instance admin: one link, on a board bob cannot see and one he can.

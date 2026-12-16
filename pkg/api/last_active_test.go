@@ -39,7 +39,7 @@ func TestLastActiveIsWrittenAtMostOncePerInterval(t *testing.T) {
 		t.Helper()
 		for _, u := range admin.expectList(http.StatusOK, "GET", "/api/admin/users", nil) {
 			if u["id"] == bob.id {
-				at, err := time.Parse(time.RFC3339Nano, u["last_active_at"].(string))
+				at, err := time.Parse(time.RFC3339Nano, strOf(t, u, "last_active_at"))
 				if err != nil {
 					t.Fatal(err)
 				}

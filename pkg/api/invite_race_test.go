@@ -22,7 +22,7 @@ func TestRevokingATeamInviteWhileSomeoneRegistersWithIt(t *testing.T) {
 
 	for round := range 10 {
 		invite := bob.expect(http.StatusCreated, "POST", "/api/invites", obj{"team_id": team, "max_uses": 2})
-		token := invite["token"].(string)
+		token := strOf(t, invite, "token")
 		name := fmt.Sprintf("newcomer%d", round)
 
 		var wg sync.WaitGroup
@@ -48,8 +48,8 @@ func TestRevokingATeamInviteWhileSomeoneRegistersWithIt(t *testing.T) {
 		}
 		wantMember := registerStatus == http.StatusCreated
 		isMember := false
-		for _, member := range bob.expect(http.StatusOK, "GET", "/api/teams/"+team, nil)["members"].([]any) {
-			if member.(obj)["email"] == name+"@example.com" {
+		for _, member := range objsOf(t, bob.expect(http.StatusOK, "GET", "/api/teams/"+team, nil), "members") {
+			if member["email"] == name+"@example.com" {
 				isMember = true
 			}
 		}

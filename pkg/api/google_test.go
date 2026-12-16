@@ -38,7 +38,7 @@ func TestGoogleLoginCreatesAnAccountKeyedByTheIssuer(t *testing.T) {
 	e := newGoogleEnv(t, config.Config{})
 	e.register("admin")
 
-	providers := e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil)["login_providers"].([]any)
+	providers := listOf(t, e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil), "login_providers")
 	if len(providers) != 1 || providers[0].(obj)["id"] != "google" || providers[0].(obj)["name"] != "Google" {
 		t.Fatalf("login providers: %v", providers)
 	}
@@ -73,7 +73,7 @@ func TestGoogleLoginCreatesAnAccountKeyedByTheIssuer(t *testing.T) {
 	if status = b.do("POST", "/api/me/sudo/oidc", obj{"next": "/b/1", "provider": "google"}, &out); status != http.StatusOK {
 		t.Fatalf("re-authentication with Google: status %d", status)
 	}
-	authURL = out["url"].(string)
+	authURL = strOf(t, out, "url")
 	if !strings.Contains(authURL, "prompt=login") {
 		t.Fatalf("the re-authentication must ask for a fresh sign-in: %s", authURL)
 	}
@@ -120,7 +120,7 @@ func TestGoogleLinkFromTheProfileAndUnlink(t *testing.T) {
 	if got := e.callback(t, alice, e.authorize(t, alice, authURL, loginOptions{})); got != "/b/1?oidc_notice=linked" {
 		t.Fatalf("link redirected to %q", got)
 	}
-	identities := alice.expect(http.StatusOK, "GET", "/api/me/identities", nil)["identities"].([]any)
+	identities := listOf(t, alice.expect(http.StatusOK, "GET", "/api/me/identities", nil), "identities")
 	if len(identities) != 1 || identities[0].(obj)["provider"] != "google" || identities[0].(obj)["name"] != "Google" ||
 		identities[0].(obj)["is_current"] != true || identities[0].(obj)["can_confirm_identity"] != true {
 		t.Fatalf("identities: %v", identities)
@@ -166,7 +166,7 @@ func TestGoogleSettingsNeverShowTheSecretAndEnvironmentWins(t *testing.T) {
 	fixed := newGoogleEnv(t, config.Config{})
 	fixedAdmin := fixed.register("admin")
 	settings := fixedAdmin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)
-	if len(settings["google_env_fields"].([]any)) != 2 || settings["google_client_secret_set"] != true {
+	if len(listOf(t, settings, "google_env_fields")) != 2 || settings["google_client_secret_set"] != true {
 		t.Fatalf("settings: %v", settings)
 	}
 	fixedAdmin.expectStatus(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"google_client_id": "x"})
@@ -192,7 +192,7 @@ func TestGoogleAndTheGenericProviderKeepSeparateIdentities(t *testing.T) {
 	if one["id"] == two["id"] {
 		t.Fatal("two providers share an account through the same subject")
 	}
-	if providers := e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil)["login_providers"].([]any); len(providers) != 2 {
+	if providers := listOf(t, e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil), "login_providers"); len(providers) != 2 {
 		t.Fatalf("login providers: %v", providers)
 	}
 }

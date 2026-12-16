@@ -34,9 +34,9 @@ func TestChatMessagesAreListedOnlyForThoseWhoAskedForThem(t *testing.T) {
 	e.expectKinds(f.outsider)            // not in the channel
 	e.expectKinds(f.cy)                  // did not ask
 	entry := notificationsOf(f.bob, "")[0]
-	data := entry["data"].(obj)
-	if entry["reason"] != "chat" || entry["channel_id"] != f.teamChannel || entry["actor"].(obj)["name"] != "ada" ||
-		entry["team"].(obj)["title"] != "Crew" || data["excerpt"] != "hello team, see a card" {
+	data := objOf(t, entry, "data")
+	if entry["reason"] != "chat" || entry["channel_id"] != f.teamChannel || objOf(t, entry, "actor")["name"] != "ada" ||
+		objOf(t, entry, "team")["title"] != "Crew" || data["excerpt"] != "hello team, see a card" {
 		t.Fatalf("entry: %v", entry)
 	}
 	if unreadCount(f.bob) != 1 || len(notificationsOf(f.bob, "?reason=chat")) != 1 || len(notificationsOf(f.bob, "?reason=mention")) != 0 {
@@ -52,7 +52,7 @@ func TestMentionedUserGetsTheMentionNotTheMessageToo(t *testing.T) {
 	wantsChat(f.bob)
 	f.ada.say(f.teamChannel, "ping @user:"+f.bob.id)
 	e.expectKinds(f.bob, "team_member_added", "chat_mentioned")
-	if got := notificationsOf(f.bob, "")[0]["data"].(obj)["excerpt"]; got != "ping @bob" {
+	if got := objOf(t, notificationsOf(f.bob, "")[0], "data")["excerpt"]; got != "ping @bob" {
 		t.Fatalf("excerpt: %v", got)
 	}
 }
@@ -66,7 +66,7 @@ func TestExcerptDoesNotReadAReplacedNameAsAReference(t *testing.T) {
 	f.ada.expect(http.StatusOK, "PATCH", "/api/me", obj{"name": cardRef})
 	f.ada.say(f.teamChannel, "ping @user:"+f.ada.id+" and "+cardRef)
 	excerpts := notificationsOf(f.bob, "?reason=chat")
-	if got := excerpts[0]["data"].(obj)["excerpt"]; got != "ping @"+cardRef+" and a card" {
+	if got := objOf(t, excerpts[0], "data")["excerpt"]; got != "ping @"+cardRef+" and a card" {
 		t.Fatalf("excerpt: %v", got)
 	}
 }
@@ -127,7 +127,7 @@ func TestChatNotificationsBelongToTheirRecipient(t *testing.T) {
 	wantsChat(f.bob)
 	f.ada.say(f.teamChannel, "private to the team")
 	entry := notificationsOf(f.bob, "")[0]
-	readPath := "/api/notifications/" + path("%v", entry["id"].(float64)) + "/read"
+	readPath := "/api/notifications/" + path("%v", numOf(t, entry, "id")) + "/read"
 
 	f.cy.expectStatus(http.StatusNotFound, "POST", readPath, nil)
 	f.ada.expectStatus(http.StatusNotFound, "POST", readPath, nil)
@@ -150,7 +150,7 @@ func TestOldChatNotificationsAreCleanedUp(t *testing.T) {
 	}
 	e.runJobs()
 	entries := notificationsOf(f.bob, "?reason=chat")
-	if len(entries) != 1 || entries[0]["data"].(obj)["excerpt"] != "recent" {
+	if len(entries) != 1 || objOf(t, entries[0], "data")["excerpt"] != "recent" {
 		t.Fatalf("after the cleanup: %v", entries)
 	}
 }
@@ -192,7 +192,7 @@ func TestExcerptCutsAfterTheRuneLimit(t *testing.T) {
 	f := newChatFixture(e)
 	wantsChat(f.bob)
 	f.ada.say(f.teamChannel, strings.Repeat("é", 150))
-	excerpt := notificationsOf(f.bob, "?reason=chat")[0]["data"].(obj)["excerpt"].(string)
+	excerpt := strOf(t, objOf(t, notificationsOf(f.bob, "?reason=chat")[0], "data"), "excerpt")
 	if want := strings.Repeat("é", 140) + "…"; excerpt != want {
 		t.Fatalf("excerpt has %d runes: %q", utf8.RuneCountInString(excerpt), excerpt)
 	}

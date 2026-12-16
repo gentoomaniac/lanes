@@ -30,12 +30,12 @@ func TestCommentAttachmentsBelongToTheirCommentOnly(t *testing.T) {
 	draft := f.draftOK(f.bob, f.cardID)
 
 	card := f.owner.expect(http.StatusOK, "GET", cardPath, nil)
-	if got := len(card["attachments"].([]any)); got != 1 || card["attachment_count"] != float64(1) {
+	if got := len(listOf(t, card, "attachments")); got != 1 || card["attachment_count"] != float64(1) {
 		t.Fatalf("a draft shows on the card: %d attachments, count %v", got, card["attachment_count"])
 	}
 	added := 0
-	for _, item := range f.owner.expect(http.StatusOK, "GET", cardPath+"/activity", nil)["items"].([]any) {
-		if item.(obj)["kind"] == "attachment_added" {
+	for _, item := range objsOf(t, f.owner.expect(http.StatusOK, "GET", cardPath+"/activity", nil), "items") {
+		if item["kind"] == "attachment_added" {
 			added++
 		}
 	}
@@ -47,25 +47,25 @@ func TestCommentAttachmentsBelongToTheirCommentOnly(t *testing.T) {
 	if _, ok := comment["bot"]; !ok {
 		t.Errorf("created comment lacks the bot field next to its files: %v", comment)
 	}
-	files := comment["attachments"].([]any)
+	files := listOf(t, comment, "attachments")
 	if len(files) != 1 || files[0].(obj)["id"] != draft || files[0].(obj)["comment_id"] != id(comment) {
 		t.Fatalf("created comment lacks its file: %v", comment)
 	}
 
 	card = f.owner.expect(http.StatusOK, "GET", cardPath, nil)
-	if len(card["attachments"].([]any)) != 1 || card["attachment_count"] != float64(1) {
+	if len(listOf(t, card, "attachments")) != 1 || card["attachment_count"] != float64(1) {
 		t.Errorf("a comment's file shows in the card's attachments: %v", card["attachments"])
 	}
-	if got := card["comments"].([]any)[0].(obj)["attachments"].([]any); len(got) != 1 {
+	if got := listOf(t, objsOf(t, card, "comments")[0], "attachments"); len(got) != 1 {
 		t.Errorf("card detail's comment has %d files, want 1", len(got))
 	}
-	for _, item := range f.owner.expect(http.StatusOK, "GET", cardPath+"/activity", nil)["items"].([]any) {
-		if item.(obj)["kind"] == "comment" && len(item.(obj)["attachments"].([]any)) != 1 {
+	for _, item := range listOf(t, f.owner.expect(http.StatusOK, "GET", cardPath+"/activity", nil), "items") {
+		if item.(obj)["kind"] == "comment" && len(listOf(t, item.(obj), "attachments")) != 1 {
 			t.Errorf("the feed's comment has no file: %v", item)
 		}
 	}
 	page := f.owner.expect(http.StatusOK, "GET", cardPath+"/comments", nil)
-	if len(page["comments"].([]any)[0].(obj)["attachments"].([]any)) != 1 {
+	if len(listOf(t, objsOf(t, page, "comments")[0], "attachments")) != 1 {
 		t.Errorf("listComments lacks the file: %v", page)
 	}
 
@@ -103,13 +103,13 @@ func TestOnlyTheUploaderCanBindTheirDraftOfThatCard(t *testing.T) {
 		}
 	}
 	// The failed requests created no comment and claimed nothing.
-	if got := len(f.owner.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID, nil)["comments"].([]any)); got != 0 {
+	if got := len(listOf(t, f.owner.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID, nil), "comments")); got != 0 {
 		t.Fatalf("%d comments after refused requests", got)
 	}
 	f.bob.expect(http.StatusBadRequest, "POST", commentPath, obj{"body": "x", "attachment_ids": []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u"}})
 
 	comment := f.commentWith(f.bob, f.cardID, bobsDraft, bobsDraft)
-	if got := len(comment["attachments"].([]any)); got != 1 {
+	if got := len(listOf(t, comment, "attachments")); got != 1 {
 		t.Errorf("a repeated id gave %d files", got)
 	}
 	// A claimed draft cannot be claimed again, by the same author or by an edit of another comment.
@@ -131,7 +131,7 @@ func TestEditingACommentClaimsDrafts(t *testing.T) {
 	draft := f.draftOK(f.bob, f.cardID)
 
 	edited := f.bob.expect(http.StatusOK, "PATCH", "/api/comments/"+id(comment), obj{"body": "now with ![a](b)", "attachment_ids": []string{draft}})
-	if got := edited["attachments"].([]any); len(got) != 1 || got[0].(obj)["id"] != draft {
+	if got := objsOf(t, edited, "attachments"); len(got) != 1 || got[0]["id"] != draft {
 		t.Errorf("edited comment: %v", edited)
 	}
 }
@@ -181,7 +181,7 @@ func TestCommentFilesFollowTheCommentRules(t *testing.T) {
 	if got := storedFiles(f.e); got != 0 {
 		t.Errorf("deleting a comment file left %d files", got)
 	}
-	if got := f.bob.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID+"/comments", nil)["comments"].([]any); len(got) != 1 || len(got[0].(obj)["attachments"].([]any)) != 0 {
+	if got := listOf(t, f.bob.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID+"/comments", nil), "comments"); len(got) != 1 || len(listOf(t, got[0].(obj), "attachments")) != 0 {
 		t.Errorf("the comment after deleting its file: %v", got)
 	}
 

@@ -18,7 +18,7 @@ type linkFixture struct {
 func newLinkFixture(e *env) linkFixture {
 	f := linkFixture{boardFixture: newBoardFixture(e), e: e, types: map[string]string{}}
 	for _, linkType := range f.owner.expectList(http.StatusOK, "GET", "/api/link-types", nil) {
-		f.types[linkType["outward_name"].(string)] = id(linkType)
+		f.types[strOf(e.t, linkType, "outward_name")] = id(linkType)
 	}
 	return f
 }
@@ -38,17 +38,17 @@ func linkNames(c *client, card string) []string {
 	c.t.Helper()
 	names := []string{}
 	for _, link := range c.expectList(http.StatusOK, "GET", "/api/cards/"+card+"/links", nil) {
-		other := link["other"].(obj)
+		other := objOf(c.t, link, "other")
 		title, _ := other["title"].(string)
-		names = append(names, link["name"].(string)+" "+title)
+		names = append(names, strOf(c.t, link, "name")+" "+title)
 	}
 	return names
 }
 
 func (f linkFixture) cardSummary(card string) obj {
-	for _, c := range f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any) {
-		if c.(obj)["id"] == card {
-			return c.(obj)
+	for _, c := range objsOf(f.e.t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "cards") {
+		if c["id"] == card {
+			return c
 		}
 	}
 	f.e.t.Fatalf("card %s is not on the board view", card)
@@ -64,7 +64,7 @@ func TestLinkIsOneRowSeenFromBothEnds(t *testing.T) {
 	if fromA["name"] != "blocks" || fromA["direction"] != "outward" || fromA["blocks_target"] != true {
 		t.Fatalf("from A: %v", fromA)
 	}
-	if other := fromA["other"].(obj); other["title"] != "B" || other["list_title"] != "To do" || other["board_title"] != "Work" || other["hidden"] != false {
+	if other := objOf(t, fromA, "other"); other["title"] != "B" || other["list_title"] != "To do" || other["board_title"] != "Work" || other["hidden"] != false {
 		t.Fatalf("other end: %v", other)
 	}
 	if got := linkNames(f.owner, b); len(got) != 1 || got[0] != "is blocked by A" {
@@ -144,7 +144,7 @@ func TestBlockedFollowsTheDoneStateOfTheBlocker(t *testing.T) {
 
 	state := func(card string) (isBlocked, isBlocking bool, links float64) {
 		summary := f.cardSummary(card)
-		return summary["blocked"].(bool), summary["blocking"].(bool), summary["link_count"].(float64)
+		return summary["blocked"].(bool), summary["blocking"].(bool), numOf(t, summary, "link_count")
 	}
 	expect := func(step string, wantBlocked bool) {
 		t.Helper()
@@ -221,7 +221,7 @@ func TestHiddenCardPlaceholderNeverLeaksTheCard(t *testing.T) {
 		}
 	}
 	links := bob.expectList(http.StatusOK, "GET", "/api/cards/"+visible+"/links", nil)
-	if len(links) != 1 || links[0]["other"].(obj)["hidden"] != true || links[0]["name"] != "is blocked by" {
+	if len(links) != 1 || objOf(t, links[0], "other")["hidden"] != true || links[0]["name"] != "is blocked by" {
 		t.Fatalf("placeholder: %v", links)
 	}
 	// Bob may still remove the link from his own card.
@@ -290,7 +290,7 @@ func TestBoardLinkTypesOnlyLinkCardsOfTheirBoard(t *testing.T) {
 	f.owner.expectStatus(http.StatusBadRequest, "POST", "/api/cards/"+elsewhere+"/links", f.linkBody("needs", a, "outward"))
 
 	// Global types cross boards.
-	if got := f.link(a, "relates to", elsewhere, "outward"); got["other"].(obj)["board_title"] != "Other" {
+	if got := f.link(a, "relates to", elsewhere, "outward"); objOf(t, got, "other")["board_title"] != "Other" {
 		t.Fatalf("cross-board link: %v", got)
 	}
 	// The other board does not list this board's types.
