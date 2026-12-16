@@ -176,12 +176,16 @@ func runBatch(ctx context.Context, pool *pgxpool.Pool, batch func(ctx context.Co
 }
 
 // runNotificationJobs runs the jobs now and then every notificationJobInterval until ctx ends.
-func runNotificationJobs(ctx context.Context, pool *pgxpool.Pool) {
+func runNotificationJobs(ctx context.Context, pool *pgxpool.Pool, m *metrics) {
 	ticker := time.NewTicker(notificationJobInterval)
 	defer ticker.Stop()
 	for {
-		if err := RunNotificationJobs(ctx, pool); err != nil && ctx.Err() == nil {
-			log.Error().Err(err).Msg("run notification jobs")
+		err := RunNotificationJobs(ctx, pool)
+		if ctx.Err() == nil {
+			m.jobRan("notification jobs", resultOf(err))
+			if err != nil {
+				log.Error().Err(err).Msg("run notification jobs")
+			}
 		}
 		select {
 		case <-ctx.Done():
