@@ -404,3 +404,10 @@
    e.g. odd label colours become gray); deactivating a person locks their personal bots with the
    admins in id order; raw HTML in Markdown shows as text, also after inline code tags. Reviewed
    by Sonnet and Sol.
+
+80. **Sol catch-up: login provider races** (2026-12-16, GPT 6.1 Sol's combined catch-up review).
+   A login, link or re-authentication that waited at the provider is refused when the
+   provider's settings (or the public address) changed meanwhile: the final transaction rechecks
+   them under a per-provider lock that settings changes take first. Linking an external login
+   holds the session until it commits, so a logout can't slip past it. Reviewed by Sonnet and
+   Sol (three rounds).
