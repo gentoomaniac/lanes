@@ -7,6 +7,8 @@ make e2e     # browser smoke test with screenshots (needs Chrome)
 make readme-shots  # retake the README screenshots in docs/assets/screenshots from a seeded demo (needs Chrome)
 make mail-preview  # write every email with sample data (HTML and text) to ~/.cache/trello-work/mails
 make build   # bin/lanes
+make backup  # back up the pod's database and file store together (restore: make restore BACKUP=<dir>; see operations.md)
+make backup-test   # back up and restore between throwaway pods and check the data (needs podman and jq)
 ```
 
 The frontend lives in `web/`; `npm run dev` serves it with an `/api` proxy to `LANES_API`

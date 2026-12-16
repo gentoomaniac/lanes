@@ -1285,6 +1285,13 @@ Built. Files of cards and photos for board backgrounds.
   `link_previews` and `trello_imports.staged_keys`) and rows whose file is missing, and with
   `--delete` removes the orphans; a new table that holds keys has to be added to `pkg/orphans`.
   An S3 backend would be another `Store` picked in `cmd/lanes/main.go`; nothing else changes.
+- **Backup.** The database and the file store are backed up together (`deploy/backup.sh`,
+  `deploy/restore.sh`, [operations.md](operations.md)): a directory with a custom-format `pg_dump`
+  taken inside the Postgres container, a tar of the store, a manifest and checksums. The dump comes
+  first and the files after it, because losing a file to a concurrent delete is rarer than an upload
+  that lands after the dump. A restore verifies before it touches anything, refuses a target that
+  holds users or files without `--force`, drops and recreates the database (so a migrated but empty
+  one works) and stops the server meanwhile. `deploy/backup-test.sh` tests it on throwaway pods.
 - **Upload.** `POST /api/cards/{id}/attachments` (member role), multipart with a `file` field,
   streamed to the store; the upload limit (server setting `max_upload_mb`, 1 to 1024, initially
   `MAX_UPLOAD_MB`, default 25) is read per request, enforced while streaming and answered with
