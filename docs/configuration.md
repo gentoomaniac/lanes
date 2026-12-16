@@ -46,7 +46,9 @@ password reset lets a locked-out owner back in at once. Sign-up allows 10 attemp
 address and hour. These limits are fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
 below.
 
-**Public URL and HTTPS.** Set `PUBLIC_URL` to the address people type in the browser. Links in
+## Public URL and HTTPS
+
+Set `PUBLIC_URL` to the address people type in the browser. Links in
 mails start with it, and when it begins with `https://` the session cookie is marked `Secure`
 (the browser then sends it over HTTPS only), so behind a TLS-terminating proxy you need nothing
 else. The cookie flag follows the `PUBLIC_URL` of the environment, not the value an admin stores
@@ -108,6 +110,8 @@ HTTPS and plain HTTP are not served on the same port.
 **Desktop notifications** (profile, Notifications) need HTTPS or `localhost`: browsers offer the
 Notification API and Web Locks to secure pages only. A self-signed certificate works once the
 browser accepts it; over plain HTTP on another host the setting says it is unavailable.
+
+## Client address and Trello import
 
 **Client address.** Rate limits and the request log count clients by address. nginx adds the
 address it sees to `X-Forwarded-For`; behind another reverse proxy (Traefik, Caddy, ...) that
