@@ -29,9 +29,9 @@ script seeds a demo team, board and cards through the API, generates every pictu
 (no network) and overwrites the ten PNGs in `docs/assets/screenshots/`; retake them when the
 board or card UI changes.
 `make mail-preview` (`lanes mail-preview --dir DIR --url URL`) needs no database. To see the logo in
-the HTML mails, serve `web/public` on a local port (`python3 -m http.server --directory web/public`)
-and pass that address as `--url`: the mail layout loads `<url>/mail-logo.png`, and a `file:` URL
-would be dropped from the links by `html/template`.
+the HTML mails, nothing else is needed: the preview writes the logo as `mail-logo.png` next to the
+pages (in a real mail it is an inline part). `--url` only sets the links; a `file:` URL would be
+dropped from them by `html/template`.
 To run the server by hand:
 
 ```

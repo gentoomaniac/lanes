@@ -17,7 +17,7 @@ func TestPasswordResetHasTheLinkInBothVersions(t *testing.T) {
 	if !strings.Contains(msg.Text, "\n"+link+"\n") {
 		t.Errorf("the text version needs the link on a line of its own:\n%s", msg.Text)
 	}
-	for _, want := range []string{`href="` + link + `"`, "https://lanes.example.com/mail-logo.png", `name="color-scheme"`, "Choose a new password"} {
+	for _, want := range []string{`href="` + link + `"`, `name="color-scheme"`, "Choose a new password"} {
 		if !strings.Contains(msg.HTML, want) {
 			t.Errorf("the HTML version lacks %q", want)
 		}
