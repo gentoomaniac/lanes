@@ -149,15 +149,10 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 		return badRequest("a card cannot be linked to itself")
 	}
 	var linkID, from, to string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		// The INSERT takes FK locks on both cards, so the boards are locked first, in id order,
-		// like every other writer of cards (lockBoard in position.go): otherwise a list or board
-		// delete could hold one card and wait for the other while this insert does the reverse.
-		for _, id := range sortedUnique(boardID, otherBoardID) {
-			if err := lockBoard(r.Context(), tx, id); err != nil {
-				return err
-			}
-		}
+	// The INSERT takes FK locks on both cards, so the boards are locked first, in id order, like
+	// every other writer of cards: otherwise a list or board delete could hold one card and wait
+	// for the other while this insert does the reverse.
+	err = s.inTxPlanned(r.Context(), txPlan{Boards: []string{boardID, otherBoardID}}, func(tx pgx.Tx) error {
 		if err := lockCardLinks(r.Context(), tx); err != nil {
 			return err
 		}

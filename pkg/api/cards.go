@@ -170,12 +170,9 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	var cardID string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		// Lock the board before the insert takes its foreign key locks on list and board;
-		// deleteList locks in this order too.
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	// The board is locked before the insert takes its foreign key locks on list and board;
+	// deleteList locks in this order too.
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var listArchived bool
 		if err := tx.QueryRow(r.Context(), `SELECT archived FROM lists WHERE id = $1`, listID).Scan(&listArchived); err != nil {
 			return err
@@ -348,10 +345,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 	// Under the board lock like attachment deletion, which would otherwise lock attachment and
 	// card in the opposite order.
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if body.CoverAttachmentID.Value != nil {
 			var isCoverImage bool
 			err := tx.QueryRow(r.Context(),
@@ -478,10 +472,7 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	var keys []string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if keys, err = deleteAttachmentRows(r.Context(), tx, `card_id = $1`, cardID); err != nil {
 			return err
 		}
@@ -533,10 +524,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 
 	result := moveResult{ID: cardID, ListID: body.ListID}
 	var fromListID string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := lockBoard(r.Context(), tx, boardID); err != nil {
-			return err
-		}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var isCardArchived, isFromListArchived bool
 		err := tx.QueryRow(r.Context(),
 			`SELECT c.list_id, c.archived, l.archived FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, cardID).

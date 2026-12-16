@@ -85,9 +85,9 @@ func refuseBotInCharge(ctx context.Context, q rowQuerier, userID string) error {
 }
 
 // refuseRetiredBot is the check of every change that gives an account a place somewhere, in the
-// transaction that holds the account's row FOR SHARE (see inBoardTxWithLocks). retireBots locks the bots FOR
-// UPDATE before it removes their memberships, so this either runs first and the memberships are
-// removed afterwards, or sees the bot as deleted.
+// transaction that holds the account's row FOR SHARE (planned in txPlan.Users). The plan of whoever
+// calls retireBots locks the bots FOR UPDATE before it removes their memberships, so this either
+// runs first and the memberships are removed afterwards, or sees the bot as deleted.
 func refuseRetiredBot(ctx context.Context, q rowQuerier, userID string) error {
 	var isRetired bool
 	err := q.QueryRow(ctx, `SELECT bot_deleted FROM users WHERE id = $1`, userID).Scan(&isRetired)
@@ -154,14 +154,11 @@ type retiredBots struct {
 
 // retireBots deletes the bots matching the condition (on the users table, with one argument): they
 // stay as disabled rows, so that their comments, messages and the replies under them keep their
-// place, but lose their tokens, memberships and card assignments. The caller locks the rows
-// first, in user order.
+// place, but lose their tokens, memberships and card assignments. Contract: the caller's plan must
+// hold the matching bots FOR UPDATE (manageBot, deleteTeam), which waits for every transaction
+// that is putting a bot somewhere (they hold the row FOR SHARE, see refuseRetiredBot). Nothing
+// here checks that, and the guard of plannedTx cannot see a missing row.
 func retireBots(ctx context.Context, tx pgx.Tx, condition string, arg any) (retiredBots, error) {
-	// FOR UPDATE first: it waits for every transaction that is putting a bot somewhere (they hold
-	// the row FOR SHARE, see refuseRetiredBot), also for bots nobody locked beforehand.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE is_bot AND NOT bot_deleted AND `+condition+` ORDER BY id FOR UPDATE`, arg); err != nil {
-		return retiredBots{}, err
-	}
 	rows, err := tx.Query(ctx,
 		`UPDATE users SET deactivated = true, bot_deleted = true WHERE is_bot AND NOT bot_deleted AND `+condition+` RETURNING id`, arg)
 	if err != nil {
@@ -328,7 +325,11 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request, me *user) err
 		ownerUserID = &me.ID
 	}
 	var created bot
-	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+	plan := txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}
+	if ownerTeamID != nil {
+		plan.Teams = rowLocks{*ownerTeamID: lockUpdate}
+	}
+	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
 		hasLiveSession, err := hasSession(r, tx, me.ID)
 		if err != nil {
 			return err
@@ -339,7 +340,7 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request, me *user) err
 		// The lock on the owner makes the count below exact and keeps the owner's rights as
 		// checked: the person's own row, locked by the transaction, or the team's admin role.
 		if ownerTeamID != nil {
-			if _, err := lockTeamAsRole(r.Context(), tx, me, *ownerTeamID, teamRoleAdmin); err != nil {
+			if _, err := requireTeamRoleIn(r.Context(), tx, me, *ownerTeamID, teamRoleAdmin); err != nil {
 				return err
 			}
 		}
@@ -381,7 +382,20 @@ func (s *Server) manageBot(r *http.Request, me *user, botID string, fn func(tx p
 	// The bot's row is taken with the lock it is changed under, so that two calls on the same bot
 	// (a double click, two team admins) take turns instead of upgrading their locks into a deadlock;
 	// FOR UPDATE also waits for transactions that are putting the bot somewhere (refuseRetiredBot).
-	return s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{botID: lockUpdate}}, func(tx pgx.Tx) error {
+	// The team of the bot is read first to lock it too, and checked again under the locks.
+	var plannedTeamID *string
+	plan := func() (txPlan, error) {
+		err := s.db.QueryRow(r.Context(), `SELECT bot_owner_team_id FROM users WHERE id = $1 AND is_bot AND NOT bot_deleted`, botID).Scan(&plannedTeamID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return txPlan{}, errNotFound
+		}
+		plan := txPlan{Users: rowLocks{botID: lockUpdate}}
+		if plannedTeamID != nil {
+			plan.Teams = rowLocks{*plannedTeamID: lockUpdate}
+		}
+		return plan, err
+	}
+	return s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
 		hasLiveSession, err := hasSession(r, tx, me.ID)
 		if err != nil {
 			return err
@@ -397,9 +411,12 @@ func (s *Server) manageBot(r *http.Request, me *user, botID string, fn func(tx p
 		if err != nil {
 			return err
 		}
+		if !equalIDs(b.OwnerTeamID, plannedTeamID) {
+			return errPlanStale
+		}
 		switch {
 		case b.OwnerTeamID != nil:
-			if _, err := lockTeamAsRole(r.Context(), tx, me, *b.OwnerTeamID, teamRoleAdmin); err != nil {
+			if _, err := requireTeamRoleIn(r.Context(), tx, me, *b.OwnerTeamID, teamRoleAdmin); err != nil {
 				return err
 			}
 		case *b.OwnerUserID != me.ID:

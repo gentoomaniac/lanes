@@ -211,7 +211,7 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		plan.Warnings = append(plan.Warnings, backgroundWarning)
 	}
 	target := importTarget(me.ID, options.OwnerTeamID, options.Visibility)
-	err = s.inTxLockingUsers(r.Context(), append([]string{me.ID}, mappedUserIDs...), func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), importPlan(me.ID, mappedUserIDs, options.OwnerTeamID), func(tx pgx.Tx) error {
 		if err := checkImportAccess(r.Context(), tx, me.ID, options.OwnerTeamID, mappedUserIDs); err != nil {
 			return err
 		}
@@ -314,10 +314,23 @@ func parseTrelloMapping(options trelloImportOptions) (mapping map[string]string,
 	return mapping, userIDs, nil
 }
 
+// importPlan locks the importer and the mapped users FOR KEY SHARE, which the rows of the import
+// reference, and the team that the board goes to.
+func importPlan(importerID string, mappedUserIDs []string, teamID *string) txPlan {
+	plan := txPlan{Users: rowLocks{}, Teams: rowLocks{}}
+	for _, id := range append([]string{importerID}, mappedUserIDs...) {
+		plan.Users.raise(id, lockKeyShare)
+	}
+	if teamID != nil {
+		plan.Teams.raise(*teamID, lockShare)
+	}
+	return plan
+}
+
 // checkImportAccess runs in the import transaction, so that the rights it checks still hold
-// when the board is written. For a team board it share-locks the team row (membership changes
-// take it exclusively) and then checks that the importer and every mapped user are members; for
-// a personal board it checks that the mapped users exist.
+// when the board is written. For a team board it checks, under the team lock that importPlan
+// holds (membership changes take it exclusively), that the importer and every mapped user are
+// members; for a personal board it checks that the mapped users exist.
 func checkImportAccess(ctx context.Context, tx pgx.Tx, importerID string, teamID *string, mappedUserIDs []string) error {
 	if err := requireActiveImporter(ctx, tx, importerID); err != nil {
 		return err
@@ -334,10 +347,6 @@ func checkImportAccess(ctx context.Context, tx pgx.Tx, importerID string, teamID
 		return nil
 	}
 
-	var locked int
-	if err := tx.QueryRow(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, *teamID).Scan(&locked); err != nil {
-		return err // pgx.ErrNoRows is a 404
-	}
 	var isMember bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)`,
 		*teamID, importerID).Scan(&isMember)

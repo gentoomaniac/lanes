@@ -100,7 +100,11 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 	// install is never locked out. The advisory lock makes concurrent requests on an empty
 	// instance take turns, so only one of them is the first.
 	var created *user
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	plan, err := s.signupPlan(r.Context(), inviteHash(body.InviteToken))
+	if err != nil {
+		return err
+	}
+	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock($1)`, registrationLockID); err != nil {
 			return err
 		}

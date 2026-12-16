@@ -44,8 +44,8 @@ func storageUsage(ctx context.Context, q rowQuerier, userID string) (usedBytes i
 }
 
 // requireStorageFor fails with 403 when storing newBytes more would take the user over their
-// quota. It is only atomic in a transaction that holds the user's row FOR NO KEY UPDATE (see
-// inBoardTxWithLocks), which makes the uploads of one user take turns.
+// quota. It is only atomic in a transaction that holds the user's row FOR NO KEY UPDATE (planned in
+// txPlan.Users), which makes the uploads of one user take turns.
 func requireStorageFor(ctx context.Context, tx pgx.Tx, userID string, newBytes int64) error {
 	usedBytes, limitMB, err := storageUsage(ctx, tx, userID)
 	if err != nil {

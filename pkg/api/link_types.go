@@ -152,7 +152,7 @@ func (s *Server) createLinkType(w http.ResponseWriter, r *http.Request, me *user
 	if err := created.normalize(); err != nil {
 		return err
 	}
-	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err := s.inTxPlanned(r.Context(), linkTypePlan(created.BoardID), func(tx pgx.Tx) error {
 		if err := requireAdminForGlobal(r, tx, me, created.BoardID); err != nil {
 			return err
 		}
@@ -193,7 +193,7 @@ func (s *Server) patchLinkType(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	var updated linkType
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), linkTypePlan(editable.BoardID), func(tx pgx.Tx) error {
 		if err := requireAdminForGlobal(r, tx, me, editable.BoardID); err != nil {
 			return err
 		}
@@ -255,7 +255,7 @@ func (s *Server) deleteLinkType(w http.ResponseWriter, r *http.Request, me *user
 	}
 	moveToID := r.URL.Query().Get("move_to")
 	var deleted linkType
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), linkTypePlan(editable.BoardID), func(tx pgx.Tx) error {
 		if err := requireAdminForGlobal(r, tx, me, editable.BoardID); err != nil {
 			return err
 		}
@@ -331,13 +331,21 @@ func moveLinks(ctx context.Context, tx pgx.Tx, fromTypeID, toTypeID string) erro
 	return err
 }
 
+// linkTypePlan locks the board of a board type, before the link lock below may make the request
+// wait for long: the plan checks the editor's access again there. The board of a type never
+// changes, so it is known before the locks.
+func linkTypePlan(boardID *string) txPlan {
+	if boardID == nil {
+		return txPlan{}
+	}
+	return txPlan{Boards: []string{*boardID}}
+}
+
 // requireAdminForGlobal re-checks inside the transaction that me is still an active instance
-// admin when the type is global (boardID nil); a board type locks its board instead.
+// admin when the type is global (boardID nil); a board type is checked by linkTypePlan.
 func requireAdminForGlobal(r *http.Request, tx pgx.Tx, me *user, boardID *string) error {
 	if boardID != nil {
-		// Under the board lock, before the link lock below may make the request wait for long:
-		// the editor's access is checked again there.
-		return lockBoard(r.Context(), tx, *boardID)
+		return nil
 	}
 	return requireActiveAdminTx(r, tx, me)
 }
@@ -345,7 +353,7 @@ func requireAdminForGlobal(r *http.Request, tx pgx.Tx, me *user, boardID *string
 // lockCardLinks serialises everything that adds or re-types links, so that two requests cannot
 // each pass the cycle check and together create a cycle. It lasts until the transaction ends.
 //
-// Lock order: the admin check (requireActiveAdminTx), then lockBoard of every board involved
+// Lock order: the admin check (requireActiveAdminTx), then the boards involved (txPlan.Boards
 // (team, board, list/card, see position.go; link creation takes its two boards in id order),
 // then this lock. A type delete that moves links locks no board and can still meet a list or
 // board delete on card_links rows in the opposite order: Postgres then aborts one of them

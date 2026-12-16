@@ -129,8 +129,9 @@ func channelAccessIn(ctx context.Context, q querier, userID, channelID string) (
 }
 
 // inChannelTx runs fn in a transaction in which the user was found to still have the access to
-// the channel that the request was authorized for. It locks what changes that access first (the
-// team, or the board of a board channel), so a member who was removed meanwhile cannot post.
+// the channel that the request was authorized for. It plans the lock of what changes that access
+// (the team, or the board of a board channel), so a member who was removed meanwhile cannot
+// post. The team or board of a channel never changes, so it is read before the locks.
 func (s *Server) inChannelTx(ctx context.Context, me *user, channelID string, needWrite bool, fn func(tx pgx.Tx) error) error {
 	return s.inChannelTxMentioning(ctx, me, channelID, needWrite, nil, fn)
 }
@@ -138,20 +139,21 @@ func (s *Server) inChannelTx(ctx context.Context, me *user, channelID string, ne
 // inChannelTxMentioning is inChannelTx for a message that mentions people: they are locked
 // with the author first, see inTxLockingUsers.
 func (s *Server) inChannelTxMentioning(ctx context.Context, me *user, channelID string, needWrite bool, mentioned []string, fn func(tx pgx.Tx) error) error {
-	return s.inTxLockingUsers(ctx, append([]string{me.ID}, mentioned...), func(tx pgx.Tx) error {
-		var teamID, boardID *string
-		err := tx.QueryRow(ctx, `SELECT team_id, board_id FROM chat_channels WHERE id = $1`, channelID).Scan(&teamID, &boardID)
-		if err != nil {
-			return err
-		}
-		if teamID != nil {
-			err = lockTeam(ctx, tx, *teamID)
-		} else {
-			err = lockBoard(ctx, tx, *boardID)
-		}
-		if err != nil {
-			return err
-		}
+	var teamID, boardID *string
+	err := s.db.QueryRow(ctx, `SELECT team_id, board_id FROM chat_channels WHERE id = $1`, channelID).Scan(&teamID, &boardID)
+	if err != nil {
+		return err
+	}
+	plan := txPlan{Users: rowLocks{}, Teams: rowLocks{}}
+	for _, id := range append([]string{me.ID}, mentioned...) {
+		plan.Users.raise(id, lockKeyShare)
+	}
+	if teamID != nil {
+		plan.Teams.raise(*teamID, lockShare)
+	} else {
+		plan.Boards = []string{*boardID}
+	}
+	return s.inTxPlanned(ctx, plan, func(tx pgx.Tx) error {
 		access, err := channelAccessIn(ctx, tx, me.ID, channelID)
 		switch {
 		case err != nil:

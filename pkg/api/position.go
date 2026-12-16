@@ -21,56 +21,24 @@ type positionedRow struct {
 
 // The lock order of every transaction, so that none can wait for another that waits for it:
 //
-//	users (all of them in one statement, in id order) -> teams (id order) -> boards (id order)
+//	users (in id order, each with its own mode) -> teams (id order) -> boards (id order)
 //	-> lists and cards -> background photo rows -> the owner's photo library (advisory) -> the files
 //	of photos (advisory, in key order; see lockLibrary and lockFiles). A photo row may be
 //	share-locked after the library lock but never after a file lock: a deleter holds the row and
 //	then waits for the file.
 //
-// A change that needs a user, team or board lock takes it in this order; a request that finds
-// it needs an earlier kind after a later one (the owner of a board is only known by reading it)
-// reads first without a lock, locks in order, and validates what it read under the locks.
-
-// lockBoard serialises concurrent moves and membership changes on one board until the
-// transaction ends. Lock order everywhere: see above (teams, then board, then lists and cards).
+// A change that needs a user, team or board lock puts it in its txPlan (see tx_plan.go), which
+// takes them in this order before anything else; a request that finds it needs an earlier kind
+// after a later one (the owner of a board is only known by reading it) reads first without a
+// lock, plans, and validates what it read under the locks.
+//
 // Take the board lock before any insert under a list, because the insert's foreign key locks
 // would otherwise lock the list before the board.
-//
-// It also repeats, under the lock, the write access this request was granted on the board, so
-// that every mutation that locks its board is checked at the moment it changes something.
-func lockBoard(ctx context.Context, tx pgx.Tx, boardID string) error {
-	if err := lockRow(ctx, tx, `SELECT 1 FROM boards WHERE id = $1 FOR UPDATE`, boardID); err != nil {
-		return err
-	}
-	return recheckAccess(ctx, tx, boardID)
-}
 
 // inBoardTx runs fn in a transaction that holds the board lock and has re-checked the access of
 // the request.
 func (s *Server) inBoardTx(ctx context.Context, boardID string, fn func(tx pgx.Tx) error) error {
 	return s.inTxPlanned(ctx, txPlan{Boards: []string{boardID}}, fn)
-}
-
-// inBoardTxWithUsers is inBoardTx for a change that writes rows referencing several users (the
-// actor and somebody else): they are locked first, see inTxLockingUsers.
-func (s *Server) inBoardTxWithUsers(ctx context.Context, boardID string, userIDs []string, fn func(tx pgx.Tx) error) error {
-	users := make(rowLocks, len(userIDs))
-	for _, id := range userIDs {
-		users[id] = lockKeyShare
-	}
-	return s.inBoardTxWithLocks(ctx, boardID, users, fn)
-}
-
-// inBoardTxWithLocks is inBoardTxWithUsers with a lock mode per user: whoever is put somewhere
-// (a member of a board or a card) is locked FOR SHARE, which the deletion of a bot waits for.
-func (s *Server) inBoardTxWithLocks(ctx context.Context, boardID string, users rowLocks, fn func(tx pgx.Tx) error) error {
-	return s.inTxPlanned(ctx, txPlan{Users: users, Boards: []string{boardID}}, fn)
-}
-
-// lockTeam keeps a team from being deleted while a board is created in it or moved into it;
-// deleteTeam takes the exclusive lock on the team row.
-func lockTeam(ctx context.Context, tx pgx.Tx, teamID string) error {
-	return lockRow(ctx, tx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, teamID)
 }
 
 // moveTo puts the row id of table at index among its siblings (the non-archived rows whose
