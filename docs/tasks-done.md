@@ -204,3 +204,11 @@
    event streams, database pool, job runs, build info, instance counts and the Go runtime. The
    server settings get an Overview tab with users, boards, cards, storage, database size,
    uptime and version.
+49. **Bot accounts** (2026-12-16, the user's request: "a separate user type"). Token-only users
+   owned by a person or a team (team bots managed by team owners and admins), read or write
+   scoped tokens, board and team membership through the normal add-member paths; never admin,
+   owner or team admin (API checks plus database constraint and triggers). Disabling or
+   retiring a bot ends its tokens at once, also for writes in flight (every write transaction
+   rechecks the credential); retired bots keep what they wrote. Member lists show a fixed
+   "Your bot / Your team's bot / Person's bot / Team bot" chip with the owner as far as the
+   viewer may know it. Reviewed by Opus and GPT 6.1 Sol over four rounds.
