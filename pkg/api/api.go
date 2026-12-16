@@ -89,16 +89,18 @@ type Server struct {
 	instanceID string
 	// passwordCost is the bcrypt cost of new password hashes.
 	passwordCost int
+	// downloadBytesPerImport and downloadBytesPerDay are the download budgets of Trello imports.
+	downloadBytesPerImport, downloadBytesPerDay int64
 }
 
 // New returns the API handler. Live updates (see events.go) run until ctx is done.
 func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store) http.Handler {
-	return newHandler(ctx, pool, cfg, store, options{})
+	return newHandler(ctx, pool, cfg, store, Options{})
 }
 
-// options are the settings that only tests change (see export_test.go); the zero value of a field
-// means the production setting.
-type options struct {
+// Options are the settings that only tests change; the zero value of a field means the
+// production setting.
+type Options struct {
 	// Fetcher fetches link previews; tests give one that can reach their local servers.
 	Fetcher *linkpreview.Fetcher
 	// Limits are the abuse limits, which tests shrink for one server.
@@ -106,12 +108,21 @@ type options struct {
 	// PasswordCost is the bcrypt cost of new password hashes; tests lower it, because bcrypt under
 	// the race detector dominated the run time of the suite.
 	PasswordCost int
+	// DownloadBytesPerImport and DownloadBytesPerDay are the download budgets of Trello imports.
+	DownloadBytesPerImport, DownloadBytesPerDay int64
+	// PreviewFetchesPerBoardHour is the hourly quota of link preview fetches of one board.
+	PreviewFetchesPerBoardHour int
 	// NoWorkers leaves out the background workers: notification jobs, Trello imports and their
 	// cleanup, link preview fetches. Most tests need none of them; they start per server.
 	NoWorkers bool
 }
 
-func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts options) http.Handler {
+// NewWithOptions is New with the settings that only tests change.
+func NewWithOptions(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts Options) http.Handler {
+	return newHandler(ctx, pool, cfg, store, opts)
+}
+
+func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, store storage.Store, opts Options) http.Handler {
 	if opts.Fetcher == nil {
 		opts.Fetcher = linkpreview.New(fetcherOptions...)
 	}
@@ -122,6 +133,15 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		opts.PasswordCost = bcrypt.DefaultCost
 	}
 	lim := opts.Limits
+	if opts.DownloadBytesPerImport == 0 {
+		opts.DownloadBytesPerImport = defaultDownloadBytesPerImport
+	}
+	if opts.DownloadBytesPerDay == 0 {
+		opts.DownloadBytesPerDay = defaultDownloadBytesPerDay
+	}
+	if opts.PreviewFetchesPerBoardHour == 0 {
+		opts.PreviewFetchesPerBoardHour = defaultLinkPreviewFetchesPerBoardHour
+	}
 	s := &Server{
 		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(),
 		mailLimit:              newRateLimiter(mailsPerUserPerHour, rateWindow),
@@ -146,8 +166,10 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		instanceID:             rand.Text(),
 		trustedProxies:         cfg.TrustedProxies,
 		passwordCost:           opts.PasswordCost,
+		downloadBytesPerImport: opts.DownloadBytesPerImport,
+		downloadBytesPerDay:    opts.DownloadBytesPerDay,
 	}
-	s.previews = newLinkPreviewJobs(opts.Fetcher)
+	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
 	go s.hub.listen(ctx, pool)
 	if !opts.NoWorkers {
 		go runNotificationJobs(ctx, pool)

@@ -59,11 +59,14 @@ func fakeBoard(boardID, name string, memberIDs ...string) obj {
 }
 
 // serveBoard makes the fake answer for the board, and for the downloads of its files.
+// smallFileContent is what the fake Trello serves as the small attachment.
+const smallFileContent = "hello"
+
 func serveBoard(t *testing.T, fake *fakeTrello, board obj, elsewhere string) {
 	t.Helper()
 	fake.handle("/1/boards/"+board["id"].(string), func(w http.ResponseWriter, r *http.Request) { writeFakeJSON(w, board) })
 	download := "/1/cards/" + cardOneID + "/attachments/"
-	fake.handle(download+smallFileID+"/download/notes.txt", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "hello") })
+	fake.handle(download+smallFileID+"/download/notes.txt", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, smallFileContent) })
 	fake.handle(download+liarFileID+"/download/liar.bin", func(w http.ResponseWriter, r *http.Request) {
 		w.Write(make([]byte, 2<<20)) // announced as 10 bytes, really 2 MB
 	})

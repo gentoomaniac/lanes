@@ -54,9 +54,9 @@ const (
 	previewUseGrace = time.Hour
 )
 
-// linkPreviewFetchesPerBoardHour caps the addresses first fetched or refreshed for one board per
-// hour, so that one board cannot use up the instance limit; a variable for the tests.
-var linkPreviewFetchesPerBoardHour = 100
+// defaultLinkPreviewFetchesPerBoardHour caps the addresses first fetched or refreshed for one
+// board per hour, so that one board cannot use up the instance limit.
+const defaultLinkPreviewFetchesPerBoardHour = 100
 
 // previewJob is an address to fetch for a board. Previews are cached per board: what one board
 // fetched is never shown on another.
@@ -76,12 +76,12 @@ type linkPreviewJobs struct {
 	queued map[previewJob]bool
 }
 
-func newLinkPreviewJobs(fetcher *linkpreview.Fetcher) *linkPreviewJobs {
+func newLinkPreviewJobs(fetcher *linkpreview.Fetcher, fetchesPerBoardHour int) *linkPreviewJobs {
 	return &linkPreviewJobs{
 		fetcher:       fetcher,
 		queue:         make(chan previewJob, linkPreviewQueueSize),
 		instanceLimit: newRateLimiter(linkPreviewFetchesPerMinute, time.Minute),
-		boardLimit:    newRateLimiter(linkPreviewFetchesPerBoardHour, time.Hour),
+		boardLimit:    newRateLimiter(fetchesPerBoardHour, time.Hour),
 		queued:        map[previewJob]bool{},
 	}
 }

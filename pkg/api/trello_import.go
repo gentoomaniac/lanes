@@ -44,14 +44,13 @@ const (
 	trelloHeartbeatTimeout = 2 * time.Minute
 )
 
-// The download budgets are variables only so that tests can shrink them (export_test.go).
-var (
-	// maxDownloadBytesPerImport bounds everything one import reads from Trello's file downloads,
-	// failed and partial downloads included.
-	maxDownloadBytesPerImport int64 = 2 << 30
-	// maxDownloadBytesPerDay bounds the same for all imports of the instance started within 24
+const (
+	// defaultDownloadBytesPerImport bounds everything one import reads from Trello's file
+	// downloads, failed and partial downloads included.
+	defaultDownloadBytesPerImport int64 = 2 << 30
+	// defaultDownloadBytesPerDay bounds the same for all imports of the instance started within 24
 	// hours. Files beyond a budget stay links.
-	maxDownloadBytesPerDay int64 = 20 << 30
+	defaultDownloadBytesPerDay int64 = 20 << 30
 )
 
 var errTooManyTrelloImports = newError(http.StatusTooManyRequests, "too many imports started, try again later")
@@ -679,7 +678,7 @@ func (j *trelloImportJob) reserveDailyBytes(ctx context.Context, bytes int64) (d
 	err = j.s.db.QueryRow(ctx,
 		`INSERT INTO trello_download_budget (day, used) SELECT (now() AT TIME ZONE 'utc')::date, $1::bigint WHERE $1::bigint <= $2::bigint
 		 ON CONFLICT (day) DO UPDATE SET used = trello_download_budget.used + $1 WHERE trello_download_budget.used + $1 <= $2
-		 RETURNING day`, bytes, maxDownloadBytesPerDay).Scan(&day)
+		 RETURNING day`, bytes, j.s.downloadBytesPerDay).Scan(&day)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return day, false, nil
 	}
@@ -737,7 +736,7 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 			}
 			// The file may take what Trello announces for it (what it may take at most, when Trello
 			// does not say); reading stops there, so a file that lies about its size is cut.
-			allowance := min(maxFileBytes, maxDownloadBytesPerImport-j.bytesDownloaded)
+			allowance := min(maxFileBytes, j.s.downloadBytesPerImport-j.bytesDownloaded)
 			if attachment.Bytes > allowance {
 				tooLarge++
 				continue
@@ -884,7 +883,7 @@ func (j *trelloImportJob) downloadBackground(ctx context.Context, export *trello
 	if photoURL == "" {
 		return nil, "", nil
 	}
-	allowance := min(maxFileBytes, maxDownloadBytesPerImport-j.bytesDownloaded)
+	allowance := min(maxFileBytes, j.s.downloadBytesPerImport-j.bytesDownloaded)
 	if allowance <= 0 {
 		return nil, photoWarning(export.Name), nil
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
@@ -37,7 +38,8 @@ func newStack(t *testing.T) *stack {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := api.New(t.Context(), pool, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, store)
+	handler := api.NewWithOptions(t.Context(), pool, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, store,
+		api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return &stack{t: t, url: server.URL, pool: pool, handler: handler}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"testing"
+
+	"github.com/gentoomaniac/lanes/pkg/api"
 )
 
 const (
@@ -12,10 +14,10 @@ const (
 )
 
 // connectedFixture is a server with a fake Trello and a user who is connected to it.
-func connectedFixture(t *testing.T) (*env, *fakeTrello, *client) {
+func connectedFixture(t *testing.T, tweaks ...func(*api.Options)) (*env, *fakeTrello, *client) {
 	t.Helper()
 	fake := newFakeTrello(t)
-	e := newEnvWithWorkers(t, fake.config(), nil)
+	e := newEnvWithWorkers(t, fake.config(), nil, tweaks...)
 	ada := e.register("ada")
 	ada.connectTrello()
 	return e, fake, ada
