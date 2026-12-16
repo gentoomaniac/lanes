@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
@@ -223,13 +222,7 @@ func TestOldDraftsAreSweptWithTheirFiles(t *testing.T) {
 	sweeper := httptest.NewServer(api.New(t.Context(), f.e.pool, config.Config{MaxUploadMB: 1}, store))
 	t.Cleanup(sweeper.Close)
 
-	deadline := time.Now().Add(10 * time.Second)
-	for storedFiles(f.e) != 2 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-	if got := storedFiles(f.e); got != 2 {
-		t.Fatalf("%d files stored after the sweep, want the fresh draft and the claimed file", got)
-	}
+	waitForState(t, "the sweep to leave the fresh draft and the claimed file", func() (bool, any) { return storedFiles(f.e) == 2, storedFiles(f.e) })
 	if resp, _ := f.bob.fetch("/api/attachments/" + old); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("old draft: %d, want 404", resp.StatusCode)
 	}

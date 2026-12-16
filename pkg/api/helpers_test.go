@@ -8,6 +8,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
@@ -234,6 +235,47 @@ func (c *client) expectStatus(status int, method, path string, body any) {
 }
 
 func id(o obj) string { return o["id"].(string) }
+
+// waitTimeout is how long waitFor lets something take that happens in the background. It only
+// matters when a test fails, so it is generous for a slow machine.
+const waitTimeout = 30 * time.Second
+
+// waitFor polls until the condition holds and fails the test when it takes longer than waitTimeout.
+func waitFor(t *testing.T, what string, condition func() bool) {
+	t.Helper()
+	waitForState(t, what, func() (bool, any) { return condition(), nil })
+}
+
+// waitForState is waitFor for a condition that also returns what it saw, which the failure shows.
+func waitForState(t *testing.T, what string, condition func() (bool, any)) {
+	t.Helper()
+	deadline := time.Now().Add(waitTimeout)
+	for {
+		done, seen := condition()
+		if done {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s, last saw: %v", what, seen)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitForLockWaits returns once n transactions of the test database wait for a lock: the test then
+// knows that they reached their lock, without guessing how long that takes.
+func waitForLockWaits(t *testing.T, e *env, n int) {
+	t.Helper()
+	waitForState(t, fmt.Sprintf("%d transactions to wait for a lock", n), func() (bool, any) {
+		var waiting int
+		err := e.pool.QueryRow(t.Context(),
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return waiting >= n, waiting
+	})
+}
 
 // createBoard creates a board with the given fields (at least a title) and returns its id.
 func createBoard(c *client, fields obj) string {

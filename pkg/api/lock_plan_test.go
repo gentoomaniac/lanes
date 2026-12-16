@@ -1,34 +1,9 @@
 package api_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
-	"time"
 )
-
-// waitForLockWait returns once a transaction of the test database waits for a row lock.
-func waitForLockWait(t *testing.T, e *env) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	for {
-		var waiting bool
-		err := e.pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("no transaction waits for a lock")
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
-}
 
 // A transfer by A to T, with T's id below A's, against the change of an admin that locks T and
 // then A (patchUser locks the admins and its target in id order). The transfer must wait for T
@@ -60,7 +35,7 @@ func TestTransferWaitsForLowerUsersBeforeHoldingTheActor(t *testing.T) {
 	go func() {
 		transferred <- higher.do("POST", "/api/boards/"+boardID+"/transfer", obj{"user_id": lower.id}, nil)
 	}()
-	waitForLockWait(t, e)
+	waitForLockWaits(t, e, 1)
 
 	// The transfer waits for the admin's row of T. It holds nothing of A's row meanwhile, so the
 	// admin's next lock is granted at once.
@@ -105,7 +80,7 @@ func TestDeactivationWaitsForLowerBotsBeforeHoldingTheOwner(t *testing.T) {
 	go func() {
 		deactivated <- admin.do("PATCH", "/api/admin/users/"+owner.id, obj{"deactivated": true}, nil)
 	}()
-	waitForLockWait(t, e)
+	waitForLockWaits(t, e, 1)
 
 	if _, err := botRequest.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE NOWAIT`, owner.id); err != nil {
 		t.Fatalf("the deactivation holds the owner's row while it waits for the bot: %v", err)

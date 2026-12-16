@@ -44,17 +44,12 @@ func blockingBoard(t *testing.T, fake *fakeTrello, board obj) (waitForBoardReque
 // waitForStatus polls the latest import of the client until it has the status.
 func waitForStatus(t *testing.T, c *client, status string) obj {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		view := c.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)
-		if view["status"] == status {
-			return view
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the import never became %s: %v", status, view)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	var view obj
+	waitForState(t, "the import to become "+status, func() (bool, any) {
+		view = c.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)
+		return view["status"] == status, view
+	})
+	return view
 }
 
 func TestImportsBeyondTheWorkerLimitWaitInOrderAndCanBeCancelled(t *testing.T) {

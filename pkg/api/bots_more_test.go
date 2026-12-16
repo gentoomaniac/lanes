@@ -294,18 +294,11 @@ func TestEndedCredentialsStopRequestsThatAreStillSending(t *testing.T) {
 			status <- resp.StatusCode
 		}()
 		// The server has authenticated the request once it records the use of the token.
-		deadline := time.Now().Add(5 * time.Second)
-		for {
+		waitFor(t, tc.name+": the server to see the request", func() bool {
 			var used bool
 			err := e.pool.QueryRow(t.Context(), `SELECT last_used_at IS NOT NULL FROM api_tokens WHERE id = $1`, tokenID).Scan(&used)
-			if err == nil && used {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: the server never saw the request", tc.name)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+			return err == nil && used
+		})
 		tc.end(tokenID)
 		if _, err := io.Copy(body, strings.NewReader(`{"title": "too late"}`)); err != nil {
 			t.Fatal(err)
@@ -424,18 +417,7 @@ func TestCredentialThatEndsWhileTheWriteWaitsStopsIt(t *testing.T) {
 		got, _ := e.withToken(token, "POST", "/api/lists/"+list+"/cards", obj{"title": "too late"})
 		status <- got
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var waiting int
-		err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`).Scan(&waiting)
-		if err == nil && waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the request never waited for the row")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForLockWaits(t, e, 1)
 	if err := disabling.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}

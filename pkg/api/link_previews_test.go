@@ -70,18 +70,6 @@ func newPreviewFixture(t *testing.T, options ...envOption) previewFixture {
 	return previewFixture{attachmentFixture: f, site: newPreviewSite(t, http.StatusOK)}
 }
 
-// waitFor polls until the condition holds.
-func waitFor(t *testing.T, what string, condition func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !condition() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 func (f previewFixture) previews(cardID string) []any {
 	return f.owner.expect(http.StatusOK, "GET", "/api/cards/"+cardID, nil)["link_previews"].([]any)
 }
@@ -89,7 +77,10 @@ func (f previewFixture) previews(cardID string) []any {
 // waitForPreviews polls the card until it has n previews.
 func (f previewFixture) waitForPreviews(cardID string, n int) []any {
 	f.e.t.Helper()
-	waitFor(f.e.t, fmt.Sprintf("%d previews", n), func() bool { return len(f.previews(cardID)) == n })
+	waitForState(f.e.t, fmt.Sprintf("%d previews", n), func() (bool, any) {
+		previews := f.previews(cardID)
+		return len(previews) == n, previews
+	})
 	return f.previews(cardID)
 }
 

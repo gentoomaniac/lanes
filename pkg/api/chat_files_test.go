@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
@@ -302,13 +301,7 @@ func TestUnsentChatFilesAreSweptAfterADay(t *testing.T) {
 	// A server's workers sweep once when they start.
 	sweeper := httptest.NewServer(api.New(t.Context(), e.pool, config.Config{MaxUploadMB: 1}, store))
 	t.Cleanup(sweeper.Close)
-	deadline := time.Now().Add(10 * time.Second)
-	for storedFiles(e) != 2 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-	if got := storedFiles(e); got != 2 {
-		t.Fatalf("%d stored files after the sweep, want the sent one and the recent draft", got)
-	}
+	waitForState(t, "the sweep to leave the sent file and the recent draft", func() (bool, any) { return storedFiles(e) == 2, storedFiles(e) })
 	if resp, _ := f.bob.fetch("/api/chat/files/" + draft); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("swept draft: %d, want 404", resp.StatusCode)
 	}
@@ -353,7 +346,7 @@ func TestAnEditCannotAttachFilesToAMessageDeletedMeanwhile(t *testing.T) {
 	go func() {
 		status <- f.bob.do("PATCH", "/api/chat/messages/"+id(message), obj{"body": "edited", "file_ids": []string{draft}}, nil)
 	}()
-	waitForLockWait(t, e)
+	waitForLockWaits(t, e, 1)
 	if err := deleter.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}

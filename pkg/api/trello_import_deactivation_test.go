@@ -4,26 +4,19 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 )
 
 // waitForImportEnd polls the database, because a deactivated user cannot ask the API.
 func waitForImportEnd(t *testing.T, e *env, userID string) (status string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		err := e.pool.QueryRow(context.Background(), `SELECT status FROM trello_imports WHERE user_id = $1`, userID).Scan(&status)
+	waitForState(t, "the import to end", func() (bool, any) {
+		err := e.pool.QueryRow(t.Context(), `SELECT status FROM trello_imports WHERE user_id = $1`, userID).Scan(&status)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if status != "running" && status != "queued" {
-			return status
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the import is still %s", status)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return status != "running" && status != "queued", status
+	})
+	return status
 }
 
 func countRows(t *testing.T, e *env, query string, args ...any) (count int) {

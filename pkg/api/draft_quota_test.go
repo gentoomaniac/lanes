@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
@@ -35,10 +34,7 @@ func TestDraftsCountAgainstTheQuotaUntilTheyAreSwept(t *testing.T) {
 	// A server's workers sweep once when they start.
 	sweeper := httptest.NewServer(api.New(t.Context(), f.e.pool, config.Config{MaxUploadMB: 1}, store))
 	t.Cleanup(sweeper.Close)
-	deadline := time.Now().Add(10 * time.Second)
-	for storedFiles(f.e) != 0 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitForState(t, "the sweep to remove the files", func() (bool, any) { return storedFiles(f.e) == 0, storedFiles(f.e) })
 	if used, _ := storageOf(f.bob); used != 0 {
 		t.Errorf("usage %v after the sweep, want 0", used)
 	}
