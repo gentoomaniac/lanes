@@ -33,7 +33,7 @@ func registerTalkTools(server *mcp.Server, clients ClientSource) {
 	addTool(server, clients, "post_chat_message",
 		"Post a message to a board's chat channel (Markdown), or reply to a message of it.", false, postChatMessage)
 	addTool(server, clients, "list_notifications",
-		"List your unread notifications (mentions, cards you were added to, due dates), newest first.", true, listNotifications)
+		"List your unread notifications (mentions, cards you were added to, due dates, changes to what you watch, chat messages if you turned them on), newest first.", true, listNotifications)
 }
 
 type addChecklistIn struct {
@@ -277,6 +277,9 @@ type notificationOut struct {
 	CardID string `json:"card_id,omitempty"`
 	Card   string `json:"card,omitempty"`
 	Board  string `json:"board,omitempty"`
+	Team   string `json:"team,omitempty"`
+	// Excerpt is the start of the chat message of a chat notification.
+	Excerpt string `json:"excerpt,omitempty"`
 }
 
 type listNotificationsOut struct {
@@ -304,6 +307,8 @@ func listNotifications(ctx context.Context, c *Client, in listNotificationsIn) (
 			} `json:"actor"`
 			Card  *struct{ ID, Title string } `json:"card"`
 			Board *struct{ Title string }     `json:"board"`
+			Team  *struct{ Title string }     `json:"team"`
+			Data  struct{ Excerpt string }    `json:"data"`
 		} `json:"notifications"`
 		HasMore bool `json:"has_more"`
 	}
@@ -322,6 +327,10 @@ func listNotifications(ctx context.Context, c *Client, in listNotificationsIn) (
 		if n.Board != nil {
 			entry.Board = n.Board.Title
 		}
+		if n.Team != nil {
+			entry.Team = n.Team.Title
+		}
+		entry.Excerpt = n.Data.Excerpt
 		out.Notifications = append(out.Notifications, entry)
 	}
 	if page.HasMore && len(out.Notifications) > 0 {
