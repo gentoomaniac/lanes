@@ -1,0 +1,199 @@
+package api_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/gentoomaniac/lanes/pkg/api"
+)
+
+const workspaceCardsPath = "/api/me/cards"
+
+// workspaceTitles returns the titles of the cards the user's workspace views list for a query.
+func workspaceTitles(c *client, query string) []string {
+	c.t.Helper()
+	titles := []string{}
+	for _, card := range c.expect(http.StatusOK, "GET", workspaceCardsPath+query, nil)["cards"].([]any) {
+		titles = append(titles, card.(obj)["title"].(string))
+	}
+	return titles
+}
+
+func TestWorkspaceCardsListOpenCardsOfMyBoardsDueFirst(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	editor, viewer := e.register("editor"), e.register("viewer")
+	f.addBoardMember(editor, "editor")
+	f.addBoardMember(viewer, "viewer")
+	plain, due, archived := f.addCard(f.todo, "Plain"), f.addCard(f.todo, "Due"), f.addCard(f.done, "Archived")
+	f.addCard(f.todo, "Not mine")
+	for _, card := range []string{plain, due, archived} {
+		f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/members/"+editor.id, nil)
+	}
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+due, obj{"due_at": "2030-01-01T10:00:00Z"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+archived, obj{"archived": true})
+
+	// Cards with a due date come first, then the most recently changed; archived cards are left out.
+	if got := workspaceTitles(editor, ""); !slices.Equal(got, []string{"Due", "Not mine", "Plain"}) {
+		t.Errorf("workspace cards %v, want [Due Not mine Plain]", got)
+	}
+	// "Assigned to me" keeps the cards the user is a member of.
+	if got := workspaceTitles(editor, "?assigned=true"); !slices.Equal(got, []string{"Due", "Plain"}) {
+		t.Errorf("assigned cards %v, want [Due Plain]", got)
+	}
+	if got := workspaceTitles(viewer, "?assigned=true"); len(got) != 0 {
+		t.Errorf("a viewer without cards sees assigned %v", got)
+	}
+
+	first := editor.expect(http.StatusOK, "GET", workspaceCardsPath, nil)["cards"].([]any)[0].(obj)
+	if first["board_title"] != "Work" || first["list_title"] != "To do" || first["due_at"] == nil || first["can_edit"] != true {
+		t.Errorf("a card names its board, list and due date and says the editor may edit: %v", first)
+	}
+	if members := first["members"].([]any); len(members) != 1 || members[0].(obj)["name"] != "editor" {
+		t.Errorf("a card lists its members: %v", first["members"])
+	}
+	if labels, ok := first["labels"].([]any); !ok || len(labels) != 0 {
+		t.Errorf("a card without labels has an empty list: %v", first["labels"])
+	}
+	viewed := viewer.expect(http.StatusOK, "GET", workspaceCardsPath, nil)["cards"].([]any)[0].(obj)
+	if viewed["can_edit"] != false {
+		t.Errorf("a viewer may not edit: %v", viewed)
+	}
+
+	// Without the board there is no card to show.
+	f.owner.expectStatus(http.StatusNoContent, "DELETE", f.boardViewPath+"/members/"+editor.id, nil)
+	if got := workspaceTitles(editor, ""); len(got) != 0 {
+		t.Errorf("a removed editor still sees %v", got)
+	}
+	e.newClient().expectStatus(http.StatusUnauthorized, "GET", workspaceCardsPath, nil)
+}
+
+func TestWorkspaceCardsOnlyComeFromBoardsTheUserIsAMemberOf(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	admin := e.register("admin") // the first account is the instance admin
+	f := newBoardFixture(e)
+	f.addCard(f.todo, "Private card")
+	stranger := e.register("stranger")
+
+	// Neither an instance admin nor a stranger gets content of a members-only board.
+	for _, who := range []*client{admin, stranger} {
+		if got := workspaceTitles(who, ""); len(got) != 0 {
+			t.Errorf("%v sees %v on a board they are not a member of", who.id, got)
+		}
+	}
+
+	// Reading an instance board is no membership: its cards are not "my cards".
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"visibility": "instance"})
+	stranger.expect(http.StatusOK, "GET", f.boardViewPath, nil)
+	if got := workspaceTitles(stranger, ""); len(got) != 0 {
+		t.Errorf("a reader of an instance board sees %v", got)
+	}
+
+	// A closed board and a closed list are left out, and come back with the board.
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"visibility": "members"})
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"archived": true})
+	if got := workspaceTitles(f.owner, ""); len(got) != 0 {
+		t.Errorf("an archived board still lists %v", got)
+	}
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"archived": false})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.todo, obj{"archived": true})
+	if got := workspaceTitles(f.owner, ""); len(got) != 0 {
+		t.Errorf("an archived list still lists %v", got)
+	}
+}
+
+func TestWorkspaceCardsScopeByPersonalAndTeamBoards(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada, bob := e.register("ada"), e.register("bob")
+	teamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	otherTeamID := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Others"}))
+	ada.expect(http.StatusCreated, "POST", "/api/teams/"+teamID+"/members", obj{"user_id": bob.id, "role": "member"})
+
+	addCardOn := func(owner *client, board obj, title string) {
+		boardID := createBoard(owner, board)
+		listID := id(owner.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/lists", obj{"title": "To do"}))
+		owner.expect(http.StatusCreated, "POST", "/api/lists/"+listID+"/cards", obj{"title": title})
+	}
+	addCardOn(ada, obj{"title": "Mine"}, "personal card")
+	addCardOn(ada, obj{"title": "Crew board", "owner_team_id": teamID}, "crew card")
+	addCardOn(ada, obj{"title": "Other board", "owner_team_id": otherTeamID}, "other team card")
+	addCardOn(bob, obj{"title": "Bob's"}, "bob card")
+
+	cases := []struct {
+		who   *client
+		scope string
+		want  []string
+	}{
+		{ada, "", []string{"other team card", "crew card", "personal card"}},
+		{ada, "?scope=personal", []string{"personal card"}},
+		{ada, "?scope=team:" + teamID, []string{"crew card"}},
+		// A team member sees the team's board but neither the other team's nor its owner's personal one.
+		{bob, "", []string{"bob card", "crew card"}},
+		{bob, "?scope=team:" + teamID, []string{"crew card"}},
+		{bob, "?scope=team:" + otherTeamID, []string{}},
+		{bob, "?scope=personal", []string{"bob card"}},
+	}
+	for _, c := range cases {
+		got := workspaceTitles(c.who, c.scope)
+		slices.Sort(got)
+		want := slices.Clone(c.want)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s as %s: %v, want %v", c.scope, c.who.id, got, c.want)
+		}
+	}
+
+	// A team member who leaves the team loses the team board's cards.
+	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+teamID+"/members/"+bob.id, nil)
+	if got := workspaceTitles(bob, "?scope=team:"+teamID); len(got) != 0 {
+		t.Errorf("a former team member still sees %v", got)
+	}
+	for _, scope := range []string{"?scope=nonsense", "?scope=team:", "?scope=team:x", "?due_from=yesterday"} {
+		bob.expect(http.StatusBadRequest, "GET", workspaceCardsPath+scope, nil)
+	}
+}
+
+func TestWorkspaceCardsFilterByDueRange(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	for title, due := range map[string]string{"May": "2030-05-10T09:00:00Z", "June": "2030-06-10T09:00:00Z", "July": "2030-07-10T09:00:00Z"} {
+		f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+f.addCard(f.todo, title), obj{"due_at": due})
+	}
+	f.addCard(f.todo, "Undated")
+
+	if got := workspaceTitles(f.owner, ""); !slices.Equal(got, []string{"May", "June", "July", "Undated"}) {
+		t.Errorf("all cards %v, want the dated ones in order, then the undated", got)
+	}
+	// The end of the range is exclusive, the start inclusive; undated cards never match a range.
+	if got := workspaceTitles(f.owner, "?due_from=2030-06-10T09:00:00Z&due_to=2030-07-10T09:00:00Z"); !slices.Equal(got, []string{"June"}) {
+		t.Errorf("June range %v, want [June]", got)
+	}
+	if got := workspaceTitles(f.owner, "?due_from=2030-06-01T00:00:00Z"); !slices.Equal(got, []string{"June", "July"}) {
+		t.Errorf("open-ended range %v, want [June July]", got)
+	}
+}
+
+// Not parallel: it lowers the limit of the whole process, and parallel tests only start once the
+// serial ones are done.
+func TestWorkspaceCardsAreCutAtTheLimit(t *testing.T) {
+	defer api.LowerMaxWorkspaceCards(2)()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	for _, title := range []string{"One", "Two", "Three"} {
+		f.addCard(f.todo, title)
+	}
+	page := f.owner.expect(http.StatusOK, "GET", workspaceCardsPath, nil)
+	if got := len(page["cards"].([]any)); got != 2 || page["truncated"] != true {
+		t.Errorf("%d cards, truncated %v; want 2 and true", got, page["truncated"])
+	}
+	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"title": "Work"})
+	page = f.owner.expect(http.StatusOK, "GET", workspaceCardsPath+"?scope=personal&assigned=true", nil)
+	if len(page["cards"].([]any)) != 0 || page["truncated"] != false {
+		t.Errorf("a query below the limit is not truncated: %v", page)
+	}
+}

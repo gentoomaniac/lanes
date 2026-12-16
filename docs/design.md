@@ -204,7 +204,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/cards/{id}/comments?before=&limit=` | older comments: `{comments, has_more}`, at most 50, oldest first, those before the comment `before`; the card dialog's "Show older comments" |
 | `GET /api/boards/{id}/activity?before=&before_at=&limit=&card=` | the board's recorded changes, newest first: `{items, has_more}`, at most 50, paged with the same `before`/`before_at` cursor as the card feed (the id is the activity row's number, a non-number is `400`); `card` keeps one card's changes. An item has `id`, `kind` (the activity kind, `data` its details), the actor (`user_id`, `user_name`, `avatar_color`, `avatar_url`, null once the account is gone) and `card_id`/`card_title` (null for board-level changes and once the card is deleted). Chat mentions are not board activity and are left out; `comment_added` rows are in (the board feed has no comments of its own). Readable by those the board's activity setting lets see it, see "Board activity view"; any other reader of the board gets `403`, and who may not read the board gets what `GET /api/boards/{id}` answers (`401` logged out on a private board, `404`) |
 | `GET /api/me/activity?before=&before_at=&limit=` | the changes I made on boards, newest first: `{items, has_more}`, at most 50, paged like the board feed. An item has `id`, `kind`, `data`, `created_at`, `board_id`, `board_title` and `card_id`/`card_title` (null for board-level changes and once the card is deleted). Only boards I can still read count, and a board's recorded changes only while its activity setting lets my role see them (the rule of notifications, `canReadSQL`); chat activity is left out. For the "Activity" page of the settings, see "Settings pages" |
-| `GET /api/me/cards` | the open cards I am a member of, due ones first then the most recently changed, at most 200: `[{id, title, board_id, board_title, list_id, list_title, due_at, due_complete}]`; archived cards, lists and boards and boards I can no longer read are left out |
+| `GET /api/me/cards?scope=&assigned=&due_from=&due_to=` | the open cards of the boards I am a member of, for the workspace table and calendar: `{cards, truncated}`, due ones first (then the most recently changed), at most 500 (`truncated` says more matched). A card has `id, title, board_id, board_title, list_id, list_title, due_at, due_complete, updated_at, checklist_total, checklist_done, labels [{name, color}], members [{user_id, name, avatar_color, avatar_url}]` and `can_edit` (editor or owner of its board). `scope` is `all` (default), `personal` (boards I own) or `team:<id>` (that team's boards I am a member of, directly or through the team); `assigned=true` keeps the cards I am a member of; `due_from` (inclusive) and `due_to` (exclusive) are RFC 3339 and leave out undated cards. Bad values are `400`. Only boards where `board_access_level` makes me a member (owner, editor, viewer, also through a team) count: boards I merely read (instance, world), archived boards, lists and cards, boards I left and, for instance admins, everybody else's boards are left out. See "Calendar and table views" |
 | `GET /api/cards/{id}/activity?before=&before_at=&limit=&only=comments` | the card's activity, newest first: `{items, has_more, changes_included}` (`changes_included` is false when the changes were left out, so a client that loaded some drops them), at most 50, those before the item `before`, whose `created_at` goes in `before_at` (both required together; the time keeps paging working when that item was deleted meanwhile, and a missing or malformed pair is `400`). An item is a comment (`kind` `comment`, with `body` and `edited_at`) or a recorded change (`kind` = the activity kind, `data` its details, e.g. `card_moved` has `from_list_id` and `to_list_id`); `comment_added` rows are left out because the comment is in the feed. `user_*` fields are null once the actor's account is gone. Comments are read like the comments endpoint (anyone who can read the card). The changes are only returned to those the board's activity setting lets see them (by default editors and the owner); everyone else, readers and logged-out visitors included, gets the comments alone. `only=comments` drops the changes for everybody |
 | `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
@@ -2030,6 +2030,36 @@ features, not the look one to one:
   (640 px and narrower) the dialog is a full screen sheet with no side margin, rows at full width,
   and the quick actions two per row. Colours come from the theme tokens, so light and dark need
   no rules of their own.
+
+## Calendar and table views
+
+Per board and across boards (user card "Calendar and table views, workspace-wide views",
+2026-12-16). Both are other ways to look at the cards a page already holds; they add no data
+model.
+
+### Workspace cards API
+
+`GET /api/me/cards` (see the API table) is the one source of the workspace views; it replaces the
+old "my cards" list of the settings (assigned cards are `assigned=true`). Decisions:
+
+- **Which boards.** The boards the user is a *member* of, the ones the home page lists
+  (`isMemberOfBoard`, i.e. `board_access_level >= viewer`), not every board the user may read:
+  an instance or world board someone else owns is not "my board", and listing every readable
+  card of an open instance would drown the page. The access rule stays the one SQL function, so a
+  user who loses membership (removed, team left, board closed) sees nothing from the next request
+  on. Instance admins have no implicit access to content (see "Permissions") and get nothing from
+  boards they did not join.
+- **Scope.** `scope=personal` keeps boards the user owns, `scope=team:<id>` the boards owned by
+  that team of which the user is a member (directly or through the team). The scope only narrows
+  the membership filter, it never widens it: the id of a team the user is not in lists only that
+  team's boards the user was added to directly (or through another team), and none otherwise.
+- **Bounded.** At most 500 cards per answer (`truncated` is set when more matched); the calendar
+  asks for the visible date range (`due_from`/`due_to`), served by the partial index
+  `cards_due_range_idx`. The table has no range and shows the first 500 by due date, which the
+  scope and "assigned to me" narrow down.
+- **Editing.** Each card says `can_edit` (editor or owner of its board), which the calendar uses
+  to allow dragging; the change itself still goes through `PATCH /api/cards/{id}`, which checks
+  the role again.
 
 ## Board layout
 

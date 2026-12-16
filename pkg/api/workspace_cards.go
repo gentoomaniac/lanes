@@ -1,0 +1,146 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// maxWorkspaceCards bounds one answer of the workspace views; a person with more cards than this
+// narrows them down by scope, assignment or date range. A variable so that a test can lower it.
+var maxWorkspaceCards = 500
+
+const (
+	scopeAll        = "all"
+	scopePersonal   = "personal"
+	scopeTeamPrefix = "team:"
+)
+
+type workspaceLabel struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+type workspaceMember struct {
+	UserID      string  `json:"user_id"`
+	Name        string  `json:"name"`
+	AvatarColor string  `json:"avatar_color"`
+	AvatarURL   *string `json:"avatar_url"`
+}
+
+// workspaceCard is an open card of the workspace views (table and calendar over several boards).
+type workspaceCard struct {
+	ID             string            `json:"id"`
+	Title          string            `json:"title"`
+	BoardID        string            `json:"board_id"`
+	BoardTitle     string            `json:"board_title"`
+	ListID         string            `json:"list_id"`
+	ListTitle      string            `json:"list_title"`
+	DueAt          *time.Time        `json:"due_at"`
+	DueComplete    bool              `json:"due_complete"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+	ChecklistTotal int               `json:"checklist_total"`
+	ChecklistDone  int               `json:"checklist_done"`
+	Labels         []workspaceLabel  `json:"labels"`
+	Members        []workspaceMember `json:"members"`
+	// CanEdit tells whether the user may change the card (editors and owners of its board).
+	CanEdit bool `json:"can_edit"`
+}
+
+type workspaceCardPage struct {
+	Cards []workspaceCard `json:"cards"`
+	// Truncated: more cards matched than are listed (maxWorkspaceCards).
+	Truncated bool `json:"truncated"`
+}
+
+// listWorkspaceCards returns the open cards of the boards the user is a member of, those due
+// first. A board counts for as long as board_access_level makes the user a member (owner, editor
+// or viewer, also through a team): leaving a board hides its cards, and boards that are only
+// readable (instance and world visibility) are not "my boards". Archived boards, lists and cards
+// are left out. Instance admins get no more than any other account.
+func (s *Server) listWorkspaceCards(w http.ResponseWriter, r *http.Request, me *user) error {
+	query := r.URL.Query()
+	// Only the filters that are set go into the query, so that the planner sees plain conditions
+	// (a range on due_at can use cards_due_range_idx) and not "$n IS NULL OR ..." patterns.
+	args := []any{me.ID}
+	where := ""
+	addFilter := func(condition string, values ...any) {
+		for _, value := range values {
+			args = append(args, value)
+			condition = strings.Replace(condition, "?", fmt.Sprintf("$%d", len(args)), 1)
+		}
+		where += " AND " + condition
+	}
+	switch scope := query.Get("scope"); {
+	case scope == "" || scope == scopeAll:
+	case scope == scopePersonal:
+		where += " AND b.owner_user_id = $1"
+	case strings.HasPrefix(scope, scopeTeamPrefix):
+		teamID, err := parseID(strings.TrimPrefix(scope, scopeTeamPrefix))
+		if err != nil {
+			return badRequest("scope has no valid team id")
+		}
+		addFilter("b.owner_team_id = ?", teamID)
+	default:
+		return badRequest("scope is all, personal or team:<id>")
+	}
+	if query.Get("assigned") == "true" {
+		where += " AND EXISTS (SELECT 1 FROM card_members mine WHERE mine.card_id = c.id AND mine.user_id = $1)"
+	}
+	if dueFrom, err := optionalTime(query.Get("due_from")); err != nil {
+		return badRequest("due_from must be an RFC 3339 time")
+	} else if dueFrom != nil {
+		addFilter("c.due_at >= ?", *dueFrom)
+	}
+	if dueTo, err := optionalTime(query.Get("due_to")); err != nil {
+		return badRequest("due_to must be an RFC 3339 time")
+	} else if dueTo != nil {
+		addFilter("c.due_at < ?", *dueTo)
+	}
+	args = append(args, maxWorkspaceCards+1)
+
+	rows, err := s.db.Query(r.Context(), `
+		SELECT c.id, c.title, b.id, b.title, l.id, l.title, c.due_at, c.due_complete, c.updated_at,
+		       (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
+		         WHERE cl.card_id = c.id),
+		       (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
+		         WHERE cl.card_id = c.id AND ci.done),
+		       coalesce((SELECT json_agg(json_build_object('name', lb.name, 'color', lb.color) ORDER BY lb.color, lb.id)
+		                 FROM card_labels cl JOIN labels lb ON lb.id = cl.label_id WHERE cl.card_id = c.id), '[]'),
+		       coalesce((SELECT json_agg(json_build_object('user_id', u.id, 'name', u.name, 'avatar_color', u.avatar_color,
+		                                                   'avatar_url', `+avatarURLColumn("u.")+`) ORDER BY lower(u.name), u.id)
+		                 FROM card_members cm JOIN users u ON u.id = cm.user_id WHERE cm.card_id = c.id), '[]'),
+		       `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleEditor)+`
+		FROM cards c
+		JOIN lists l ON l.id = c.list_id
+		JOIN boards b ON b.id = c.board_id
+		WHERE NOT b.archived AND NOT l.archived AND NOT c.archived
+		  AND `+isMemberOfBoard+where+fmt.Sprintf(`
+		ORDER BY c.due_at IS NULL, c.due_at, c.updated_at DESC, c.id
+		LIMIT $%d`, len(args)), args...)
+	if err != nil {
+		return err
+	}
+	cards, err := pgx.CollectRows(rows, pgx.RowToStructByPos[workspaceCard])
+	if err != nil {
+		return err
+	}
+	page := workspaceCardPage{Cards: cards, Truncated: len(cards) > maxWorkspaceCards}
+	if page.Truncated {
+		page.Cards = cards[:maxWorkspaceCards]
+	}
+	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+// optionalTime parses an RFC 3339 query value; empty means unset (nil).
+func optionalTime(value string) (*time.Time, error) {
+	if value == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	return &parsed, err
+}
