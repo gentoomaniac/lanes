@@ -2766,6 +2766,9 @@ are the normal ones.
   shows the template's as placeholder) and "Keep the due dates of the cards" is offered. The owner marks a
   board in its settings ("Use as a template", in "Owner and visibility"). Only the member boards of
   `GET /api/boards` are offered, so a template one only reads through its visibility is not in the dialog.
+  Template cards show a "Template" badge on the board, and editors switch the mark with the "Template" button
+  of the card dialog. Below the "Add a card" composer of every list, "From template…" (only when the board has
+  template cards) opens a menu of them; picking one creates the copy at the end of that list at once.
 
 ## Trello import
 
