@@ -1,17 +1,14 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "../api";
 import { CopyButton } from "../components/CopyField";
 import { FormError } from "../components/FormError";
 import { ProviderIcon } from "../components/ProviderIcon";
 import type { ServerSettings } from "../types";
+import { useLoad } from "../useLoad";
 
 /** Login with an OIDC provider; the secret is write-only, and fields from the environment are fixed. */
 export function OidcSettings() {
-  const [settings, setSettings] = useState<ServerSettings | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    api.get<ServerSettings>("/admin/settings").then(setSettings, (e) => setError(errorMessage(e)));
-  }, []);
+  const { data: settings, setData: setSettings, error } = useLoad<ServerSettings>("/admin/settings");
 
   if (!settings) return error ? <p className="form-error">{error}</p> : <p className="page-message">Loading…</p>;
   return (

@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
-import { api, errorMessage } from "../api";
+import { useState } from "react";
 import { FormError } from "../components/FormError";
+import { useAction } from "../useAction";
+import { api } from "../api";
 import { DEFAULT_PRESET_ID, PRESETS, findPreset } from "../theme/presets";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { useSession } from "../session";
 import type { RegistrationMode, ServerSettings } from "../types";
+import { useLoad } from "../useLoad";
 import { AuditLogTab } from "./AuditLogTab";
 import { BoardsTab } from "./BoardsTab";
 import { MailSettings } from "./MailSettings";
@@ -52,23 +54,16 @@ export function AdminPage() {
 
 function GeneralTab() {
   const { setInstanceColorTheme } = useSession();
-  const [settings, setSettings] = useState<ServerSettings | null>(null);
-  const [error, setError] = useState("");
+  const { data: settings, setData: setSettings, error: loadError } = useLoad<ServerSettings>("/admin/settings");
+  const { run, error: saveError } = useAction();
+  const error = saveError || loadError;
 
-  useEffect(() => {
-    api.get<ServerSettings>("/admin/settings").then(setSettings, (e) => setError(errorMessage(e)));
-  }, []);
-
-  const save = async (change: Partial<ServerSettings>) => {
-    setError("");
-    try {
+  const save = (change: Partial<ServerSettings>) =>
+    run(async () => {
       const updated = await api.patch<ServerSettings>("/admin/settings", change);
       setSettings(updated);
       setInstanceColorTheme(updated.default_color_theme);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+    });
 
   if (!settings) return error ? <p className="form-error">{error}</p> : <p className="page-message">Loading…</p>;
   return (
@@ -135,7 +130,7 @@ function buildLabel(version: string, commit: string) {
 }
 
 /** The colour theme of everybody who has not picked one: a preset, or a theme string. */
-function DefaultThemeForm({ theme, onSave }: { theme: string; onSave: (theme: string) => Promise<void> }) {
+function DefaultThemeForm({ theme, onSave }: { theme: string; onSave: (theme: string) => Promise<unknown> }) {
   const [value, setValue] = useState(theme);
   return (
     <>
@@ -162,7 +157,7 @@ function DefaultThemeForm({ theme, onSave }: { theme: string; onSave: (theme: st
   );
 }
 
-function TrelloKeyForm({ apiKey, onSave }: { apiKey: string; onSave: (apiKey: string) => Promise<void> }) {
+function TrelloKeyForm({ apiKey, onSave }: { apiKey: string; onSave: (apiKey: string) => Promise<unknown> }) {
   const [value, setValue] = useState(apiKey);
   return (
     <form
@@ -187,7 +182,7 @@ function TrelloKeyForm({ apiKey, onSave }: { apiKey: string; onSave: (apiKey: st
   );
 }
 
-function MegabytesForm({ label, min = 1, max, megabytes, onSave }: { label: string; min?: number; max: number; megabytes: number; onSave: (megabytes: number) => Promise<void> }) {
+function MegabytesForm({ label, min = 1, max, megabytes, onSave }: { label: string; min?: number; max: number; megabytes: number; onSave: (megabytes: number) => Promise<unknown> }) {
   const [value, setValue] = useState(String(megabytes));
   return (
     <form

@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import { api, errorMessage } from "../api";
+import { useState, type ChangeEvent, type FormEvent } from "react";
+import { api } from "../api";
+import { useAction } from "../useAction";
+import { useLoad } from "../useLoad";
 import { ApiTokensSection } from "./ApiTokensSection";
 import { BotIcon } from "./Avatar";
 import { AVATAR_TYPES, avatarFileProblem } from "./avatarFile";
@@ -22,28 +24,11 @@ interface Bot {
  */
 export function BotsSection({ teamId }: { teamId?: string }) {
   const confirm = useConfirm();
-  const [bots, setBots] = useState<Bot[]>([]);
+  const { data: bots, error: loadError, reload } = useLoad<Bot[]>(teamId ? `/bots?team_id=${teamId}` : "/bots", []);
+  const { run, error: actionError, setError } = useAction(reload);
+  const error = actionError || loadError;
   const [name, setName] = useState("");
   const [openTokensId, setOpenTokensId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-
-  const load = useCallback(() => {
-    const query = teamId ? `?team_id=${teamId}` : "";
-    api.get<Bot[]>(`/bots${query}`).then(setBots, (e) => setError(errorMessage(e)));
-  }, [teamId]);
-  useEffect(load, [load]);
-
-  const run = async (action: () => Promise<unknown>) => {
-    setError("");
-    try {
-      await action();
-      load();
-      return true;
-    } catch (e) {
-      setError(errorMessage(e));
-      return false;
-    }
-  };
 
   const create = async (event: FormEvent) => {
     event.preventDefault();

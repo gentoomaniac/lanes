@@ -1,29 +1,20 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { api, errorMessage } from "../../api";
+import { api } from "../../api";
 import { ApiTokensSection } from "../../components/ApiTokensSection";
 import { BotsSection } from "../../components/BotsSection";
 import { FormError } from "../../components/FormError";
 import type { TrelloAccount } from "../../types";
+import { useAction } from "../../useAction";
+import { useLoad } from "../../useLoad";
 import { OnlineOnly } from "./OnlineOnly";
 
 /** What the logged-in Trello account is connected to Lanes for, if it is: a short-lived import connection. */
 function TrelloConnectionSection() {
-  const [account, setAccount] = useState<TrelloAccount | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    api.get<TrelloAccount>("/import/trello/account").then(setAccount, (e) => setError(errorMessage(e)));
-  }, []);
+  const { data: account, error: loadError, reload } = useLoad<TrelloAccount>("/import/trello/account");
+  const { run, error: actionError } = useAction(reload);
+  const error = actionError || loadError;
 
-  const disconnect = async () => {
-    setError("");
-    try {
-      await api.delete("/import/trello/connection");
-      setAccount(await api.get<TrelloAccount>("/import/trello/account"));
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+  const disconnect = () => run(() => api.delete("/import/trello/connection"));
 
   return (
     <fieldset>

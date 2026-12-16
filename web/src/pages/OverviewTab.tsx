@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
-import { api, errorMessage } from "../api";
 import { formatBytes } from "../formatBytes";
 import type { AdminOverview } from "../types";
+import { useLoad } from "../useLoad";
 
 function formatUptime(seconds: number): string {
   const days = Math.floor(seconds / 86400);
@@ -19,12 +18,7 @@ function buildLabel(version: string, commit: string) {
 
 /** A few numbers about the instance; Prometheus gets more from /metrics. */
 export function OverviewTab() {
-  const [overview, setOverview] = useState<AdminOverview | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    api.get<AdminOverview>("/admin/overview").then(setOverview, (e) => setError(errorMessage(e)));
-  }, []);
+  const { data: overview, error } = useLoad<AdminOverview>("/admin/overview");
 
   if (!overview) return error ? <p className="form-error">{error}</p> : <p className="page-message">Loading…</p>;
   const rows: [string, string][] = [

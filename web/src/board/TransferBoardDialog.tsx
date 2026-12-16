@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
-import { api, errorMessage } from "../api";
+import { useState } from "react";
+import { api } from "../api";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { FormError } from "../components/FormError";
 import { UserSearch } from "../components/UserSearch";
 import type { Team, User } from "../types";
+import { useAction } from "../useAction";
+import { useLoad } from "../useLoad";
 
 interface TransferBoardDialogProps {
   boardId: string;
@@ -17,23 +19,18 @@ type Target = { kind: "user"; user: User } | { kind: "team"; team: Team };
 
 /** Hands the board to another account or to one of the owner's teams. */
 export function TransferBoardDialog({ boardId, boardTitle, onClose, onTransferred }: TransferBoardDialogProps) {
-  const [teams, setTeams] = useState<Team[]>([]);
+  const { data: teams, error: teamsError } = useLoad<Team[]>("/teams", []);
+  const { run, error: transferError } = useAction();
+  const error = transferError || teamsError;
   const [target, setTarget] = useState<Target | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    api.get<Team[]>("/teams").then(setTeams, (e) => setError(errorMessage(e)));
-  }, []);
 
   const transfer = async () => {
     if (!target) return;
-    try {
+    await run(async () => {
       await api.post(`/boards/${boardId}/transfer`, target.kind === "user" ? { user_id: target.user.id } : { team_id: target.team.id });
       onTransferred();
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    });
   };
 
   return (

@@ -1,10 +1,11 @@
-import { useEffect, useState, type DragEvent } from "react";
+import { useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
 import { FormError } from "../components/FormError";
 import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMapping } from "../components/TrelloMemberMapping";
 import { VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
 import type { Team, TrelloImportResult, TrelloPreview, Visibility } from "../types";
+import { useLoad } from "../useLoad";
 import { TrelloAccountImport } from "./TrelloAccountImport";
 import "./import-trello.css";
 
@@ -13,7 +14,7 @@ export function ImportTrelloPage() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<TrelloPreview | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [teams, setTeams] = useState<Team[]>([]);
+  const { data: teams, error: teamsError } = useLoad<Team[]>("/teams", []);
   const [teamId, setTeamId] = useState("");
   const [visibility, setVisibility] = useState<Visibility>("members");
   const [mapping, setMapping] = useState<MemberMapping>({});
@@ -21,10 +22,6 @@ export function ImportTrelloPage() {
   const [imported, setImported] = useState<TrelloImportResult | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    api.get<Team[]>("/teams").then(setTeams, (e) => setError(errorMessage(e)));
-  }, []);
 
   const chooseFile = async (chosen: File | undefined) => {
     if (!chosen) return;
@@ -120,7 +117,7 @@ export function ImportTrelloPage() {
           <span>{file ? file.name : "Drop the exported .json file here, or click to choose it"}</span>
           <input type="file" accept=".json,application/json" disabled={isBusy} onChange={(event) => void chooseFile(event.target.files?.[0])} />
         </label>
-        <FormError message={error} role="alert" />
+        <FormError message={error || teamsError} role="alert" />
       </section>
 
       {preview && (

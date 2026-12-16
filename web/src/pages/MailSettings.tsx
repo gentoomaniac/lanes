@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { FormError } from "../components/FormError";
 import type { ServerSettings } from "../types";
+import { useLoad } from "../useLoad";
 
 const TLS_MODES = [
   { value: "starttls", label: "STARTTLS (usually port 587)" },
@@ -11,11 +12,7 @@ const TLS_MODES = [
 
 /** SMTP and link settings, and a button that sends a test mail to the admin. */
 export function MailSettings() {
-  const [settings, setSettings] = useState<ServerSettings | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    api.get<ServerSettings>("/admin/settings").then(setSettings, (e) => setError(errorMessage(e)));
-  }, []);
+  const { data: settings, setData: setSettings, error } = useLoad<ServerSettings>("/admin/settings");
 
   if (!settings) return error ? <p className="form-error">{error}</p> : <p className="page-message">Loading…</p>;
   return <MailForm settings={settings} onSaved={setSettings} />;

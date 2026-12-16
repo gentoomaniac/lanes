@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api, errorMessage } from "../api";
 import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
@@ -8,6 +8,7 @@ import { Popover } from "../components/Popover";
 import { UserSearch } from "../components/UserSearch";
 import { VISIBILITIES, VISIBILITY_NAMES } from "../components/visibility";
 import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User, Visibility } from "../types";
+import { useLoad } from "../useLoad";
 import { useCursorListing } from "./useCursorListing";
 import { UserFilter } from "./UserFilter";
 
@@ -26,7 +27,7 @@ const boardsOf = (page: AdminBoardPage) => page.boards;
 
 /** All boards of the server, metadata only. Reading one needs "Join as editor", which is recorded. */
 export function BoardsTab() {
-  const [teams, setTeams] = useState<NamedRef[]>([]);
+  const { data: teams, error: teamsError } = useLoad<NamedRef[]>("/admin/teams", []);
   const [search, setSearch] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
   const [userFilter, setUserFilter] = useState<AdminUser | null>(null);
@@ -43,10 +44,6 @@ export function BoardsTab() {
   if (visibilityFilter) params.set("visibility", visibilityFilter);
   if (archivedFilter) params.set("archived", archivedFilter);
   const { items: boards, nextCursor, error, setError, isLoading, loadMore, update } = useCursorListing(`/admin/boards?${params}`, boardsOf);
-
-  useEffect(() => {
-    api.get<NamedRef[]>("/admin/teams").then(setTeams, (e) => setError(errorMessage(e)));
-  }, [setError]);
 
   const replaceBoard = (updated: AdminBoard) => update((current) => current.map((board) => (board.id === updated.id ? updated : board)));
 
@@ -111,7 +108,7 @@ export function BoardsTab() {
           </select>
         </label>
       </div>
-      <FormError message={error} />
+      <FormError message={error || teamsError} />
 
       <table className="admin-boards">
         <thead>

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, errorMessage } from "../api";
+import { useState, type FormEvent } from "react";
+import { api } from "../api";
 import type { LinkType } from "../types";
+import { useAction } from "../useAction";
+import { useLoad } from "../useLoad";
 import { FormError } from "./FormError";
 import { InlineEdit } from "./InlineEdit";
 import "./link-type-editor.css";
@@ -13,27 +15,10 @@ interface LinkTypeEditorProps {
 
 /** Lists, renames, adds and deletes link types: the global ones, or those of one board. */
 export function LinkTypeEditor({ boardId }: LinkTypeEditorProps) {
-  const [allTypes, setAllTypes] = useState<LinkType[] | null>(null);
-  const [error, setError] = useState("");
-
-  const load = useCallback(async () => {
-    const types = await api.get<LinkType[]>(boardId ? `/link-types?board_id=${boardId}` : "/link-types");
-    setAllTypes(types);
-  }, [boardId]);
-  useEffect(() => {
-    load().catch((e) => setError(errorMessage(e)));
-  }, [load]);
-
-  /** Runs a change, then reloads; a refusal (e.g. 409) is shown instead of thrown. */
-  const change = async (action: () => Promise<unknown>) => {
-    try {
-      setError("");
-      await action();
-      await load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+  const { data: allTypes, error: loadError, reload } = useLoad<LinkType[]>(boardId ? `/link-types?board_id=${boardId}` : "/link-types");
+  // A change is reloaded; a refusal (e.g. 409) is shown instead of thrown.
+  const { run: change, error: actionError } = useAction(reload);
+  const error = actionError || loadError;
 
   if (!allTypes) return <p className="hint">{error || "Loading…"}</p>;
   const types = allTypes.filter((type) => type.board_id === boardId);
@@ -52,7 +37,7 @@ export function LinkTypeEditor({ boardId }: LinkTypeEditorProps) {
   );
 }
 
-type Change = (action: () => Promise<unknown>) => Promise<void>;
+type Change = (action: () => Promise<unknown>) => Promise<boolean>;
 
 function LinkTypeRow({ type, allTypes, change }: { type: LinkType; allTypes: LinkType[]; change: Change }) {
   const [isDeleting, setIsDeleting] = useState(false);

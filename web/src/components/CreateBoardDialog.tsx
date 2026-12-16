@@ -1,8 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { api, errorMessage } from "../api";
+import { api } from "../api";
 import { backgroundStyle, DEFAULT_BACKGROUND } from "../backgrounds";
 import type { Board, BoardGroups, Team, Visibility } from "../types";
+import { useAction } from "../useAction";
+import { useLoad } from "../useLoad";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { createBoardRequest } from "./createBoardRequest";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -18,31 +20,26 @@ interface CreateBoardDialogProps {
 
 export function CreateBoardDialog({ initialTeamId, onClose }: CreateBoardDialogProps) {
   const navigate = useNavigate();
-  const [teams, setTeams] = useState<Team[]>([]);
-  const [templates, setTemplates] = useState<Board[]>([]);
+  const { data: teams, error: teamsError } = useLoad<Team[]>("/teams", []);
+  const { data: groups, error: groupsError } = useLoad<BoardGroups>("/boards");
+  const templates = groups?.templates ?? [];
+  const { run, error: createError } = useAction();
+  const error = createError || teamsError || groupsError;
   const [templateId, setTemplateId] = useState<string | null>(null);
   const [keepDueDates, setKeepDueDates] = useState(false);
   const [title, setTitle] = useState("");
   const [teamId, setTeamId] = useState<string | null>(initialTeamId);
   const [visibility, setVisibility] = useState<Visibility>("members");
   const [background, setBackground] = useState(DEFAULT_BACKGROUND);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    api.get<Team[]>("/teams").then(setTeams, (e) => setError(errorMessage(e)));
-    api.get<BoardGroups>("/boards").then((groups) => setTemplates(groups.templates), (e) => setError(errorMessage(e)));
-  }, []);
   const template = templates.find((candidate) => candidate.id === templateId);
 
-  const create = async (event: FormEvent) => {
+  const create = (event: FormEvent) => {
     event.preventDefault();
-    try {
+    return run(async () => {
       const board = await api.post<Board>("/boards", createBoardRequest({ title, teamId, visibility, background, templateId, keepDueDates }));
       onClose();
       navigate(`/b/${board.id}`);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    });
   };
 
   return (
