@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -167,7 +168,8 @@ func (b *schemaBuilder) collectFields(t reflect.Type, properties map[string]any,
 		properties[jsonName] = schema
 		isOptional := strings.Contains(options, "omitempty") || field.Type.Kind() == reflect.Pointer ||
 			strings.HasPrefix(field.Type.Name(), "optional[")
-		if !isOptional {
+		// A field of the outer struct replaces the embedded one of the same name (cardDetail.Reactions).
+		if !isOptional && !slices.Contains(*required, jsonName) {
 			*required = append(*required, jsonName)
 		}
 	}
