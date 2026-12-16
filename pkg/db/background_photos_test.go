@@ -8,7 +8,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
 
-const backgroundPhotosMigration = 17
+var backgroundPhotosMigration = migrationVersion("background_photos")
 
 // TestBackgroundPhotosMigrationMovesBoardPhotosToTheOwnersLibrary seeds the board photos of the
 // release before the library (card-less attachments), migrates and checks that every background

@@ -9,7 +9,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
 
-const colorShapesMigration = 39
+var colorShapesMigration = migrationVersion("color_shapes")
 
 // TestColorShapesMigrationReplacesBadValuesAndThenRefusesThem seeds oversized colours as the
 // release before allowed them, migrates and checks that they got safe defaults, valid ones stay and

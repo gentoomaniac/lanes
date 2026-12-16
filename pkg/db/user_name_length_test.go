@@ -9,7 +9,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
 
-const userNameLengthMigration = 35
+var userNameLengthMigration = migrationVersion("user_name_length")
 
 // TestUserNameLengthMigrationCutsLongNames seeds names as the release before left them (any
 // length), migrates and checks that long ones are cut to 100 characters and the others stay.
