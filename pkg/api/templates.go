@@ -136,17 +136,17 @@ var errBoardCopyRunning = newError(http.StatusTooManyRequests, "another copy of 
 
 var errTooManyBoardCopies = newError(http.StatusTooManyRequests, "too many boards created from templates, try again later")
 
+// errTemplateTooBig marks the refusal of a template over the copy budget. Unlike other refusals
+// it keeps its start counted: measuring the template holds it FOR SHARE, so repeating the
+// attempt would make its editors wait again and again.
+var errTemplateTooBig = errors.New("template too big to copy")
+
 // admitBoardCopy applies the limits of the copies of template boards (a copy writes for a long
 // time, in one transaction) and returns the request with the deadline of the whole copy, which
 // rolls it back. finish must be called with the handler's result when it is done. Only a start
 // that got into the gate counts against the hourly limit, and it is given back when the server
 // refused the request itself (a 4xx: not a template, too big, over a limit), so that refusals
 // cannot use the hour up; a copy that failed for another reason, a timeout, stays counted.
-// errTemplateTooBig marks the refusal of a template over the copy budget. Unlike other refusals
-// it keeps its start counted: measuring the template holds it FOR SHARE, so repeating the
-// attempt would make its editors wait again and again.
-var errTemplateTooBig = errors.New("template too big to copy")
-
 func (s *Server) admitBoardCopy(r *http.Request, me *user) (admitted *http.Request, finish func(result error), err error) {
 	leaveGate, err := s.boardCopies.enter(r.Context(), me.ID)
 	if err != nil {

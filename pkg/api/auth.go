@@ -264,10 +264,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	var u user
 	var token string
 	var expires time.Time
-	// The row lock keeps a concurrent deactivation or password reset (FOR UPDATE, see patchUser)
-	// from running between the checks below and the new session, which it would not delete. It
-	// is NO KEY UPDATE rather than SHARE because two logins would deadlock upgrading a shared
-	// lock for last_login_at.
 	release, err := s.acquireHashSlot(r.Context())
 	if err != nil {
 		isFailure = false
@@ -281,6 +277,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		failure, failedUserID = "", ""
 		var passwordHash string
 		var isDeactivated bool
+		// The row lock keeps a concurrent deactivation or password reset (FOR UPDATE, see patchUser)
+		// from running between the checks below and the new session, which it would not delete. It
+		// is NO KEY UPDATE rather than SHARE because two logins would deadlock upgrading a shared
+		// lock for last_login_at.
 		err := tx.QueryRow(r.Context(),
 			`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 AND NOT is_bot FOR NO KEY UPDATE`,
 			normalizeEmail(body.Email)).Scan(append([]any{&passwordHash, &isDeactivated}, u.scanTargets()...)...)

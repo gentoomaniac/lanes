@@ -19,25 +19,9 @@ type positionedRow struct {
 	position float64
 }
 
-// The lock order of every transaction, so that none can wait for another that waits for it:
-//
-//	users (in id order, each with its own mode) -> teams (id order) -> boards (id order, each FOR
-//	UPDATE, or FOR SHARE when only read for a long time: txPlan.SharedBoards)
-//	-> lists and cards -> background photo rows -> the owner's photo library (advisory) -> the files
-//	of photos (advisory, in key order; see lockLibrary and lockFiles). A photo row may be
-//	share-locked after the library lock but never after a file lock: a deleter holds the row and
-//	then waits for the file.
-//
-// A change that needs a user, team or board lock puts it in its txPlan (see tx_plan.go), which
-// takes them in this order before anything else; a request that finds it needs an earlier kind
-// after a later one (the owner of a board is only known by reading it) reads first without a
-// lock, plans, and validates what it read under the locks.
-//
-// Take the board lock before any insert under a list, because the insert's foreign key locks
-// would otherwise lock the list before the board.
-
 // inBoardTx runs fn in a transaction that holds the board lock and has re-checked the access of
-// the request.
+// the request. Take the board lock before any insert under a list, because the insert's foreign
+// key locks would otherwise lock the list before the board.
 func (s *Server) inBoardTx(ctx context.Context, boardID string, fn func(tx pgx.Tx) error) error {
 	return s.inTxPlanned(ctx, txPlan{Boards: []string{boardID}}, fn)
 }

@@ -354,7 +354,7 @@ func requireAdminForGlobal(r *http.Request, tx pgx.Tx, me *user, boardID *string
 // each pass the cycle check and together create a cycle. It lasts until the transaction ends.
 //
 // Lock order: the admin check (requireActiveAdminTx), then the boards involved (txPlan.Boards
-// (team, board, list/card, see position.go; link creation takes its two boards in id order),
+// (team, board, list/card, see tx_plan.go; link creation takes its two boards in id order),
 // then this lock. A type delete that moves links locks no board and can still meet a list or
 // board delete on card_links rows in the opposite order: Postgres then aborts one of them
 // (deadlock_detected), which writeError turns into 503 "busy, try again".

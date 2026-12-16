@@ -805,7 +805,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   order, each row with its own mode), then the session or API token of a browser or token
   request, then teams (id order), then boards (id order; FOR UPDATE, or FOR SHARE for one that is only read for a long time,
   `txPlan.SharedBoards`), then lists and cards; written down in
-  `position.go`. The order only holds if every transaction takes all these locks together,
+  `tx_plan.go`. The order only holds if every transaction takes all these locks together,
   before anything else, so a transaction states them up front as a `txPlan` (`tx_plan.go`:
   `Users`, `Teams`, `Boards`) and `inTxPlanned` takes them: it merges the acting account into
   the plan, locks the users, calls `recheckAuthentication` (which locks the session FOR SHARE,
@@ -826,7 +826,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     is locked FOR SHARE for that; the plans of the callers of `retireBots`, `manageBot` and
     `deleteTeam`, take the bots FOR UPDATE before it changes them). A change that writes rows for
     the actor and another user (adding a member or a card member, a comment or chat message with
-    mentions, an import) plans both FOR KEY SHARE (`inTxLockingUsers`). Creates (lists, comments,
+    mentions, an import) plans both FOR KEY SHARE (`keyShared` in `txPlan.Users`). Creates (lists, comments,
     cards, labels, checklists and items, attachments, links, chat messages), stars and chat read
     markers run in a transaction that rechecks the access first.
   - **`patchUser`** reads the active admins, its target and, when it deactivates a person, their
@@ -854,8 +854,8 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     transaction returns `errPlanStale` and `inTxReplanned` reads and plans again, up to three
     times (then `409`); a board that was read and is gone when it is locked is stale too, while a
     request for a missing board is a `404`. Transfers, board library transactions, team changes,
-    bot management, password reset confirmation and the provider callback work this way. `inTx`,
-    `inTxLockingUsers` and `inBoardTx` are shortcuts for common plans. Error precedence changed a
+    bot management, password reset confirmation and the provider callback work this way. `inTx`
+    and `inBoardTx` are shortcuts for common plans. Error precedence changed a
     little by planning: `manageBot` answers 404 for an unknown bot before its other checks, and
     the admin board changes lock their board before `requireActiveAdminTx` runs.
   - **A guard keeps explicit late locks out.** The transaction that `inTxPlanned` gives to the
@@ -2154,7 +2154,7 @@ API (all need a login except the card's links, which follow the card's read acce
   lock and read the type and its link count after taking it, so a flag change cannot race a new
   link. Changes of global types first re-check `requireActiveAdminTx` in the same transaction.
   **Lock order:** that admin check, then the boards involved (`txPlan.Boards`: team, board, list/card, see
-  `position.go`), then the card-links lock. Link creation locks the
+  `tx_plan.go`), then the card-links lock. Link creation locks the
   boards of both cards in id order first, because its INSERT takes foreign-key locks on both
   cards and could otherwise deadlock with a list or board delete that cascades over them. A type
   delete that moves links locks no board and can still meet such a delete on `card_links` rows;
