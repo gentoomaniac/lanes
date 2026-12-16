@@ -152,7 +152,7 @@ export const themes = defineStep("themes", "themes: pick a preset, edit a custom
 });
 
 export const boardThemes = defineStep("board-themes", "board themes: a board's theme shows on the board only; each person can switch it, and the backgrounds, off", ["themes"], async (ctx) => {
-  const { boardUrl, page, patchMe, problems, shot, topbarColor, waitForTopbar } = ctx;
+  const { boardUrl, page, patchMe, problems, settle, shot, topbarColor, waitForTopbar } = ctx;
   const patchApi = (path, patch) =>
     page.evaluate(
       (path, patch) => fetch(`/api${path}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "lanes" }, body: JSON.stringify(patch) }).then((response) => response.status),
@@ -168,7 +168,7 @@ export const boardThemes = defineStep("board-themes", "board themes: a board's t
   await waitForTopbar(EMBER_TOPBAR);
   await shot("07d-board-theme-light");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle();
   await shot("07d-board-theme-dark");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
   await page.goto(`${baseUrl}/`);
