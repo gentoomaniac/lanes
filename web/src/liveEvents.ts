@@ -27,10 +27,10 @@ interface BoardFollower extends Follower<BoardEvent> {
   isRefused: boolean;
 }
 
-// A tab shows one board page, one chat and one notification bell at a time.
+// A tab shows one board page and one chat at a time, and the notification bell and the notifications page together.
 let board: BoardFollower | null = null;
 let chat: Follower<ChatEvent> | null = null;
-let notifications: Follower<NotificationFrame | typeof RESYNC> | null = null;
+const notifications = new Set<Follower<NotificationFrame | typeof RESYNC>>();
 let source: EventSource | null = null;
 let isSuspended = false;
 let isKeptOpenWhenHidden = false;
@@ -84,14 +84,13 @@ export function keepOpenWhenHidden(isKept: boolean) {
   else if (document.visibilityState === "hidden") hiddenTimer = setTimeout(suspend, HIDDEN_CLOSE_MS);
 }
 
-/** Like followBoard, for the new notifications of the logged-in user. */
+/** Like followBoard, for the new notifications of the logged-in user; any number can follow. */
 export function followNotifications(onEvent: (event: NotificationFrame | typeof RESYNC) => void): () => void {
   const follower: Follower<NotificationFrame | typeof RESYNC> = { onEvent, hasOpened: false };
-  notifications = follower;
+  notifications.add(follower);
   reopenSoon();
   return () => {
-    if (notifications !== follower) return;
-    notifications = null;
+    if (!notifications.delete(follower)) return;
     reopenSoon();
   };
 }
@@ -112,14 +111,14 @@ function reopen() {
   source = null;
   if (isSuspended) return;
   const followedBoard = board?.isRefused ? null : board;
-  if (!followedBoard && !chat && !notifications) return;
+  if (!followedBoard && !chat && notifications.size === 0) return;
   const opened = new EventSource(followedBoard ? `/api/me/events?board=${encodeURIComponent(followedBoard.boardId)}` : "/api/me/events");
   source = opened;
 
   // A follower that was there before this stream may have missed events while it was closed,
   // also on a mere board switch, so it resyncs (the chat reloads its channels then).
   opened.onopen = () => {
-    for (const follower of [board, chat, notifications]) {
+    for (const follower of [board, chat, ...notifications]) {
       if (follower?.hasOpened) follower.onEvent(RESYNC);
       if (follower) follower.hasOpened = true;
     }
@@ -138,7 +137,7 @@ function reopen() {
       reopen();
     } else {
       chat?.onEvent(RESYNC);
-      notifications?.onEvent(RESYNC);
+      notifications.forEach((follower) => follower.onEvent(RESYNC));
     }
   };
   opened.addEventListener("board", (message) => board?.onEvent(JSON.parse(message.data)));
@@ -154,7 +153,7 @@ function reopen() {
   });
   opened.addEventListener("notification", (message) => {
     const frame: NotificationFrame = JSON.parse(message.data);
-    notifications?.onEvent(frame);
+    notifications.forEach((follower) => follower.onEvent(frame));
     observers.forEach((observer) => observer(frame));
   });
 }

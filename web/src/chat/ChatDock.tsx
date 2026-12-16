@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
+import { announceRead } from "../notifications/readMarks";
 import { ChannelView } from "./ChannelView";
 import { ChatProvider, useChat } from "./ChatProvider";
 import { ThreadView } from "./ThreadView";
@@ -50,7 +51,10 @@ function ChatPanel() {
   const activeId = activeChannel?.id;
   useEffect(() => {
     if (!isOpen || !activeId || unread === 0) return;
-    api.put(`/chat/channels/${activeId}/read`).then(refreshChannels, () => {});
+    api.put(`/chat/channels/${activeId}/read`).then(() => {
+      refreshChannels();
+      announceRead("changed"); // the server read the channel's notifications too
+    }, () => {});
   }, [isOpen, activeId, unread, refreshChannels]);
 
   const back = () => (thread ? setThread(null) : selectChannel(null));

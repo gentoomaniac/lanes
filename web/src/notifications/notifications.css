@@ -131,3 +131,22 @@
     width: 100%;
   }
 }
+
+/* The notifications page. */
+.notifications-filters,
+.notifications-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.notifications-toolbar {
+  justify-content: space-between;
+}
+
+.notifications-day h2 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+}

@@ -15,6 +15,7 @@ import { HomePage } from "./pages/HomePage";
 import { ImportTrelloPage } from "./pages/ImportTrelloPage";
 import { ActivityPage } from "./pages/settings/ActivityPage";
 import { ApplicationsPage } from "./pages/settings/ApplicationsPage";
+import { NotificationsPage } from "./notifications/NotificationsPage";
 import { PreferencesPage } from "./pages/settings/PreferencesPage";
 import { ProfilePage } from "./pages/settings/ProfilePage";
 import { SettingsLayout } from "./pages/settings/SettingsLayout";
@@ -85,6 +86,7 @@ export function App() {
               <Route path="profile" element={<ProfilePage />} />
               <Route path="activity" element={<ActivityPage />} />
               <Route path="cards" element={<Navigate to="/cards" replace />} />
+              <Route path="notifications" element={<NotificationsPage />} />
               <Route path="preferences" element={<PreferencesPage />} />
               <Route path="applications" element={<ApplicationsPage />} />
               <Route path="teams/:teamId" element={<TeamLayout />}>
