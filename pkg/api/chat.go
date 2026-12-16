@@ -598,7 +598,7 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		mentioned := mentionedUserIDs(req.Body)
 		if len(mentioned) > 0 {
 			err = recordActivity(r.Context(), tx, activityEntry{
-				BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: "chat_mentioned",
+				BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: activityChatMentioned,
 				Data: data, Direct: mentioned,
 			})
 			if err != nil {
@@ -615,7 +615,7 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		}
 		if anyoneAsked {
 			err = recordActivity(r.Context(), tx, activityEntry{
-				BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: "chat_message",
+				BoardID: boardID, TeamID: teamID, ChatMessageID: &messageID, ActorID: me.ID, Kind: activityChatMessage,
 				Data: data, AllChatReaders: true, ExceptUsers: mentioned,
 			})
 			if err != nil {

@@ -19,7 +19,7 @@ const notificationChannel = "notification_events"
 type activityEntry struct {
 	BoardID, TeamID, CardID, ChatMessageID *string
 	ActorID                                string
-	Kind                                   string
+	Kind                                   activityKind
 	Data                                   any
 	// Direct are the users the activity is about (added to a card, mentioned): they are
 	// notified whether or not they watch anything.
@@ -32,10 +32,10 @@ type activityEntry struct {
 
 // watcherKinds are the kinds that also notify the watchers of the card, its list and its board.
 // The other kinds notify the direct recipients only.
-var watcherKinds = map[string]bool{
-	"card_created": true, "list_created": true, "comment_added": true, "card_moved": true,
-	"card_due_changed": true, "card_description_changed": true, "checklist_item_done": true,
-	"attachment_added": true, "card_archived": true, "card_restored": true,
+var watcherKinds = map[activityKind]bool{
+	activityCardCreated: true, activityListCreated: true, activityCommentAdded: true, activityCardMoved: true,
+	activityCardDueChanged: true, activityCardDescriptionChanged: true, activityChecklistItemDone: true,
+	activityAttachmentAdded: true, activityCardArchived: true, activityCardRestored: true,
 }
 
 // changeKindsSQL lists the kinds that are only a change someone made (a SQL list of literals):
@@ -45,8 +45,8 @@ var watcherKinds = map[string]bool{
 var changeKindsSQL = func() string {
 	var quoted []string
 	for kind := range watcherKinds {
-		if kind != "comment_added" {
-			quoted = append(quoted, "'"+kind+"'")
+		if kind != activityCommentAdded {
+			quoted = append(quoted, kind.sql())
 		}
 	}
 	slices.Sort(quoted)

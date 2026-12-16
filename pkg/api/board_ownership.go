@@ -94,7 +94,7 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 			return err
 		}
 		entry := activityEntry{
-			BoardID: &boardID, ActorID: me.ID, Kind: "board_transferred",
+			BoardID: &boardID, ActorID: me.ID, Kind: activityBoardTransferred,
 			Data: map[string]any{"from": from, "to": target},
 		}
 		if target.UserID != nil {

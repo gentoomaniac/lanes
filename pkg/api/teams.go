@@ -489,7 +489,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
-			TeamID: &teamID, ActorID: me.ID, Kind: "team_member_added",
+			TeamID: &teamID, ActorID: me.ID, Kind: activityTeamMemberAdded,
 			Data: map[string]any{"user_id": userID, "role": body.Role}, Direct: []string{userID},
 		})
 		if err != nil {

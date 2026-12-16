@@ -248,7 +248,7 @@ func addBoardEditor(ctx context.Context, tx pgx.Tx, boardID, userID string) erro
 
 // logAdminActivity records in the board's activity what an admin did that gives someone access,
 // in the transaction of the change, so that the change cannot happen unrecorded.
-func logAdminActivity(ctx context.Context, tx pgx.Tx, boardID, adminID, kind string, data any) error {
+func logAdminActivity(ctx context.Context, tx pgx.Tx, boardID, adminID string, kind activityKind, data any) error {
 	payload, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -341,14 +341,14 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 				return err
 			}
 			if !from.equals(*target) {
-				err = logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_transferred", map[string]any{"from": from, "to": target})
+				err = logAdminActivity(r.Context(), tx, boardID, me.ID, activityAdminTransferred, map[string]any{"from": from, "to": target})
 				if err != nil {
 					return err
 				}
 			}
 			// Making oneself the owner is joining by another way.
 			if target.UserID != nil && *target.UserID == me.ID {
-				if err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_joined", struct{}{}); err != nil {
+				if err := logAdminActivity(r.Context(), tx, boardID, me.ID, activityAdminJoined, struct{}{}); err != nil {
 					return err
 				}
 				if err := recordAudit(r.Context(), tx, auditEntry{
@@ -360,7 +360,7 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 			}
 		}
 		if body.Visibility != nil && *body.Visibility != wasVisibility {
-			err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_visibility", map[string]any{"from": wasVisibility, "to": *body.Visibility})
+			err := logAdminActivity(r.Context(), tx, boardID, me.ID, activityAdminVisibility, map[string]any{"from": wasVisibility, "to": *body.Visibility})
 			if err != nil {
 				return err
 			}
@@ -428,7 +428,7 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 			if err := addBoardEditor(r.Context(), tx, boardID, me.ID); err != nil {
 				return err
 			}
-			if err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_joined", struct{}{}); err != nil {
+			if err := logAdminActivity(r.Context(), tx, boardID, me.ID, activityAdminJoined, struct{}{}); err != nil {
 				return err
 			}
 			if err := recordAudit(r.Context(), tx, auditEntry{Kind: auditBoardAdminJoined, TargetType: auditTargetBoard, TargetID: boardID}); err != nil {

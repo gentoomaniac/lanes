@@ -85,7 +85,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 		  FROM comments co WHERE co.card_id = $1
 		  UNION ALL
 		  SELECT a.id::text, a.kind, a.user_id, a.created_at, NULL, NULL, a.data
-		  FROM activity a WHERE a.card_id = $1 AND a.kind <> 'comment_added' AND NOT $4
+		  FROM activity a WHERE a.card_id = $1 AND a.kind <> `+activityCommentAdded.sql()+` AND NOT $4
 		)
 		SELECT f.id, f.kind, f.user_id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, f.created_at, f.body, f.edited_at, f.data
 		FROM feed f LEFT JOIN users u ON u.id = f.user_id

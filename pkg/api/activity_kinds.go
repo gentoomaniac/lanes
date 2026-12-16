@@ -1,0 +1,34 @@
+package api
+
+// activityKind is what an activity row records. The strings are stored in the database and sent
+// to the clients (web/src/notifications/describe.ts and web/src/board/card/describeChange.ts
+// describe them), so they never change.
+type activityKind string
+
+const (
+	activityAdminJoined              activityKind = "admin_joined"      // an instance admin joined a board
+	activityAdminTransferred         activityKind = "admin_transferred" // an instance admin changed a board's owner
+	activityAdminVisibility          activityKind = "admin_visibility"  // an instance admin changed a board's visibility
+	activityAttachmentAdded          activityKind = "attachment_added"
+	activityBoardCreatedFromTemplate activityKind = "board_created_from_template"
+	activityBoardImported            activityKind = "board_imported" // written by pkg/trelloimport, which spells it out
+	activityBoardMemberAdded         activityKind = "board_member_added"
+	activityBoardTransferred         activityKind = "board_transferred" // the owner handed the board over
+	activityCardArchived             activityKind = "card_archived"
+	activityCardCreated              activityKind = "card_created"
+	activityCardDescriptionChanged   activityKind = "card_description_changed"
+	activityCardDueChanged           activityKind = "card_due_changed"
+	activityCardDueSoon              activityKind = "card_due_soon" // written by the due reminder job, in SQL
+	activityCardMemberAdded          activityKind = "card_member_added"
+	activityCardMoved                activityKind = "card_moved"
+	activityCardRestored             activityKind = "card_restored"
+	activityChatMentioned            activityKind = "chat_mentioned"
+	activityChatMessage              activityKind = "chat_message"
+	activityChecklistItemDone        activityKind = "checklist_item_done"
+	activityCommentAdded             activityKind = "comment_added"
+	activityListCreated              activityKind = "list_created"
+	activityTeamMemberAdded          activityKind = "team_member_added"
+)
+
+// sql is the kind as a SQL string literal, for queries that compare a.kind.
+func (k activityKind) sql() string { return "'" + string(k) + "'" }

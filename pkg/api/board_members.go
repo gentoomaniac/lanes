@@ -126,7 +126,7 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 			return err
 		}
 		err := recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, ActorID: me.ID, Kind: "board_member_added",
+			BoardID: &boardID, ActorID: me.ID, Kind: activityBoardMemberAdded,
 			Data: map[string]any{"user_id": userID, "role": body.Role}, Direct: []string{userID},
 		})
 		if err != nil {

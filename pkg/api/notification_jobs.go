@@ -53,7 +53,7 @@ var dueSoonSQL = `
 	  RETURNING card_id, due_at
 	), a AS (
 	  INSERT INTO activity (board_id, card_id, kind, data)
-	  SELECT c.board_id, d.card_id, 'card_due_soon', jsonb_build_object('due_at', d.due_at)
+	  SELECT c.board_id, d.card_id, ` + activityCardDueSoon.sql() + `, jsonb_build_object('due_at', d.due_at)
 	  FROM due d JOIN cards c ON c.id = d.card_id
 	  RETURNING id, board_id, team_id, card_id, chat_message_id, user_id, kind
 	), inserted AS (
@@ -76,7 +76,7 @@ var (
 	// so they go with their notifications; deleting the activity cascades to the notifications.
 	cleanupChatActivitySQL = `WITH gone AS (
 	  DELETE FROM activity WHERE id IN (
-	    SELECT id FROM activity WHERE kind = 'chat_message' AND created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
+	    SELECT id FROM activity WHERE kind = ` + activityChatMessage.sql() + ` AND created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
 	  RETURNING 1) SELECT count(*) FROM gone`
 	cleanupRemindersSQL = `WITH gone AS (
 	  DELETE FROM due_reminders WHERE (card_id, due_at) IN (

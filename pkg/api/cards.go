@@ -245,7 +245,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 		err = recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_created", Data: activityData,
+			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: activityCardCreated, Data: activityData,
 		})
 		if err != nil {
 			return err
@@ -447,7 +447,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		if err != nil {
 			return err
 		}
-		record := func(kind string, data map[string]any) error {
+		record := func(kind activityKind, data map[string]any) error {
 			return recordActivity(r.Context(), tx, activityEntry{
 				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: kind, Data: data,
 			})
@@ -458,21 +458,21 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 			}
 		}
 		if body.Archived != nil && *body.Archived != before.archived {
-			kind := "card_restored"
+			kind := activityCardRestored
 			if *body.Archived {
-				kind = "card_archived"
+				kind = activityCardArchived
 			}
 			if err := record(kind, map[string]any{}); err != nil {
 				return err
 			}
 		}
 		if body.DueAt.Set && !sameInstant(before.dueAt, body.DueAt.Value) {
-			if err := record("card_due_changed", map[string]any{"from": before.dueAt, "to": body.DueAt.Value}); err != nil {
+			if err := record(activityCardDueChanged, map[string]any{"from": before.dueAt, "to": body.DueAt.Value}); err != nil {
 				return err
 			}
 		}
 		if body.Description != nil && *body.Description != before.description {
-			if err := record("card_description_changed", map[string]any{}); err != nil {
+			if err := record(activityCardDescriptionChanged, map[string]any{}); err != nil {
 				return err
 			}
 		}
@@ -609,7 +609,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 		// Reordering within a list is not news to anybody.
 		if fromListID != body.ListID {
 			err = recordActivity(r.Context(), tx, activityEntry{
-				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_moved",
+				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: activityCardMoved,
 				Data: map[string]any{"from_list_id": fromListID, "to_list_id": body.ListID},
 			})
 			if err != nil {
