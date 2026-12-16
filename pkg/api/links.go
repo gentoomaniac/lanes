@@ -184,14 +184,17 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 				return err
 			}
 		}
-		return tx.QueryRow(r.Context(),
+		err = tx.QueryRow(r.Context(),
 			`INSERT INTO card_links (from_card_id, to_card_id, link_type_id, created_by) VALUES ($1, $2, $3, $4) RETURNING id`,
 			from, to, t.ID, me.ID).Scan(&linkID)
+		if err != nil {
+			return err
+		}
+		return notifyCardLinks(r, tx, from, to)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyCardLinks(r, from, to)
 	links, err := s.cardLinks(r.Context(), &me.ID, cardID, &linkID)
 	if err != nil {
 		return err
@@ -282,23 +285,33 @@ func (s *Server) deleteCardLink(w http.ResponseWriter, r *http.Request, me *user
 	recordAccess(r.Context(), accessCheck{userID: me.ID, boardID: bestBoardID, minRole: roleEditor})
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `DELETE FROM card_links WHERE id = $1`, linkID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyCardLinks(r, tx, from, to)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyCardLinks(r, from, to)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 // notifyCardLinks tells the boards of both cards that their links changed. Each board gets the
 // event for its own card, so that an open card dialog refetches.
-func (s *Server) notifyCardLinks(r *http.Request, cardIDs ...string) {
+func notifyCardLinks(r *http.Request, tx pgx.Tx, cardIDs ...string) error {
 	for _, cardID := range cardIDs {
 		var boardID string
-		if err := s.db.QueryRow(r.Context(), boardIDQueries[kindCard], cardID).Scan(&boardID); err == nil {
-			s.notify(r, event{BoardID: boardID, Type: "card.links", CardID: cardID})
+		err := tx.QueryRow(r.Context(), boardIDQueries[kindCard], cardID).Scan(&boardID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := notify(r, tx, event{BoardID: boardID, Type: "card.links", CardID: cardID}); err != nil {
+			return err
 		}
 	}
+	return nil
 }

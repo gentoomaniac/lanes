@@ -55,15 +55,18 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		return recordActivity(r.Context(), tx, activityEntry{
+		err = recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, ActorID: me.ID, Kind: "list_created",
 			Data: map[string]any{"list_id": created.ID, "title": title},
 		})
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "list.created", ListID: created.ID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "list.created", ListID: created.ID})
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -92,15 +95,18 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 	var updated list
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(),
+		err := tx.QueryRow(r.Context(),
 			`UPDATE lists SET title = coalesce($2, title), archived = coalesce($3, archived), is_done = coalesce($4, is_done) WHERE id = $1
 			 RETURNING id, title, position, archived, is_done`, listID, body.Title, body.Archived, body.IsDone).
 			Scan(&updated.ID, &updated.Title, &updated.Position, &updated.Archived, &updated.IsDone)
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "list.updated", ListID: listID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "list.updated", ListID: listID})
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -132,13 +138,12 @@ func (s *Server) deleteList(w http.ResponseWriter, r *http.Request, me *user) er
 		if tag.RowsAffected() == 0 {
 			return newError(http.StatusConflict, "only archived lists can be deleted")
 		}
-		return nil
+		return notify(r, tx, event{BoardID: boardID, Type: "list.deleted", ListID: listID})
 	})
 	if err != nil {
 		return err
 	}
 	s.removeFiles(r.Context(), keys)
-	s.notify(r, event{BoardID: boardID, Type: "list.deleted", ListID: listID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -168,12 +173,14 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 		}
 		var err error
 		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "lists", "board_id", boardID, listID, body.Index)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "list.moved", ListID: listID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "list.moved", ListID: listID})
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }

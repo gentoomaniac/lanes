@@ -91,7 +91,6 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -153,10 +152,14 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 		if err != nil {
 			return err
 		}
-		return recordActivity(r.Context(), tx, activityEntry{
+		err = recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "attachment_added",
 			Data: map[string]any{"filename": created.Filename},
 		})
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		s.removeFiles(r.Context(), []string{upload.Key})
@@ -281,13 +284,15 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		var err error
 		keys, err = deleteAttachmentRows(r.Context(), tx, `id = $1`, attachmentID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
 	s.removeFiles(r.Context(), keys)
-	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

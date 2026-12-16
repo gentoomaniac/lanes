@@ -99,12 +99,14 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 		if target.UserID != nil {
 			entry.Direct = []string{*target.UserID}
 		}
-		return recordActivity(r.Context(), tx, entry)
+		if err := recordActivity(r.Context(), tx, entry); err != nil {
+			return err
+		}
+		return notifyBoardAccessChanged(r, tx, boardID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyBoardAccessChanged(r, boardID)
 	updated, err := s.loadBoard(r.Context(), me.ID, boardID)
 	if err != nil {
 		return err
@@ -219,8 +221,12 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 
 // notifyBoardAccessChanged tells everybody who has the board open, and the chat streams, that
 // who may do what on the board has changed.
-func (s *Server) notifyBoardAccessChanged(r *http.Request, boardID string) {
-	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
-	s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-	s.notifyChannelsChanged(r, "")
+func notifyBoardAccessChanged(r *http.Request, tx pgx.Tx, boardID string) error {
+	if err := notify(r, tx, event{BoardID: boardID, Type: "board.updated"}); err != nil {
+		return err
+	}
+	if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+		return err
+	}
+	return notifyChannelsChanged(r, tx, "")
 }

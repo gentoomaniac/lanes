@@ -555,7 +555,13 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		if err := trelloimport.Import(ctx, tx, plan, importTarget(j.userID, board.TeamID, visibilityMembers)); err != nil {
 			return err
 		}
-		return unstageFiles(ctx, tx, j.id, files) // the board owns the files now
+		if err := unstageFiles(ctx, tx, j.id, files); err != nil { // the board owns the files now
+			return err
+		}
+		if board.TeamID != nil || len(plan.BoardMemberIDs) > 0 {
+			return sendChatEvent(ctx, tx, "", chatEvent{Type: "channels.changed"})
+		}
+		return sendChatEvent(ctx, tx, "", chatEvent{Type: "channels.changed", UserID: j.userID})
 	})
 	if err != nil {
 		j.dropStaged(context.WithoutCancel(ctx), files)
@@ -569,11 +575,6 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 	board.Warnings = append(append([]string{}, plan.Warnings...), fileWarnings...)
 	j.cardsDone += board.Cards
 	j.save(ctx)
-	if board.TeamID != nil || len(plan.BoardMemberIDs) > 0 {
-		j.s.sendChatEvent(ctx, "", chatEvent{Type: "channels.changed"})
-	} else {
-		j.s.sendChatEvent(ctx, "", chatEvent{Type: "channels.changed", UserID: j.userID})
-	}
 	return nil
 }
 

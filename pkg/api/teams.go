@@ -146,13 +146,15 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		}
 		_, err = tx.Exec(r.Context(),
 			`INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')`, created.ID, me.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyChannelsChanged(r, tx, me.ID)
 	})
 	if err != nil {
 		return err
 	}
 	created.MyRole = teamRoleOwner
-	s.notifyChannelsChanged(r, me.ID)
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -224,12 +226,14 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 		_, err = tx.Exec(r.Context(),
 			`UPDATE teams SET name = coalesce($2, name), description = coalesce($3, description) WHERE id = $1`,
 			teamID, body.Name, body.Description)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyChannelsChanged(r, tx, "") // channel names follow the team name
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyChannelsChanged(r, "") // channel names follow the team name
 	return s.writeTeam(w, r, http.StatusOK, teamID, role)
 }
 
@@ -246,6 +250,15 @@ func teamMemberBoardIDs(ctx context.Context, tx pgx.Tx, teamID string) ([]string
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// notifyTeamMembersChanged tells the viewers of the team's boards that their members changed,
+// and the chat streams of userID that their channels may have.
+func notifyTeamMembersChanged(r *http.Request, tx pgx.Tx, teamID, userID string) error {
+	if err := notifyTeamBoards(r, tx, teamID, "members.changed"); err != nil {
+		return err
+	}
+	return notifyChannelsChanged(r, tx, userID)
+}
+
 // deleteTeam also deletes the team's boards and tells their viewers once both are gone.
 func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) error {
 	teamID, err := pathID(r, "id")
@@ -255,7 +268,7 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleOwner); err != nil {
 		return err
 	}
-	var boardIDs, sharedBoardIDs, keys []string
+	var boardIDs, keys []string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		// Lock the team first so that no board is created in or moved into it from here on, then
 		// its boards, owned and shared (in id order, like everything that locks several boards),
@@ -292,20 +305,25 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if _, err = tx.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
 			return err
 		}
-		sharedBoardIDs = memberBoardIDs
-		return dropWatchesWithoutMembership(r.Context(), tx, `b.id = ANY($1::uuid[])`, memberBoardIDs)
+		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = ANY($1::uuid[])`, memberBoardIDs); err != nil {
+			return err
+		}
+		for _, boardID := range boardIDs {
+			if err := notify(r, tx, event{BoardID: boardID, Type: "board.deleted"}); err != nil {
+				return err
+			}
+		}
+		for _, boardID := range memberBoardIDs {
+			if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+				return err
+			}
+		}
+		return notifyChannelsChanged(r, tx, "")
 	})
 	if err != nil {
 		return err
 	}
 	s.removeFiles(r.Context(), keys)
-	for _, boardID := range boardIDs {
-		s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
-	}
-	for _, boardID := range sharedBoardIDs {
-		s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-	}
-	s.notifyChannelsChanged(r, "")
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -347,16 +365,18 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 			teamID, userID, body.Role); err != nil {
 			return err
 		}
-		return recordActivity(r.Context(), tx, activityEntry{
+		err = recordActivity(r.Context(), tx, activityEntry{
 			TeamID: &teamID, ActorID: me.ID, Kind: "team_member_added",
 			Data: map[string]any{"user_id": userID, "role": body.Role}, Direct: []string{userID},
 		})
+		if err != nil {
+			return err
+		}
+		return notifyTeamMembersChanged(r, tx, teamID, userID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyTeamBoards(r, teamID, "members.changed")
-	s.notifyChannelsChanged(r, userID)
 	return s.writeTeam(w, r, http.StatusCreated, teamID, actorRole)
 }
 
@@ -413,13 +433,14 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 		}
 		_, err := tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
 			teamID, targetID, body.Role)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyTeamMembersChanged(r, tx, teamID, targetID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyTeamBoards(r, teamID, "members.changed")
-	s.notifyChannelsChanged(r, targetID)
 	return s.writeTeam(w, r, http.StatusOK, teamID, actorRole)
 }
 
@@ -453,13 +474,14 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 		if err != nil {
 			return err
 		}
-		return dropWatchesWithoutMembership(r.Context(), tx, boardsOfTeamSQL, teamID)
+		if err := dropWatchesWithoutMembership(r.Context(), tx, boardsOfTeamSQL, teamID); err != nil {
+			return err
+		}
+		return notifyTeamMembersChanged(r, tx, teamID, targetID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyTeamBoards(r, teamID, "members.changed")
-	s.notifyChannelsChanged(r, targetID)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

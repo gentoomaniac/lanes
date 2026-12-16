@@ -185,15 +185,18 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := autoWatch(r.Context(), tx, settingWatchCreatedCards, me.ID, "card", cardID, boardID); err != nil {
 			return err
 		}
-		return recordActivity(r.Context(), tx, activityEntry{
+		err = recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_created",
 			Data: map[string]any{"list_id": listID, "title": title},
 		})
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.created", CardID: cardID, ListID: listID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.created", CardID: cardID, ListID: listID})
 	s.queueCardPreviews(r.Context(), cardID)
 	return s.writeCard(w, r, me, http.StatusCreated, cardID)
 }
@@ -383,14 +386,15 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 			}
 		}
 		if body.Description != nil && *body.Description != before.description {
-			return record("card_description_changed", map[string]any{})
+			if err := record("card_description_changed", map[string]any{}); err != nil {
+				return err
+			}
 		}
-		return nil
+		return notify(r, tx, event{BoardID: boardID, Type: "card.updated", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.updated", CardID: cardID})
 	s.queueCardPreviews(r.Context(), cardID)
 	return s.writeCard(w, r, me, http.StatusOK, cardID)
 }
@@ -451,13 +455,12 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if tag.RowsAffected() == 0 {
 			return newError(http.StatusConflict, "only archived cards can be deleted")
 		}
-		return nil
+		return notify(r, tx, event{BoardID: boardID, Type: "card.deleted", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
 	s.removeFiles(r.Context(), keys)
-	s.notify(r, event{BoardID: boardID, Type: "card.deleted", CardID: cardID})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -502,19 +505,24 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 		}
 		var err error
 		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "cards", "list_id", body.ListID, cardID, body.Index)
-		if err != nil || fromListID == body.ListID {
+		if err != nil {
 			return err
 		}
 		// Reordering within a list is not news to anybody.
-		return recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_moved",
-			Data: map[string]any{"from_list_id": fromListID, "to_list_id": body.ListID},
-		})
+		if fromListID != body.ListID {
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "card_moved",
+				Data: map[string]any{"from_list_id": fromListID, "to_list_id": body.ListID},
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.moved", CardID: cardID, ListID: body.ListID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.moved", CardID: cardID, ListID: body.ListID})
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }

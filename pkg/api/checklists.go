@@ -100,13 +100,16 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 		if created.Position, err = nextPosition(r.Context(), tx, "checklists", "card_id", cardID); err != nil {
 			return err
 		}
-		return tx.QueryRow(r.Context(), `INSERT INTO checklists (card_id, title, position) VALUES ($1, $2, $3) RETURNING id`,
+		err = tx.QueryRow(r.Context(), `INSERT INTO checklists (card_id, title, position) VALUES ($1, $2, $3) RETURNING id`,
 			cardID, title, created.Position).Scan(&created.ID)
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail", CardID: cardID})
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -134,8 +137,12 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	}
 	var cardID string
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), `UPDATE checklists SET title = $2 WHERE id = $1 RETURNING card_id`,
+		err := tx.QueryRow(r.Context(), `UPDATE checklists SET title = $2 WHERE id = $1 RETURNING card_id`,
 			checklistID, title).Scan(&cardID)
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
 	})
 	if err != nil {
 		return err
@@ -146,7 +153,6 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	}
 	for _, c := range checklists {
 		if c.ID == checklistID {
-			s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 			writeJSON(w, http.StatusOK, c)
 			return nil
 		}
@@ -165,12 +171,14 @@ func (s *Server) deleteChecklist(w http.ResponseWriter, r *http.Request, me *use
 	}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `DELETE FROM checklists WHERE id = $1`, checklistID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -203,14 +211,17 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 		if created.Position, err = nextPosition(r.Context(), tx, "checklist_items", "checklist_id", checklistID); err != nil {
 			return err
 		}
-		return tx.QueryRow(r.Context(),
+		err = tx.QueryRow(r.Context(),
 			`INSERT INTO checklist_items (checklist_id, text, done, position) VALUES ($1, $2, $3, $4) RETURNING id`,
 			checklistID, text, body.Done, created.Position).Scan(&created.ID)
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -250,18 +261,23 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 			`UPDATE checklist_items SET text = coalesce($2, text), done = coalesce($3, done) WHERE id = $1
 			 RETURNING id, text, done, position`, itemID, body.Text, body.Done).
 			Scan(&updated.ID, &updated.Text, &updated.Done, &updated.Position)
-		if err != nil || wasDone || !updated.Done {
+		if err != nil {
 			return err
 		}
-		return recordActivity(r.Context(), tx, activityEntry{
-			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "checklist_item_done",
-			Data: map[string]any{"text": updated.Text},
-		})
+		if !wasDone && updated.Done {
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: "checklist_item_done",
+				Data: map[string]any{"text": updated.Text},
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -277,12 +293,14 @@ func (s *Server) deleteChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `DELETE FROM checklist_items WHERE id = $1`, itemID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
 	})
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "card.detail"})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

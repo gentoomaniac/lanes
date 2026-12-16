@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -157,15 +156,18 @@ func (s *Server) createLinkType(w http.ResponseWriter, r *http.Request, me *user
 		if err := requireAdminForGlobal(r, tx, me, created.BoardID); err != nil {
 			return err
 		}
-		return tx.QueryRow(r.Context(),
+		err := tx.QueryRow(r.Context(),
 			`INSERT INTO link_types (board_id, outward_name, inward_name, is_symmetric, blocks_target)
 			 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
 			created.BoardID, created.OutwardName, created.InwardName, created.Symmetric, created.BlocksTarget).Scan(&created.ID)
+		if err != nil {
+			return err
+		}
+		return notifyLinkTypeChange(r, tx, created.BoardID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyLinkTypeChange(r, created.BoardID)
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -228,12 +230,14 @@ func (s *Server) patchLinkType(w http.ResponseWriter, r *http.Request, me *user)
 		_, err = tx.Exec(r.Context(),
 			`UPDATE link_types SET outward_name = $2, inward_name = $3, is_symmetric = $4, blocks_target = $5 WHERE id = $1`,
 			typeID, updated.OutwardName, updated.InwardName, updated.Symmetric, updated.BlocksTarget)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyLinkTypeChange(r, tx, updated.BoardID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyLinkTypeChange(r, updated.BoardID)
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -274,13 +278,14 @@ func (s *Server) deleteLinkType(w http.ResponseWriter, r *http.Request, me *user
 				return err
 			}
 		}
-		_, err = tx.Exec(r.Context(), `DELETE FROM link_types WHERE id = $1`, deleted.ID)
-		return err
+		if _, err = tx.Exec(r.Context(), `DELETE FROM link_types WHERE id = $1`, deleted.ID); err != nil {
+			return err
+		}
+		return notifyLinkTypeChange(r, tx, deleted.BoardID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyLinkTypeChange(r, deleted.BoardID)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -359,15 +364,12 @@ func lockCardLinks(ctx context.Context, tx pgx.Tx) error {
 
 // notifyLinkTypeChange tells the viewers that link names changed: the board of a board type,
 // or every board for a global type, as badges and link lists show the names everywhere.
-func (s *Server) notifyLinkTypeChange(r *http.Request, boardID *string) {
+func notifyLinkTypeChange(r *http.Request, tx pgx.Tx, boardID *string) error {
 	if boardID != nil {
-		s.notify(r, event{BoardID: *boardID, Type: "board.updated"})
-		return
+		return notify(r, tx, event{BoardID: *boardID, Type: "board.updated"})
 	}
-	_, err := s.db.Exec(r.Context(),
+	_, err := tx.Exec(r.Context(),
 		`SELECT pg_notify($1, json_build_object('board_id', id, 'type', 'board.updated', 'client_id', $2::text)::text)
 		 FROM boards`, notifyChannel, clientID(r))
-	if err != nil {
-		log.Error().Err(err).Msg("send link type events to all boards")
-	}
+	return err
 }

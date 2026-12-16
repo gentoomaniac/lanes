@@ -399,12 +399,14 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 			return err
 		}
 		updated, err = loadAdminBoard(r.Context(), tx, me.ID, boardID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyBoardAccessChanged(r, tx, boardID)
 	})
 	if err != nil {
 		return err
 	}
-	s.notifyBoardAccessChanged(r, boardID)
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -458,14 +460,16 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 			}
 		}
 		joined, err = loadAdminBoard(r.Context(), tx, me.ID, boardID)
-		return err
+		if err != nil || !hasJoined {
+			return err
+		}
+		if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+			return err
+		}
+		return notifyChannelsChanged(r, tx, me.ID)
 	})
 	if err != nil {
 		return err
-	}
-	if hasJoined {
-		s.notify(r, event{BoardID: boardID, Type: "members.changed"})
-		s.notifyChannelsChanged(r, me.ID)
 	}
 	writeJSON(w, http.StatusOK, joined)
 	return nil

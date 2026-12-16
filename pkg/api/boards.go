@@ -284,7 +284,13 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 				return err
 			}
 		}
-		return autoWatch(r.Context(), tx, settingWatchCreatedBoards, me.ID, "board", boardID, boardID)
+		if err := autoWatch(r.Context(), tx, settingWatchCreatedBoards, me.ID, "board", boardID, boardID); err != nil {
+			return err
+		}
+		if body.OwnerTeamID != nil {
+			return notifyChannelsChanged(r, tx, "")
+		}
+		return notifyChannelsChanged(r, tx, me.ID)
 	})
 	if err != nil {
 		return err
@@ -292,11 +298,6 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	created, err := s.loadBoard(r.Context(), me.ID, boardID)
 	if err != nil {
 		return err
-	}
-	if body.OwnerTeamID != nil {
-		s.notifyChannelsChanged(r, "")
-	} else {
-		s.notifyChannelsChanged(r, me.ID)
 	}
 	writeJSON(w, http.StatusCreated, created)
 	return nil
@@ -488,7 +489,13 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 			        show_archive_lane = coalesce($6, show_archive_lane)
 			 WHERE id = $1`,
 			boardID, body.Title, body.Visibility, background, body.Archived, body.ShowArchiveLane)
-		return err
+		if err != nil {
+			return err
+		}
+		if err := notify(r, tx, event{BoardID: boardID, Type: "board.updated"}); err != nil {
+			return err
+		}
+		return notifyChannelsChanged(r, tx, "")
 	})
 	if err != nil {
 		return err
@@ -497,8 +504,6 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	s.notify(r, event{BoardID: boardID, Type: "board.updated"})
-	s.notifyChannelsChanged(r, "")
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }
@@ -537,15 +542,18 @@ func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(
 		if keys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1`, boardID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID)
-		return err
+		if _, err = tx.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID); err != nil {
+			return err
+		}
+		if err := notify(r, tx, event{BoardID: boardID, Type: "board.deleted"}); err != nil {
+			return err
+		}
+		return notifyChannelsChanged(r, tx, "")
 	})
 	if err != nil {
 		return err
 	}
 	s.removeFiles(r.Context(), keys)
-	s.notify(r, event{BoardID: boardID, Type: "board.deleted"})
-	s.notifyChannelsChanged(r, "")
 	return nil
 }
 
