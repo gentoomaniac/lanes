@@ -14,6 +14,9 @@ import (
 	"net/textproto"
 	"strings"
 	"testing"
+
+	"github.com/gentoomaniac/lanes/pkg/api"
+	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 // putAvatar uploads file as the multipart field "file" of PUT /api/me/avatar.
@@ -264,6 +267,59 @@ func TestAvatarServingHeadersAndVisibility(t *testing.T) {
 	createBoard(ada, obj{"title": "Open", "visibility": "world"})
 	if resp, _ := visitor.fetch(avatarURL); resp.StatusCode != http.StatusOK {
 		t.Errorf("visitor, member of a world board: %d, want 200", resp.StatusCode)
+	}
+}
+
+// TestVisitorsSeeTheAvatarsOfEverySourceOfARole: owner, board member, person of the owning team
+// and person of a member team have a role on a world board; somebody on a members board does not.
+func TestVisitorsSeeTheAvatarsOfEverySourceOfARole(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	owner, member, teamPerson, memberTeamPerson, stranger := e.register("owner"), e.register("member"), e.register("teamer"), e.register("guest"), e.register("stranger")
+	people := []*client{owner, member, teamPerson, memberTeamPerson, stranger}
+	avatarURLs := map[*client]string{}
+	for _, person := range people {
+		avatarURLs[person] = person.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"].(string)
+	}
+	owningTeam := id(owner.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Owners"}))
+	owner.expect(http.StatusCreated, "POST", "/api/teams/"+owningTeam+"/members", obj{"user_id": teamPerson.id, "role": "member"})
+	guestTeam := id(owner.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Guests"}))
+	owner.expect(http.StatusCreated, "POST", "/api/teams/"+guestTeam+"/members", obj{"user_id": memberTeamPerson.id, "role": "member"})
+
+	world := createBoard(owner, obj{"title": "Open", "visibility": "world", "owner_team_id": owningTeam})
+	owner.expect(http.StatusCreated, "POST", "/api/boards/"+world+"/members", obj{"user_id": member.id, "role": "viewer"})
+	owner.expect(http.StatusCreated, "POST", "/api/boards/"+world+"/teams", obj{"team_id": guestTeam, "role": "viewer"})
+	createBoard(stranger, obj{"title": "Closed"})
+
+	visitor := e.newClient()
+	for person, want := range map[*client]int{owner: 200, member: 200, teamPerson: 200, memberTeamPerson: 200, stranger: 404} {
+		if resp, _ := visitor.fetch(avatarURLs[person]); resp.StatusCode != want {
+			t.Errorf("visitor fetching the avatar of %s: %d, want %d", person.id, resp.StatusCode, want)
+		}
+	}
+}
+
+func TestAnonymousAvatarReadsShareThePublicReadLimit(t *testing.T) {
+	t.Parallel()
+	lim := api.DefaultLimits()
+	lim.AnonymousReadsPerAddressPerMinute = 2
+	e := newEnvWithLimits(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, lim)
+	ada := e.register("ada")
+	avatarURL := ada.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"].(string)
+
+	visitor := e.newClient()
+	for range 2 {
+		if resp, _ := visitor.fetch(avatarURL); resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("visitor within the limit: %d", resp.StatusCode)
+		}
+	}
+	if resp, _ := visitor.fetch(avatarURL); resp.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("visitor over the limit: %d, want 429", resp.StatusCode)
+	}
+	for range 3 {
+		if resp, _ := ada.fetch(avatarURL); resp.StatusCode != http.StatusOK {
+			t.Errorf("a logged-in user is not limited: %d", resp.StatusCode)
+		}
 	}
 }
 

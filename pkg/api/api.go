@@ -33,11 +33,6 @@ const (
 	csrfValue  = "lanes"
 
 	maxBodyBytes = 1 << 20
-
-	// anonymousReadsPerIPPerMinute is how many requests for world boards one address may make
-	// without logging in: far more than a person opening boards needs (a board view, its cards
-	// and covers), little enough to stop a crawler from walking the instance.
-	anonymousReadsPerIPPerMinute = 600
 )
 
 type Server struct {
@@ -209,7 +204,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		resetByIP:              newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
 		passwordChecks:         newAccountRateLimiter(passwordChecksPerUserPerHour, rateWindow),
 		resetAttemptsByIP:      newRateLimiter(resetAttemptsPerIPPerHour, rateWindow),
-		anonymousReadsByIP:     newRateLimiter(anonymousReadsPerIPPerMinute, time.Minute),
+		anonymousReadsByIP:     newRateLimiter(lim.AnonymousReadsPerAddressPerMinute, time.Minute),
 		loginByAddress:         newKeepingRateLimiter(lim.LoginFailuresPerAddress, lim.LoginWindow),
 		loginByAccount:         newAccountRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
 		loginByUnknownEmail:    newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),

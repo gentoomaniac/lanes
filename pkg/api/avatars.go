@@ -66,7 +66,7 @@ func avatarURLColumn(prefix string) string {
 func (s *Server) registerAvatarRoutes() {
 	s.routeUploadUpTo("PUT /api/me/avatar", s.uploadAvatar, maxAvatarUploadBytes)
 	s.routeAuthed("DELETE /api/me/avatar", s.deleteAvatar)
-	s.routeOpen("GET /api/users/{id}/avatar", s.serveAvatar)
+	s.routePublicRead("GET /api/users/{id}/avatar", s.serveAvatar)
 	s.routeAuthed("DELETE /api/admin/users/{id}/avatar", s.removeUserAvatar)
 }
 
@@ -288,6 +288,16 @@ func isAnimatedWebP(file []byte) bool {
 	return len(file) > flagsOffset && string(file[0:4]) == "RIFF" && string(file[8:16]) == "WEBPVP8X" && file[flagsOffset]&animationFlag != 0
 }
 
+// boardsWithRoleSQL selects the boards on which the user $1 has a role (viewer or more), the
+// sources of board_access_level that are not a board's visibility. It starts from the user's
+// own rows, which are indexed, so it costs what the user is a member of and not the number of
+// world boards on the instance.
+const boardsWithRoleSQL = `
+	SELECT id FROM boards WHERE owner_user_id = $1
+	UNION SELECT b.id FROM boards b JOIN team_members tm ON tm.team_id = b.owner_team_id WHERE tm.user_id = $1
+	UNION SELECT board_id FROM board_members WHERE user_id = $1
+	UNION SELECT bt.board_id FROM board_member_teams bt JOIN team_members tm ON tm.team_id = bt.team_id WHERE tm.user_id = $1`
+
 // serveAvatar is open to every logged-in user. A logged-out visitor may see the avatars of the
 // people with a role on a world board (owner, members, people of the owning and member teams);
 // for everybody else it is a 404 and the page shows initials.
@@ -302,7 +312,7 @@ func (s *Server) serveAvatar(w http.ResponseWriter, r *http.Request, me *user) e
 		`SELECT avatar_key, coalesce((extract(epoch FROM avatar_updated_at) * 1000000)::bigint, 0) FROM users u
 		 WHERE id = $1 AND ($2 OR EXISTS (
 		   SELECT 1 FROM boards b
-		   WHERE b.visibility = 'world' AND NOT b.archived AND board_access_level(b.id, u.id) >= 2))`,
+		   WHERE b.visibility = 'world' AND NOT b.archived AND b.id IN (`+boardsWithRoleSQL+`)))`,
 		userID, me != nil).Scan(&key, &version)
 	if err != nil {
 		return err
