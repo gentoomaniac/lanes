@@ -15,12 +15,6 @@ import (
 const (
 	notificationJobInterval = 5 * time.Minute
 
-	// NotificationJobsLockID is the key of the advisory lock that lets one server process at a
-	// time run the jobs, however many are connected to the database.
-	NotificationJobsLockID = 7_368_202
-)
-
-const (
 	dueSoonBatchCards = 1000
 	cleanupBatchRows  = 10000
 	// jobRunTimeout ends a run that has too much to do; the next run goes on where it stopped.
@@ -83,29 +77,10 @@ var (
 )
 
 // RunNotificationJobs creates the due-soon notifications and deletes old notifications, in
-// bounded batches of their own transactions, for at most jobRunTimeout. It does nothing when
-// another process holds the lock, so it is safe to call from every server process.
+// bounded batches of their own transactions, for at most jobRunTimeout.
 func RunNotificationJobs(ctx context.Context, pool *pgxpool.Pool) error {
 	ctx, cancel := context.WithTimeout(ctx, jobRunTimeout)
 	defer cancel()
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	// A session lock, as the run spans several transactions.
-	var isLocked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, NotificationJobsLockID).Scan(&isLocked); err != nil || !isLocked {
-		return err
-	}
-	defer func() {
-		unlockCtx, cancelUnlock := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancelUnlock()
-		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, NotificationJobsLockID); err != nil {
-			// The connection is unusable; do not put it back with the lock held.
-			conn.Hijack().Close(unlockCtx) //nolint:errcheck // being discarded
-		}
-	}()
 	jobs := []struct {
 		batch     func(ctx context.Context, tx pgx.Tx) (handled int64, err error)
 		batchSize int64
@@ -116,7 +91,7 @@ func RunNotificationJobs(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	for _, job := range jobs {
 		for {
-			handled, err := runBatch(ctx, conn, job.batch)
+			handled, err := runBatch(ctx, pool, job.batch)
 			if isDeadlock(err) {
 				// Another transaction won; the next run picks the work up again.
 				log.Warn().Err(err).Msg("notification jobs hit a deadlock")
@@ -184,8 +159,8 @@ func notifyDueSoonBatch(ctx context.Context, tx pgx.Tx) (handled int64, err erro
 
 // runBatch runs one batch in its own transaction with a statement timeout; it returns the
 // number of rows the batch handled.
-func runBatch(ctx context.Context, conn *pgxpool.Conn, batch func(ctx context.Context, tx pgx.Tx) (int64, error)) (int64, error) {
-	tx, err := conn.Begin(ctx)
+func runBatch(ctx context.Context, pool *pgxpool.Pool, batch func(ctx context.Context, tx pgx.Tx) (int64, error)) (int64, error) {
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
