@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { api } from "../../api";
 import { Icon } from "../../components/Icon";
 import { useSession } from "../../session";
 import type { Team } from "../../types";
+import { settingsReturnPath } from "./returnPath";
 import { currentSettingsItem, settingsSections } from "./sections";
 import "./settings.css";
 
@@ -52,8 +53,12 @@ export function SettingsLayout() {
 
   return (
     <div className="settings">
+      {/* First in tab order; it sits top right. */}
+      <Link className="icon-button settings-close" to={settingsReturnPath()} title="Close settings" aria-label="Close settings">
+        <Icon name="close" size={18} />
+      </Link>
       <button ref={menuToggle} className="button settings-menu-toggle" aria-expanded={isMenuOpen} aria-controls="settings-nav" onClick={() => setIsMenuOpen(!isMenuOpen)}>
-        <Icon name="more" size={16} /> {current ? `${current.section}: ${current.label}` : "Settings"}
+        <Icon name="more" size={16} /> <span className="settings-menu-label" title={current ? `${current.section}: ${current.label}` : undefined}>{current ? `${current.section}: ${current.label}` : "Settings"}</span>
       </button>
       <nav id="settings-nav" className={`settings-nav ${isMenuOpen ? "open" : ""}`} aria-label="Settings">
         {sections.map((section) => (

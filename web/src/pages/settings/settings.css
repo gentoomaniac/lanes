@@ -8,6 +8,14 @@
   max-width: 1040px;
   margin: 0 auto;
   padding: 24px 16px 48px;
+  position: relative;
+}
+
+/* Back to the page the settings were opened from. */
+.settings-close {
+  position: absolute;
+  top: 20px;
+  right: 16px;
 }
 
 .settings-nav {
@@ -60,6 +68,12 @@
   overflow-y: auto;
 }
 
+@media (min-width: 641px) {
+  .settings-page {
+    padding-right: 40px; /* room for the close button */
+  }
+}
+
 .settings-page .stack {
   max-width: 720px;
 }
@@ -78,6 +92,19 @@
   .settings-menu-toggle {
     display: inline-flex;
     align-self: flex-start;
+    /* Long team names stop short of the close button. */
+    max-width: calc(100% - 48px);
+  }
+
+  .settings-close {
+    top: 10px;
+  }
+
+  .settings-menu-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .settings-nav {

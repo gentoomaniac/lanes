@@ -2075,6 +2075,14 @@ try {
   if ((await currentLink()) !== `/settings/teams/${platformId}/members`) problems.push("settings: Back did not return to the previous page");
   await page.goForward();
   if ((await currentLink()) !== `/settings/teams/${platformId}/settings`) problems.push("settings: Forward did not return to the next page");
+  // The close button leads back to the page the settings were opened from, past every settings page.
+  await page.goto(`${baseUrl}/b/${boardId}`);
+  await page.waitForSelector(".card-front");
+  await openSettingsPage("/settings/profile");
+  await goToSettingsPage("/settings/preferences");
+  await page.click(".settings-close");
+  await page.waitForSelector(".card-front");
+  if (new URL(page.url()).pathname !== `/b/${boardId}`) problems.push(`settings: the close button did not return to the board (${new URL(page.url()).pathname})`);
   await page.goto(`${baseUrl}/settings/activity`);
   await page.waitForSelector(".settings-page .archive-item");
   await page.goto(`${baseUrl}/t/${platformId}`);
