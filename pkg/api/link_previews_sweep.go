@@ -18,6 +18,7 @@ func (s *Server) sweepLinkPreviews(ctx context.Context) {
 	if !s.workOutCardLinks(ctx) {
 		return
 	}
+	s.deletePreviewsOfDisabledBoards(ctx)
 	if enabled, err := linkPreviewsEnabled(ctx, s.db); err != nil || !enabled {
 		return
 	}
@@ -45,6 +46,37 @@ func (s *Server) sweepLinkPreviews(ctx context.Context) {
 		return
 	}
 	s.removeFiles(ctx, keys)
+}
+
+// deletePreviewsOfDisabledBoards deletes the cached previews and pictures of the boards that
+// turned previews off, a batch at a time so that a big board holds no long transaction. A board
+// that is switched on again meanwhile keeps what is left, because each batch looks at the flag.
+func (s *Server) deletePreviewsOfDisabledBoards(ctx context.Context) {
+	for {
+		rows, err := s.db.Query(ctx,
+			`DELETE FROM link_previews p WHERE (p.board_id, p.url) IN (
+			   SELECT q.board_id, q.url FROM link_previews q JOIN boards b ON b.id = q.board_id
+			   WHERE NOT b.link_previews_enabled LIMIT `+strconv.Itoa(linkPreviewSweepBatch)+`)
+			   AND EXISTS (SELECT 1 FROM boards b WHERE b.id = p.board_id AND NOT b.link_previews_enabled)
+			 RETURNING coalesce(p.image_key, ''), coalesce(p.favicon_key, '')`)
+		if err != nil {
+			log.Error().Err(err).Msg("delete the link previews of boards that turned them off")
+			return
+		}
+		keyPairs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ImageKey, FaviconKey string }])
+		if err != nil {
+			log.Error().Err(err).Msg("delete the link previews of boards that turned them off")
+			return
+		}
+		var keys []string
+		for _, pair := range keyPairs {
+			keys = append(keys, pair.ImageKey, pair.FaviconKey)
+		}
+		s.removeFiles(ctx, nonEmpty(keys))
+		if len(keyPairs) < linkPreviewSweepBatch {
+			return
+		}
+	}
 }
 
 // workOutCardLinks fills link_urls of the cards that have none yet. It returns false when the

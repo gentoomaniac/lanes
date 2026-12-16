@@ -188,7 +188,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members`. With `template_id` (a board I can read that is marked as a template) and `keep_due_dates?`: a copy of its labels, lists and cards; `title` and `background` default to the template's, see "Templates" |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts, reactions (`[{emoji, count, mine}]`, no names) |
-| `PATCH/DELETE /api/boards/{id}` | `{title, background, color_theme, archived, show_archive_lane}` (editor; `color_theme` is the board's theme, see "Board themes"), `{visibility, activity_visibility, is_template}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
+| `PATCH/DELETE /api/boards/{id}` | `{title, background, color_theme, archived, show_archive_lane, link_previews_enabled}` (editor; `color_theme` is the board's theme, see "Board themes"), `{visibility, activity_visibility, is_template}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
@@ -335,7 +335,7 @@ member endpoints) include `members: [{user_id, name, email, avatar_color, avatar
 deletes its boards. Member add/change returns the whole team.
 
 **Boards**: `{id, title, owner_user_id|null, owner_team_id|null, created_by, visibility, background,
-color_theme, archived, show_archive_lane, activity_visibility: {editors, viewers, readers}, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
+color_theme, archived, show_archive_lane, link_previews_enabled, activity_visibility: {editors, viewers, readers}, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
 `members`, `instance` or `world`. `GET /api/boards` returns `{personal, teams: [{team, boards}],
 shared, starred}`: `personal` are the boards I own, `teams` has every team I am in (also with no
 boards) with the boards that team owns, `shared` are the other boards I am a member of (added
@@ -1566,7 +1566,7 @@ log should also contain setting changes, not only board activity".
     as old and new, `password_set`, and `sessions_revoked`/`tokens_revoked` when the change ended
     them), `user.avatar_removed` (admin);
   - `board.visibility_changed`, `board.activity_visibility_changed` (old and new
-    `{editors, viewers, readers}`), `board.archived`, `board.restored`, `board.transferred`
+    `{editors, viewers, readers}`), `board.link_previews_changed` (old and new boolean), `board.archived`, `board.restored`, `board.transferred`
     (`from`, `to`: `{user_id, team_id}`), `board.deleted` (the title, since the board is gone),
     `board.admin_joined`, `board.member_added`, `board.member_role_changed`,
     `board.member_removed`, `board.team_added`, `board.team_role_changed`, `board.team_removed`;
@@ -2578,6 +2578,19 @@ fetches the pages, so the browser never contacts the third-party site.
 - **Switch.** The server setting `link_previews_enabled` (default on; General tab of the server
   settings) stops fetching and hides every preview and picture; cached rows stay and show again
   when it is turned back on. A host deny list was left out for now.
+- **Board option** (user, 2026-12-16). `boards.link_previews_enabled` (default on, any editor
+  changes it with `PATCH /api/boards/{id}`, a "Link previews" section of the board settings). Off:
+  the PATCH only flips the flag. `liveCardSQL` leaves the board out of every queue, the sweep and
+  the pending list, workers drop its queued jobs, and the previews and the picture endpoint
+  refuse its cached entries at once (`boardShowsPreviewsSQL`). The sweep, woken by the change
+  (`requestSweep`) and otherwise every 10 minutes, deletes the board's entries and files in
+  batches of 200 (`deletePreviewsOfDisabledBoards`), each batch checking the flag again, so a
+  board that is switched on again meanwhile keeps what is left. A fetch that was already running
+  cannot store its result, because it checks the board under a shared board lock. On again: the
+  board's addresses without a fresh entry are queued at once (`queueBoardPreviews`, the sweep
+  finds the rest). The instance switch wins: with it off nothing shows, whatever the board says. The
+  change is an audit entry (`board.link_previews_changed`), like the other board settings; the
+  board's activity feed records card changes only.
 - **Tests and the SSRF exemption.** Go tests inject a fetcher built with `AllowForTests`
   (`api.NewWithFetcher` in `export_test.go`). The browser test builds its own server with
   `go build -tags e2e` (`web/e2e/run.sh`): `pkg/api/link_previews_e2e.go`, compiled only with that

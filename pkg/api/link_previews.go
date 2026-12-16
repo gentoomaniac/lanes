@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -72,6 +73,9 @@ type linkPreviewJobs struct {
 
 	mu     sync.Mutex
 	queued map[previewJob]bool
+
+	// sweepNow wakes the sweep before its interval is over.
+	sweepNow chan struct{}
 }
 
 func newLinkPreviewJobs(fetcher *linkpreview.Fetcher, fetchesPerBoardHour int) *linkPreviewJobs {
@@ -81,6 +85,7 @@ func newLinkPreviewJobs(fetcher *linkpreview.Fetcher, fetchesPerBoardHour int) *
 		instanceLimit: newRateLimiter(linkPreviewFetchesPerMinute, time.Minute),
 		boardLimit:    newRateLimiter(fetchesPerBoardHour, time.Hour),
 		queued:        map[previewJob]bool{},
+		sweepNow:      make(chan struct{}, 1),
 	}
 }
 
@@ -109,15 +114,21 @@ const (
 	// linkPreviewMatch picks the previews of card c that can be shown: fetched for its own board,
 	// not expired, and with something to show (a failed fetch has neither title nor picture).
 	linkPreviewMatch = `p.board_id = c.board_id AND p.url = ANY(c.link_urls) AND p.expires_at > now()
+		AND ` + boardShowsPreviewsSQL + `
 		AND (p.title <> '' OR p.image_key IS NOT NULL)`
 	// firstLinkPreviewSQL is a column of queryCards: the first preview of the card as JSON, or NULL.
 	firstLinkPreviewSQL = `(SELECT to_json(q) FROM (SELECT ` + linkPreviewColumns + ` FROM link_previews p
 		WHERE ` + linkPreviewMatch + ` ORDER BY array_position(c.link_urls, p.url) LIMIT 1) q)`
 )
 
+// boardShowsPreviewsSQL is the condition on a card c whose board has previews on. Rows of a board
+// that turned them off stay until the sweep deletes them, and are not served meanwhile.
+const boardShowsPreviewsSQL = `EXISTS (SELECT 1 FROM boards pb WHERE pb.id = c.board_id AND pb.link_previews_enabled)`
+
 // liveCardSQL is the condition on a card c that is worth fetching previews for: archived cards
-// and boards are skipped.
-const liveCardSQL = `EXISTS (SELECT 1 FROM boards b WHERE b.id = c.board_id AND NOT b.archived) AND NOT c.archived`
+// and boards are skipped, and so are boards that turned previews off.
+const liveCardSQL = `EXISTS (SELECT 1 FROM boards b WHERE b.id = c.board_id AND NOT b.archived AND b.link_previews_enabled)
+	AND NOT c.archived`
 
 // defaultLinkPreviewsEnabled is the value of the setting until one is stored.
 const defaultLinkPreviewsEnabled = true
@@ -259,6 +270,15 @@ func (s *Server) queueCardPreviews(ctx context.Context, cardID string) {
 		 WHERE c.id = $1 AND (p.url IS NULL OR p.expires_at < now()) AND `+liveCardSQL, cardID)
 }
 
+// queueBoardPreviews queues the addresses of the board's cards that have no fresh preview, up to
+// the sweep's batch; the sweep finds the rest. Call it after the board turned previews on.
+func (s *Server) queueBoardPreviews(ctx context.Context, boardID string) {
+	s.queueJobs(ctx,
+		`SELECT DISTINCT c.board_id, u.url FROM cards c CROSS JOIN LATERAL unnest(c.link_urls) AS u(url)
+		 LEFT JOIN link_previews p ON p.board_id = c.board_id AND p.url = u.url
+		 WHERE c.board_id = $1 AND (p.url IS NULL OR p.expires_at < now()) AND `+liveCardSQL+` LIMIT `+strconv.Itoa(linkPreviewSweepBatch), boardID)
+}
+
 // queueJobs queues the (board, address) pairs the query returns.
 func (s *Server) queueJobs(ctx context.Context, query string, args ...any) {
 	rows, err := s.db.Query(ctx, query, args...)
@@ -273,6 +293,14 @@ func (s *Server) queueJobs(ctx context.Context, query string, args ...any) {
 	}
 	for _, job := range jobs {
 		s.previews.enqueue(job)
+	}
+}
+
+// requestSweep lets the sweep run soon; it never blocks.
+func (j *linkPreviewJobs) requestSweep() {
+	select {
+	case j.sweepNow <- struct{}{}:
+	default:
 	}
 }
 
@@ -365,7 +393,7 @@ func (s *Server) linkPreviewImage(w http.ResponseWriter, r *http.Request, me *us
 	err = s.db.QueryRow(r.Context(),
 		`UPDATE link_previews p SET last_used_at = CASE WHEN p.last_used_at < $3 THEN now() ELSE p.last_used_at END
 		 FROM cards c WHERE c.id = $1 AND c.board_id = p.board_id AND c.link_urls @> ARRAY[p.url]
-		   AND p.url = $2 AND p.expires_at > now()
+		   AND `+boardShowsPreviewsSQL+` AND p.url = $2 AND p.expires_at > now()
 		 RETURNING p.`+kind.column, cardID, r.URL.Query().Get("url"), time.Now().Add(-previewUseGrace)).Scan(&key)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && key == nil) {
 		return errNotFound
