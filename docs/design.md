@@ -972,6 +972,9 @@ contract. Plan, in three steps:
      request makes one `GET /api/me` to check the token (401 for a bad one, 429 with
      `Retry-After` passed on, 502 for a backend failure), then each tool call is an API call
      of its own and counts against the token's rate limit.
+     Those in-process calls carry the caller's address (`clientIP` of the `/mcp` request, so
+     only trusted proxies' `X-Forwarded-For` counts) as their remote address, in a context value
+     the `/mcp` handler sets; token request logs and limits see the caller, not an empty address.
 
 ## Registration modes
 

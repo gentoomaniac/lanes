@@ -26,8 +26,10 @@ func RunStdio(ctx context.Context, baseURL, token string) error {
 // NewHTTPHandler serves the tools over streamable HTTP, for /mcp. Every request carries its own
 // bearer token, and the tools call api with it, so they have the rights of the token's user and
 // nothing else. A request whose token api does not accept is refused before any MCP processing.
-// The whole request, the token check included, ends after timeout.
-func NewHTTPHandler(api http.Handler, timeout time.Duration) http.Handler {
+// The whole request, the token check included, ends after timeout. clientAddress says who the
+// caller is (the API's validated client address, never a header taken as is); the calls the tools
+// make to api carry it as their remote address, so the API's logs and limits see the caller.
+func NewHTTPHandler(api http.Handler, timeout time.Duration, clientAddress func(*http.Request) string) http.Handler {
 	server := NewServer(bearerClient(api))
 	// Stateless: no session to remember, so each request stands on its own token.
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
@@ -44,6 +46,7 @@ func NewHTTPHandler(api http.Handler, timeout time.Duration) http.Handler {
 		// Not every ResponseWriter supports deadlines, hence the ignored error.
 		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+		r = r.WithContext(context.WithValue(r.Context(), clientAddressKey{}, clientAddress(r)))
 
 		token, ok := bearerToken(r.Header)
 		if !ok {

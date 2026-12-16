@@ -119,7 +119,7 @@ func TestTokensStayOutOfAdminRoutesAndMCPHasNoAdminTools(t *testing.T) {
 
 func TestMCPRequestEndsWhenTheAPIStalls(t *testing.T) {
 	stalled := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
-	handler := lanesmcp.NewHTTPHandler(stalled, 100*time.Millisecond)
+	handler := lanesmcp.NewHTTPHandler(stalled, 100*time.Millisecond, func(*http.Request) string { return "" })
 
 	req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{}`))
 	req.Header.Set("Authorization", "Bearer lanes_x")
@@ -136,5 +136,33 @@ func TestMCPRequestEndsWhenTheAPIStalls(t *testing.T) {
 	}
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", recorder.Code)
+	}
+}
+
+// The API behind /mcp sees the caller's address on the token check and on every call a tool
+// makes, not an empty one.
+func TestMCPCallsCarryTheCallersAddress(t *testing.T) {
+	var seen []string
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.RemoteAddr)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	})
+	handler := lanesmcp.NewHTTPHandler(api, time.Second, func(*http.Request) string { return "203.0.113.7" })
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:   server.URL,
+		HTTPClient: &http.Client{Transport: bearerTransport{"lanes_x"}},
+	}
+	startSession(t, transport).try("list_boards", obj{})
+
+	if len(seen) < 2 {
+		t.Fatalf("the API saw %d calls, want the token check and the tool call", len(seen))
+	}
+	for _, address := range seen {
+		if address != "203.0.113.7" {
+			t.Errorf("the API saw remote address %q", address)
+		}
 	}
 }

@@ -60,10 +60,17 @@ func NewInProcessClient(api http.Handler, token string) *Client {
 // maxResponseBytes bounds what one API answer may weigh, whichever transport carries it.
 const maxResponseBytes = 16 << 20
 
+// clientAddressKey is the context key of the address of the caller of /mcp (see NewHTTPHandler).
+type clientAddressKey struct{}
+
 // handlerTransport serves requests with a handler instead of the network.
 type handlerTransport struct{ handler http.Handler }
 
 func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if address, ok := r.Context().Value(clientAddressKey{}).(string); ok {
+		r = r.Clone(r.Context())
+		r.RemoteAddr = address
+	}
 	recorder := &boundedRecorder{header: http.Header{}, status: http.StatusOK}
 	t.handler.ServeHTTP(recorder, r)
 	if recorder.tooBig {
