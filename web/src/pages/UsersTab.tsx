@@ -124,13 +124,24 @@ export function UsersTab() {
               <span className="member-name">
                 {target.name}
                 {target.id === me?.id && " (you)"}
-                <span className="hint"> {target.email}</span>
-                <span className="hint">
-                  {" "}
-                  {target.last_login_at ? `last login ${new Date(target.last_login_at).toLocaleDateString()}` : "never logged in"}
-                  {target.last_active_at && `, last active ${new Date(target.last_active_at).toLocaleDateString()}`}
-                </span>
+                {target.is_bot ? (
+                  <span className="hint">
+                    {" "}
+                    owned by {target.bot_owner}
+                    {target.last_active_at && `, last active ${new Date(target.last_active_at).toLocaleDateString()}`}
+                  </span>
+                ) : (
+                  <>
+                    <span className="hint"> {target.email}</span>
+                    <span className="hint">
+                      {" "}
+                      {target.last_login_at ? `last login ${new Date(target.last_login_at).toLocaleDateString()}` : "never logged in"}
+                      {target.last_active_at && `, last active ${new Date(target.last_active_at).toLocaleDateString()}`}
+                    </span>
+                  </>
+                )}
               </span>
+              {target.is_bot && <span className="role-badge">bot</span>}
               {target.is_admin && <span className="role-badge">admin</span>}
               {target.deactivated && <span className="role-badge status-revoked">deactivated</span>}
               {target.must_change_password && <span className="role-badge">password change pending</span>}
@@ -141,18 +152,22 @@ export function UsersTab() {
                   Remove avatar
                 </button>
               )}
-              <button className="button" onClick={() => void run(() => api.patch(`/admin/users/${target.id}`, { is_admin: !target.is_admin }))}>
-                {target.is_admin ? "Remove admin" : "Make admin"}
-              </button>
+              {!target.is_bot && (
+                <button className="button" onClick={() => void run(() => api.patch(`/admin/users/${target.id}`, { is_admin: !target.is_admin }))}>
+                  {target.is_admin ? "Remove admin" : "Make admin"}
+                </button>
+              )}
               <button className="button" onClick={() => void run(() => api.patch(`/admin/users/${target.id}`, { deactivated: !target.deactivated }))}>
-                {target.deactivated ? "Reactivate" : "Deactivate"}
+                {target.is_bot ? (target.deactivated ? "Enable" : "Disable") : target.deactivated ? "Reactivate" : "Deactivate"}
               </button>
-              <button
-                className="button"
-                onClick={() => (canMail ? void sendResetLink(target) : setResettingId(resettingId === target.id ? null : target.id))}
-              >
-                {canMail ? "Send reset link" : "Reset password"}
-              </button>
+              {!target.is_bot && (
+                <button
+                  className="button"
+                  onClick={() => (canMail ? void sendResetLink(target) : setResettingId(resettingId === target.id ? null : target.id))}
+                >
+                  {canMail ? "Send reset link" : "Reset password"}
+                </button>
+              )}
             </div>
             {resettingId === target.id && (
               <form className="row" onSubmit={(event) => void reset(event, target)}>

@@ -1,3 +1,4 @@
+import type { BotOwnerKind } from "./components/BotBadge";
 // Shapes of the JSON API, see docs/design.md ("API details").
 
 export type Theme = "system" | "light" | "dark";
@@ -19,6 +20,11 @@ export interface User {
   /** The user's own colour theme string; empty follows the instance default. */
   color_theme: string;
   is_admin: boolean;
+  /** A bot account: it only exists for API tokens and cannot log in. */
+  is_bot: boolean;
+  /** For a bot found by the user search, the person or team that owns it. */
+  bot_owner?: string;
+  bot_owner_kind?: BotOwnerKind;
   created_at: string;
   /** Set until the user replaces a password an admin chose; the server blocks everything else. */
   must_change_password: boolean;
@@ -31,6 +37,10 @@ export interface Person {
   email?: string;
   avatar_color: string;
   avatar_url: string | null;
+  is_bot?: boolean;
+  /** For a bot, the person or team that owns it. */
+  bot_owner?: string;
+  bot_owner_kind?: BotOwnerKind;
 }
 
 export interface BoardMember extends Person {
@@ -320,6 +330,8 @@ export interface AdminUser extends User {
   deactivated: boolean;
   last_login_at: string | null;
   last_active_at: string | null;
+  /** The person or team that owns a bot; empty for people. */
+  bot_owner: string;
 }
 
 export type InviteStatus = "active" | "expired" | "used" | "revoked";

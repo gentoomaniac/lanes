@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { BotBadge } from "../components/BotBadge";
 import { Link, useNavigate } from "react-router";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
@@ -252,6 +253,7 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
                 <span className="member-name">
                   {member.name}
                   {member.user_id === user?.id && " (you)"}
+                  {member.is_bot && <BotBadge owner={member.bot_owner} kind={member.bot_owner_kind} />}
                   {member.source === "team" && <span className="hint"> via team</span>}
                   {member.source === "board" && member.explicit_role !== member.role && <span className="hint"> {member.role} via team</span>}
                 </span>

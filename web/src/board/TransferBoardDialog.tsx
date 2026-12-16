@@ -61,7 +61,7 @@ export function TransferBoardDialog({ boardId, boardTitle, onClose, onTransferre
         </label>
         <div>
           <p className="hint">Or to a person:</p>
-          <UserSearch excludedUserIds={[]} onPick={(user) => setTarget({ kind: "user", user })} />
+          <UserSearch excludedUserIds={[]} isPeopleOnly onPick={(user) => setTarget({ kind: "user", user })} />
         </div>
         {target && (
           <p role="status">
