@@ -1,4 +1,5 @@
 import { Avatar, AvatarStack } from "../components/Avatar";
+import { BotBadge } from "../components/BotBadge";
 import { Popover } from "../components/Popover";
 import { useBoard } from "./BoardContext";
 
@@ -23,6 +24,7 @@ export function BoardMembers({ onManage }: { onManage: () => void }) {
               <li key={member.user_id} className="member-row">
                 <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" />
                 <span className="member-name">{member.name}</span>
+                {member.is_bot && <BotBadge owner={member.bot_owner} kind={member.bot_owner_kind} />}
                 <span className="role-badge">{member.role}</span>
               </li>
             ))}

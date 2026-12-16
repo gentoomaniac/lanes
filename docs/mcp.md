@@ -12,6 +12,10 @@ anything) and copy the secret
 (`lanes_...`; it is shown once). Revoke it there when the agent is done. Give agents their own
 token, so that you can revoke it alone.
 
+To give an agent its own identity (its comments and cards name it, and it sees only what it was
+added to), make a bot in the profile dialog or on a team page and create the token there; see
+"Bots" in [development.md](development.md#api).
+
 ## 2. Connect an agent
 
 **Streamable HTTP** (`/mcp` on your Lanes address; nothing to install):

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { BotBadge } from "../components/BotBadge";
 import { useNavigate, useParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { Avatar } from "../components/Avatar";
@@ -7,6 +8,7 @@ import { useConfirm } from "../components/Confirm";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
 import { InlineEdit } from "../components/InlineEdit";
 import { InviteLinks } from "../components/InviteLinks";
+import { BotsSection } from "../components/BotsSection";
 import { UserSearch } from "../components/UserSearch";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
@@ -127,9 +129,9 @@ export function TeamPage() {
               <span className="member-name">
                 {member.name}
                 {member.user_id === user.id && " (you)"}
-                <span className="hint"> {member.email}</span>
+                {member.is_bot ? <BotBadge owner={member.bot_owner} kind={member.bot_owner_kind} /> : <span className="hint"> {member.email}</span>}
               </span>
-              {canManageMember(team.my_role, member) ? (
+              {canManageMember(team.my_role, member) && !member.is_bot ? (
                 <select
                   aria-label={`Role of ${member.name}`}
                   value={member.role}
@@ -162,6 +164,13 @@ export function TeamPage() {
           </div>
         )}
       </section>
+
+      {isAdmin && (
+        <section className="home-section">
+          <h2>Bots</h2>
+          <BotsSection teamId={team.id} />
+        </section>
+      )}
 
       {isAdmin && registration?.mode === "invite" && (
         <section className="home-section">

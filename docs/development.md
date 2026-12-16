@@ -61,8 +61,16 @@ curl -H "Authorization: Bearer lanes_..." -H "Content-Type: application/json" \
 ```
 
 A token acts as its user. It cannot manage tokens, change the profile or password, log out or use
-the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `Retry-After`). A token created with the scope `read` can only make GET and HEAD
-requests; a write request gets 403.
+the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `Retry-After`).
+A token created with the scope `read` can only make GET and HEAD requests; a write request gets
+403.
+
+**Bots.** An agent that should not act as a person gets a bot account ("Bots" in the profile
+dialog, or on the team page for a team's bots, which the team's owners and admins manage). A bot
+cannot log in; it has API tokens, made per bot, and sees only the boards and teams it was added
+to, like a person (add it from the member search; it shows a "bot of <owner>" badge). Disabling or
+deleting a bot, or deactivating its owner, ends its tokens at once; what a deleted bot wrote
+stays. Instance admins disable bots in the Users tab.
 Agents use the same tokens through MCP: [mcp.md](mcp.md); the code is `pkg/mcp`.
 
 ## Go tests
