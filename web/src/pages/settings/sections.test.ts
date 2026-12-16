@@ -1,0 +1,32 @@
+// Run with `npm test`.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Team } from "../../types.ts";
+import { currentSettingsItem, settingsSections, teamPath } from "./sections.ts";
+
+const team = { id: "t1", name: "Design" } as Team;
+
+test("every team gets its own group after the personal pages", () => {
+  const sections = settingsSections([team], false);
+  assert.deepEqual(
+    sections.map((section) => section.title),
+    ["Personal settings", "Design"],
+  );
+  assert.deepEqual(
+    sections[1].items.map((item) => item.path),
+    ["/settings/teams/t1/boards", "/settings/teams/t1/members", "/settings/teams/t1/settings"],
+  );
+});
+
+test("only instance admins get the link to the server settings", () => {
+  assert.equal(settingsSections([], false).some((section) => section.id === "admin"), false);
+  const admin = settingsSections([], true).at(-1);
+  assert.deepEqual(admin?.items, [{ path: "/admin", label: "Server settings" }]);
+});
+
+test("the current item is found by the address, with its group", () => {
+  const sections = settingsSections([team], false);
+  assert.deepEqual(currentSettingsItem(sections, teamPath("t1", "members")), { path: "/settings/teams/t1/members", label: "Members", section: "Design" });
+  assert.equal(currentSettingsItem(sections, "/settings/profile")?.label, "Profile");
+  assert.equal(currentSettingsItem(sections, "/settings/nowhere"), undefined);
+});

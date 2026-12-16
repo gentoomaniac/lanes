@@ -255,6 +255,35 @@ export interface BoardActivityPage {
   has_more: boolean;
 }
 
+/** A change the user made, on one of the boards they can read (GET /api/me/activity). */
+export interface MyActivityItem {
+  id: string;
+  kind: string;
+  created_at: string;
+  board_id: string;
+  board_title: string;
+  card_id: string | null;
+  card_title: string | null;
+  data: Record<string, unknown> | null;
+}
+
+export interface MyActivityPage {
+  items: MyActivityItem[];
+  has_more: boolean;
+}
+
+/** An open card the user is a member of (GET /api/me/cards). */
+export interface MyCard {
+  id: string;
+  title: string;
+  board_id: string;
+  board_title: string;
+  list_id: string;
+  list_title: string;
+  due_at: string | null;
+  due_complete: boolean;
+}
+
 export interface Attachment {
   id: string;
   card_id: string | null;

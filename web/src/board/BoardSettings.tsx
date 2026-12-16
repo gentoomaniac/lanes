@@ -10,6 +10,7 @@ import { Dialog, DialogHeader } from "../components/Dialog";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
 import { UserSearch } from "../components/UserSearch";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
+import { teamPath } from "../pages/settings/sections";
 import { useSession } from "../session";
 import type { ActivityVisibility, BackgroundPhoto, Board, BoardTeam, MemberRole, Team, Visibility } from "../types";
 import { useAttempt, useBoard } from "./BoardContext";
@@ -220,7 +221,7 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
           <p>
             Owner:{" "}
             <strong>
-              {ownerTeam ? <Link to={`/t/${ownerTeam.team_id}`}>{ownerTeam.name}</Link> : ownerPerson?.name}
+              {ownerTeam ? <Link to={teamPath(ownerTeam.team_id)}>{ownerTeam.name}</Link> : ownerPerson?.name}
             </strong>
             {ownerTeam && <span className="hint"> (its owners and admins are the owner, its other members edit)</span>}
           </p>
@@ -297,7 +298,7 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
             {view.teams.map((team) => (
               <li key={team.team_id} className="member-row">
                 <span className="member-name">
-                  <Link to={`/t/${team.team_id}`}>{team.name}</Link>
+                  <Link to={teamPath(team.team_id)}>{team.name}</Link>
                   {team.source === "owner" && <span className="hint"> owns the board</span>}
                 </span>
                 {canEdit && team.source === "board" ? (

@@ -1,0 +1,90 @@
+/* The /settings pages: a sidebar beside the page, a menu above it on a phone. */
+.settings {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 24px;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+.settings-nav {
+  flex: none;
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  overflow-y: auto;
+}
+
+.settings-nav h2 {
+  margin: 0 0 6px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.settings-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settings-nav a {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 4px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.settings-nav a:hover {
+  background: var(--surface-hover);
+}
+
+.settings-nav a[aria-current="page"] {
+  background: var(--primary);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+.settings-page {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.settings-page .stack {
+  max-width: 720px;
+}
+
+.settings-menu-toggle {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .settings {
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 12px;
+  }
+
+  .settings-menu-toggle {
+    display: inline-flex;
+    align-self: flex-start;
+  }
+
+  .settings-nav {
+    width: auto;
+  }
+
+  .settings-nav:not(.open) {
+    display: none;
+  }
+}

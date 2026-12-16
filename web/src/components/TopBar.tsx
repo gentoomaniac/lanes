@@ -8,14 +8,13 @@ import { NotificationBell } from "../notifications/NotificationBell";
 import { CreateBoardDialog } from "./CreateBoardDialog";
 import { CreateTeamDialog } from "./CreateTeamDialog";
 import { Popover } from "./Popover";
-import { ProfileDialog } from "./ProfileDialog";
+import { PREFERENCES_PATH, PROFILE_PATH } from "../pages/settings/sections";
 import { SearchBox } from "./SearchBox";
 
 export function TopBar() {
   const { user, logout } = useSession();
   const location = useLocation();
   const navigate = useNavigate();
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isCreateBoardOpen, setIsCreateBoardOpen] = useState(false);
   const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
   const { isOffline, cachedAt } = useOnline();
@@ -68,20 +67,14 @@ export function TopBar() {
           )}
           <span className="spacer" />
           <SearchBox />
-          <NotificationBell onOpenSettings={() => setIsProfileOpen(true)} />
+          <NotificationBell onOpenSettings={() => navigate(PREFERENCES_PATH)} />
           <Popover button={<Avatar name={user.name} color={user.avatar_color} url={user.avatar_url} />} buttonClassName="avatar-button" buttonTitle="Account" align="right" title={user.name}>
             {(close) => (
               <div className="menu">
                 <div className="menu-note">{user.email}</div>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    close();
-                    setIsProfileOpen(true);
-                  }}
-                >
+                <Link className="menu-item" to={PROFILE_PATH} onClick={close}>
                   Profile and settings
-                </button>
+                </Link>
                 {user.is_admin && (
                   <button
                     className="menu-item"
@@ -101,7 +94,6 @@ export function TopBar() {
           </Popover>
           {isCreateBoardOpen && <CreateBoardDialog initialTeamId={null} onClose={() => setIsCreateBoardOpen(false)} />}
           {isCreateTeamOpen && <CreateTeamDialog onClose={() => setIsCreateTeamOpen(false)} />}
-          {isProfileOpen && <ProfileDialog onClose={() => setIsProfileOpen(false)} />}
         </>
       ) : (
         <>

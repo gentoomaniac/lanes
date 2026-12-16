@@ -51,7 +51,7 @@ shields.io release badge only works once the repository is public.
 
 The JSON API is described in OpenAPI 3.1 at `/api/openapi.json` (served without a login; generated
 from the routes and the Go request and response types, descriptions in
-`pkg/api/openapi_operations.go`; a test fails when a route has no description). Create a personal API token in the profile dialog ("API tokens"; the secret is shown
+`pkg/api/openapi_operations.go`; a test fails when a route has no description). Create a personal API token on the Applications settings page ("API tokens"; the secret is shown
 once) and send it as a bearer token. No CSRF header is needed with a token:
 
 ```
@@ -65,8 +65,8 @@ the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `R
 A token created with the scope `read` can only make GET and HEAD requests; a write request gets
 403.
 
-**Bots.** An agent that should not act as a person gets a bot account ("Bots" in the profile
-dialog, or on the team page for a team's bots, which the team's owners and admins manage). A bot
+**Bots.** An agent that should not act as a person gets a bot account ("Bots" on the Applications
+settings page, or on the team's Settings page for a team's bots, which the team's owners and admins manage). A bot
 cannot log in; it has API tokens, made per bot, and sees only the boards and teams it was added
 to, like a person (add it from the member search; it shows a "bot of <owner>" badge). Disabling or
 deleting a bot, or deactivating its owner, ends its tokens at once; what a deleted bot wrote

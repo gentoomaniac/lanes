@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
+import { teamPath } from "../pages/settings/sections";
 import type { Team } from "../types";
 import { Dialog, DialogHeader } from "./Dialog";
 
@@ -15,7 +16,7 @@ export function CreateTeamDialog({ onClose }: { onClose: () => void }) {
     try {
       const team = await api.post<Team>("/teams", { name: name.trim(), description: description.trim() });
       onClose();
-      navigate(`/t/${team.id}`);
+      navigate(teamPath(team.id));
     } catch (e) {
       setError(errorMessage(e));
     }

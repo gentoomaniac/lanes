@@ -5,6 +5,7 @@ import { ArchivedBoards } from "../components/ArchivedBoards";
 import { BoardTiles } from "../components/BoardTiles";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
 import type { BoardGroups } from "../types";
+import { teamPath } from "./settings/sections";
 import "./home.css";
 
 function Section({ title, children }: { title: ReactNode; children: ReactNode }) {
@@ -51,7 +52,7 @@ export function HomePage() {
         </Section>
       )}
       {groups.teams.map(({ team, boards }) => (
-        <Section key={team.id} title={<Link to={`/t/${team.id}`}>{team.name}</Link>}>
+        <Section key={team.id} title={<Link to={teamPath(team.id)}>{team.name}</Link>}>
           <BoardTiles boards={boards} onChanged={load} onCreate={() => setCreateForTeam({ id: team.id })} />
         </Section>
       ))}
