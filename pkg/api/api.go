@@ -342,7 +342,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginR
 		return newError(http.StatusForbidden, "missing "+csrfHeader+": "+csrfValue+" header")
 	}
 	if auth.usesToken() {
-		if err := s.admitToken(w, r, auth.tokenID); err != nil {
+		if err := s.admitToken(w, r, auth); err != nil {
 			return err
 		}
 	}

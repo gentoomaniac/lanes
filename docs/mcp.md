@@ -7,7 +7,8 @@ not exist for the agent. Admin routes and token management are not reachable wit
 
 ## 1. Create a token
 
-Open the profile dialog, "API tokens", pick a name and an expiry and copy the secret
+Open the profile dialog, "API tokens", pick a name, an expiry and a scope (a read-only token lets the agent look but not change
+anything) and copy the secret
 (`lanes_...`; it is shown once). Revoke it there when the agent is done. Give agents their own
 token, so that you can revoke it alone.
 

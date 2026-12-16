@@ -10,6 +10,7 @@ interface ApiToken {
   created_at: string;
   expires_at: string | null;
   last_used_at: string | null;
+  scope: "read" | "write";
 }
 
 const EXPIRY_CHOICES: { days: number | null; label: string }[] = [
@@ -19,26 +20,30 @@ const EXPIRY_CHOICES: { days: number | null; label: string }[] = [
   { days: null, label: "Never" },
 ];
 
-/** The "API tokens" part of the profile dialog: tokens let scripts and agents act as this user. */
-export function ApiTokensSection() {
+/**
+ * The "API tokens" part of the profile dialog: tokens let scripts and agents act as this user.
+ * With a basePath it manages the tokens of a bot instead (`/bots/<id>/tokens`).
+ */
+export function ApiTokensSection({ basePath = "/me/tokens", bot = false }: { basePath?: string; bot?: boolean }) {
   const confirm = useConfirm();
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [name, setName] = useState("");
   const [days, setDays] = useState<number | null>(90);
+  const [scope, setScope] = useState<ApiToken["scope"]>("write");
   const [newSecret, setNewSecret] = useState("");
   const [error, setError] = useState("");
   const secretInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
-    api.get<ApiToken[]>("/me/tokens").then(setTokens, (e) => setError(errorMessage(e)));
-  }, []);
+    api.get<ApiToken[]>(basePath).then(setTokens, (e) => setError(errorMessage(e)));
+  }, [basePath]);
   useEffect(load, [load]);
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
     setError("");
     try {
-      const created = await api.post<ApiToken & { token: string }>("/me/tokens", { name: name.trim(), expires_in_days: days });
+      const created = await api.post<ApiToken & { token: string }>(basePath, { name: name.trim(), expires_in_days: days, scope });
       setNewSecret(created.token);
       setName("");
       load();
@@ -57,7 +62,7 @@ export function ApiTokensSection() {
     if (!confirmed) return;
     setError("");
     try {
-      await api.delete(`/me/tokens/${token.id}`);
+      await api.delete(`${basePath}/${token.id}`);
       load();
     } catch (e) {
       setError(errorMessage(e));
@@ -71,10 +76,14 @@ export function ApiTokensSection() {
   };
 
   return (
-    <fieldset id="api-tokens" className="api-tokens">
+    <fieldset id={bot ? undefined : "api-tokens"} className="api-tokens">
       <legend>API tokens</legend>
       <div className="stack">
-        <p className="hint">A token lets a script or an agent use Lanes as you, with your access. Keep it secret.</p>
+        <p className="hint">
+          {bot
+            ? "A token lets a script or an agent use Lanes as this bot, with the access the bot has. Keep it secret."
+            : "A token lets a script or an agent use Lanes as you, with your access. Keep it secret."}
+        </p>
         <form className="api-token-form" onSubmit={create}>
           <input aria-label="Token name" placeholder="Name, e.g. build agent" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} required />
           <select aria-label="Expires after" value={days ?? ""} onChange={(e) => setDays(e.target.value === "" ? null : Number(e.target.value))}>
@@ -83,6 +92,10 @@ export function ApiTokensSection() {
                 {choice.days === null ? "Never expires" : `Expires in ${choice.label}`}
               </option>
             ))}
+          </select>
+          <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value as ApiToken["scope"])}>
+            <option value="write">Read and write</option>
+            <option value="read">Read only</option>
           </select>
           <button className="button">Create token</button>
         </form>
@@ -107,7 +120,7 @@ export function ApiTokensSection() {
                   {token.name}
                   <span className="hint">
                     {" "}
-                    {token.prefix}…, created {formatDateTime(token.created_at)},{" "}
+                    {token.prefix}…, {token.scope === "read" ? "read only, " : ""}created {formatDateTime(token.created_at)},{" "}
                     {token.last_used_at ? `last used ${formatDateTime(token.last_used_at)}` : "never used"},{" "}
                     {token.expires_at ? (new Date(token.expires_at) < new Date() ? "expired" : `expires ${formatDateTime(token.expires_at)}`) : "never expires"}
                   </span>
