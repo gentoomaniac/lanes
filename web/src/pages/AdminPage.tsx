@@ -13,7 +13,7 @@ import { OverviewTab } from "./OverviewTab";
 import { UsersTab } from "./UsersTab";
 import "./admin.css";
 
-const TABS = ["General", "Overview", "Email", "Single sign-on", "Users", "Boards", "Invites", "Link types", "Audit log"] as const;
+const TABS = ["Overview", "General", "Email", "Single sign-on", "Users", "Boards", "Invites", "Link types", "Audit log"] as const;
 type Tab = (typeof TABS)[number];
 
 const MODES: { value: RegistrationMode; label: string; help: string }[] = [
@@ -25,7 +25,7 @@ const MODES: { value: RegistrationMode; label: string; help: string }[] = [
 /** Settings of the whole server; instance admins only. New settings become more tabs or fields. */
 export function AdminPage() {
   const { user } = useSession();
-  const [tab, setTab] = useState<Tab>("General");
+  const [tab, setTab] = useState<Tab>("Overview");
   if (!user?.is_admin) return <p className="page-message">Only instance admins can open the server settings.</p>;
 
   return (
