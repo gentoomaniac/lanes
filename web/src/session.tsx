@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, errorMessage, setUnauthorizedHandler } from "./api";
-import { syncWorker } from "./offlineSaving";
+import { dropSavedBoardsWithoutAccess, syncWorker } from "./offlineSaving";
 import { useOnline } from "./online";
 import { isLogoutPending, LOGGING_OUT_ERROR, onLogoutPendingChange, setLogoutPending } from "./pendingLogout";
 import { DEFAULT_THEME, applyResolvedTheme, parseTheme, resolveTheme, themeString, usableTheme, type ThemeSpec } from "./theme/engine";
@@ -118,6 +118,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isOffline && isLogoutPending()) void finishPendingLogout();
   }, [isOffline]);
+
+  // Boards saved for offline reading that the user lost access to meanwhile are deleted as soon as
+  // the app is online (the worker was told who is logged in by the effect above, which runs first).
+  useEffect(() => {
+    if (!isLoading && userId && !isOffline) void dropSavedBoardsWithoutAccess();
+  }, [isLoading, userId, isOffline]);
 
   // Another tab logging out logs this one out at once.
   useEffect(() => onLogoutPendingChange((isPending) => isPending && setUser(null)), []);

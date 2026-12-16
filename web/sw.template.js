@@ -61,12 +61,19 @@ self.addEventListener("activate", (event) => {
       .keys()
       .then((names) => Promise.all(names.filter((name) => name.startsWith("lanes-shell-") && name !== SHELL_CACHE).map((name) => caches.delete(name))))
       .then(() => inTurn(dropExpiredData))
-      .then(() => self.clients.claim()),
+      .then(() => self.clients.claim())
+      // Not awaited: a slow answer must not hold up the activation.
+      .then(() => void dropBoardsWithoutAccess()),
   );
 });
 
 self.addEventListener("message", (event) => {
-  const apply = { identity: applyIdentity, "logout-pending": applyLogoutPending }[event.data?.type];
+  const apply = {
+    identity: applyIdentity,
+    "logout-pending": applyLogoutPending,
+    "check-board-access": dropBoardsWithoutAccess,
+    "forget-boards": ({ boardIds }) => inTurn(() => forgetBoards(new Set(boardIds))),
+  }[event.data?.type];
   if (apply) event.waitUntil(apply(event.data).then(() => event.ports[0]?.postMessage("done")));
 });
 
@@ -263,6 +270,108 @@ async function dropExpiredData() {
       const kept = await cache.match(request);
       if (Date.now() - Date.parse(kept.headers.get(CACHED_AT_HEADER)) > DATA_MAX_AGE_MS) await cache.delete(request);
     }
+  }
+}
+
+const SAVED_BOARD = /^\/api\/boards\/([^/]+)(\/archived)?$/;
+const SAVED_CARD = /^\/api\/cards\/([^/]+)(\/links|\/activity|\/link-preview-image)?$/;
+const BOARDS_PER_ACCESS_CHECK = 100;
+const ACCESS_CHECK_TIMEOUT_MS = 10000;
+const PHOTO_PREFIX = "image:";
+
+/** The path the server sees for a saved entry, spelled like route() matches it. */
+const savedPath = (request) => normalizedPath(new URL(request.url));
+
+/**
+ * What the saved data says about boards: the id of every board it holds something of (a board's
+ * own answer or the board a saved card names), the saved answers of boards, and the saved cards
+ * by id (null for an answer that cannot be read: its board is unknown).
+ */
+async function inventory(data) {
+  const readJson = async (request) => (await data.match(request))?.json().catch(() => null) ?? null;
+  const boardIds = new Set();
+  const boardViews = [];
+  const cards = new Map();
+  for (const request of await data.keys()) {
+    const path = savedPath(request);
+    const [, boardId] = SAVED_BOARD.exec(path) ?? [];
+    const [, cardId, part] = SAVED_CARD.exec(path) ?? [];
+    if (boardId && boardId !== "archived") {
+      boardIds.add(boardId);
+      boardViews.push({ boardId, view: await readJson(request) });
+    } else if (cardId && !part) {
+      const card = await readJson(request);
+      cards.set(cardId, card);
+      if (card?.board_id) boardIds.add(card.board_id);
+    }
+  }
+  return { boardIds, boardViews, cards };
+}
+
+/**
+ * Asks the server which of the saved boards the user can still open and deletes the copies of the
+ * others. Run when the app starts or is back online and at activation. Without a connection, or
+ * with an error answer, nothing is deleted (a denial on a read purges everything anyway).
+ */
+async function dropBoardsWithoutAccess() {
+  try {
+    if (!(await readIdentity()).isSaving) return;
+    // A purge (another user, a logout) while the server was asked makes the answer one about
+    // somebody else's data: then nothing is deleted.
+    const startedIn = generation;
+    const { boardIds } = await inventory(await caches.open(DATA_CACHE));
+    const ids = [...boardIds];
+    const lostIds = new Set();
+    for (let start = 0; start < ids.length; start += BOARDS_PER_ACCESS_CHECK) {
+      const asked = ids.slice(start, start + BOARDS_PER_ACCESS_CHECK);
+      const response = await fetch(`/api/me/board-access?boards=${asked.join(",")}`, { signal: AbortSignal.timeout(ACCESS_CHECK_TIMEOUT_MS) });
+      if (!response.ok) return;
+      const { boards } = await response.json();
+      for (const id of asked) if (!boards.includes(id)) lostIds.add(id);
+    }
+    if (lostIds.size) await inTurn(async () => generation === startedIn && forgetBoards(lostIds));
+  } catch (error) {
+    // No connection: the check is made again when the app is back online.
+    console.info("checking access to the saved boards failed", error);
+  }
+}
+
+/**
+ * Deletes everything saved for the boards: the board and its archive, its cards with their links,
+ * activity, link preview picture and attachments, the covers and the background photo. A card's
+ * saved answer says which board it is on; what is saved of a card without a readable answer goes
+ * too, its board being unknown. The lists of boards go as well, since they would still show the
+ * board. Runs in a turn.
+ */
+async function forgetBoards(boardIds) {
+  // An answer for one of these boards that is still on its way must not be saved afterwards.
+  generation++;
+  const [data, images] = await Promise.all([caches.open(DATA_CACHE), caches.open(IMAGE_CACHE)]);
+  const { boardViews, cards } = await inventory(data);
+  const isForgotten = (cardId) => !cards.get(cardId) || boardIds.has(cards.get(cardId).board_id);
+
+  const pictures = new Set();
+  for (const [cardId, card] of cards) {
+    if (isForgotten(cardId)) card?.attachments?.forEach((attachment) => pictures.add(`/api/attachments/${attachment.id}`));
+  }
+  for (const { boardId, view } of boardViews) {
+    if (!boardIds.has(boardId)) continue;
+    view?.cards?.forEach((card) => card.cover_attachment_id && pictures.add(`/api/attachments/${card.cover_attachment_id}`));
+    const background = view?.board?.background;
+    if (background?.startsWith(PHOTO_PREFIX)) pictures.add(`/api/background-photos/${background.slice(PHOTO_PREFIX.length)}`);
+  }
+
+  for (const request of await data.keys()) {
+    const path = savedPath(request);
+    const [, boardId] = SAVED_BOARD.exec(path) ?? [];
+    const [, cardId] = SAVED_CARD.exec(path) ?? [];
+    const isBoardList = path === "/api/boards" || path === "/api/boards/archived";
+    if (isBoardList || boardIds.has(boardId) || (cardId && isForgotten(cardId))) await data.delete(request);
+  }
+  for (const request of await images.keys()) {
+    const path = savedPath(request);
+    const [, cardId] = SAVED_CARD.exec(path) ?? [];
+    if ((cardId && isForgotten(cardId)) || pictures.has(path)) await images.delete(request);
   }
 }
 

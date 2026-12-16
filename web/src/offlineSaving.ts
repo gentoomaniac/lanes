@@ -73,3 +73,17 @@ export async function syncWorker(userId: string | null): Promise<void> {
   navigator.serviceWorker.controller.postMessage({ type: "identity", userId, isSaving: false, operationId: nextOperationId() });
   if (userId === null) await deleteSavedData();
 }
+
+/**
+ * Has the worker delete the saved copies of boards the user cannot open any more (it asks the
+ * server). Called when the app starts online and when it comes back online; a worker that cannot
+ * be reached or a failed check leaves the saved boards for the next time.
+ */
+export async function dropSavedBoardsWithoutAccess(): Promise<void> {
+  await askWorker({ type: "check-board-access" });
+}
+
+/** Has the worker delete everything it saved for these boards, because the server said access ended. */
+export async function forgetSavedBoards(boardIds: string[]): Promise<void> {
+  await askWorker({ type: "forget-boards", boardIds });
+}

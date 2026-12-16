@@ -1,6 +1,7 @@
 import type { BoardEvent } from "./board/liveUpdates";
 import type { ChatEvent } from "./chat/types";
 import type { NotificationFrame } from "./notifications/types";
+import { forgetSavedBoards } from "./offlineSaving";
 import { reportNetworkFailure } from "./online";
 
 // The one event stream of this tab, GET /api/me/events (see "Live updates" in docs/design.md).
@@ -144,6 +145,12 @@ function reopen() {
     }
   };
   opened.addEventListener("board", (message) => board?.onEvent(JSON.parse(message.data)));
+  // Access to the board ended: its saved copy goes, and the page refetches to find out and close it.
+  opened.addEventListener("access", (message) => {
+    const { board_id: boardId }: { board_id: string } = JSON.parse(message.data);
+    void forgetSavedBoards([boardId]);
+    if (board?.boardId === boardId) board.onEvent(RESYNC);
+  });
   opened.addEventListener("chat", (message) => {
     const event: ChatEvent = JSON.parse(message.data);
     chat?.onEvent(event);
