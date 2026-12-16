@@ -41,7 +41,9 @@ type user struct {
 	UseBoardThemes bool `json:"use_board_themes"`
 	// ShowBoardBackgrounds off shows the plain page background instead of a board's colour or photo.
 	ShowBoardBackgrounds bool `json:"show_board_backgrounds"`
-	IsAdmin              bool `json:"is_admin"`
+	// ShowLinkPreviews is the user's choice to see link previews on cards; the server fetches them regardless.
+	ShowLinkPreviews bool `json:"show_link_previews"`
+	IsAdmin          bool `json:"is_admin"`
 	// IsBot marks an account that only exists for API tokens, see bots.go.
 	IsBot     bool      `json:"is_bot"`
 	CreatedAt time.Time `json:"created_at"`
@@ -61,12 +63,12 @@ const noPasswordHash = "!"
 const hasPasswordSQL = `password_hash <> '` + noPasswordHash + `'`
 
 // userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn. Scan it with user.scanTargets.
-var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme, use_board_themes, show_board_backgrounds`
+var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme, use_board_themes, show_board_backgrounds, show_link_previews`
 
 // scanTargets are the fields userColumns selects, in its order: the one place that keeps a
 // query of userColumns and its Scan in step. Append the targets of extra columns after them.
 func (u *user) scanTargets() []any {
-	return []any{&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme, &u.UseBoardThemes, &u.ShowBoardBackgrounds}
+	return []any{&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme, &u.UseBoardThemes, &u.ShowBoardBackgrounds, &u.ShowLinkPreviews}
 }
 
 func scanUser(row pgx.Row) (*user, error) {

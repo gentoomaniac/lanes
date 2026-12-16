@@ -74,7 +74,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 
 ```
 users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avatar_updated_at NULL,
-      theme, color_theme, use_board_themes, show_board_backgrounds, is_admin, created_at, must_change_password, deactivated, last_login_at,
+      theme, color_theme, show_link_previews, use_board_themes, show_board_backgrounds, is_admin, created_at, must_change_password, deactivated, last_login_at,
       last_active_at, is_bot, bot_owner_user_id NULL, bot_owner_team_id NULL,
       bot_admin_disabled)   -- bots: see "Bot accounts"
 sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_until NULL)
@@ -83,7 +83,7 @@ api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, crea
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
 boards(id, title, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
-       background, color_theme, archived, is_template, created_at)      -- exactly one of owner_user_id and owner_team_id is set
+       background, color_theme, archived, is_template, link_previews_enabled, created_at)      -- exactly one of owner_user_id and owner_team_id is set
 board_members(board_id, user_id, role: editor|viewer)
 board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
@@ -104,6 +104,7 @@ attachments(id, board_id, card_id, comment_id NULL, is_draft, filename, content_
 link_previews(board_id, url, fetched_at, expires_at, last_used_at, error NULL, title, description,
               site_name, image_key NULL, favicon_key NULL, size_bytes)  -- pk (board_id, url); the
               cache of fetched pages, see "Link previews"
+card_preview_dismissals(card_id, url)   -- pk (card_id, url); addresses a card has no preview for
 background_photos(id, owner_user_id NULL, owner_team_id NULL, filename, content_type, size_bytes,
                   storage_key, uploaded_by NULL, created_at)
 link_types(id, board_id NULL, outward_name, inward_name, is_symmetric, blocks_target, created_at)
@@ -171,7 +172,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
-| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
+| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{id}` | bot accounts, see "Bot accounts": list my bots (`?team_id=` the team's, for its owners and admins) / create `{name, team_id?}` / rename or `{disabled}` / delete; login session only |
@@ -2591,6 +2592,11 @@ fetches the pages, so the browser never contacts the third-party site.
   finds the rest). The instance switch wins: with it off nothing shows, whatever the board says. The
   change is an audit entry (`board.link_previews_changed`), like the other board settings; the
   board's activity feed records card changes only.
+- **User option** (user, 2026-12-16). `users.show_link_previews` (default on, `PATCH /api/me`,
+  Settings > Preferences). It only tells the apps what to draw: the server keeps fetching for the
+  others, and `/api/me` carries the flag, so the web app renders no preview and requests no
+  preview picture for an account that turned it off. Logged-out visitors of world boards have no
+  account and see previews.
 - **Tests and the SSRF exemption.** Go tests inject a fetcher built with `AllowForTests`
   (`api.NewWithFetcher` in `export_test.go`). The browser test builds its own server with
   `go build -tags e2e` (`web/e2e/run.sh`): `pkg/api/link_previews_e2e.go`, compiled only with that
