@@ -31,7 +31,7 @@ func TestCreatingCardsRacingListDeletionDoesNotDeadlock(t *testing.T) {
 	f := newBoardFixture(e)
 	const creators = 8
 	for range 25 {
-		list := id(f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/lists", obj{"title": "Doomed"}))
+		list := createList(f.owner, f.boardID, "Doomed")
 		requests := []func() int{func() int {
 			if status := f.owner.do("PATCH", "/api/lists/"+list, obj{"archived": true}, nil); status != http.StatusOK {
 				return status

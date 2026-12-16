@@ -13,8 +13,8 @@ func TestResponsesAreNotCacheable(t *testing.T) {
 	t.Parallel()
 	f := newWorldBoardFixture(t)
 	privateBoard := f.hiddenBoard
-	list := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+privateBoard+"/lists", obj{"title": "L"}))
-	card := id(f.owner.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "C"}))
+	list := createList(f.owner, privateBoard, "L")
+	card := createCard(f.owner, list, "C")
 	privateAttachment := id(f.owner.uploadOK("/api/cards/"+card+"/attachments", "a.png", pngBytes(t)))
 
 	check := func(c *client, path, wantCache string) {

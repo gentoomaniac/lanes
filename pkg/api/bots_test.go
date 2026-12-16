@@ -297,7 +297,7 @@ func TestBotAccessIsWhatPeopleGiveIt(t *testing.T) {
 	ada, bob := e.register("ada"), e.register("bob")
 	botID, token := newBot(t, e, bob, "Triage", "")
 	board := id(ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Plans"}))
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "Todo"}))
+	list := createList(ada, board, "Todo")
 
 	// Its owner's access does not carry over: without a membership the board does not exist.
 	bob.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Bob's"})
@@ -402,7 +402,7 @@ func TestBotReadTokenOnlyReads(t *testing.T) {
 	ada := e.register("ada")
 	botID := id(ada.expect(http.StatusCreated, "POST", "/api/bots", obj{"name": "Watcher"}))
 	board := id(ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Plans"}))
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "Todo"}))
+	list := createList(ada, board, "Todo")
 	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": botID, "role": "editor"})
 	token := ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "ro", "scope": "read"})["token"].(string)
 

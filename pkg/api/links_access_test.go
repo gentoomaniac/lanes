@@ -25,8 +25,8 @@ func newSecretFixture(t *testing.T) secretFixture {
 	f.secretBoard = createBoard(f.ada, obj{"title": "Secret plans"})
 	f.openBoard = createBoard(f.ada, obj{"title": "Open board"})
 	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.openBoard+"/members", obj{"user_id": f.bob.id, "role": "editor"})
-	f.secretList = id(f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.secretBoard+"/lists", obj{"title": "Plans"}))
-	f.secret = id(f.ada.expect(http.StatusCreated, "POST", "/api/lists/"+f.secretList+"/cards", obj{"title": "Launch codes"}))
+	f.secretList = createList(f.ada, f.secretBoard, "Plans")
+	f.secret = createCard(f.ada, f.secretList, "Launch codes")
 	f.visible = addCardTo(f.ada, f.openBoard, "Visible card")
 	f.blocks = id(typeNamed(t, f.ada.expectList(http.StatusOK, "GET", "/api/link-types", nil), "blocks"))
 	f.openCardsViewURL = "/api/boards/" + f.openBoard

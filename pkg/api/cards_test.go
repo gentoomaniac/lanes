@@ -23,14 +23,14 @@ func newBoardFixture(e *env) boardFixture {
 	return boardFixture{
 		owner:         owner,
 		boardID:       boardID,
-		todo:          id(owner.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/lists", obj{"title": "To do"})),
-		done:          id(owner.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/lists", obj{"title": "Done"})),
+		todo:          createList(owner, boardID, "To do"),
+		done:          createList(owner, boardID, "Done"),
 		boardViewPath: "/api/boards/" + boardID,
 	}
 }
 
 func (f boardFixture) addCard(listID, title string) string {
-	return id(f.owner.expect(http.StatusCreated, "POST", "/api/lists/"+listID+"/cards", obj{"title": title}))
+	return createCard(f.owner, listID, title)
 }
 
 // cardTitles returns the titles of a list's cards in board-view order.
@@ -90,7 +90,7 @@ func TestCardMoveOrdersCardsAcrossLists(t *testing.T) {
 	}
 
 	otherBoard := createBoard(f.owner, obj{"title": "Other"})
-	foreignList := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+otherBoard+"/lists", obj{"title": "x"}))
+	foreignList := createList(f.owner, otherBoard, "x")
 	f.owner.expect(http.StatusBadRequest, "POST", "/api/cards/"+a+"/move", obj{"list_id": foreignList, "index": 0})
 }
 
@@ -276,10 +276,10 @@ func TestCardEndpointsRejectForeignAndForbiddenRequests(t *testing.T) {
 	nonMember := e.register("nonmember")
 
 	otherBoard := createBoard(f.owner, obj{"title": "Other"})
-	foreignList := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+otherBoard+"/lists", obj{"title": "x"}))
+	foreignList := createList(f.owner, otherBoard, "x")
 	foreignLabel := id(f.owner.expect(http.StatusOK, "GET", "/api/boards/"+otherBoard, nil)["labels"].([]any)[0].(obj))
 
-	archivedList := id(f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/lists", obj{"title": "Old"}))
+	archivedList := createList(f.owner, f.boardID, "Old")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+archivedList, obj{"archived": true})
 
 	tests := []struct {

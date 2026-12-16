@@ -33,8 +33,8 @@ func (c *client) searchPublic(q string) []string {
 // addCardTo creates a list with a card on the board and returns the card id.
 func addCardTo(c *client, boardID, title string) string {
 	c.t.Helper()
-	listID := id(c.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/lists", obj{"title": "List of " + title}))
-	return id(c.expect(http.StatusCreated, "POST", "/api/lists/"+listID+"/cards", obj{"title": title}))
+	listID := createList(c, boardID, "List of "+title)
+	return createCard(c, listID, title)
 }
 
 func TestSearchOnlyFindsCardsOnBoardsTheUserBelongsTo(t *testing.T) {

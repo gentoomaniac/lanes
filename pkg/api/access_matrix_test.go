@@ -63,8 +63,8 @@ func newMatrixFixture(t *testing.T) matrixFixture {
 				fields["owner_team_id"] = owningTeam
 			}
 			boardID := createBoard(owner, fields)
-			list := id(owner.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/lists", obj{"title": "To do"}))
-			cardID := id(owner.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "A card"}))
+			list := createList(owner, boardID, "To do")
+			cardID := createCard(owner, list, "A card")
 			owner.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": f.clients[relEditor].id, "role": "editor"})
 			owner.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": f.clients[relViewer].id, "role": "viewer"})
 			f.addMemberTeam(boardID, editorsTeam, "editor")

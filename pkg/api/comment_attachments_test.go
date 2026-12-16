@@ -87,8 +87,8 @@ func TestOnlyTheUploaderCanBindTheirDraftOfThatCard(t *testing.T) {
 
 	// Another board entirely.
 	foreignBoard := createBoard(f.eve, obj{"title": "Eve's"})
-	foreignList := id(f.eve.expect(http.StatusCreated, "POST", "/api/boards/"+foreignBoard+"/lists", obj{"title": "L"}))
-	foreignCard := id(f.eve.expect(http.StatusCreated, "POST", "/api/lists/"+foreignList+"/cards", obj{"title": "C"}))
+	foreignList := createList(f.eve, foreignBoard, "L")
+	foreignCard := createCard(f.eve, foreignList, "C")
 	eves := f.draftOK(f.eve, foreignCard)
 
 	for name, attachmentID := range map[string]string{

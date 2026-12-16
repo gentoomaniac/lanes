@@ -148,7 +148,7 @@ func TestWatchNeedsRealMembership(t *testing.T) {
 	}
 
 	private := createBoard(f.owner, obj{"title": "Private"})
-	privateList := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+private+"/lists", obj{"title": "L"}))
+	privateList := createList(f.owner, private, "L")
 	viewer.expectStatus(http.StatusNotFound, "PUT", "/api/boards/"+private+"/watch", nil)
 	viewer.expectStatus(http.StatusNotFound, "PUT", "/api/lists/"+privateList+"/watch", nil)
 	viewer.expectStatus(http.StatusNotFound, "PUT", "/api/cards/00000000-0000-0000-0000-000000000000/watch", nil)
@@ -201,8 +201,8 @@ func TestNotificationSettingsControlAutoWatch(t *testing.T) {
 	}
 
 	board := createBoard(ada, obj{"title": "Auto"})
-	list := id(ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/lists", obj{"title": "L"}))
-	card := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "C"}))
+	list := createList(ada, board, "L")
+	card := createCard(ada, list, "C")
 	if got := watchRows(e, ada); !slices.Equal(got, []string{"board", "card"}) {
 		t.Fatalf("auto-watch on create: %v", got)
 	}
@@ -213,7 +213,7 @@ func TestNotificationSettingsControlAutoWatch(t *testing.T) {
 		t.Fatalf("patched: %v", settings)
 	}
 	createBoard(ada, obj{"title": "Silent"})
-	id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "C2"}))
+	createCard(ada, list, "C2")
 	if got := watchRows(e, ada); len(got) != 2 {
 		t.Fatalf("no auto-watch with the settings off: %v", got)
 	}
@@ -225,7 +225,7 @@ func TestNotificationSettingsControlAutoWatch(t *testing.T) {
 		t.Fatalf("auto-watch when added to a card: %v", got)
 	}
 	bob.expect(http.StatusOK, "PATCH", "/api/me/notification-settings", obj{"watch_cards_added_to": false})
-	other := id(ada.expect(http.StatusCreated, "POST", "/api/lists/"+list+"/cards", obj{"title": "C3"}))
+	other := createCard(ada, list, "C3")
 	ada.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+other+"/members/"+bob.id, nil)
 	if got := watchRows(e, bob); len(got) != 1 {
 		t.Fatalf("setting off: %v", got)
