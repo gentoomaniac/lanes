@@ -88,7 +88,7 @@ board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
 lists(id, board_id, title, position, archived, is_done)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
-      start_at, cover_color, cover_attachment_id NULL, archived, created_by, created_at, updated_at)
+      start_at, cover_color, cover_attachment_id NULL, archived, is_template, created_by, created_at, updated_at)
 labels(id, board_id, name, color)
 card_labels(card_id, label_id)
 card_members(card_id, user_id)
@@ -197,7 +197,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/lists/{id}/move` | `{index}` |
 | `POST /api/lists/{id}/cards` | `{title}` (appended) |
 | `GET /api/cards/{id}` | card with checklists, comments, labels, members |
-| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, archived}` |
+| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, archived, is_template}` |
 | `DELETE /api/cards/{id}` | delete for good (only archived cards) |
 | `POST /api/cards/{id}/move` | `{list_id, index}` |
 | `PUT/DELETE /api/cards/{id}/labels/{labelId}` | add/remove label |
@@ -2706,6 +2706,10 @@ are the normal ones.
   (`GET /api/boards`) puts the boards of the user that are templates into their own group, `templates`, and
   not in `personal`, `teams` or `shared` as well. Starred templates are still in `starred`. A template that
   the user only reads (an `instance` or `world` board) is not listed, but can be used by its id.
+- **Marking a card.** `PATCH /api/cards/{id}` with `is_template`, for editors. The card keeps its place and
+  shows a badge. Template cards (and every card of a template board) are left out of the due-soon reminders,
+  and the search lists them after the other matches (`ORDER BY is_template` first); nothing else treats them
+  differently, so they stay in the board view, the calendar and the table.
 
 ## Trello import
 

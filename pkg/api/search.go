@@ -57,7 +57,7 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 			 WHERE board_access_level(b.id, $1::uuid) >= CASE WHEN $5 THEN `+strconv.Itoa(int(roleReader))+` ELSE `+strconv.Itoa(int(roleViewer))+` END AND NOT b.archived AND NOT l.archived AND NOT c.archived
 			   AND (c.title ILIKE $2 OR c.description ILIKE $2)
 			   AND ($4::uuid IS NULL OR b.id = $4::uuid)
-			 ORDER BY c.title ILIKE $2 DESC, c.updated_at DESC
+			 ORDER BY c.is_template, c.title ILIKE $2 DESC, c.updated_at DESC
 			 LIMIT $3`, me.ID, "%"+likeEscaper.Replace(query)+"%", maxSearchResults, boardID, includePublic)
 		if err != nil {
 			return err

@@ -15,22 +15,24 @@ import (
 
 // cardSummary is a card as shown on the board: no description text, no comments.
 type cardSummary struct {
-	ID              string     `json:"id"`
-	ListID          string     `json:"list_id"`
-	Title           string     `json:"title"`
-	Position        float64    `json:"position" doc:"Order in the list; use the move endpoint to change it."`
-	HasDescription  bool       `json:"has_description"`
-	DueAt           *time.Time `json:"due_at"`
-	DueComplete     bool       `json:"due_complete"`
-	StartAt         *time.Time `json:"start_at"`
-	CoverColor      *string    `json:"cover_color"`
-	Archived        bool       `json:"archived"`
-	LabelIDs        []string   `json:"label_ids"`
-	MemberIDs       []string   `json:"member_ids"`
-	ChecklistTotal  int        `json:"checklist_total"`
-	ChecklistDone   int        `json:"checklist_done"`
-	CommentCount    int        `json:"comment_count"`
-	AttachmentCount int        `json:"attachment_count"`
+	ID             string     `json:"id"`
+	ListID         string     `json:"list_id"`
+	Title          string     `json:"title"`
+	Position       float64    `json:"position" doc:"Order in the list; use the move endpoint to change it."`
+	HasDescription bool       `json:"has_description"`
+	DueAt          *time.Time `json:"due_at"`
+	DueComplete    bool       `json:"due_complete"`
+	StartAt        *time.Time `json:"start_at"`
+	CoverColor     *string    `json:"cover_color"`
+	Archived       bool       `json:"archived"`
+	// IsTemplate marks a card that new cards of the board are made from, see "Templates" in docs/design.md.
+	IsTemplate      bool     `json:"is_template"`
+	LabelIDs        []string `json:"label_ids"`
+	MemberIDs       []string `json:"member_ids"`
+	ChecklistTotal  int      `json:"checklist_total"`
+	ChecklistDone   int      `json:"checklist_done"`
+	CommentCount    int      `json:"comment_count"`
+	AttachmentCount int      `json:"attachment_count"`
 	// CoverAttachmentID is an image attachment of the card that is shown as its cover.
 	CoverAttachmentID *string `json:"cover_attachment_id"`
 	// Blocked: a card that blocks this one is not done. Blocking: this card is not done and
@@ -73,7 +75,7 @@ func queryCards(ctx context.Context, db querier, where string, args ...any) ([]c
 	queryArgs := append(slices.Clone(args), viewerOf(ctx))
 	rows, err := db.Query(ctx,
 		`SELECT c.id, c.list_id, c.title, c.position, c.description <> '', c.due_at, c.due_complete, c.start_at,
-		        c.cover_color, c.archived,
+		        c.cover_color, c.archived, c.is_template,
 		        coalesce((SELECT array_agg(label_id::text) FROM card_labels WHERE card_id = c.id), '{}'),
 		        coalesce((SELECT array_agg(user_id::text) FROM card_members WHERE card_id = c.id), '{}'),
 		        (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
@@ -341,6 +343,7 @@ type patchCardRequest struct {
 	StartAt     optional[time.Time] `json:"start_at"`
 	CoverColor  optional[string]    `json:"cover_color"`
 	Archived    *bool               `json:"archived"`
+	IsTemplate  *bool               `json:"is_template"`
 	// CoverAttachmentID must name an image attachment of this card, or be null.
 	CoverAttachmentID optional[string] `json:"cover_attachment_id"`
 }
@@ -413,11 +416,12 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		        cover_color = CASE WHEN $9 THEN $10::text ELSE cover_color END,
 		        archived = coalesce($11, archived),
 		        cover_attachment_id = CASE WHEN $12 THEN $13::uuid ELSE cover_attachment_id END,
+		        is_template = coalesce($14, is_template),
 		        updated_at = now()
 		 WHERE id = $1`,
 			cardID, body.Title, body.Description, body.DueAt.Set, body.DueAt.Value, body.DueComplete,
 			body.StartAt.Set, body.StartAt.Value, body.CoverColor.Set, body.CoverColor.Value, body.Archived,
-			body.CoverAttachmentID.Set, body.CoverAttachmentID.Value)
+			body.CoverAttachmentID.Set, body.CoverAttachmentID.Value, body.IsTemplate)
 		if err != nil {
 			return err
 		}
