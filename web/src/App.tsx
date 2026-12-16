@@ -26,6 +26,7 @@ import { ApplicationsPage } from "./pages/settings/ApplicationsPage";
 import { NotificationsPage } from "./notifications/NotificationsPage";
 import { PreferencesPage } from "./pages/settings/PreferencesPage";
 import { ProfilePage } from "./pages/settings/ProfilePage";
+import { StoragePage } from "./pages/settings/StoragePage";
 import { SettingsLayout } from "./pages/settings/SettingsLayout";
 import { rememberSettingsReturn } from "./pages/settings/returnPath";
 import { ADMIN_PAGES } from "./pages/settings/sections";
@@ -95,6 +96,7 @@ export function App() {
             <Route path="/settings" element={<SettingsLayout />}>
               <Route index element={<Navigate to="profile" replace />} />
               <Route path="profile" element={<ProfilePage />} />
+              <Route path="storage" element={<StoragePage />} />
               <Route path="activity" element={<ActivityPage />} />
               <Route path="cards" element={<Navigate to="/cards" replace />} />
               <Route path="notifications" element={<NotificationsPage />} />

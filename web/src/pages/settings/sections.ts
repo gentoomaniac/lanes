@@ -32,6 +32,7 @@ export function settingsSections(teams: Team[], isAdmin: boolean): SettingsSecti
       title: "Personal settings",
       items: [
         { path: PROFILE_PATH, label: "Profile" },
+        { path: "/settings/storage", label: "Storage" },
         { path: "/settings/activity", label: "Activity" },
         { path: NOTIFICATIONS_PATH, label: "Notifications" },
         { path: PREFERENCES_PATH, label: "Settings" },

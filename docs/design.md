@@ -2437,6 +2437,15 @@ Asked for by the user on 2026-12-16 ("how can a user clean up their files?"): th
   access, the library's managers for a photo), so the page never offers more than the card, chat
   or photo picker does; for a place the user cannot read, the uploader may delete the file, which
   is the one right this page adds.
+- **Page** (`/settings/storage`, `StoragePage`; it replaced the Storage fieldset of the profile,
+  which only showed the total). The quota (used of limit, a bar when there is a limit) on top;
+  "Clean up" with presets (30 days, 90 days, a year) or a date, which asks the server what it
+  would delete and confirms in the app with the count and size; the list, sorted by size or
+  date, paged with "Show more", each row with a checkbox (off where `can_delete` is false), its
+  kind, its place as a link (a card opens the card, a chat file opens its channel in the chat
+  panel, a team's photos open the team) and Delete; "Select all" and "Delete selected" with a
+  confirmation. After every change the first page is read again. The list logic (`myFiles.ts`)
+  has unit tests. Offline the page says it is not available.
 - **Placeholders in the web app.** The attachment list, a comment's files and a message's files
   show `is_deleted` files as a dashed "Deleted image: name" / "Deleted file: name" note
   (`deletedFileLabel`). Markdown text (descriptions, comments, messages) that embeds the file as

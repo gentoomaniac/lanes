@@ -6,14 +6,13 @@ import { AVATAR_TYPES, avatarFileProblem } from "../../components/avatarFile";
 import { FormError } from "../../components/FormError";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SignOutEverywhereSection } from "../../components/SignOutEverywhereSection";
-import { StorageSection } from "../../components/StorageSection";
 import { useSession } from "../../session";
 import type { Identities, RegistrationInfo, User } from "../../types";
 import { useProfilePatch } from "./useProfilePatch";
 
 export const AVATAR_COLORS = ["#5c5878", "#17714b", "#b92d26", "#a54800", "#7a4fb0", "#0f766e", "#cd519d", "#596273"];
 
-/** Name, email, avatar, linked accounts, password and storage of the logged-in user. */
+/** Name, email, avatar, linked accounts, password of the logged-in user. */
 export function ProfilePage() {
   const { user, setUser } = useSession();
   const { patchProfile, error, setError, message, setMessage } = useProfilePatch();
@@ -202,8 +201,6 @@ export function ProfilePage() {
       </form>
 
       <SignOutEverywhereSection canUnlinkProviders={hasPassword && (identities?.identities.length ?? 0) > 0} />
-
-      <StorageSection />
 
       <FormError message={error} />
       {message && <p className="form-ok">{message}</p>}
