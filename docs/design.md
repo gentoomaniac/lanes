@@ -411,7 +411,8 @@ knows nothing about it.
   labels, members, due) must match. The keyword is a case-insensitive substring of the title,
   a label name or a member name (descriptions are not in the board view). `day`/`week` are
   not-yet-complete cards due within the next 24 hours / 7 days, `overdue` is past due and not
-  complete, `done` is "marked complete".
+  complete, `done` is "marked complete". The time-based choices are re-evaluated every minute
+  while one of them is set.
 - **Display.** Non-matching cards are hidden. While a filter is active the header shows
   "N cards match · Clear" next to the Filter button.
 - **Drag and drop while filtered: cards cannot be dragged.** The drop index inside a list with
