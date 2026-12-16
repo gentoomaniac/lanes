@@ -2,7 +2,7 @@
 // console errors and saves screenshots to SHOTS_DIR. Run it with `make e2e`.
 //
 // The walk-through is a list of steps (steps/index.mjs). E2E_STEPS=chat,theme runs only the steps
-// whose id contains one of these words, after the steps they need; `node web/e2e/smoke.mjs --list`
+// whose id is or contains one of these words, after the steps they need; `node web/e2e/smoke.mjs --list`
 // prints the ids.
 import { createErrorExpectations, createHelpers, finish, launchBrowser, logStep, watchPage } from "./lib.mjs";
 import { runSteps, selectSteps } from "./runner.mjs";

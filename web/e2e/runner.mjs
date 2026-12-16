@@ -21,15 +21,16 @@ function checkSteps(steps) {
 }
 
 /**
- * The steps to run for a filter: every step whose id contains one of the comma separated words,
- * and the steps these need, in their normal order. Without a filter, all steps. `isSetup` marks
- * the steps that only run because another one needs them.
+ * The steps to run for a filter: for each of the comma separated words the step with exactly that
+ * id, or else every step whose id contains it, and the steps these need, in their normal order.
+ * Without a filter, all steps. `isSetup` marks the steps that only run because another one needs
+ * them.
  */
 export function selectSteps(steps, filter) {
   checkSteps(steps);
   if (!filter) return steps.map((step) => ({ step, isSetup: false }));
   const words = filter.split(",").map((word) => word.trim()).filter(Boolean);
-  const matched = steps.filter((step) => words.some((word) => step.id.includes(word)));
+  const matched = steps.filter((step) => words.some((word) => (steps.some((other) => other.id === word) ? step.id === word : step.id.includes(word))));
   if (!matched.length) throw new Error(`no step id contains ${words.map((word) => `"${word}"`).join(" or ")}; the ids: ${steps.map((step) => step.id).join(", ")}`);
   const byId = new Map(steps.map((step) => [step.id, step]));
   const wanted = new Set();
