@@ -39,7 +39,7 @@ export function OverviewTab() {
 
   if (!overview) return error ? <p className="form-error">{error}</p> : <p className="page-message">Loading…</p>;
   const rows: [string, string][] = [
-    ["Users", `${overview.active_users} active, ${overview.deactivated_users} deactivated`],
+    ["People", `${overview.active_users} active, ${overview.deactivated_users} deactivated`],
     ["Boards", String(overview.boards)],
     ["Cards", String(overview.cards)],
     ["Files stored", formatBytes(overview.file_bytes)],

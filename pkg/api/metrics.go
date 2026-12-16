@@ -170,8 +170,8 @@ type instanceStats struct {
 func (s *Server) loadInstanceStats(ctx context.Context) (instanceStats, error) {
 	var st instanceStats
 	err := s.db.QueryRow(ctx, `
-		SELECT (SELECT count(*) FROM users WHERE NOT deactivated),
-		       (SELECT count(*) FROM users WHERE deactivated),
+		SELECT (SELECT count(*) FROM users WHERE NOT deactivated AND NOT is_bot),
+		       (SELECT count(*) FROM users WHERE deactivated AND NOT is_bot),
 		       (SELECT count(*) FROM boards),
 		       (SELECT count(*) FROM cards),
 		       (SELECT coalesce(sum(size_bytes), 0) FROM attachments)
@@ -195,7 +195,7 @@ type statsCollector struct {
 }
 
 var (
-	usersDesc         = prometheus.NewDesc("lanes_users", "Accounts by state (active, deactivated).", []string{"state"}, nil)
+	usersDesc         = prometheus.NewDesc("lanes_users", "People by state (active, deactivated); bots are not counted.", []string{"state"}, nil)
 	boardsDesc        = prometheus.NewDesc("lanes_boards", "Boards, archived ones included.", nil, nil)
 	cardsDesc         = prometheus.NewDesc("lanes_cards", "Cards, archived ones included.", nil, nil)
 	fileBytesDesc     = prometheus.NewDesc("lanes_file_bytes", "Bytes of attachments, background photos and link preview pictures.", nil, nil)

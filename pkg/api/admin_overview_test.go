@@ -17,6 +17,10 @@ func TestAdminOverviewIsForInstanceAdmins(t *testing.T) {
 		t.Fatal(err)
 	}
 	ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Plan"})
+	// Bots are users rows but not people: neither an active nor a disabled one is counted.
+	ada.expect(http.StatusCreated, "POST", "/api/bots", obj{"name": "Triage"})
+	sorter := id(ada.expect(http.StatusCreated, "POST", "/api/bots", obj{"name": "Sorter"}))
+	ada.expect(http.StatusOK, "PATCH", "/api/bots/"+sorter, obj{"disabled": true})
 
 	bob.expect(http.StatusForbidden, "GET", "/api/admin/overview", nil)
 	e.newClient().expect(http.StatusUnauthorized, "GET", "/api/admin/overview", nil)
