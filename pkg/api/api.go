@@ -96,7 +96,7 @@ type Server struct {
 	bodyReadTimeout, uploadReadTimeout time.Duration
 	// fileImports, fileImportStarts and fileImportDeadline limit the Trello export files that are
 	// imported or previewed within a request, see file_import_gate.go.
-	fileImports        *fileImportGate
+	fileImports        *userGate
 	fileImportStarts   *rateLimiter
 	fileImportDeadline time.Duration
 	// avatarSlots limits the pictures decoded at once, avatarLimit how often one user uploads.
