@@ -52,6 +52,12 @@ type Config struct {
 	OIDCClientSecret string `help:"Client secret Lanes has at the OIDC provider." env:"OIDC_CLIENT_SECRET"`
 	OIDCName         string `help:"Name of the OIDC provider on the login button (Sign in with <name>)." env:"OIDC_NAME"`
 	OIDCScopes       string `help:"Scopes asked of the OIDC provider, separated by spaces; empty means openid email profile." env:"OIDC_SCOPES"`
+	// Google and GitHub sign-in have fixed endpoints, so only the client is configured; the same
+	// rule holds: the environment wins over the stored value, field by field.
+	GoogleClientID     string `help:"Client id Lanes has at Google (Sign in with Google). Needs the public URL too." env:"GOOGLE_CLIENT_ID"`
+	GoogleClientSecret string `help:"Client secret Lanes has at Google." env:"GOOGLE_CLIENT_SECRET"`
+	GitHubClientID     string `help:"Client id of the GitHub OAuth app (Sign in with GitHub). Needs the public URL too." env:"GITHUB_CLIENT_ID"`
+	GitHubClientSecret string `help:"Client secret of the GitHub OAuth app." env:"GITHUB_CLIENT_SECRET"`
 	// TrelloBaseURL replaces Trello's API address in tests (a fake server); it has no flag.
 	TrelloBaseURL string `kong:"-"`
 	// RegistrationOpen is the old switch: false means mode "admin". REGISTRATION_MODE wins.

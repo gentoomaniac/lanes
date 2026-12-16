@@ -72,6 +72,12 @@ type serverSettings struct {
 	OIDCRedirectURL string `json:"oidc_redirect_url"`
 	// OIDCEnabled is true while the login button is shown.
 	OIDCEnabled bool `json:"oidc_enabled"`
+	// The client secrets of Google are never sent either; its client id, the fields the environment
+	// fixes and whether the button is shown are.
+	GoogleClientID        string   `json:"google_client_id"`
+	GoogleClientSecretSet bool     `json:"google_client_secret_set"`
+	GoogleEnvFields       []string `json:"google_env_fields"`
+	GoogleEnabled         bool     `json:"google_enabled"`
 	// MailEnabled is false until the SMTP host, sender address and public URL are set.
 	MailEnabled bool `json:"mail_enabled"`
 }
@@ -128,6 +134,14 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 		return serverSettings{}, err
 	}
 	oidcConfig, err := s.loadOIDCSettings(ctx, q)
+	if err != nil {
+		return serverSettings{}, err
+	}
+	google, err := s.providerSettings(ctx, q, googleProviderID)
+	if err != nil {
+		return serverSettings{}, err
+	}
+	googleClient, err := s.loadClientSettings(ctx, q, googleProviderID, s.cfg.GoogleClientID, s.cfg.GoogleClientSecret)
 	return serverSettings{
 		Version:             s.cfg.BuildVersion,
 		Commit:              s.cfg.BuildCommit,
@@ -146,6 +160,11 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 		OIDCClientSecretSet: oidcConfig.ClientSecret != "",
 		OIDCRedirectURL:     oidcConfig.redirectURL(),
 		OIDCEnabled:         oidcConfig.isEnabled(),
+
+		GoogleClientID:        googleClient.ClientID,
+		GoogleClientSecretSet: googleClient.ClientSecret != "",
+		GoogleEnvFields:       googleClient.EnvFields,
+		GoogleEnabled:         google.isEnabled(),
 	}, err
 }
 
@@ -185,6 +204,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		AuditRetention    *int    `json:"audit_retention_days"`
 		mailPatch
 		oidcPatch
+		googlePatch
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -223,6 +243,10 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	if err := body.oidcPatch.validate(); err != nil {
 		return err
 	}
+	google := clientPatch(body.googlePatch)
+	if err := google.validate(googleProviderID); err != nil {
+		return err
+	}
 
 	var updated serverSettings
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
@@ -233,7 +257,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		// may join: a stolen admin cookie must not change them without the password.
 		// The OIDC provider decides who gets in, so it needs the password as well, and so does
 		// the retention of the audit log, which a thief would shorten to erase their traces.
-		if body.RegistrationMode != nil || body.AuditRetention != nil || body.mailPatch.isChanging() || body.oidcPatch.isChanging() {
+		if body.RegistrationMode != nil || body.AuditRetention != nil || body.mailPatch.isChanging() || body.oidcPatch.isChanging() || google.isChanging() {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
@@ -291,6 +315,16 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		if err := body.oidcPatch.store(r.Context(), tx, me.ID); err != nil {
 			return err
 		}
+		googleCurrent, err := s.loadClientSettings(r.Context(), tx, googleProviderID, s.cfg.GoogleClientID, s.cfg.GoogleClientSecret)
+		if err != nil {
+			return err
+		}
+		if err := google.refuseEnvFields(googleProviderID, googleCurrent.EnvFields); err != nil {
+			return err
+		}
+		if err := google.store(r.Context(), tx, googleProviderID, me.ID); err != nil {
+			return err
+		}
 		updated, err = s.loadSettings(r.Context(), tx)
 		return err
 	})
@@ -317,7 +351,7 @@ func getSetting[T any](ctx context.Context, q rowQuerier, key string, fallback T
 }
 
 // secretSettings are the settings whose value the audit log never keeps, only that it changed.
-var secretSettings = map[string]bool{settingSMTPPassword: true, settingOIDCClientSecret: true}
+var secretSettings = map[string]bool{settingSMTPPassword: true, settingOIDCClientSecret: true, "google_client_secret": true}
 
 // setSetting stores a setting and records the change, with the old and the new value, in the
 // audit log. A setting that was never stored has no old value (null), the default applies then.

@@ -49,11 +49,14 @@ func (o oidcSettings) isEnabled() bool {
 }
 
 // redirectURL is the address the provider sends people back to; empty without a public URL.
-func (o oidcSettings) redirectURL() string {
-	if o.PublicURL == "" {
+func (o oidcSettings) redirectURL() string { return callbackURL(o.PublicURL) }
+
+// callbackURL is the redirect address of every provider: one callback finds the login by its cookie.
+func callbackURL(publicURL string) string {
+	if publicURL == "" {
 		return ""
 	}
-	return o.PublicURL + oidcCallbackPath
+	return publicURL + oidcCallbackPath
 }
 
 func (s *Server) loadOIDCSettings(ctx context.Context, q rowQuerier) (oidcSettings, error) {

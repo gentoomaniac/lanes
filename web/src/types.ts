@@ -375,6 +375,8 @@ export interface Identity {
   linked_at: string;
   /** False for an account linked at an issuer that is no longer in use; it cannot log in. */
   is_current: boolean;
+  /** False for GitHub, which cannot prove a recent sign-in, so it cannot open sudo mode. */
+  can_confirm_identity: boolean;
 }
 
 export interface Identities {
@@ -444,6 +446,11 @@ export interface ServerSettings {
   /** The address to register at the provider; empty while Lanes has no public address. */
   oidc_redirect_url: string;
   oidc_enabled: boolean;
+  google_client_id: string;
+  google_client_secret_set: boolean;
+  /** The fields of the Google client the environment fixes (client_id, client_secret). */
+  google_env_fields: string[];
+  google_enabled: boolean;
 }
 
 export interface AdminUser extends User {

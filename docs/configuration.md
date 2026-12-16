@@ -21,6 +21,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `TLS_SELF_SIGNED` (`--tls-self-signed`) | `false` | Lanes serves HTTPS itself with a self-signed certificate; see [Serving HTTPS yourself](#serving-https-yourself) |
 | `TLS_CERT`, `TLS_KEY` | empty | Serve HTTPS with this certificate chain and private key (PEM files) instead |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | empty | Login with an OIDC provider (Keycloak, Authentik, Zitadel, ...); see [Single sign-on](#single-sign-on-oidc). The login button shows while the issuer, client id and `PUBLIC_URL` are set |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty | "Sign in with Google" (fixed issuer `https://accounts.google.com`); see [Google](#google). Both and `PUBLIC_URL` are needed |
 | `OIDC_NAME`, `OIDC_SCOPES` | `SSO`, `openid email profile` | Name on the button ("Sign in with ...") and the scopes asked for |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
 | `METRICS_TOKEN` | empty | Bearer token that opens `GET /metrics` for Prometheus; without it the endpoint answers 404. See [Metrics](#metrics) |
@@ -85,6 +86,16 @@ Local email and password accounts keep working.
   an instance is always made with a password.
 - Accounts made this way have no password; they can choose one in the profile (after confirming
   by signing in at the provider again), and can unlink the provider only once they have.
+
+### Google
+
+Google is an OIDC provider with a fixed issuer, so only the client id and secret are set, in the
+environment (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) or in Server settings, tab Single
+sign-on; the same rules as above apply (the environment wins per field, the secret is never
+shown again, changing it needs your password, `PUBLIC_URL` is required). The authorized redirect
+URI to register at Google is the same address as for the generic provider. People who sign in
+with Google get the same treatment as above: verified email only, an account with a password
+needs the link in the profile.
 
 ## Public URL and HTTPS
 
