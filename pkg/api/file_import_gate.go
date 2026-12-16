@@ -9,37 +9,45 @@ import (
 
 var errFileImportRunning = newError(http.StatusTooManyRequests, "another import of yours is still running, wait for it to finish")
 
-// fileImportGate admits the imports and previews of Trello export files, which run inside the
-// request (the account import has its own queue). A file is parsed into memory and an import
-// writes for a long time, so without a gate a few users could hold the server's memory and
-// database connections with valid exports. A user has one at a time; of all users a few run
-// and a few more wait for a while, the rest are turned away at once, before their body is read.
-type fileImportGate struct {
+// userGate admits long requests that run inside the request: the imports and previews of Trello
+// export files (the account import has its own queue) and the copies of template boards. A file
+// is parsed into memory and an import or a copy writes for a long time, so without a gate a few
+// users could hold the server's memory and database connections. A user has one at a time; of
+// all users a few run and a few more wait for a while, the rest are turned away at once, before
+// the work starts (for file imports that is before their body is read).
+type userGate struct {
 	// admitted holds a token for everyone who runs or waits; running for everyone who runs.
 	admitted, running chan struct{}
 	wait              time.Duration
+	// runningErr is what a user gets who has a request in the gate already.
+	runningErr error
 
 	mu    sync.Mutex
 	users map[string]bool
 }
 
-func newFileImportGate(lim limits) *fileImportGate {
-	return &fileImportGate{
-		admitted: make(chan struct{}, lim.FileImportSlots+lim.FileImportQueue),
-		running:  make(chan struct{}, lim.FileImportSlots),
-		wait:     lim.FileImportWait,
-		users:    make(map[string]bool),
+func newUserGate(slots, queue int, wait time.Duration, runningErr error) *userGate {
+	return &userGate{
+		admitted:   make(chan struct{}, slots+queue),
+		running:    make(chan struct{}, slots),
+		wait:       wait,
+		runningErr: runningErr,
+		users:      make(map[string]bool),
 	}
 }
 
-// enter admits the user's import or preview; the caller calls the returned function when done.
-func (g *fileImportGate) enter(ctx context.Context, userID string) (leave func(), err error) {
+func newFileImportGate(lim limits) *userGate {
+	return newUserGate(lim.FileImportSlots, lim.FileImportQueue, lim.FileImportWait, errFileImportRunning)
+}
+
+// enter admits the user's request; the caller calls the returned function when done.
+func (g *userGate) enter(ctx context.Context, userID string) (leave func(), err error) {
 	g.mu.Lock()
 	isRunning := g.users[userID]
 	g.users[userID] = true
 	g.mu.Unlock()
 	if isRunning {
-		return nil, errFileImportRunning
+		return nil, g.runningErr
 	}
 	forgetUser := func() {
 		g.mu.Lock()
