@@ -1,5 +1,5 @@
 // Steps of the server settings for administrators.
-import { baseUrl, sleep } from "../lib.mjs";
+import { baseUrl, waitUntil } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const linkTypesTab = defineStep("link-types-tab", "link types tab of the server settings", ["register"], async (ctx) => {
@@ -14,7 +14,7 @@ export const linkTypesTab = defineStep("link-types-tab", "link types tab of the 
   await shot("05i-link-types-light");
 });
 
-export const ssoGuides = defineStep("sso-guides", "single sign-on tab: the setup guides", ["register"], async (ctx) => {
+export const ssoGuides = defineStep("sso-guides", "single sign-on tab: the setup guides", ["link-types-tab"], async (ctx) => {
   const { goToSettingsPage, page, problems, shot } = ctx;
   await goToSettingsPage("/admin/sso");
   await page.waitForSelector(".setup-guide");
@@ -26,7 +26,8 @@ export const ssoGuides = defineStep("sso-guides", "single sign-on tab: the setup
   await shot("05j-sso-guides-light");
 });
 
-export const serverInvite = defineStep("server-invite", "server settings: invite mode, an invite link for the team, a new user registers with it", ["themes"], async (ctx) => {
+// Needs "visibility" for the password it confirmed: server settings only ask for it again after a while.
+export const serverInvite = defineStep("server-invite", "server settings: invite mode, an invite link for the team, a new user registers with it", ["themes", "visibility"], async (ctx) => {
   const { api, apiSend, browser, clickText, goToSettingsPage, page, problems, shot, shotsDir, unique, waitForTopbar } = ctx;
   await page.click(".topbar .avatar-button");
   await clickText(".popover .menu-item", "Server settings");
@@ -39,8 +40,7 @@ export const serverInvite = defineStep("server-invite", "server settings: invite
   await page.screenshot({ path: `${shotsDir}/05g-admin-general-build-light.png` });
   await page.setViewport({ width: 1280, height: 800 });
   await clickText(".mode-option", "Invite only");
-  await sleep(400);
-  if ((await api("/admin/settings")).registration_mode !== "invite") problems.push("admin: the registration mode was not saved");
+  if (!(await waitUntil(async () => (await api("/admin/settings")).registration_mode === "invite"))) problems.push("admin: the registration mode was not saved");
   // The default colour theme (Ocean) is worn by whoever picked none, here the admin.
   await page.select('select[aria-label="Preset theme"]', "ocean");
   await waitForTopbar("rgb(15, 61, 76)");
@@ -82,19 +82,18 @@ export const serverInvite = defineStep("server-invite", "server settings: invite
   await goToSettingsPage("/admin/general");
   await page.waitForSelector('select[aria-label="Preset theme"]');
   await page.select('select[aria-label="Preset theme"]', "");
-  await sleep(500);
-  if ((await api("/admin/settings")).default_color_theme !== "") problems.push("admin: the default colour theme was not reset");
+  if (!(await waitUntil(async () => (await api("/admin/settings")).default_color_theme === ""))) problems.push("admin: the default colour theme was not reset");
 });
 
-export const adminCreatesUser = defineStep("admin-creates-user", "admin creates a user who must change the password", ["register"], async (ctx) => {
-  const { browser, clickText, goToSettingsPage, page, problems, shot, shotsDir, unique } = ctx;
+export const adminCreatesUser = defineStep("admin-creates-user", "admin creates a user who must change the password", ["server-invite"], async (ctx) => {
+  const { browser, clickText, goToSettingsPage, page, problems, shot, shotsDir, unique, waitForText } = ctx;
   await goToSettingsPage("/admin/users");
   await page.waitForSelector(".user-row");
   await page.type('.invite-form input:not([type])', "Carl Created");
   await page.type('.invite-form input[type="email"]', `created-${unique}@example.com`);
   await page.type('.invite-form input[autocomplete="off"]', "temporary-pass");
   await clickText(".invite-form button", "Create user");
-  await sleep(600);
+  await waitForText(".user-row", `created-${unique}@example.com`);
   await shot("05k-admin-users-light");
   const created = await browser.createBrowserContext();
   const createdPage = await created.newPage();
@@ -113,7 +112,7 @@ export const adminCreatesUser = defineStep("admin-creates-user", "admin creates 
   await created.close();
 });
 
-export const adminEmail = defineStep("admin-email", "admin email settings and the password reset pages", ["register"], async (ctx) => {
+export const adminEmail = defineStep("admin-email", "admin email settings and the password reset pages", ["admin-creates-user"], async (ctx) => {
   const { browser, goToSettingsPage, page, problems, shot, shotsDir } = ctx;
   await goToSettingsPage("/admin/email");
   await page.waitForSelector('input[placeholder="smtp.example.com"]');
@@ -132,7 +131,7 @@ export const adminEmail = defineStep("admin-email", "admin email settings and th
   await forgotPage.close();
 });
 
-export const adminSso = defineStep("admin-sso", "admin single sign-on settings: providers fixed by the environment, the secret is write-only", ["register"], async (ctx) => {
+export const adminSso = defineStep("admin-sso", "admin single sign-on settings: providers fixed by the environment, the secret is write-only", ["admin-email"], async (ctx) => {
   const { api, apiSend, clickText, goToSettingsPage, page, problems, shot } = ctx;
   // The stack sets the providers in the environment (see run.sh), so their fields are fixed; only
   // the generic provider's secret is stored here.
@@ -150,7 +149,7 @@ export const adminSso = defineStep("admin-sso", "admin single sign-on settings: 
   await apiSend("PATCH", "/admin/settings", { oidc_client_secret: "" });
 });
 
-export const adminAuditLog = defineStep("admin-audit-log", "admin audit log tab lists the setting changes, without secrets", ["server-invite","admin-creates-user","admin-email","admin-sso"], async (ctx) => {
+export const adminAuditLog = defineStep("admin-audit-log", "admin audit log tab lists the setting changes, without secrets", ["server-invite", "admin-creates-user", "admin-email", "admin-sso"], async (ctx) => {
   const { goToSettingsPage, page, problems, shot } = ctx;
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".settings-nav");
@@ -170,7 +169,7 @@ export const adminOverview = defineStep("admin-overview", "server settings: /adm
   await page.waitForFunction(() => !location.pathname.startsWith("/admin"));
 });
 
-export const adminBoards = defineStep("admin-boards", "admin boards tab: find a board, archive and restore it, join it", ["card-front"], async (ctx) => {
+export const adminBoards = defineStep("admin-boards", "admin boards tab: find a board, archive and restore it, join it", ["server-invite", "card-links"], async (ctx) => {
   const { api, clickText, filterBoardsByUser, goToSettingsPage, page, problems, shot } = ctx;
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".settings-nav");
@@ -226,12 +225,11 @@ export const smtpPassword = defineStep("smtp-password", "server settings: saving
   await adminPage.type(".confirm-dialog input[type=password]", "correct horse battery");
   await clickText(".confirm-dialog button", "Confirm", adminPage);
   await adminPage.waitForSelector(".confirm-dialog", { hidden: true });
-  await sleep(500);
-  if ((await api("/admin/settings")).smtp_host !== "smtp.example.com") problems.push("admin: the SMTP host was not saved after the password prompt");
+  if (!(await waitUntil(async () => (await api("/admin/settings")).smtp_host === "smtp.example.com"))) problems.push("admin: the SMTP host was not saved after the password prompt");
   await adminContext.close();
 });
 
-export const serverSettingsDark = defineStep("server-settings-dark", "server settings in dark", ["register"], async (ctx) => {
+export const serverSettingsDark = defineStep("server-settings-dark", "server settings in dark", ["server-invite"], async (ctx) => {
   const { filterBoardsByUser, goToSettingsPage, page, shot, shotsDir } = ctx;
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".overview-list");

@@ -1,21 +1,18 @@
 // Steps of the board settings and of who may do what on a board: background, archive, deleting, people, visibility, templates.
-import { baseUrl, registerThroughForm, sleep } from "../lib.mjs";
+import { baseUrl, registerThroughForm, sleep, waitUntil } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const boardBackgroundArchive = defineStep("board-background-archive", "board settings: background, archive and restore", ["card-links"], async (ctx) => {
-  const { api, boardId, clickText, closeBoardSettings, goToBoardSettingsPage, openBoardSettings, page, photoPath, problems, shot } = ctx;
+  const { api, boardId, clickText, closeBoardSettings, goToBoardSettingsPage, openBoardSettings, page, photoPath, problems, shot, waitForApi } = ctx;
   await openBoardSettings("background");
+  const gradientSaved = waitForApi("PATCH", "/boards/");
   await page.click('.settings-page [aria-label="Background gradient ocean"]');
-  await sleep(300);
+  await gradientSaved;
   await (await page.$('input[aria-label="Upload background photo"]')).uploadFile(photoPath);
   // The settings page has no board background, so the saved one is read from the API.
   const boardBackground = async () => (await api(`/boards/${boardId}`)).board.background;
   const waitForBackground = async (isWanted) => {
-    for (let tries = 0; tries < 100; tries++) {
-      if (isWanted(await boardBackground())) return;
-      await sleep(100);
-    }
-    problems.push("board settings: the background did not change");
+    if (!(await waitUntil(async () => isWanted(await boardBackground()), { timeoutMs: 10000 }))) problems.push("board settings: the background did not change");
   };
   await waitForBackground((background) => background.startsWith("image:"));
   // Uploaded photos stay as tiles next to the colours; the one in use cannot be removed.
@@ -81,7 +78,7 @@ export const deleteArchivedList = defineStep("delete-archived-list", "delete an 
 });
 
 export const archiveLaneAndPanel = defineStep("archive-lane-and-panel", "archive lane and panel: a card moves into the lane, restore it and delete one for good from the panel", ["delete-archived-list"], async (ctx) => {
-  const { answerConfirm, api, apiSend, boardId, clickText, closeBoardSettings, openBoardSettings, page, problems, shot, switchViewport, typeInto } = ctx;
+  const { answerConfirm, api, apiSend, boardId, clickText, closeBoardSettings, openBoardSettings, page, problems, settle, shot, switchViewport, typeInto } = ctx;
   const firstListId = (await api(`/boards/${boardId}`)).lists[0].id;
   for (const title of ["Archive me", "Delete me"]) {
     await apiSend("POST", `/lists/${firstListId}/cards`, { title });
@@ -158,7 +155,7 @@ export const archiveLaneAndPanel = defineStep("archive-lane-and-panel", "archive
   await page.click('.archive-lane [aria-label="Open the archive panel"]');
   await page.waitForSelector(".side-panel .archive-item");
   if ((await page.$eval(".side-panel", (panel) => panel.offsetWidth)) < 380) problems.push("archive panel: not full width on a phone");
-  await sleep(300); // the panel slides in
+  await settle(); // the panel slides in
   await shot("09c-archive-panel-phone");
   await switchViewport({ width: 1280, height: 800 });
   await page.waitForSelector('.archive-lane [aria-label="Open the archive panel"]');
@@ -275,15 +272,14 @@ export const secondUser = defineStep("second-user", "second user: add as viewer,
   if ((await page.$eval('select[aria-label="Role of Olive Observer"]', (select) => select.value)) !== "viewer") problems.push("add person: the new member is not a viewer");
   await closeBoardSettings();
   await otherPage.goto(`${baseUrl}/b/${boardId}`);
-  await otherPage.waitForSelector(".board-page");
-  await sleep(400);
+  await otherPage.waitForSelector(".card-front");
   if ((await otherPage.$$(".composer-open")).length) problems.push("viewer sees composers");
   await otherPage.screenshot({ path: `${shotsDir}/05d-viewer.png` });
   Object.assign(ctx, { other, otherPage });
 });
 
-export const visibility = defineStep("visibility", "visibility: every change asks, widening needs the title, going public the password too", ["second-user"], async (ctx) => {
-  const { api, boardId, clickText, closeBoardSettings, expectErrorsDuring, openBoardSettings, page, problems, shot, switchViewport } = ctx;
+export const visibility = defineStep("visibility", "visibility: every change asks, widening needs the title, going public the password too", ["chat"], async (ctx) => {
+  const { api, boardId, clickText, closeBoardSettings, expectErrorsDuring, openBoardSettings, page, problems, shot, switchViewport, waitForApi } = ctx;
   const visibilityNow = async () => (await api(`/boards/${boardId}`)).board.visibility;
   const chooseInHeader = async (text) => {
     await page.click('.board-header [title="Change visibility"]');
@@ -293,9 +289,10 @@ export const visibility = defineStep("visibility", "visibility: every change ask
   const confirmButton = ".confirm-dialog .dialog-footer button:last-of-type";
   const isConfirmDisabled = () => page.$eval(confirmButton, (button) => button.disabled);
   const finishDialog = async (label) => {
+    const saved = waitForApi("PATCH", `/boards/${boardId}`);
     await clickText(".confirm-dialog button", label);
     await page.waitForSelector(".confirm-dialog", { hidden: true });
-    await sleep(300);
+    await saved;
   };
 
   await chooseInHeader("Anyone with the link");
@@ -313,6 +310,7 @@ export const visibility = defineStep("visibility", "visibility: every change ask
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
   await page.keyboard.press("Escape");
   await page.waitForSelector(".confirm-dialog", { hidden: true });
+  // Kept: nothing is sent when the dialog is cancelled, so there is no answer to wait for; this is the time a wrong request would take.
   await sleep(300);
   if ((await visibilityNow()) !== "members") problems.push("visibility: cancelling the dialog still changed the board");
 
@@ -369,14 +367,14 @@ export const visibility = defineStep("visibility", "visibility: every change ask
 });
 
 export const worldBoard = defineStep("world-board", "world board while logged out", ["visibility"], async (ctx) => {
-  const { boardId, browser, problems, shotsDir } = ctx;
-  await sleep(300);
+  const { boardId, browser, problems, settle, shotsDir, switchViewport } = ctx;
   const anonymous = await browser.createBrowserContext();
   const anonymousPage = await anonymous.newPage();
   await anonymousPage.setViewport({ width: 1280, height: 800 });
   await anonymousPage.goto(`${baseUrl}/b/${boardId}`);
-  await anonymousPage.waitForSelector(".board-page");
-  await sleep(400);
+  await anonymousPage.waitForSelector(".card-front");
+  // The visitor is told to log in once the page knows nobody is.
+  await anonymousPage.waitForSelector(".topbar a.button", { timeout: 5000 }).catch(() => {}); // the check below reports it
   const loginLink = await anonymousPage.$(".topbar a.button");
   if (!loginLink) problems.push("logged-out visitor does not get a Log in button");
   if ((await anonymousPage.$$(".composer-open")).length) problems.push("logged-out visitor sees composers");
@@ -392,16 +390,17 @@ export const worldBoard = defineStep("world-board", "world board while logged ou
   await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-card-light.png` });
   await anonymousPage.keyboard.press("Escape");
   await anonymousPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle(anonymousPage);
   await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-dark.png` });
-  await anonymousPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await sleep(300);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true }, anonymousPage);
+  await anonymousPage.waitForSelector(".card-front");
+  await settle(anonymousPage);
   await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-phone-dark.png` });
   await anonymous.close();
 });
 
 export const boardOwnership = defineStep("board-ownership", "board ownership: a viewer reads, an editor shares the owner's rights but not the owner-only settings", ["visibility"], async (ctx) => {
-  const { apiSend, boardId, browser, closeBoardSettings, goToBoardSettingsPage, openBoardSettings, page, problems, shot, shotsDir, unique } = ctx;
+  const { apiSend, boardId, browser, closeBoardSettings, goToBoardSettingsPage, openBoardSettings, page, problems, settle, shot, shotsDir, switchViewport, unique } = ctx;
   const newMember = async (name, role) => {
     const context = await browser.createBrowserContext();
     const memberPage = await context.newPage();
@@ -452,10 +451,11 @@ export const boardOwnership = defineStep("board-ownership", "board ownership: a 
   if (!viewerState.visibilityDisabled || !viewerState.transferDisabled || !viewerState.note || viewerState.hasAddPerson) problems.push(`viewer's board settings: ${JSON.stringify(viewerState)}`);
   await viewer.memberPage.screenshot({ path: `${shotsDir}/05f-viewer-settings-light.png` });
   await viewer.memberPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle(viewer.memberPage);
   await viewer.memberPage.screenshot({ path: `${shotsDir}/05f-viewer-settings-dark.png` });
-  await viewer.memberPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await sleep(300);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true }, viewer.memberPage);
+  await viewer.memberPage.waitForSelector(".settings-page");
+  await settle(viewer.memberPage);
   await viewer.memberPage.screenshot({ path: `${shotsDir}/05f-viewer-settings-phone-dark.png` });
   await viewer.context.close();
 
@@ -467,10 +467,11 @@ export const boardOwnership = defineStep("board-ownership", "board ownership: a 
   }
   await editor.memberPage.screenshot({ path: `${shotsDir}/05g-editor-settings-light.png` });
   await editor.memberPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle(editor.memberPage);
   await editor.memberPage.screenshot({ path: `${shotsDir}/05g-editor-settings-dark.png` });
-  await editor.memberPage.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await sleep(300);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true }, editor.memberPage);
+  await editor.memberPage.waitForSelector(".settings-page");
+  await settle(editor.memberPage);
   await editor.memberPage.screenshot({ path: `${shotsDir}/05g-editor-settings-phone-dark.png` });
   await editor.context.close();
 
@@ -485,8 +486,8 @@ export const boardOwnership = defineStep("board-ownership", "board ownership: a 
   await closeBoardSettings();
 });
 
-export const boardLayout = defineStep("board-layout", "board layout: slim header, members popover, long words stay inside the card", ["chat"], async (ctx) => {
-  const { api, apiSend, boardId, clickText, closeBoardSettings, closeChat, page, problems, shot } = ctx;
+export const boardLayout = defineStep("board-layout", "board layout: slim header, members popover, long words stay inside the card", ["board-ownership"], async (ctx) => {
+  const { api, apiSend, boardId, clickText, closeBoardSettings, closeChat, page, problems, settle, shot, switchViewport } = ctx;
   const layoutLists = (await api(`/boards/${boardId}`)).lists;
   await apiSend("POST", `/lists/${layoutLists[0].id}/cards`, { title: `Unbroken${"x".repeat(80)}` });
   await page.reload();
@@ -504,14 +505,15 @@ export const boardLayout = defineStep("board-layout", "board layout: slim header
   await page.waitForFunction(() => location.pathname.endsWith("/settings/people"));
   await closeBoardSettings();
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle();
   await shot("16-board-layout-dark");
   await page.click(".board-members-button");
   await page.waitForSelector(".members-popover");
   await shot("16-board-members-popover-dark");
   await page.keyboard.press("Escape");
-  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await sleep(300);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".board-header");
+  await settle();
   const headerHeight = await page.$eval(".board-header", (el) => el.getBoundingClientRect().height);
   if (headerHeight > 56) problems.push(`board layout: the header wraps on a phone (${headerHeight}px high)`);
   if (await page.$eval(".board-members", (el) => getComputedStyle(el).display !== "none")) problems.push("board layout: the member row shows next to the profile button on a phone");

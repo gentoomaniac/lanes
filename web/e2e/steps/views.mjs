@@ -1,9 +1,9 @@
 // Steps of the table and calendar views of a board and of the workspace cards page.
-import { baseUrl, sleep } from "../lib.mjs";
+import { baseUrl, waitUntil } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const tableAndCalendar = defineStep("table-and-calendar", "table and calendar views of a board: switch, sort, open a card, drag a due date, a viewer cannot drag", ["second-user"], async (ctx) => {
-  const { api, apiSend, boardId, clickText, otherPage, page, problems, shot } = ctx;
+  const { api, apiSend, boardId, clickText, otherPage, page, problems, settle, shot, switchViewport } = ctx;
   const localKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   const today = new Date();
   const dueOn = (day) => new Date(today.getFullYear(), today.getMonth(), day, 15, 30);
@@ -11,8 +11,7 @@ export const tableAndCalendar = defineStep("table-and-calendar", "table and cale
   await apiSend("PATCH", `/cards/${plannedCard.id}`, { due_at: dueOn(10).toISOString() });
   const dueOfPlannedCard = async () => new Date((await api(`/cards/${plannedCard.id}`)).due_at).getTime();
   const waitForDue = async (expected, what) => {
-    for (let attempt = 0; attempt < 20 && (await dueOfPlannedCard()) !== expected.getTime(); attempt++) await sleep(250);
-    if ((await dueOfPlannedCard()) !== expected.getTime()) problems.push(`views: ${what} did not change the due date on the server`);
+    if (!(await waitUntil(async () => (await dueOfPlannedCard()) === expected.getTime(), { timeoutMs: 5000, pollMs: 250 }))) problems.push(`views: ${what} did not change the due date on the server`);
   };
   /** Drops the calendar chip with the title on a day's cell with synthetic drag events (a real drag needs a pointer the browser treats as native). */
   const dropChipOnDay = (target, title, key) =>
@@ -75,9 +74,9 @@ export const tableAndCalendar = defineStep("table-and-calendar", "table and cale
   await clickText(".calendar-bar .view-switch button", "Month");
 
   // A phone scrolls the table and the grid inside their panels, never the page.
-  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await page.waitForSelector(".calendar-grid");
-  await sleep(500);
+  await settle();
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) problems.push("views: the calendar scrolls the page sideways on a phone");
   await switchView("Table");
   await page.waitForSelector(".card-table");

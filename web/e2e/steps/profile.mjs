@@ -1,9 +1,9 @@
 // Steps of the personal settings: the avatar, themes, API tokens, the bot icon and the sidebar of the settings pages.
-import { baseUrl, sleep } from "../lib.mjs";
+import { baseUrl } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const avatar = defineStep("avatar", "avatar: upload in the profile, see it in the top bar and on the card, remove it", ["card-front"], async (ctx) => {
-  const { clickText, openSettingsPage, page, photoPath, problems, shot } = ctx;
+  const { clickText, openSettingsPage, page, photoPath, problems, settle, shot, switchViewport } = ctx;
   const avatarImage = (selector) => page.$eval(`${selector} img`, (img) => img.complete && img.naturalWidth > 0).catch(() => false);
   // A picture that is still loading right after the reload is not a failure.
   const avatarImageLoads = (selector) =>
@@ -29,14 +29,14 @@ export const avatar = defineStep("avatar", "avatar: upload in the profile, see i
   if (!(await avatarImageLoads(".card-front .card-members .avatar"))) problems.push("avatar: the card front does not show the member's picture");
   await shot("05-avatar-board-light");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-  await sleep(300);
+  await settle();
   await shot("05-avatar-board-dark");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
-  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await sleep(300);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".card-front .card-members .avatar");
+  await settle();
   await shot("05-avatar-board-phone");
-  await page.setViewport({ width: 1280, height: 800 });
-  // Leaving the phone emulation reloads the page.
+  await switchViewport({ width: 1280, height: 800 });
   await page.waitForSelector(".topbar .avatar-button");
   await openSettingsPage("/settings/profile");
   await shot("05-avatar-profile-light");
@@ -50,7 +50,7 @@ export const avatar = defineStep("avatar", "avatar: upload in the profile, see i
 });
 
 export const themes = defineStep("themes", "themes: pick a preset, edit a custom theme, paste and share one, keep it after a reload", ["card-front"], async (ctx) => {
-  const { clickText, openSettingsPage, page, problems, shot } = ctx;
+  const { clickText, openSettingsPage, page, problems, settle, shot } = ctx;
   const boardUrl = page.url();
   const topbarColor = () => page.$eval(".topbar", (bar) => getComputedStyle(bar).backgroundColor);
   const waitForTopbar = (rgb) => page.waitForFunction((rgb) => getComputedStyle(document.querySelector(".topbar")).backgroundColor === rgb, { timeout: 5000 }, rgb);
@@ -135,7 +135,7 @@ export const themes = defineStep("themes", "themes: pick a preset, edit a custom
     await page.waitForSelector(".card-front");
     await shot(`07c-theme-${id}-light`);
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-    await sleep(300);
+    await settle();
     await shot(`07c-theme-${id}-dark`);
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
   }
@@ -228,8 +228,9 @@ export const apiTokenPassword = defineStep("api-token-password", "API tokens: a 
   await freshContext.close();
 });
 
-export const apiTokens = defineStep("api-tokens", "API tokens: create in the profile, use with fetch, revoke, 401", ["register"], async (ctx) => {
-  const { answerConfirm, clickText, goToSettingsPage, openSettingsPage, page, problems, shot, typeInto } = ctx;
+// Needs "visibility" for the password it confirmed: tokens are only created within a while of the confirmation.
+export const apiTokens = defineStep("api-tokens", "API tokens: create in the profile, use with fetch, revoke, 401", ["visibility"], async (ctx) => {
+  const { answerConfirm, clickText, goToSettingsPage, openSettingsPage, page, problems, settle, shot, typeInto } = ctx;
   const openProfile = async () => {
     await openSettingsPage("/settings/applications");
     await page.waitForSelector("#api-tokens");
@@ -256,13 +257,13 @@ export const apiTokens = defineStep("api-tokens", "API tokens: create in the pro
   await openSettingsPage("/settings/preferences");
   await clickText(".settings-page .segmented button", "Dark");
   await goToSettingsPage("/settings/applications");
-  await sleep(300);
+  await page.waitForSelector("#api-tokens");
+  await settle();
   await showTokens();
   await shot("06c-api-tokens-dark");
   await goToSettingsPage("/settings/preferences");
   await clickText(".settings-page .segmented button", "Light");
   await goToSettingsPage("/settings/applications");
-  await sleep(300);
   await clickText("#api-tokens .member-row button", "Revoke");
   await answerConfirm("Revoke token");
   await page.waitForSelector("#api-tokens .member-row", { hidden: true });
@@ -312,7 +313,7 @@ export const botIcon = defineStep("bot-icon", "bot icon: upload one in the Appli
   await page.keyboard.press("Escape");
 });
 
-export const settingsPages = defineStep("settings-pages", "settings pages: the sidebar leads to every page and marks the current one, back and forward work, it is a menu on a phone", ["card-front"], async (ctx) => {
+export const settingsPages = defineStep("settings-pages", "settings pages: the sidebar leads to every page and marks the current one, back and forward work, it is a menu on a phone", ["card-links"], async (ctx) => {
   const { api, boardId, goToSettingsPage, openSettingsPage, page, problems, shot } = ctx;
   const platformId = (await api("/teams")).find((team) => team.name === "Platform").id;
   const isAdmin = (await api("/me")).is_admin;

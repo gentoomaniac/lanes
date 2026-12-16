@@ -1,6 +1,5 @@
 // Steps of the chat panel: messages, hidden cards, images and the typing notice.
 import { writeFileSync } from "node:fs";
-import { sleep } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const chat = defineStep("chat", "chat: two users talk in the board channel", ["second-user"], async (ctx) => {
@@ -40,7 +39,6 @@ export const chat = defineStep("chat", "chat: two users talk in the board channe
   await shot("11-chat-composer");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".chat-message .chat-chip-card");
-  await sleep(300);
 
   try {
     await otherPage.waitForFunction(() => document.querySelector(".chat-rail .chat-badge.mention")?.textContent === "1", { timeout: 5000 });
@@ -49,7 +47,7 @@ export const chat = defineStep("chat", "chat: two users talk in the board channe
   }
   await openChat(otherPage);
   await otherPage.waitForSelector(".chat-message .chat-chip-card");
-  await sleep(500);
+  await otherPage.waitForSelector(".chat-rail .chat-badge", { hidden: true, timeout: 5000 }).catch(() => {}); // the check below reports it
   if (await otherPage.$(".chat-rail .chat-badge")) problems.push("chat: the badge stays after reading the channel");
   const received = await otherPage.$eval(".chat-message", (el) => el.textContent);
   if (!received.includes("@Olive Observer") || !received.includes("#Ship it")) problems.push(`chat: message text is wrong: "${received}"`);

@@ -5,9 +5,22 @@ import puppeteer from "puppeteer-core";
 
 export const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
 const chromePath = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
-const waitForTextMs = 10000;
+const waitMs = 10000;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Polls until `check` is true, and says whether it was within `timeoutMs`. For what only shows
+ * on the server, as the page has nothing to wait for.
+ */
+export async function waitUntil(check, { timeoutMs = 5000, pollMs = 100 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await check())) {
+    if (Date.now() >= deadline) return false;
+    await sleep(pollMs);
+  }
+  return true;
+}
 
 export const logStep = (name) => console.log(`- ${name}`);
 
@@ -64,22 +77,47 @@ export function createHelpers(page, { shotsDir } = {}) {
   if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
   /**
-   * Clicks the first element of the selector whose text contains the given text, waiting for it to
-   * render (the UI often updates right after an API call).
+   * Waits for the first element of the selector whose text contains the given text to render (the
+   * UI often updates right after an API call) and returns it.
    */
-  async function clickText(selector, text, target = page) {
+  async function waitForText(selector, text, target = page) {
     const handle = await target
       .waitForFunction(
         (selector, text) => [...document.querySelectorAll(selector)].find((el) => el.textContent.includes(text)),
-        { timeout: waitForTextMs },
+        { timeout: waitMs },
         selector,
         text,
       )
       .catch((error) => error);
     const element = handle instanceof Error ? null : handle.asElement();
     if (!element) throw new Error(`no ${selector} with text "${text}"${handle instanceof Error ? ` (${handle.message})` : ""}`);
-    await element.click();
+    return element;
   }
+
+  async function clickText(selector, text, target = page) {
+    await (await waitForText(selector, text, target)).click();
+  }
+
+  /**
+   * Waits until no CSS transition or animation is running (a theme or size change fades, a panel
+   * slides in), so that a screenshot shows the end state. Animations that never end are left out.
+   */
+  const settle = (target = page) =>
+    target.waitForFunction(
+      () => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect.getComputedTiming().iterations === Infinity),
+      { polling: 50, timeout: 5000 },
+    );
+
+  /**
+   * Resolves when the API has answered a request with this method to this path. Start it before
+   * the action that sends the request, and await it after.
+   */
+  const waitForApi = (method, path, target = page) => {
+    const answer = target.waitForResponse((response) => response.request().method() === method && response.url().includes(`/api${path}`), { timeout: waitMs });
+    // When the action in between fails, nobody awaits this any more; it must not take the process down when the browser closes.
+    answer.catch(() => {});
+    return answer;
+  };
 
   async function typeInto(selector, text) {
     await page.waitForSelector(selector);
@@ -107,7 +145,7 @@ export function createHelpers(page, { shotsDir } = {}) {
       body,
     );
 
-  return { clickText, typeInto, shot, api, apiSend };
+  return { clickText, waitForText, typeInto, shot, settle, api, apiSend, waitForApi };
 }
 
 /** The registration form: the user is logged in once the top bar shows their avatar. */
@@ -157,9 +195,8 @@ export class Client {
 /** Closes the browser and ends the process with the list of problems, if there are any. */
 export async function finish(browser, problems) {
   await browser.close();
-  if (problems.length) {
-    console.log(`\n${problems.length} problem(s):\n${problems.join("\n")}`);
-    process.exit(1);
-  }
-  console.log("\nno problems");
+  if (problems.length) console.log(`\n${problems.length} problem(s):\n${problems.join("\n")}`);
+  else console.log("\nno problems");
+  // Exits even when a step that did not run to its end left a server open (the link preview site).
+  process.exit(problems.length ? 1 : 0);
 }
