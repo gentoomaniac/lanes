@@ -195,7 +195,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `PATCH /api/lists/{id}` | `{title, archived}` |
 | `DELETE /api/lists/{id}` | delete for good with its cards (member role; only archived lists, else 409) |
 | `POST /api/lists/{id}/move` | `{index}` |
-| `POST /api/lists/{id}/cards` | `{title}` (appended) |
+| `POST /api/lists/{id}/cards` | `{title}` (appended), or `{template_id, title?}`: a copy of a template card of the same board, see "Templates" |
 | `GET /api/cards/{id}` | card with checklists, comments, labels, members |
 | `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, archived, is_template}` |
 | `DELETE /api/cards/{id}` | delete for good (only archived cards) |
@@ -2710,6 +2710,14 @@ are the normal ones.
   shows a badge. Template cards (and every card of a template board) are left out of the due-soon reminders,
   and the search lists them after the other matches (`ORDER BY is_template` first); nothing else treats them
   differently, so they stay in the board view, the calendar and the table.
+- **Card from a template.** `POST /api/lists/{id}/cards` with `template_id` (an open template card, not in an archived list, of the
+  same board, else `400`) and an optional `title` (default: the template's). An editor's call, in the same
+  transaction and under the same board lock as a plain create, so the open-card limit applies as for any new
+  card and a refused copy leaves nothing behind. Copied: title, description, cover colour, labels, checklists
+  with their items, all unchecked, in the template's order. Not copied: members, comments, attachments,
+  dates, links, the template mark. `copyTemplateCard` and `copyChecklists` (`pkg/api/templates.go`) do it
+  with set-based statements. The `card_created` activity carries `template_id` next to `list_id` and
+  `title`; the template is on the same board, so everybody who sees the entry may see it.
 
 ## Trello import
 
