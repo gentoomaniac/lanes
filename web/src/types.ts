@@ -274,6 +274,20 @@ export interface InviteInfo {
   team_name: string | null;
 }
 
+/** GET /admin/overview: a few numbers about the instance. */
+export interface AdminOverview {
+  active_users: number;
+  deactivated_users: number;
+  boards: number;
+  cards: number;
+  /** Attachments, background photos and the link preview cache. */
+  file_bytes: number;
+  database_bytes: number;
+  uptime_seconds: number;
+  version: string;
+  commit: string;
+}
+
 export interface ServerSettings {
   registration_mode: RegistrationMode;
   /** Version and commit of the running server; "dev" or "unknown" for a build without them. */

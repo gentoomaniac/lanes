@@ -889,7 +889,12 @@ Asked by the user on 2026-12-15.
   labels. The instance counts scan users, boards, cards and attachments, so they are cached for
   30 seconds. Not built yet: logins and failed logins, notifications and mail sent, active users
   over 7 and 30 days.
-  An admin "Overview" tab shows a few of them (users, active users, boards, storage used, mail status).
+  The admin "Overview" tab of the server settings (built) shows a few numbers from
+  `GET /api/admin/overview` (instance admins only, 403 for others, not documented in the
+  OpenAPI like the other admin routes): active and deactivated users, boards, cards, files
+  stored (attachments, background photos, link preview cache), database size, uptime and the
+  version. It reads the database on each call, not the 30 second cache of `/metrics`. Active
+  users over 7 and 30 days and the mail status wait for their metrics.
 - **Instance audit log.** An `audit_log` table, written in the same transaction as the action:
   - security events: logins and failed logins, password changes and resets, sessions revoked,
     tokens and bots created, disabled or revoked, registrations and invites;

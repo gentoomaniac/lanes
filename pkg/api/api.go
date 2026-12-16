@@ -57,6 +57,8 @@ type Server struct {
 	// metrics are the Prometheus series served at /metrics, see metrics.go.
 	metrics    *metrics
 	statsCache statsCache
+	// startedAt is when the server was created, for the uptime of the admin overview.
+	startedAt time.Time
 	// trustedProxies are the proxies whose X-Forwarded-For is believed, see client_ip.go.
 	trustedProxies config.TrustedProxies
 	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
@@ -165,7 +167,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		opts.PreviewFetchesPerBoardHour = defaultLinkPreviewFetchesPerBoardHour
 	}
 	s := &Server{
-		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(), metrics: newMetrics(cfg),
+		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(), metrics: newMetrics(cfg), startedAt: time.Now(),
 		mailLimit:              newRateLimiter(mailsPerUserPerHour, rateWindow),
 		tokenLimit:             newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:            newRateLimiter(resetMailsPerUserPerHour, rateWindow),
@@ -219,6 +221,7 @@ func (s *Server) registerRoutes() {
 	s.registerSudoRoutes()
 	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
+	s.registerAdminOverviewRoutes()
 	s.registerAdminUserRoutes()
 	s.registerAdminBoardRoutes()
 	s.registerInviteRoutes()
