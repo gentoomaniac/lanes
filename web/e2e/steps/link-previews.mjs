@@ -43,7 +43,63 @@ export const linkPreviews = defineStep("link-previews", "link previews", ["chat"
   await page.waitForSelector(".card-front");
   if (turnedOff.link_previews_enabled !== false || (await page.$(".link-preview"))) problems.push("link previews: still shown with the setting off");
   await apiSend("PATCH", "/admin/settings", { link_previews_enabled: true });
-  Object.assign(ctx, { previewSite, showLinkPreviews });
+  Object.assign(ctx, { keyboardCard, previewBoard, previewList, previewSite, showLinkPreviews });
+});
+
+export const linkPreviewsRemoval = defineStep("link-previews-removal", "removing link previews", ["link-previews"], async (ctx) => {
+  const { api, apiSend, clickText, closeBoardSettings, keyboardCard, openBoardSettings, page, previewBoard, previewList, previewSite, problems, shot } = ctx;
+  const setTheme = (theme) => page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+  const removalCard = await apiSend("POST", `/lists/${previewList.id}/cards`, { title: "Reading list" });
+  await page.goto(`${baseUrl}/b/${previewBoard.id}/c/${removalCard.id}`);
+  await page.waitForSelector(".card-dialog");
+  await page.click(".description-placeholder");
+  await page.type('.card-dialog textarea[aria-label="Description"]', `Duck ${previewSite.url}/mandarin-duck and keyboard ${previewSite.url}/keyboard`);
+  await page.waitForFunction(() => document.querySelectorAll(".card-dialog .link-preview.placeholder").length === 2);
+  await shot("12-link-preview-placeholders-light");
+  await setTheme("dark");
+  await shot("12-link-preview-placeholders-dark");
+  await setTheme("light");
+  // The duck's placeholder goes; saving stores that, so only the keyboard is fetched and shown.
+  await page.click(".card-dialog .link-preview-frame .link-preview-remove");
+  await page.waitForFunction(() => document.querySelectorAll(".card-dialog .link-preview.placeholder").length === 1);
+  await clickText(".card-dialog button", "Save");
+  await page.waitForSelector(".card-dialog .link-preview.large:not(.placeholder)");
+  const afterSave = await api(`/cards/${removalCard.id}`);
+  if (afterSave.link_previews.length !== 1 || !afterSave.link_previews[0].url.endsWith("/keyboard") || afterSave.dismissed_link_previews.length !== 1) {
+    problems.push(`link previews: placeholder removal ${JSON.stringify([afterSave.link_previews, afterSave.dismissed_link_previews])}`);
+  }
+  if ((await page.$$(".card-dialog .link-preview.large")).length !== 1) problems.push("link previews: the removed placeholder came back as a preview");
+  await shot("12-link-preview-cross-light");
+  await setTheme("dark");
+  await shot("12-link-preview-cross-dark");
+  await setTheme("light");
+
+  // The cross of a shown preview removes it; the other cards that show the page keep theirs.
+  await page.click(".card-dialog .link-preview-frame .link-preview-remove");
+  await page.waitForFunction(() => !document.querySelector(".card-dialog .link-preview.large"));
+  if ((await api(`/cards/${keyboardCard.id}`)).link_previews.length !== 2) problems.push("link previews: removing one card's preview changed another card");
+  await clickText(".card-dialog button", "Show previews");
+  await page.waitForFunction(() => document.querySelectorAll(".card-dialog .link-preview.large").length === 2);
+
+  // The user option hides them in the app and the board option removes them for everybody.
+  await apiSend("PATCH", "/me", { show_link_previews: false });
+  await page.goto(`${baseUrl}/b/${previewBoard.id}`);
+  await page.waitForSelector(".card-front");
+  if (await page.$(".link-preview")) problems.push("link previews: shown although the user turned them off");
+  await apiSend("PATCH", "/me", { show_link_previews: true });
+  await page.goto(`${baseUrl}/b/${previewBoard.id}`);
+  await page.waitForSelector(".card-front .link-preview.compact");
+  await openBoardSettings("link-previews");
+  await clickText(".settings-page label", "Show link previews on cards");
+  await page.waitForFunction(() => document.querySelector(".settings-page input[type=checkbox]")?.checked === false);
+  await closeBoardSettings();
+  await page.waitForFunction(() => document.querySelector(".card-front") && !document.querySelector(".card-front .link-preview"));
+  if ((await api(`/cards/${keyboardCard.id}`)).link_previews.length !== 0) problems.push("link previews: the board still has previews with the board option off");
+  await openBoardSettings("link-previews");
+  await clickText(".settings-page label", "Show link previews on cards");
+  await closeBoardSettings();
+  await page.waitForSelector(".card-front .link-preview.compact");
+  await apiSend("PATCH", `/cards/${removalCard.id}`, { archived: true }); // the later steps count the previews of two cards
 });
 
 export const linkPreviewsPhoneDark = defineStep("link-previews-phone-dark", "link previews on a phone and in dark", ["link-previews", "server-invite"], async (ctx) => {

@@ -84,6 +84,7 @@ export const steps = [
   appearance.settingsShell,
   admin.adminBoards,
   linkPreviews.linkPreviews,
+  linkPreviews.linkPreviewsRemoval,
   appearance.phoneWidthLight,
   trelloImport.importPageLight,
   trelloImport.accountImportLight,
