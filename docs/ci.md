@@ -18,8 +18,9 @@ and not again at release:
 2. `tests.yaml` runs on the PR. When the PR is behind `main`, it is rebased first, so the tested
    head is exactly what lands. Branches are never force-pushed: the rebased branch goes up
    under a new name with a new PR, and the old PR is closed.
-3. `main` is fast-forwarded to the PR head (`git merge --ff-only`) and pushed; GitHub then marks
-   the PR as merged. No merge or squash commits, so atomic commits stay as they are.
+3. The PR is merged with GitHub's rebase merge (`gh pr merge --rebase`): the commits land on
+   `main` one by one, without a merge or squash commit, so atomic commits stay as they are. The
+   commit ids change, the content is the tested one because the branch had to be up to date.
 4. Bookkeeping that only touches docs (TASKS.md, `docs/`) goes on the PR branch before it is
    opened, so `main` doesn't move under the next PR.
 
@@ -55,11 +56,9 @@ Preview the binaries locally without publishing: `goreleaser release --snapshot 
 
 ## Repository settings
 
-- Branch protection on `main`: the checks `tests` and `web` are required, with "Require branches
-  to be up to date". Pushing `main` then only works for a commit whose checks passed, so the
-  fast-forward to a green PR head goes through and an untested commit is refused. Docs-only
-  changes go through a PR too; their checks are skipped within a minute.
-
+- A ruleset protects `main`: pull request required (rebase merge only), the checks `tests`
+  and `web` required on an up-to-date branch, linear history, no force pushes or deletion.
+  Docs-only PRs pass the checks within a minute because the test jobs are skipped.
 - Settings, Actions, General, Workflow permissions: the workflows request `contents: write`
   and `packages: write` themselves, so "Read repository contents and packages" as the default
   is fine, but Actions must be enabled.
