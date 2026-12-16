@@ -95,6 +95,8 @@ card_members(card_id, user_id)
 checklists(id, card_id, title, position)
 checklist_items(id, checklist_id, text, done, position)
 comments(id, card_id, user_id, body, created_at, edited_at)
+reactions(id, card_id NULL, comment_id NULL, chat_message_id NULL, user_id, emoji, created_at)
+            -- exactly one item column is set; see "Reactions"
 attachments(id, board_id, card_id, comment_id NULL, is_draft, filename, content_type, size_bytes,
             storage_key, uploaded_by NULL, created_at)
 link_previews(board_id, url, fetched_at, expires_at, last_used_at, error NULL, title, description,
@@ -203,6 +205,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/cards/{id}/checklists`, `PATCH/DELETE /api/checklists/{id}` | checklists |
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only); `{body, attachment_ids}` claims the author's drafts as the comment's files |
+| `PUT/DELETE /api/cards/{id}/reactions/{emoji}`, `/api/comments/{id}/reactions/{emoji}`, `/api/chat/messages/{id}/reactions/{emoji}` | react with / take back one emoji (percent-encoded in the path) → the item's `reactions` `[{emoji, count, mine, users: [{id, name}]}]`; see "Reactions" |
 | `GET /api/cards/{id}/comments?before=&limit=` | older comments: `{comments, has_more}`, at most 50, oldest first, those before the comment `before`; the card dialog's "Show older comments" |
 | `GET /api/boards/{id}/activity?before=&before_at=&limit=&card=` | the board's recorded changes, newest first: `{items, has_more}`, at most 50, paged with the same `before`/`before_at` cursor as the card feed (the id is the activity row's number, a non-number is `400`); `card` keeps one card's changes. An item has `id`, `kind` (the activity kind, `data` its details), the actor (`user_id`, `user_name`, `avatar_color`, `avatar_url`, null once the account is gone) and `card_id`/`card_title` (null for board-level changes and once the card is deleted). Chat mentions are not board activity and are left out; `comment_added` rows are in (the board feed has no comments of its own). Readable by those the board's activity setting lets see it, see "Board activity view"; any other reader of the board gets `403`, and who may not read the board gets what `GET /api/boards/{id}` answers (`401` logged out on a private board, `404`) |
 | `GET /api/me/activity?before=&before_at=&limit=` | the changes I made on boards, newest first: `{items, has_more}`, at most 50, paged like the board feed. An item has `id`, `kind`, `data`, `created_at`, `board_id`, `board_title` and `card_id`/`card_title` (null for board-level changes and once the card is deleted). Only boards I can still read count, and a board's recorded changes only while its activity setting lets my role see them (the rule of notifications, `canReadSQL`); chat activity is left out. For the "Activity" page of the settings, see "Settings pages" |
@@ -409,7 +412,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   `board.updated` (board settings, labels), `board.deleted` (also sent for each board of a deleted
   team), `members.changed` (board members, and the members of the team for every board of that
   team), `list.created|updated|moved|deleted`, `card.created|updated|moved|deleted`, `card.detail`
-  (card labels, members, checklists, comments), `card.links` (card links). `card_id` on
+  (card labels, members, checklists, comments, reactions), `card.links` (card links). `card_id` on
   `card.detail` is left out when the handler did not resolve it (checklist items, comment edits);
   clients treat that as "any card".
   Stars and team renames are not events: nobody else's view shows them.
@@ -1636,6 +1639,71 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
   starts with `/`.
 - Known gaps: on a board the user only reads (instance or world) the panel has no channel; threads are not paged; the
   message toolbar (reply, edit, delete) is shown on hover, and always on phones.
+
+## Reactions
+
+Emoji reactions to cards, card comments and chat messages (user, 2026-12-16).
+
+- **Storage.** One table, `reactions(id, card_id, comment_id, chat_message_id, user_id, emoji,
+  created_at)`, in which exactly one of the three item columns is set (a `CHECK`). One table
+  keeps the code and the queries the same for the three kinds; the cost is three nullable
+  columns and one partial unique index each, `(item, user_id, emoji)`, which makes "one reaction
+  per person and emoji per item" a database rule and also finds the reactions of an item. The
+  foreign keys cascade: deleting a card, comment, message, board, team or account deletes the
+  reactions with it. A chat message that is deleted keeps its row for its thread, so
+  `deleteChatMessage` deletes its reactions itself and a deleted message takes no new ones.
+- **Which emoji.** The server accepts exactly one emoji of the bundled list: the fully-qualified
+  emoji of the Unicode `emoji-test.txt` up to Emoji 15.1 (newer ones show as empty boxes in many
+  fonts), with skin tones, ZWJ sequences, flags and keycaps. `pkg/emoji.Canonical` looks the
+  input up after dropping the variation selector (U+FE0F), so `❤` and `❤️` are the same
+  reaction and the stored form is the fully-qualified one; text, two emoji, an emoji with
+  anything around it and input over 64 bytes are `400`. The list is `pkg/emoji/emoji.json`,
+  embedded in the server, and the same file at `web/src/emoji/emoji.json` feeds the picker, so
+  nothing is fetched at run time (a Go test checks that the two are equal). Regenerate both with
+  `node web/scripts/make-emoji.mjs <emoji-test.txt>` (source:
+  https://unicode.org/Public/emoji/latest/emoji-test.txt). An item holds at most 20 different
+  emoji (`400` for a 21st), so nobody can bury it.
+- **API.** `PUT` adds and `DELETE` removes the caller's reaction, at
+  `/api/{cards|comments|chat/messages}/{id}/reactions/{emoji}` (the emoji percent-encoded in the
+  path). Both are idempotent (a second add, or a removal of what is not there, changes nothing
+  and sends no event) and answer with the item's reactions as a list of groups
+  `{emoji, count, mine, users: [{id, name}]}` in the order of the first reaction, which is what
+  the chips show. `count` and `mine` cover everybody; `users` names only the first 10 reactors
+  (in the order of their reactions), so a response stays small however many people reacted
+  (the groups are made in SQL; a name is at most 100 characters, see "Display names"); the
+  hover says "and N others" for the rest. The answer of a `PUT`/`DELETE` is read in the
+  transaction that re-checked the access, also when nothing changed, so somebody removed
+  meanwhile gets `404` and no names. So are the answers to a changed comment or chat message
+  (`loadComment`, `loadChatMessage`). The reaction query of cards and comments also applies the
+  board's read rule itself (`readableSQL`), so a card or comment answer that is built after
+  its request's own check names nobody to somebody whose access ended in between. The same list is `reactions` on the card
+  (`GET /api/cards/{id}`), on each comment (card, comment list and the comments of the activity
+  feed; recorded changes have none) and on each chat message and reply. `mine` is false for a
+  logged-out visitor.
+- **Who may react.** Exactly who may comment or write: for a card or comment the **editor** role
+  on its board (viewers, the "observers" of a board, and readers of instance and world boards
+  read the reactions but get `403`); for a chat message the right to write in its channel (team
+  members and editors of the board; not viewers, not for a closed board). Whoever cannot read
+  the item gets `404` (`401` when logged out), the same answers as for the item itself, so an id
+  is never confirmed. Removing a reaction needs the same right. The transaction runs like the
+  one of a comment or message: it re-checks the access inside (`inBoardTx`, `inChannelTx`) and
+  locks the item's row, so a member who was removed, or an item deleted meanwhile, cannot get a
+  reaction in. A person's reactions stay when they lose access, like their comments.
+- **Who sees them.** Only the endpoints that return the item return its reactions, with the item's
+  own read check; there is no endpoint that lists reactions across items, they are not in search
+  results, the board's activity, the notification feed or the audit log, so nothing needs a
+  second filter. Reactor names are shown to whoever can read the item, like comment authors.
+- **Live.** A card or comment reaction sends `card.detail` with the card id on the board's
+  stream (so only streams with access to the board get it, rechecked per event as for any board
+  event); a chat reaction sends `message.updated` for the message, which the chat streams
+  deliver only to those who can read the channel (rechecked per event). Clients refetch the item
+  on those events, like for an edit. Adding what is there, or removing what is not, sends nothing.
+- **No notifications.** A reaction is not an activity, creates no notification, no e-mail and no
+  entry in the activity feeds or the audit log: reactions are cheap and frequent and would bury
+  what matters. A later setting could notify the author of the item.
+- **Offline reading.** The saved card and its first activity page carry the reactions, so saved
+  boards show them. Offline nothing can be changed, `api.ts` refuses the write like any other.
+  Chat is not saved, so neither are the reactions of messages.
 
 ## Card links
 

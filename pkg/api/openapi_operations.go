@@ -133,6 +133,14 @@ var operationDocs = map[string]operationDoc{
 	"PATCH /api/comments/{id}":      {ID: "updateComment", Desc: "Edit a comment; only its author can. attachment_ids adds drafts as for createComment.", Body: commentRequest{}, Required: []string{"body"}, Response: comment{}},
 	"DELETE /api/comments/{id}":     {ID: "deleteComment", Desc: "Delete a comment."},
 
+	// Reactions
+	"PUT /api/cards/{id}/reactions/{emoji}":            {ID: "reactToCard", Desc: reactDesc("a card", "comment on it (editors)"), Response: []reactionGroup{}},
+	"DELETE /api/cards/{id}/reactions/{emoji}":         {ID: "unreactToCard", Desc: unreactDesc("a card"), Response: []reactionGroup{}},
+	"PUT /api/comments/{id}/reactions/{emoji}":         {ID: "reactToComment", Desc: reactDesc("a comment", "comment on its card (editors)"), Response: []reactionGroup{}},
+	"DELETE /api/comments/{id}/reactions/{emoji}":      {ID: "unreactToComment", Desc: unreactDesc("a comment"), Response: []reactionGroup{}},
+	"PUT /api/chat/messages/{id}/reactions/{emoji}":    {ID: "reactToChatMessage", Desc: reactDesc("a chat message", "write in its channel"), Response: []reactionGroup{}},
+	"DELETE /api/chat/messages/{id}/reactions/{emoji}": {ID: "unreactToChatMessage", Desc: unreactDesc("a chat message"), Response: []reactionGroup{}},
+
 	// Attachments
 	"POST /api/cards/{id}/attachments": {ID: "uploadAttachment", Desc: "Attach a file to a card (multipart/form-data, part \"file\"). The size limit is a server setting. With draft=true the file is not a card attachment but a draft for the caller's next comment on the card: pass its id in attachment_ids of createComment or updateComment. Unclaimed drafts are deleted after a day, and only their uploader can read them.", Query: []queryParam{{"draft", "boolean", "true: a file for a comment instead of the card."}}, Upload: true, Response: attachment{}, Status: http.StatusCreated},
 	"GET /api/attachments/{id}":        {ID: "downloadAttachment", Desc: "Download an attachment's file.", RawContentType: "application/octet-stream"},
@@ -193,4 +201,13 @@ var operationDocs = map[string]operationDoc{
 	// Misc
 	"GET /api/healthz":      {ID: "getHealth", Desc: "Check that the server and its database are up.", Response: statusResponse{}},
 	"GET /api/openapi.json": {ID: "getOpenApi", Desc: "Get this OpenAPI 3.1 description; served without a login.", RawContentType: "application/json"},
+}
+
+// reactDesc and unreactDesc describe the reaction routes, which differ only in the item and in who may react.
+func reactDesc(item, right string) string {
+	return "React to " + item + " with an emoji, as the caller (one reaction per person and emoji; doing it twice changes nothing). Needs the right to " + right + ". The emoji is one emoji of the Unicode list, percent-encoded in the path; at most 20 different ones per item. Answers with all reactions of the item (count and mine for everybody, the first 10 people by name). Nobody is notified."
+}
+
+func unreactDesc(item string) string {
+	return "Take the caller's reaction with this emoji back from " + item + " (nothing happens if there is none). Needs the same right as reacting. Answers with all reactions of the item."
 }

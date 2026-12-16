@@ -67,7 +67,8 @@ type chatMessage struct {
 	ReplyCount  int        `json:"reply_count"`
 	LastReplyAt *time.Time `json:"last_reply_at"`
 	// Refs resolves the ids in Body for the reader who asked.
-	Refs chatRefs `json:"refs" db:"-"`
+	Refs      chatRefs        `json:"refs" db:"-"`
+	Reactions []reactionGroup `json:"reactions" db:"-"`
 }
 
 // chatRefs holds what the reader may know about the cards and users a message mentions.
@@ -195,27 +196,34 @@ type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
+// channelsSQL selects the channels that the user may read, with their name and whether the user
+// writes in them: the one rule that channelsIn, and the reactions of messages, go by. user and
+// only are SQL expressions (a user id; a channel id or NULL for all); see channelsOf for what it
+// returns.
+func channelsSQL(user, only string) string {
+	only = "(" + only + ")"
+	return `SELECT ch.id, ch.kind, ch.team_id, ch.board_id, t.name AS name, NULL::text AS team_name, true AS can_write
+		   FROM chat_channels ch
+		   JOIN teams t ON t.id = ch.team_id
+		   JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = ` + user + `
+		   WHERE (` + only + ` IS NULL OR ch.id = ` + only + `)
+		   UNION ALL
+		   SELECT ch.id, ch.kind, ch.team_id, ch.board_id, b.title, t.name,
+		          (NOT b.archived AND ` + boardRoleAtLeastSQL("b.id", user, roleEditor) + `)
+		   FROM chat_channels ch
+		   JOIN boards b ON b.id = ch.board_id
+		   LEFT JOIN teams t ON t.id = b.owner_team_id
+		   WHERE (` + only + ` IS NULL OR ch.id = ` + only + `) AND (NOT b.archived OR ` + only + ` IS NOT NULL) AND ` +
+		boardRoleAtLeastSQL("b.id", user, roleViewer)
+}
+
 func channelsIn(ctx context.Context, db querier, userID, onlyID string) ([]chatChannel, error) {
 	var only *string
 	if onlyID != "" {
 		only = &onlyID
 	}
 	rows, err := db.Query(ctx,
-		`SELECT c.*
-		 FROM (
-		   SELECT ch.id, ch.kind, ch.team_id, ch.board_id, t.name AS name, NULL::text AS team_name, true AS can_write
-		   FROM chat_channels ch
-		   JOIN teams t ON t.id = ch.team_id
-		   JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = $1::uuid
-		   WHERE ($2::uuid IS NULL OR ch.id = $2)
-		   UNION ALL
-		   SELECT ch.id, ch.kind, ch.team_id, ch.board_id, b.title, t.name,
-		          (NOT b.archived AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleEditor)+`)
-		   FROM chat_channels ch
-		   JOIN boards b ON b.id = ch.board_id
-		   LEFT JOIN teams t ON t.id = b.owner_team_id
-		   WHERE ($2::uuid IS NULL OR ch.id = $2) AND (NOT b.archived OR $2::uuid IS NOT NULL) AND `+isMemberOfBoard+`
-		 ) c
+		`SELECT c.* FROM (`+channelsSQL("$1::uuid", "$2::uuid")+`) c
 		 ORDER BY c.kind DESC, lower(c.name), c.id`, userID, only)
 	if err != nil {
 		return nil, err
@@ -294,8 +302,8 @@ var chatMessageQuery = `SELECT m.id, m.channel_id, m.parent_id, m.user_id, u.nam
 
 // queryChatMessages runs a chatMessageQuery with the given WHERE/ORDER clause and resolves the
 // references in the bodies for the reader.
-func (s *Server) queryChatMessages(ctx context.Context, readerID, clauses string, args ...any) ([]chatMessage, error) {
-	rows, err := s.db.Query(ctx, chatMessageQuery+clauses, args...)
+func (s *Server) queryChatMessages(ctx context.Context, db querier, readerID, clauses string, args ...any) ([]chatMessage, error) {
+	rows, err := db.Query(ctx, chatMessageQuery+clauses, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -309,12 +317,17 @@ func (s *Server) queryChatMessages(ctx context.Context, readerID, clauses string
 	if err != nil {
 		return nil, err
 	}
-	return messages, s.resolveChatRefs(ctx, readerID, messages)
+	if err := s.resolveChatRefs(ctx, db, readerID, messages); err != nil {
+		return nil, err
+	}
+	err = fillReactions(ctx, db, onChatMessage, readerID, messages,
+		func(m *chatMessage) string { return m.ID }, func(m *chatMessage, groups []reactionGroup) { m.Reactions = groups })
+	return messages, err
 }
 
 // resolveChatRefs fills Refs of each message with what the reader may know about the ids in
 // its body.
-func (s *Server) resolveChatRefs(ctx context.Context, readerID string, messages []chatMessage) error {
+func (s *Server) resolveChatRefs(ctx context.Context, db querier, readerID string, messages []chatMessage) error {
 	var cardIDs, userIDs []string
 	for _, m := range messages {
 		cardIDs = append(cardIDs, refIDs(cardRefPattern, m.Body)...)
@@ -323,7 +336,7 @@ func (s *Server) resolveChatRefs(ctx context.Context, readerID string, messages 
 	visibleCards := map[string]chatCardRef{}
 	knownUsers := map[string]chatUserRef{}
 	if len(cardIDs) > 0 {
-		rows, err := s.db.Query(ctx,
+		rows, err := db.Query(ctx,
 			`SELECT c.id, c.title, c.board_id
 			 FROM cards c JOIN boards b ON b.id = c.board_id
 			 WHERE c.id = ANY($2::uuid[]) AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader), readerID, cardIDs)
@@ -343,7 +356,7 @@ func (s *Server) resolveChatRefs(ctx context.Context, readerID string, messages 
 		}
 	}
 	if len(userIDs) > 0 {
-		rows, err := s.db.Query(ctx, `SELECT id, name, avatar_color, `+avatarURLColumn("")+` FROM users WHERE id = ANY($1::uuid[])`, userIDs)
+		rows, err := db.Query(ctx, `SELECT id, name, avatar_color, `+avatarURLColumn("")+` FROM users WHERE id = ANY($1::uuid[])`, userIDs)
 		if err != nil {
 			return err
 		}
@@ -420,7 +433,7 @@ func (s *Server) listChatMessages(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	messages, err := s.queryChatMessages(r.Context(), me.ID,
+	messages, err := s.queryChatMessages(r.Context(), s.db, me.ID,
 		`WHERE m.channel_id = $1 AND m.parent_id IS NULL
 		   AND ($2::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM chat_messages b
 		                                         WHERE b.id = $2 AND b.channel_id = $1 AND b.parent_id IS NULL))
@@ -538,6 +551,7 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		parentID = *req.ParentID
 	}
 	var messageID string
+	var saved chatMessage
 	err = s.inChannelTxMentioning(r.Context(), me, channelID, true, mentionedUserIDs(req.Body), func(tx pgx.Tx) error {
 		err := tx.QueryRow(r.Context(),
 			`INSERT INTO chat_messages (channel_id, parent_id, user_id, body) VALUES ($1, $2, $3, $4) RETURNING id`,
@@ -583,12 +597,17 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 				return err
 			}
 		}
-		return notifyChat(r, tx, chatEvent{Type: "message.created", ChannelID: channelID, MessageID: messageID, ParentID: parentID})
+		if err := notifyChat(r, tx, chatEvent{Type: "message.created", ChannelID: channelID, MessageID: messageID, ParentID: parentID}); err != nil {
+			return err
+		}
+		saved, err = s.loadChatMessage(r.Context(), tx, me.ID, messageID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeChatMessage(w, r, http.StatusCreated, me, messageID)
+	writeJSON(w, http.StatusCreated, saved)
+	return nil
 }
 
 // chatExcerptRunes is how much of a message a notification keeps.
@@ -626,16 +645,18 @@ func chatExcerpt(ctx context.Context, tx pgx.Tx, body string) (string, error) {
 	return text, nil
 }
 
-func (s *Server) writeChatMessage(w http.ResponseWriter, r *http.Request, status int, me *user, messageID string) error {
-	messages, err := s.queryChatMessages(r.Context(), me.ID, `WHERE m.id = $1`, messageID)
+// loadChatMessage reads one message with its reactions as the reader sees them. A mutation
+// calls it in its transaction, which checked that the reader may still write in the channel, so
+// that nothing is read after the access was lost.
+func (s *Server) loadChatMessage(ctx context.Context, db querier, readerID, messageID string) (chatMessage, error) {
+	messages, err := s.queryChatMessages(ctx, db, readerID, `WHERE m.id = $1`, messageID)
 	if err != nil {
-		return err
+		return chatMessage{}, err
 	}
 	if len(messages) == 0 {
-		return errNotFound
+		return chatMessage{}, errNotFound
 	}
-	writeJSON(w, status, messages[0])
-	return nil
+	return messages[0], nil
 }
 
 // markChatRead marks everything in the channel as read, and the user's notifications about its messages.
@@ -695,7 +716,12 @@ func (s *Server) getChatMessage(w http.ResponseWriter, r *http.Request, me *user
 	if err := s.requireChannel(r.Context(), me, row.channelID, false); err != nil {
 		return err
 	}
-	return s.writeChatMessage(w, r, http.StatusOK, me, messageID)
+	message, err := s.loadChatMessage(r.Context(), s.db, me.ID, messageID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, message)
+	return nil
 }
 
 // listChatReplies returns the newest replies of a message, or the ones before the reply with id
@@ -716,7 +742,7 @@ func (s *Server) listChatReplies(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	replies, err := s.queryChatMessages(r.Context(), me.ID,
+	replies, err := s.queryChatMessages(r.Context(), s.db, me.ID,
 		`WHERE m.parent_id = $1
 		   AND ($2::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM chat_messages b
 		                                         WHERE b.id = $2 AND b.parent_id = $1))
@@ -766,17 +792,23 @@ func (s *Server) patchChatMessage(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
+	var saved chatMessage
 	err = s.inChannelTx(r.Context(), me, row.channelID, true, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = $2, edited_at = now() WHERE id = $1`, messageID, req.Body)
 		if err != nil {
 			return err
 		}
-		return notifyChat(r, tx, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
+		if err := notifyChat(r, tx, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)}); err != nil {
+			return err
+		}
+		saved, err = s.loadChatMessage(r.Context(), tx, me.ID, messageID)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.writeChatMessage(w, r, http.StatusOK, me, messageID)
+	writeJSON(w, http.StatusOK, saved)
+	return nil
 }
 
 // deleteChatMessage keeps the row, so that the thread of a deleted message stays readable,
@@ -792,6 +824,11 @@ func (s *Server) deleteChatMessage(w http.ResponseWriter, r *http.Request, me *u
 	}
 	err = s.inChannelTx(r.Context(), me, row.channelID, true, func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `UPDATE chat_messages SET body = '', deleted_at = now() WHERE id = $1`, messageID)
+		if err != nil {
+			return err
+		}
+		// The row stays for the thread, so the cascade does not clear its reactions.
+		_, err = tx.Exec(r.Context(), `DELETE FROM reactions WHERE chat_message_id = $1`, messageID)
 		if err != nil {
 			return err
 		}
