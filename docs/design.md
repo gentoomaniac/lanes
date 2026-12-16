@@ -2121,7 +2121,7 @@ API (all need a login except the card's links, which follow the card's read acce
 | `PATCH /api/link-types/{id}` | names and flags; the flags of a type that has links are fixed (409), because stored directions only mean something for the flags they were created under |
 | `DELETE /api/link-types/{id}[?move_to=]` | 409 while links use it and no `move_to`; `move_to` must have the same flags and be global, or a type of the same board (400); a moved link that would duplicate an existing one of the target type is dropped |
 | `GET /api/cards/{id}/links` | `[{id, link_type_id, name, direction, blocks_target, other}]`: `name` is the type's name seen from this card, `other` is `{hidden:false, id, title, board_id, board_title, list_id, list_title, done}` or, without read access, `{hidden:true}` only |
-| `POST /api/cards/{id}/links` | `{link_type_id, other_card_id, direction: outward\|inward}` ("this card blocks other" = outward); 201 with the link as seen from this card; 409 for a duplicate or a blocking cycle; 400 for a self link or a board type used between cards of other boards |
+| `POST /api/cards/{id}/links` | `{link_type_id, other_card_id, direction: outward\|inward}` (direction is optional, outward by default; "this card blocks other" = outward); 201 with the link as seen from this card; 409 for a duplicate or a blocking cycle; 400 for a self link or a board type used between cards of other boards |
 | `DELETE /api/card-links/{id}` | editor of the board of either card (404 without any access, 403 as viewer or reader) |
 | `PATCH /api/lists/{id}` | gains `is_done` |
 

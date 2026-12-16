@@ -126,6 +126,9 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
+	if body.Direction == "" {
+		body.Direction = "outward"
+	}
 	if body.Direction != "outward" && body.Direction != "inward" {
 		return badRequest("direction must be outward or inward")
 	}
