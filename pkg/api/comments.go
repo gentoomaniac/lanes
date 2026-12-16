@@ -69,10 +69,8 @@ func cardComments(ctx context.Context, db querier, cardID, readerID string, befo
 	if err := attachCommentBots(ctx, db, comments); err != nil {
 		return commentPage{}, err
 	}
-	page := commentPage{HasMore: len(comments) > limit}
-	if page.HasMore {
-		comments = comments[:limit]
-	}
+	comments, hasMore := trimPage(comments, limit)
+	page := commentPage{HasMore: hasMore}
 	slices.Reverse(comments)
 	page.Comments = comments
 	if err := loadCommentAttachments(ctx, db, comments); err != nil {
