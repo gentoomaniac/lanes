@@ -47,6 +47,12 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
    separate counters for existing accounts after the lookup and before bcrypt, so made-up
    emails can't use up their room; weigh the enumeration trade-off.
+11. **Offline copies drop boards that lost access** (user, 2026-12-16: "When the app comes online
+   the server might want to send an event that lets the app remove the board ... Important is
+   that there's no more updates"). Today a saved board is only cleared when the app reads it
+   and gets 403/404. When the app comes back online (and on a live access-revoked event), check
+   the saved boards against the boards the user can still open and delete the others; make sure
+   no update for a revoked board reaches the device.
 ## Later
 
 - **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way
