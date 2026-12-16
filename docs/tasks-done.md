@@ -157,3 +157,7 @@
    long"). The race suite went from ~17 min to ~30 s: a migrated template database cloned per
    test, the cheap bcrypt cost in test servers (one test keeps the real cost), background
    workers opt-in, `api.Options` instead of mutable globals, and `t.Parallel()` everywhere.
+39. **Clean shutdown** (2026-12-16, architecture review). The server owns a registry of its
+   background workers; on SIGINT/SIGTERM it stops accepting, cancels streams and jobs, waits up
+   to 10 s for the HTTP drain and the workers, then closes PostgreSQL. Exit 0 when clean, 1 at
+   the deadline with the unfinished jobs logged; interrupted Trello imports are marked failed.
