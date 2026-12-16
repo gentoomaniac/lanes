@@ -235,14 +235,14 @@ func TestOnlyMembersSeeEmailAddresses(t *testing.T) {
 			}
 			wantEmail := level >= levelViewer
 			view := f.clients[relation].expect(http.StatusOK, "GET", "/api/boards/"+b.boardID, nil)
-			for _, m := range view["members"].([]any) {
-				if _, hasEmail := m.(obj)["email"]; hasEmail != wantEmail {
+			for _, m := range objsOf(t, view, "members") {
+				if _, hasEmail := m["email"]; hasEmail != wantEmail {
 					t.Errorf("%s, %s %s: member with email = %v, want %v", b.kind, b.visibility, relation, hasEmail, wantEmail)
 				}
 			}
 			card := f.clients[relation].expect(http.StatusOK, "GET", "/api/cards/"+b.cardID, nil)
-			for _, m := range card["members"].([]any) {
-				if _, hasEmail := m.(obj)["email"]; hasEmail != wantEmail {
+			for _, m := range objsOf(t, card, "members") {
+				if _, hasEmail := m["email"]; hasEmail != wantEmail {
 					t.Errorf("%s, %s %s: card member with email = %v, want %v", b.kind, b.visibility, relation, hasEmail, wantEmail)
 				}
 			}
