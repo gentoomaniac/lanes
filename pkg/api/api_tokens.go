@@ -28,6 +28,13 @@ const (
 	lastUsedInterval = time.Minute
 )
 
+const (
+	tokenScopeRead  = "read"
+	tokenScopeWrite = "write"
+)
+
+var errReadTokenCannotWrite = newError(http.StatusForbidden, "this token has the read scope and cannot change anything")
+
 var errTokenNotAllowed = newError(http.StatusForbidden, "not available with an API token, log in instead")
 
 // apiToken is a token as listed to its owner; the secret is only in the response that creates it.
@@ -38,6 +45,7 @@ type apiToken struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	ExpiresAt  *time.Time `json:"expires_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
+	Scope      string     `json:"scope" enum:"read,write" doc:"read tokens may only make GET and HEAD requests."`
 }
 
 // createdAPIToken is the response that creates a token: the only one with the secret.
@@ -46,11 +54,11 @@ type createdAPIToken struct {
 	Token string `json:"token" doc:"The secret, lanes_... It cannot be read again."`
 }
 
-const apiTokenColumns = `id, name, prefix, created_at, expires_at, last_used_at`
+const apiTokenColumns = `id, name, prefix, created_at, expires_at, last_used_at, scope`
 
 func scanAPIToken(row pgx.Row) (apiToken, error) {
 	var t apiToken
-	err := row.Scan(&t.ID, &t.Name, &t.Prefix, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt)
+	err := row.Scan(&t.ID, &t.Name, &t.Prefix, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.Scope)
 	return t, err
 }
 
@@ -67,6 +75,8 @@ type authResult struct {
 	// tokenID is set when an API token authenticated the request; the session cookie is then
 	// not looked at at all.
 	tokenID string
+	// scope is the scope of that token.
+	scope string
 }
 
 func (a authResult) usesToken() bool { return a.tokenID != "" }
@@ -101,29 +111,33 @@ func (s *Server) authenticate(r *http.Request) (authResult, error) {
 	}
 	// The token is looked up with its user, so the tokens of a deactivated user stop at once.
 	var u user
-	var tokenID string
+	var tokenID, scope string
 	err := s.db.QueryRow(r.Context(),
-		`SELECT `+userColumns+`, t.token_id
-		 FROM (SELECT id AS token_id, user_id FROM api_tokens
+		`SELECT `+userColumns+`, t.token_id, t.scope
+		 FROM (SELECT id AS token_id, user_id, scope FROM api_tokens
 		       WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())) t
 		 JOIN users ON users.id = t.user_id AND NOT users.deactivated`,
 		hashToken(secret)).Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt,
-		&u.MustChangePassword, &u.ColorTheme, &tokenID)
+		&u.MustChangePassword, &u.ColorTheme, &tokenID, &scope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return authResult{}, errUnauthorized
 	}
 	// A token never carries instance admin rights: admin settings, global link types and the
 	// like need a login session.
 	u.IsAdmin = false
-	return authResult{user: &u, tokenID: tokenID}, err
+	return authResult{user: &u, tokenID: tokenID, scope: scope}, err
 }
 
 // admitToken runs the checks that only apply to token requests: the routes a token may not use,
 // the rate limit and the bookkeeping. It is not part of authenticate because the event stream
 // repeats that on every ping.
-func (s *Server) admitToken(w http.ResponseWriter, r *http.Request, tokenID string) error {
+func (s *Server) admitToken(w http.ResponseWriter, r *http.Request, auth authResult) error {
+	tokenID := auth.tokenID
 	if isSessionOnly(r.Pattern) {
 		return errTokenNotAllowed
+	}
+	if auth.scope == tokenScopeRead && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return errReadTokenCannotWrite
 	}
 	if !s.tokenLimit.allow(tokenID, 1) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(tokenRateWindow.Seconds())))
@@ -155,30 +169,86 @@ func isSessionOnly(pattern string) bool {
 }
 
 func (s *Server) listAPITokens(w http.ResponseWriter, r *http.Request, me *user) error {
-	rows, err := s.db.Query(r.Context(),
-		`SELECT `+apiTokenColumns+` FROM api_tokens WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC`, me.ID)
+	tokens, err := listAPITokensOf(r.Context(), s.db, me.ID)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	tokens := []apiToken{}
-	for rows.Next() {
-		t, err := scanAPIToken(rows)
-		if err != nil {
-			return err
-		}
-		tokens = append(tokens, t)
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, tokens)
 	return nil
 }
 
+// listAPITokensOf lists the active tokens of an account, a person or a bot.
+func listAPITokensOf(ctx context.Context, db rowsQuerier, userID string) ([]apiToken, error) {
+	rows, err := db.Query(ctx,
+		`SELECT `+apiTokenColumns+` FROM api_tokens WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (apiToken, error) { return scanAPIToken(row) })
+	if tokens == nil {
+		tokens = []apiToken{}
+	}
+	return tokens, err
+}
+
+type rowsQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
 type createAPITokenRequest struct {
 	Name          string `json:"name" doc:"At most 100 bytes."`
 	ExpiresInDays *int   `json:"expires_in_days" doc:"1 to 3650; null or absent for a token that never expires."`
+	Scope         string `json:"scope" enum:"read,write" doc:"Absent means write."`
+}
+
+// newAPIToken is a validated createAPITokenRequest with a fresh secret.
+type newAPIToken struct {
+	name      string
+	expiresAt *time.Time
+	scope     string
+	secret    string
+}
+
+func (body createAPITokenRequest) validate() (newAPIToken, error) {
+	name := strings.TrimSpace(body.Name)
+	if name == "" || len(name) > maxAPITokenName {
+		return newAPIToken{}, badRequest("name is required and at most " + strconv.Itoa(maxAPITokenName) + " bytes")
+	}
+	var expiresAt *time.Time
+	if days := body.ExpiresInDays; days != nil {
+		if *days < 1 || *days > maxAPITokenDays {
+			return newAPIToken{}, badRequest("expires_in_days must be between 1 and " + strconv.Itoa(maxAPITokenDays))
+		}
+		at := time.Now().Add(time.Duration(*days) * 24 * time.Hour)
+		expiresAt = &at
+	}
+	scope := body.Scope
+	if scope == "" {
+		scope = tokenScopeWrite
+	}
+	if scope != tokenScopeRead && scope != tokenScopeWrite {
+		return newAPIToken{}, badRequest("scope must be read or write")
+	}
+	secret, err := newToken()
+	return newAPIToken{name: name, expiresAt: expiresAt, scope: scope, secret: apiTokenPrefix + secret}, err
+}
+
+// insertAPIToken stores the token for the account. The caller holds the lock on the account's
+// row, which makes the count of active tokens exact.
+func insertAPIToken(ctx context.Context, tx pgx.Tx, userID string, t newAPIToken) (apiToken, error) {
+	var active int
+	err := tx.QueryRow(ctx,
+		`SELECT count(*) FROM api_tokens
+		 WHERE user_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`, userID).Scan(&active)
+	if err != nil {
+		return apiToken{}, err
+	}
+	if active >= maxActiveAPITokens {
+		return apiToken{}, newError(http.StatusConflict, "too many API tokens, revoke one first")
+	}
+	return scanAPIToken(tx.QueryRow(ctx,
+		`INSERT INTO api_tokens (user_id, name, token_hash, prefix, expires_at, scope) VALUES ($1, $2, $3, $4, $5, $6)
+		 RETURNING `+apiTokenColumns, userID, t.name, hashToken(t.secret), t.secret[:displayPrefixLength], t.expiresAt, t.scope))
 }
 
 func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -186,24 +256,10 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	name := strings.TrimSpace(body.Name)
-	if name == "" || len(name) > maxAPITokenName {
-		return badRequest("name is required and at most " + strconv.Itoa(maxAPITokenName) + " bytes")
-	}
-	var expiresAt *time.Time
-	if days := body.ExpiresInDays; days != nil {
-		if *days < 1 || *days > maxAPITokenDays {
-			return badRequest("expires_in_days must be between 1 and " + strconv.Itoa(maxAPITokenDays))
-		}
-		at := time.Now().Add(time.Duration(*days) * 24 * time.Hour)
-		expiresAt = &at
-	}
-	secret, err := newToken()
+	token, err := body.validate()
 	if err != nil {
 		return err
 	}
-	secret = apiTokenPrefix + secret
-
 	var created apiToken
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		// The body may have stalled while an admin reset the password or deactivated the user.
@@ -231,25 +287,13 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user
 		if err := requireSudoTx(r, tx, me); err != nil {
 			return err
 		}
-		var active int
-		err = tx.QueryRow(r.Context(),
-			`SELECT count(*) FROM api_tokens
-			 WHERE user_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`, me.ID).Scan(&active)
-		if err != nil {
-			return err
-		}
-		if active >= maxActiveAPITokens {
-			return newError(http.StatusConflict, "too many API tokens, revoke one first")
-		}
-		created, err = scanAPIToken(tx.QueryRow(r.Context(),
-			`INSERT INTO api_tokens (user_id, name, token_hash, prefix, expires_at) VALUES ($1, $2, $3, $4, $5)
-			 RETURNING `+apiTokenColumns, me.ID, name, hashToken(secret), secret[:displayPrefixLength], expiresAt))
+		created, err = insertAPIToken(r.Context(), tx, me.ID, token)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusCreated, createdAPIToken{created, secret})
+	writeJSON(w, http.StatusCreated, createdAPIToken{created, token.secret})
 	return nil
 }
 
@@ -259,22 +303,27 @@ func (s *Server) revokeAPIToken(w http.ResponseWriter, r *http.Request, me *user
 		return err
 	}
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		// The id comes back from the database: the path may spell the UUID in upper case.
-		var revokedID string
-		err := tx.QueryRow(r.Context(),
-			`UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id`,
-			id, me.ID).Scan(&revokedID)
-		if err != nil {
-			return err // no row is a 404
-		}
-		// So that streams opened with the token end at once instead of at their next ping.
-		return notifyUser(r.Context(), tx, userEvent{Type: "token.revoked", UserID: me.ID, TokenID: revokedID})
+		return revokeAPITokenOf(r.Context(), tx, me.ID, id)
 	})
 	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// revokeAPITokenOf revokes one token of the account; a token of another account is a 404.
+func revokeAPITokenOf(ctx context.Context, tx pgx.Tx, userID, tokenID string) error {
+	// The id comes back from the database: the path may spell the UUID in upper case.
+	var revokedID string
+	err := tx.QueryRow(ctx,
+		`UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id`,
+		tokenID, userID).Scan(&revokedID)
+	if err != nil {
+		return err // no row is a 404
+	}
+	// So that streams opened with the token end at once instead of at their next ping.
+	return notifyUser(ctx, tx, userEvent{Type: "token.revoked", UserID: userID, TokenID: revokedID})
 }
 
 // revokeAPITokens ends all tokens of a user, when their account is deactivated or a password is

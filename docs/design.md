@@ -76,8 +76,8 @@ users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avat
       theme, color_theme, is_admin, created_at, must_change_password, deactivated, last_login_at,
       last_active_at)
 sessions(token_hash pk, user_id, created_at, expires_at, sudo_until NULL)
-api_tokens(id, user_id, name, token_hash unique, prefix, created_at, expires_at NULL, last_used_at NULL,
-           revoked_at NULL)
+api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, created_at, expires_at NULL,
+           last_used_at NULL, revoked_at NULL)
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
 boards(id, title, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
@@ -764,6 +764,10 @@ contract. Plan, in three steps:
      Everything else works with the token's user rights, including `GET /api/me/events`; revoking
      a token sends `token.revoked` on `user_events`, which ends the streams opened with it (each
      ping re-checks the token as a backstop).
+   - **Scope** (`read` or `write`, default `write`, chosen when the token is created): a `read`
+     token may only make GET and HEAD requests; anything else is a 403 before the handler runs
+     (`admitToken`). It is the only scope; what a token may touch is decided by its user's
+     access, and for a bot by the boards and teams it was added to.
    - Rate limit: 600 requests per minute per token, in memory like the other limiters; 429
      with `Retry-After: 60`. Each token request is logged (info) with token id, method and path,
      never the secret.
