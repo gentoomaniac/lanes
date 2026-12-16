@@ -1110,6 +1110,46 @@ try {
   await page.reload();
   await page.waitForSelector(".card-front");
 
+  step("board themes: a board's theme shows on the board only; each person can switch it, and the backgrounds, off");
+  const patchApi = (path, patch) =>
+    page.evaluate(
+      (path, patch) => fetch(`/api${path}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "lanes" }, body: JSON.stringify(patch) }).then((response) => response.status),
+      path,
+      patch,
+    );
+  const boardThemePath = `/boards/${new URL(boardUrl).pathname.split("/")[2]}`;
+  const EMBER_TOPBAR = "rgb(58, 33, 24)";
+  const boardBackgroundImage = () => page.$eval(".board-page", (el) => getComputedStyle(el).backgroundImage);
+  const ownBoardBackground = await boardBackgroundImage();
+  // Setting it through the API reaches the open board with the live refetch, no reload.
+  await patchApi(boardThemePath, { color_theme: "ember" });
+  await waitForTopbar(EMBER_TOPBAR);
+  await shot("07d-board-theme-light");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await sleep(300);
+  await shot("07d-board-theme-dark");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  await page.goto(`${baseUrl}/`);
+  await page.waitForSelector(".topbar");
+  if ((await topbarColor()) === EMBER_TOPBAR) problems.push("board themes: the board's theme is worn on the home page");
+  await page.goto(boardUrl);
+  await waitForTopbar(EMBER_TOPBAR);
+  // The two options are independent: backgrounds off keeps the theme, themes off keeps the background.
+  await patchMe({ show_board_backgrounds: false });
+  await page.reload();
+  await waitForTopbar(EMBER_TOPBAR);
+  if ((await boardBackgroundImage()) === ownBoardBackground) problems.push("board themes: the board keeps its background after backgrounds were turned off");
+  await patchMe({ show_board_backgrounds: true, use_board_themes: false });
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  if ((await topbarColor()) === EMBER_TOPBAR) problems.push("board themes: the board's theme is worn by somebody who turned board themes off");
+  if ((await boardBackgroundImage()) !== ownBoardBackground) problems.push("board themes: turning board themes off changed the background");
+  await patchMe({ use_board_themes: true });
+  await patchApi(boardThemePath, { color_theme: "" });
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  if ((await topbarColor()) === EMBER_TOPBAR) problems.push("board themes: the board's theme stays after it was removed");
+
   step("search finds a card and opens it");
   await page.keyboard.press("/");
   await page.keyboard.type("write the SPEC");
