@@ -82,7 +82,7 @@ api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, crea
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
 boards(id, title, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
-       background, archived, created_at)      -- exactly one of owner_user_id and owner_team_id is set
+       background, archived, is_template, created_at)      -- exactly one of owner_user_id and owner_team_id is set
 board_members(board_id, user_id, role: editor|viewer)
 board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
@@ -181,11 +181,11 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET/PATCH/DELETE /api/teams/{id}` | team with members |
 | `POST /api/teams/{id}/members` | `{user_id or email, role}`; a deactivated person or a deleted bot is `400 "no such user"`, here, on boards and cards, and as the target of a board transfer |
 | `PATCH/DELETE /api/teams/{id}/members/{userId}` | change role / remove (also leave) |
-| `GET /api/boards` | boards I am a member of: `{personal, teams: [{team, boards}], shared, starred}` |
+| `GET /api/boards` | boards I am a member of: `{personal, teams: [{team, boards}], shared, starred, templates}` (boards marked as templates are in `templates` only, see "Templates") |
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members` |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts, reactions (`[{emoji, count, mine}]`, no names) |
-| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility, activity_visibility}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
+| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility, activity_visibility, is_template}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
@@ -2694,6 +2694,18 @@ is open, with the kinds chosen in the user settings. Built on the browser's Noti
 - **Not built:** Web Push (notifications with no Lanes tab open): a later step that needs a
   service worker push handler, VAPID keys in the server settings and subscriptions per browser.
   No mail copies either (see the SMTP hook above).
+
+## Templates
+
+Board and card templates (Lanes card "Board and card templates"; defaults taken, see QUESTIONS.md). A template is
+an ordinary board or card with a flag (`boards.is_template`, `cards.is_template`, migration 00038); the access rules
+are the normal ones.
+
+- **Marking a board.** `PATCH /api/boards/{id}` with `is_template`, the owner's to change like the visibility
+  (the owning account, the owning team's owners and admins); editors and viewers get `403`. The home listing
+  (`GET /api/boards`) puts the boards of the user that are templates into their own group, `templates`, and
+  not in `personal`, `teams` or `shared` as well. Starred templates are still in `starred`. A template that
+  the user only reads (an `instance` or `world` board) is not listed, but can be used by its id.
 
 ## Trello import
 
