@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"cmp"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -30,6 +31,10 @@ const (
 type fakeIdP struct {
 	server *httptest.Server
 	key    *rsa.PrivateKey
+
+	// beforeToken, when set, runs when the token endpoint is called, before it answers: a test
+	// holds the callback there while it changes the settings.
+	beforeToken func()
 
 	mu    sync.Mutex
 	codes map[string]fakeCode
@@ -86,6 +91,9 @@ func (idp *fakeIdP) token(w http.ResponseWriter, r *http.Request) {
 	if clientID != fakeClientID || secret != fakeClientSecret {
 		http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 		return
+	}
+	if idp.beforeToken != nil {
+		idp.beforeToken()
 	}
 	idp.mu.Lock()
 	code, ok := idp.codes[r.Form.Get("code")]
@@ -803,4 +811,178 @@ func TestOIDCRefusesALoginStartedUnderOtherSettings(t *testing.T) {
 		t.Fatalf("%d logins left after the settings changed", pending)
 	}
 	e.expectRefused(t, b, e.callback(t, b, callback), "failed")
+}
+
+// callbackAsync calls the callback in the background and returns where it redirects; only the
+// test goroutine fails the test.
+func callbackAsync(b *client, callback string) <-chan string {
+	location := make(chan string, 1)
+	go func() {
+		resp, err := b.http.Get(callback)
+		if err != nil {
+			location <- "error: " + err.Error()
+			return
+		}
+		resp.Body.Close()
+		location <- resp.Header.Get("Location")
+	}()
+	return location
+}
+
+// holdTokenExchange makes the next token request of the provider wait: reached is closed when
+// the callback is inside the exchange, and release lets the provider answer.
+func (idp *fakeIdP) holdTokenExchange() (reached <-chan struct{}, release func()) {
+	entered, gate := make(chan struct{}), make(chan struct{})
+	idp.beforeToken = func() {
+		close(entered)
+		<-gate
+	}
+	return entered, func() { close(gate) }
+}
+
+// configureOIDC stores the fake provider and the public URL through the settings API: the
+// environment would fix them and refuse the changes of these tests.
+func (e *oidcEnv) configureOIDC(admin *client) {
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{
+		"public_url": "http://lanes.test", "oidc_issuer": e.idp.server.URL, "oidc_client_id": fakeClientID, "oidc_client_secret": fakeClientSecret,
+	})
+}
+
+func TestOIDCCallbackThatWaitedForTheProviderIsRefusedAfterTheSettingsChanged(t *testing.T) {
+	t.Parallel()
+	changes := map[string]obj{
+		"the provider is disabled":  {"oidc_issuer": ""},
+		"the client id changes":     {"oidc_client_id": "another-client"},
+		"the client secret changes": {"oidc_client_secret": "another-secret"},
+		"the public url is cleared": {"public_url": ""},
+		"the public url changes":    {"public_url": "https://other.example"},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			idp := newFakeIdP(t)
+			e := &oidcEnv{env: newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen}), idp: idp}
+			admin := e.register("admin")
+			e.configureOIDC(admin)
+			b := e.browser()
+			callback := e.startLogin(t, b, loginOptions{})
+			reached, release := idp.holdTokenExchange()
+			location := callbackAsync(b, callback)
+			// The callback read the enabled provider and is in the token exchange; the change
+			// commits before the provider answers.
+			<-reached
+			admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", change)
+			release()
+			e.expectRefused(t, b, <-location, "unavailable")
+			var accounts, identities, sessions int
+			err := e.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM external_identities), (SELECT count(*) FROM sessions)`).Scan(&accounts, &identities, &sessions)
+			if err != nil || accounts != 1 || identities != 0 || sessions != 1 {
+				t.Fatalf("accounts %d, identities %d, sessions %d (%v): want only the admin and their session", accounts, identities, sessions, err)
+			}
+		})
+	}
+}
+
+// TestReauthenticationAndSettingsChangeOfOneSessionDoNotDeadlock: a change of the settings holds
+// its admin's session FOR SHARE and then the provider lock; the callback of a re-authentication
+// takes the session and then the provider lock. The test plays the change by hand: it holds the
+// session, waits until the callback waits for it, and takes the provider lock.
+func TestReauthenticationAndSettingsChangeOfOneSessionDoNotDeadlock(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	admin := e.register("admin")
+	admin.noRedirects()
+	authURL, _ := e.startBound(t, admin, "/api/me/identities/oidc/link")
+	if got := e.callback(t, admin, e.authorize(t, admin, authURL, loginOptions{})); got != "/b/1?oidc_notice=linked" {
+		t.Fatalf("link redirected to %q", got)
+	}
+	authURL, _ = e.startBound(t, admin, "/api/me/sudo/oidc")
+	callback := e.authorize(t, admin, authURL, loginOptions{})
+
+	ctx := t.Context()
+	change, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer change.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if _, err := change.Exec(ctx, `SELECT 1 FROM sessions WHERE user_id = $1 FOR SHARE`, admin.id); err != nil {
+		t.Fatal(err)
+	}
+	location := callbackAsync(admin, callback)
+	waitForLockWait(t, e.env)
+	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := change.Exec(lockCtx, `SELECT pg_advisory_xact_lock(hashtextextended('provider_settings:oidc', 0))`); err != nil {
+		t.Fatalf("the change waits for a callback that waits for the session: %v", err)
+	}
+	if err := change.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-location; got != "/b/1" {
+		t.Errorf("re-authentication redirected to %q", got)
+	}
+}
+
+// waitForLockWaits returns once n transactions of the test database wait for a lock.
+func waitForLockWaits(t *testing.T, e *env, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for {
+		var waiting int
+		err := e.pool.QueryRow(ctx,
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= n {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("fewer than %d transactions wait for a lock", n)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// TestSettingsChangesTakeProviderLocksBeforeSettingLocks: a change of the public URL and the SMTP
+// host locks all providers and then needs the SMTP setting, which a change of the SMTP host and
+// the OIDC name would hold while it waits for the OIDC provider. Both wait for a lock the test
+// holds, the first one queued first; when it is released they must both finish.
+func TestSettingsChangesTakeProviderLocksBeforeSettingLocks(t *testing.T) {
+	t.Parallel()
+	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen})
+	admin := e.register("admin")
+	ctx := t.Context()
+	held, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if _, err := held.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('provider_settings:oidc', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	statuses := make(chan int, 2)
+	go func() {
+		statuses <- admin.do("PATCH", "/api/admin/settings", obj{"public_url": "http://lanes.test", "smtp_host": "smtp.example.com"}, nil)
+	}()
+	waitForLockWaits(t, e, 1)
+	go func() {
+		statuses <- admin.do("PATCH", "/api/admin/settings", obj{"smtp_host": "smtp.example.org", "oidc_name": "Corp"}, nil)
+	}()
+	waitForLockWaits(t, e, 2)
+	if err := held.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if status := <-statuses; status != http.StatusOK {
+			t.Errorf("a settings change answered %d, want 200", status)
+		}
+	}
+	// A deadlock is retried by the transaction helper and would hide behind the 200.
+	var deadlocks int
+	if err := e.pool.QueryRow(ctx, `SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`).Scan(&deadlocks); err != nil || deadlocks != 0 {
+		t.Errorf("the database detected %d deadlocks (%v)", deadlocks, err)
+	}
 }

@@ -789,8 +789,10 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     again under the lock. The provider callback reads the user of the identity or the verified
     address (or the person who started a link or re-authentication, locked FOR NO KEY UPDATE up
     front: it is what they take later), plans that row before the invite's team, and checks under
-    the lock that it is the same row. Password reset and logout take user, then session. The
-    cleanup of expired sessions at login skips locked rows and deletes a bounded batch.
+    the lock that it is the same row. The last lock of the callback is the shared
+    advisory lock of the provider's settings (see "Login with OIDC"), taken after the user and
+    the session. Password reset and logout take user, then session. The cleanup of expired
+    sessions at login skips locked rows and deletes a bounded batch.
   - **Reading first, then locking.** A handler that learns its rows only by reading them (the
     owner of a board, a team's bots and boards, a bot's team) reads without a
     lock, plans, and checks under the locks that what it read still holds. If it does not, the
@@ -1216,6 +1218,20 @@ Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries
   The row also keeps the issuer and client id it started with: a callback after the OIDC
   settings changed is refused (`unavailable`), and changing them deletes the pending rows of that provider, so a
   former provider that knows a state cannot answer with a code of the new one.
+  A callback that is already in the token exchange when the settings change has consumed its row,
+  so deleting rows cannot stop it: its final transaction takes a shared advisory lock for the
+  provider (`lockProviderSettings`, the last lock of the callback, after the user and the
+  session, and before the session cookie is set) and reads the settings again
+  (`requireSettingsInForce`); a change of them holds the same lock exclusively until it commits.
+  A callback whose provider was disabled or changed meanwhile ends in `unavailable` and creates
+  no session, identity or sudo window. `PATCH /api/admin/settings` locks the providers
+  it changes (`lockProviderChanges`, in the order of `loginProviderIDs`) before it writes any
+  setting, because every setting has its own advisory lock (`setSetting`) and two changes would
+  otherwise wait for each other's locks in opposite orders; a change of the public URL, which is
+  part of every provider's redirect address, locks all providers and drops all pending logins. The order cannot deadlock with a change of the settings by the same
+  admin: that change holds the admin's row and session FOR SHARE before the provider lock, and
+  the callback of the admin locks the row FOR NO KEY UPDATE first, so the two serialize on the
+  user; a callback of another user never holds the admin's session.
 - **Errors** are browser navigations. A failed login redirects to `/login?oidc_error=<code>`; a
   failed link or re-authentication to the page it came from with `oidc_error=<code>` (the login
   page would bounce a logged-in person away), a link that worked with `oidc_notice=linked`. The

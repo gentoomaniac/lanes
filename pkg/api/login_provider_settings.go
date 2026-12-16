@@ -89,8 +89,41 @@ func (p providerPatch) refuseEnvFields(envFields []string) error {
 	return nil
 }
 
+// lockProviderSettings takes the transaction lock that orders a change of the provider's
+// settings against the callbacks that use them: a change holds it exclusively until it commits,
+// a callback shares it as its last lock, after the user and the session, and holds it through
+// its commit.
+func lockProviderSettings(ctx context.Context, tx pgx.Tx, providerID string, isExclusive bool) error {
+	lock := "pg_advisory_xact_lock_shared"
+	if isExclusive {
+		lock = "pg_advisory_xact_lock"
+	}
+	_, err := tx.Exec(ctx, `SELECT `+lock+`(hashtextextended('provider_settings:' || $1, 0))`, providerID)
+	return err
+}
+
+// lockProviderChanges is the first thing a change of the server settings does after its user and
+// session locks, before it writes any setting (whose own lock would otherwise be held while it
+// waits here): it locks exclusively, in the order of loginProviderIDs, every provider whose
+// settings it changes, or all of them when it changes the public URL, which is part of every
+// redirect address and decides whether a provider is enabled. patches are in that order too.
+func lockProviderChanges(ctx context.Context, tx pgx.Tx, patches []providerPatch, isPublicURLChanging bool) error {
+	for _, p := range patches {
+		if !isPublicURLChanging && !p.isChanging() {
+			continue
+		}
+		if err := lockProviderSettings(ctx, tx, p.providerID, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // storeProviderSettings writes the fields that are set. Pending logins of this provider are
 // dropped: they started under the old settings. Those of the other providers are not touched.
+// The provider is locked already (lockProviderChanges): a callback that read the old settings
+// and is still waiting for the provider finds them changed under its shared lock (see
+// requireSettingsInForce).
 func storeProviderSettings(ctx context.Context, tx pgx.Tx, actorID string, p providerPatch) error {
 	if p.isChanging() {
 		if _, err := tx.Exec(ctx, `DELETE FROM oidc_logins WHERE provider = $1`, p.providerID); err != nil {
