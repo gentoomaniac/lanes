@@ -323,23 +323,32 @@ func (s *Server) getInviteInfo(w http.ResponseWriter, r *http.Request, _ *user) 
 	return nil
 }
 
+// inviteHash is what the database stores of an invite link's token; nil for no token.
+func inviteHash(token string) []byte {
+	if token == "" {
+		return nil
+	}
+	return hashToken(token)
+}
+
 // claimInvite decides whether a sign-up is allowed in the registration mode and takes one use of
 // the invite the visitor brings, if any. It returns the invite's team, nil for none. Callers
-// run it in the sign-up transaction, so a failed sign-up gives the use back.
-func claimInvite(ctx context.Context, tx pgx.Tx, mode, token string) (teamID *string, err error) {
+// run it in the sign-up transaction, so a failed sign-up gives the use back. tokenHash is
+// inviteHash of the link's token, nil for none.
+func claimInvite(ctx context.Context, tx pgx.Tx, mode string, tokenHash []byte) (teamID *string, err error) {
 	switch {
 	case mode == config.RegistrationAdmin:
 		return nil, errRegistrationClosed
-	case token == "" && mode == config.RegistrationInvite:
+	case tokenHash == nil && mode == config.RegistrationInvite:
 		return nil, newError(http.StatusForbidden, "registration needs an invite link")
-	case token == "":
+	case tokenHash == nil:
 		return nil, nil
 	}
 	// Lock order is team, then invite, like revoking an invite (the membership row written
 	// after this needs the team too). The invite is read first only to find its team and checked
 	// again by the update below, under the locks.
 	errInvalid := newError(http.StatusForbidden, "this invite link is invalid, expired or used up")
-	err = tx.QueryRow(ctx, `SELECT team_id FROM invites WHERE token_hash = $1`, hashToken(token)).Scan(&teamID)
+	err = tx.QueryRow(ctx, `SELECT team_id FROM invites WHERE token_hash = $1`, tokenHash).Scan(&teamID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errInvalid
 	}
@@ -354,7 +363,7 @@ func claimInvite(ctx context.Context, tx pgx.Tx, mode, token string) (teamID *st
 	err = tx.QueryRow(ctx,
 		`UPDATE invites SET uses = uses + 1
 		 WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses
-		 RETURNING team_id`, hashToken(token)).Scan(&teamID)
+		 RETURNING team_id`, tokenHash).Scan(&teamID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errInvalid
 	}

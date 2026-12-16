@@ -59,7 +59,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 | HTTP | stdlib `net/http` ServeMux (Go 1.22+ patterns) | No framework needed |
 | DB access | `pgx/v5` + `pgxpool`, hand-written SQL | Simple, fast, explicit |
 | Migrations | `pressly/goose/v3`, SQL files embedded with `embed`, run on server start and by `lanes migrate` | Well known, no extra binary |
-| Auth | email + password (bcrypt), random session token in an HttpOnly, SameSite=Lax cookie; only its SHA-256 hash is stored | No external IdP needed to start; OIDC is planned as an addition (see "User decisions") |
+| Auth | email + password (bcrypt), random session token in an HttpOnly, SameSite=Lax cookie; only its SHA-256 hash is stored | No external IdP needed to start; generic OIDC login is an addition next to the password, see "Login with OIDC" |
 | CSRF | SameSite=Lax cookie plus a required `X-Requested-With: lanes` header on mutating requests | Cheap and sufficient for a same-origin SPA |
 | Frontend | React 18 + TypeScript + Vite, `react-router`, `@hello-pangea/dnd` for drag and drop | Mature drag and drop with the exact list/card feel, touch support |
 | Styling | Plain CSS with CSS custom properties for themes | Theming = swapping variables, no build-time CSS framework |
@@ -109,6 +109,9 @@ activity(id, board_id NULL, team_id NULL, card_id NULL, chat_message_id NULL, us
 server_settings(key pk, value jsonb, updated_at, updated_by)
 invites(id, token_hash unique, team_id NULL, created_by, created_at, expires_at, max_uses, uses,
         revoked_at)
+external_identities(provider, issuer, subject, user_id, email, created_at, last_login_at)  -- pk (provider, issuer,
+        subject), unique (user_id, provider, issuer); see "Login with OIDC"
+oidc_logins(cookie_hash pk, provider, purpose, user_id, state, nonce, verifier, next_path, invite_hash, expires_at)
 ```
 
 For notifications (see "Notifications"): `watches(user_id, object_kind: card|list|board,
@@ -216,7 +219,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, default_color_theme, smtp_*, public_url, mail_enabled}` plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, default_color_theme, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot`, the `bot_owner`'s name, `storage_used_bytes` and the own `storage_limit_mb`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password, storage_limit_mb}` (a bot takes only `deactivated` and `storage_limit_mb`: 400 for the others; `storage_limit_mb` is a number of MiB, 0 for unlimited, `null` for the server setting); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
@@ -226,7 +229,10 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/admin/boards?q=&owner_team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
 | `GET /api/admin/teams` | instance admins only: `[{id, name}]` of all teams, for the boards panel |
 | `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` (`visibility: world` and a transfer need the password confirmed, see "Confirming the password"; 403 `password_required`) / delete / join as editor |
-| `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled, default_color_theme}` for the login and register pages (the instance's colour theme, so even the login page wears it) |
+| `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled, default_color_theme, login_providers: [{id, name}]}` for the login and register pages (the instance's colour theme, so even the login page wears it; the providers make the "Sign in with ..." buttons) |
+| `GET /api/auth/oidc/start?provider=&next=&invite=`, `GET /api/auth/oidc/callback` | browser redirects of the OIDC login, see "Login with OIDC"; not in openapi.json; a failure goes to `/login?oidc_error=<code>` |
+| `GET /api/me/identities`, `DELETE /api/me/identities/{provider}` | session only: the linked external accounts `{identities: [{provider, name, email, linked_at}], has_password}` / unlink one (`409` while the account has no password) |
+| `POST /api/me/identities/{provider}/link`, `POST /api/me/sudo/oidc` | session only, `{next}` → `{url}`: start linking the provider's account (needs sudo mode) / confirming the identity at the provider; send the browser to `url` |
 | `POST /api/invites`, `GET /api/invites?team_id=`, `DELETE /api/invites/{id}` | invite links, see "Registration modes"; the token is returned only by the create call |
 | `GET /api/invites/{token}` | public: `{valid, team_name}` for the register page |
 | `GET /api/healthz` | liveness, checks DB |
@@ -498,7 +504,7 @@ Answers from the user (2026-12-15, second question form):
   itself with a self-signed certificate (also gives HTTP/2, which lifts the per-tab connection
   limit).
 - **OIDC providers:** generic OIDC first, then Google, then GitHub (GitHub is OAuth2, not OIDC,
-  so it needs its own adapter).
+  so it needs its own adapter). The generic one is built, see "Login with OIDC".
 - **SMTP:** configurable (host, port, user, password, sender, TLS mode); mail stays off until set.
 - **Unmapped Trello members** are dropped from cards; their comments keep the "Originally by"
   note (unchanged).
@@ -964,6 +970,119 @@ Decisions:
   page. `/register?invite=<token>` shows the team; in `invite` or `admin` mode without a valid link
   the register page explains that registration is closed. A user with `must_change_password`
   sees only the "Choose a new password" screen, whatever the URL.
+
+## Login with OIDC
+
+Built 2026-12-16 (asked by the user on 2026-12-15: generic OIDC first, then Google, then GitHub).
+Local email and password accounts stay as the fallback and the only way to make the first account.
+Code: pkg/api/oidc.go (flow), pkg/api/oidc_settings.go (settings); the libraries are
+`github.com/coreos/go-oidc/v3` (discovery, JWKS, ID token checks) and `golang.org/x/oauth2`.
+
+- **Providers.** `oidcProviderID = "oidc"` is the only one today. `login_providers` of
+  `GET /api/auth/registration` lists `{id, name}` of the configured ones, the start endpoint takes
+  `provider=`, and the identity table is keyed by the provider id, so Google (OIDC with fixed
+  endpoints) and GitHub (OAuth2, own adapter) become more providers with their own settings
+  rather than a change of the tables or the login page.
+- **Settings.** Issuer address, client id, client secret, button name (default `SSO`) and scopes
+  (default `openid email profile`, must include `openid`), as the `oidc_*` fields of
+  `GET/PATCH /api/admin/settings` (own "Single sign-on" tab) or the environment variables
+  `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME`, `OIDC_SCOPES`
+  ([configuration.md](configuration.md)). Per field, a value from the environment wins over a
+  stored one (user decision), unlike the SMTP settings: the settings answer names the fixed
+  fields in `oidc_env_fields`, the page disables them and a PATCH of one is a 400. The secret is
+  write-only like the SMTP password: it is never returned, the answer has `oidc_client_secret_set`.
+  It is stored in plain text in `server_settings` (like the SMTP password; the database is
+  trusted). The secret is optional: a public client uses PKCE alone. Changing any of these needs
+  the password confirmed (sudo), because the provider decides who gets in.
+- **Redirect address** is `PUBLIC_URL` (the stored setting, else the environment) plus
+  `/api/auth/oidc/callback`, shown as `oidc_redirect_url` for registering it at the provider.
+  Without a public URL single sign-on stays off (`oidc_enabled` false, no button): the address
+  must not come from the Host header.
+- **Flow.** `GET /api/auth/oidc/start` discovers the provider (`/.well-known/openid-configuration`,
+  cached for an hour), makes a random cookie value, state, nonce and PKCE verifier (S256), stores
+  the hash of the cookie value with the rest in `oidc_logins` (10 minutes) and redirects to the
+  provider; the cookie `lanes_oidc` is HttpOnly, `SameSite=Lax` (it must come back on the
+  redirect from the provider), `Path=/api/auth/oidc`. The callback takes and deletes the row of the
+  cookie (a login works once), compares the state in constant time, exchanges the code with the
+  verifier and verifies the ID token with go-oidc (signature by the provider's keys, issuer,
+  audience, expiry) plus the nonce. Then it makes the normal session cookie and redirects to `next`.
+  Only the ID token is read, not the userinfo endpoint: `email`, `email_verified` and `name` have
+  to be in it (they are with the default scopes at the usual providers). `email_verified` may be
+  a bool or the string `"true"`.
+- **Purposes.** A started login has a purpose, kept in `oidc_logins`: `login` (the start
+  endpoint above), `link` (`POST /api/me/identities/{provider}/link`: a logged-in user adds the
+  provider's account; needs sudo mode) and `reauth` (`POST /api/me/sudo/oidc`: opens the sudo window
+  by signing in again). Both POSTs return `{url}`, the provider's sign-in address, and bind the
+  row to the user of the session; the callback only acts if that session still exists, and the
+  cookie binds it to the browser. A re-authentication asks the provider for `prompt=login` and
+  `max_age=0`, and the callback needs an `auth_time` that is fresh (at most 5 minutes old and at
+  most a minute in the future, `isFreshSignIn`) and an identity of that same user. Signing in
+  through `login` opens the sudo window of the new session only when the `auth_time` is fresh
+  too (typing the password at the provider just now counts as confirming the identity; an
+  answer from the provider's old session, or without `auth_time`, gives a normal session), and a
+  re-authentication opens it like `POST /api/me/sudo` does (the session secret is replaced).
+  The row also keeps the issuer and client id it started with: a callback after the OIDC
+  settings changed is refused (`unavailable`), and changing them deletes the pending rows, so a
+  former provider that knows a state cannot answer with a code of the new one.
+- **Errors** are browser navigations. A failed login redirects to `/login?oidc_error=<code>`; a
+  failed link or re-authentication to the page it came from with `oidc_error=<code>` (the login
+  page would bounce a logged-in person away), a link that worked with `oidc_notice=linked`. The
+  codes are fixed (`failed`, `unavailable`, `limited`, `closed`, `deactivated`, `unverified`,
+  `first_account`, `link_required`, `already_linked`) and the pages turn them into text; the
+  provider's own error text only goes to the log.
+- **`next`** is the path to go to after the login, kept in the login row and sanitised by
+  `safeNextPath`: it must start with a single `/`; anything with a scheme, a host, `//`, a
+  backslash or a control character becomes `/`.
+- **Identities.** `external_identities (provider, issuer, subject)` → user, at most one identity
+  per provider, issuer and user. Logins are keyed by the issuer and the `sub` claim, never by
+  the email, which people at the provider can change (the email is only stored to show it in the
+  profile). The issuer is in the key so that pointing Lanes at another issuer does not reinterpret
+  the links made with the old one (subjects are only unique per issuer). On a login:
+  1. the identity exists: that user logs in (refused with `deactivated` for a deactivated user
+     or a bot, which never log in this way). The registration advisory lock is only taken when
+     this misses, and the lookup is repeated under it;
+  2. else the ID token needs an email with `email_verified` (else `unverified`). A local user
+     with that email (case-insensitive) that has a password (any hash but `!`, so admin-created
+     accounts with a temporary password count) is never linked silently: the login is refused
+     with `link_required` and the page tells the person to sign in with the password and link
+     the provider in the profile. Local sign-up does not verify email addresses, so otherwise
+     anybody could register a victim's address first, wait for the victim's first single
+     sign-on and keep the password, sessions, tokens and bots of the account (account
+     pre-hijacking). An account without a password (made by a provider login, `!`) is linked by
+     the verified email; a user who already has an identity of that provider and issuer with
+     another subject is not linked (`failed`), nor is a deactivated one (`deactivated`);
+  3. else a user is created under the registration mode: `open` creates it; `invite` needs an
+     invite link, which the register page passes along (`invite=` of the start call; the row keeps
+     only its hash and `claimInvite` uses it like a sign-up, which also adds the user to the
+     link's team); `admin` refuses (`closed`). Invites have no email address, so an "invite for
+     that email" does not exist; the link is the invite. A new account needs a verified email
+     too, so that nobody takes an address they do not own.
+  Linking from the profile (the `link` purpose) does not look at the email: the person is logged
+  in and signs in at the provider, which proves both accounts; a subject that is linked to
+  somebody else is refused (`already_linked`).
+  Trust assumption: creating accounts and linking into accounts without a password by email
+  means the admin trusts the issuer to verify addresses and never to hand out an address to
+  someone who does not own it; a provider that lets people choose unverified addresses must not
+  be configured (its tokens would say `email_verified: false`, which Lanes then ignores).
+- **The first account** of an instance is never created through OIDC (`first_account`): whoever
+  could reach the provider would otherwise become the first instance admin of a fresh server
+  that has the environment variables set. The first admin registers with a password and links
+  the provider in the profile.
+- **No password.** An account created through OIDC has the password hash `!` (the one of bots):
+  no password matches it and `has_password` of `GET /api/me/identities` is false. Such an
+  account chooses a first password in the profile without a current one, but only in sudo mode
+  (a stolen session cookie alone must not become a lasting password login): a fresh
+  sign-in at the provider opens the window for ten minutes, and when it is over the password dialog offers
+  "Confirm with <provider>" (the re-authentication), which is also how an SSO-only instance
+  admin gets sudo mode without a password. The "forgot password" mail also works.
+  `DELETE /api/me/identities/{provider}` is refused with 409 while there is no password, so
+  nobody locks themselves out. An admin-set password on such an account (must change at the
+  next login) is a password like any other.
+- **Abuse.** Starts and callbacks share one per-address limit (60 per hour,
+  `oidcByAddress`, in memory like the others); the discovery request has a 10 second timeout.
+  The provider's address is set by an instance admin and may be internal (a Keycloak on the LAN),
+  so unlike link previews it is not checked against private addresses.
+- **Not built:** Google, GitHub, single logout, group claims.
 
 ## Metrics, audit log and board activity (planned)
 

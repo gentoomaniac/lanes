@@ -61,6 +61,14 @@ type serverSettings struct {
 	mailSettings
 	// SMTPPasswordSet tells whether a password is stored; the password itself is never sent.
 	SMTPPasswordSet bool `json:"smtp_password_set"`
+	oidcSettings
+	// OIDCClientSecretSet tells whether a client secret is stored or given by the environment;
+	// the secret itself is never sent.
+	OIDCClientSecretSet bool `json:"oidc_client_secret_set"`
+	// OIDCRedirectURL is the address to register at the provider; empty while there is no public URL.
+	OIDCRedirectURL string `json:"oidc_redirect_url"`
+	// OIDCEnabled is true while the login button is shown.
+	OIDCEnabled bool `json:"oidc_enabled"`
 	// MailEnabled is false until the SMTP host, sender address and public URL are set.
 	MailEnabled bool `json:"mail_enabled"`
 }
@@ -109,6 +117,10 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 		return serverSettings{}, err
 	}
 	mailConfig, err := s.loadMailSettings(ctx, q)
+	if err != nil {
+		return serverSettings{}, err
+	}
+	oidcConfig, err := s.loadOIDCSettings(ctx, q)
 	return serverSettings{
 		Version:             s.cfg.BuildVersion,
 		Commit:              s.cfg.BuildCommit,
@@ -122,6 +134,10 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 		mailSettings:        mailConfig,
 		SMTPPasswordSet:     mailConfig.Password != "",
 		MailEnabled:         mailConfig.isEnabled(),
+		oidcSettings:        oidcConfig,
+		OIDCClientSecretSet: oidcConfig.ClientSecret != "",
+		OIDCRedirectURL:     oidcConfig.redirectURL(),
+		OIDCEnabled:         oidcConfig.isEnabled(),
 	}, err
 }
 
@@ -159,6 +175,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		LinkPreviewCache  *int    `json:"link_preview_cache_mb"`
 		DefaultColorTheme *string `json:"default_color_theme"`
 		mailPatch
+		oidcPatch
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
@@ -191,6 +208,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	if err := body.mailPatch.validate(); err != nil {
 		return err
 	}
+	if err := body.oidcPatch.validate(); err != nil {
+		return err
+	}
 
 	var updated serverSettings
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
@@ -199,7 +219,8 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		// Mail settings and the public URL decide where reset mails go, the registration mode who
 		// may join: a stolen admin cookie must not change them without the password.
-		if body.RegistrationMode != nil || body.mailPatch.isChanging() {
+		// The OIDC provider decides who gets in, so it needs the password as well.
+		if body.RegistrationMode != nil || body.mailPatch.isChanging() || body.oidcPatch.isChanging() {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
@@ -242,7 +263,16 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		if err := body.mailPatch.store(r.Context(), tx, me.ID); err != nil {
 			return err
 		}
-		var err error
+		current, err := s.loadOIDCSettings(r.Context(), tx)
+		if err != nil {
+			return err
+		}
+		if err := body.oidcPatch.refuseEnvFields(current.EnvFields); err != nil {
+			return err
+		}
+		if err := body.oidcPatch.store(r.Context(), tx, me.ID); err != nil {
+			return err
+		}
 		updated, err = s.loadSettings(r.Context(), tx)
 		return err
 	})

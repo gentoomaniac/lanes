@@ -20,6 +20,8 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
 | `TLS_SELF_SIGNED` (`--tls-self-signed`) | `false` | Lanes serves HTTPS itself with a self-signed certificate; see [Serving HTTPS yourself](#serving-https-yourself) |
 | `TLS_CERT`, `TLS_KEY` | empty | Serve HTTPS with this certificate chain and private key (PEM files) instead |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | empty | Login with an OIDC provider (Keycloak, Authentik, Zitadel, ...); see [Single sign-on](#single-sign-on-oidc). The login button shows while the issuer, client id and `PUBLIC_URL` are set |
+| `OIDC_NAME`, `OIDC_SCOPES` | `SSO`, `openid email profile` | Name on the button ("Sign in with ...") and the scopes asked for |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
 | `METRICS_TOKEN` | empty | Bearer token that opens `GET /metrics` for Prometheus; without it the endpoint answers 404. See [Metrics](#metrics) |
 | `TRUSTED_PROXIES` | empty (the pod sets loopback) | Comma separated IP addresses and CIDR ranges of the reverse proxies in front of Lanes; their `X-Forwarded-For` is believed, so rate limits and logs see the real client; see [Client address](#client-address) |
@@ -53,6 +55,29 @@ failed attempts per account and 30 per client address (per /64 for IPv6) in 15 m
 password reset lets a locked-out owner back in at once. Sign-up allows 10 attempts per client
 address and hour. These limits are fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
 below.
+
+## Single sign-on (OIDC)
+
+Register Lanes at your provider as a confidential client with the
+authorization code flow, using the redirect address `PUBLIC_URL/api/auth/oidc/callback` (the
+server settings page shows it), then set the issuer (the address whose
+`/.well-known/openid-configuration` the provider serves), client id and client secret in the
+environment or in Server settings, tab Single sign-on. A value from the environment wins over
+one stored in the settings, field by field, and the page shows it as fixed. The secret is never
+shown again once stored. It needs `PUBLIC_URL`: without it the button stays away.
+Local email and password accounts keep working.
+
+- A person's account is found by the issuer and the provider's user id (`sub`). The first
+  time, an account without a password (one made by a provider login) with the same verified
+  email (`email_verified`) is linked; an account with a password is never linked silently,
+  because local sign-up does not verify email addresses and the account could belong to someone
+  who registered the address first. Its owner signs in with the password and clicks "Link" in
+  the profile instead. Otherwise a new account is created, under the registration mode (`open`;
+  `invite` needs an invite link, so people open it and use the button on the register page;
+  `admin` refuses). Only configure a provider you trust to verify addresses. The first account of
+  an instance is always made with a password.
+- Accounts made this way have no password; they can choose one in the profile (after confirming
+  by signing in at the provider again), and can unlink the provider only once they have.
 
 ## Public URL and HTTPS
 

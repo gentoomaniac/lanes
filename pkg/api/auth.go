@@ -112,7 +112,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 			if err != nil {
 				return err
 			}
-			if inviteTeamID, err = claimInvite(r.Context(), tx, mode, body.InviteToken); err != nil {
+			if inviteTeamID, err = claimInvite(r.Context(), tx, mode, inviteHash(body.InviteToken)); err != nil {
 				return err
 			}
 		}
@@ -151,6 +151,8 @@ type registrationInfo struct {
 	// DefaultColorTheme is the instance's colour theme for people who picked none; empty is the
 	// built-in Lanes theme. It is public so that the login page already wears it.
 	DefaultColorTheme string `json:"default_color_theme"`
+	// LoginProviders are the external providers the login page offers next to the password.
+	LoginProviders []loginProvider `json:"login_providers"`
 }
 
 // getRegistration tells the login and register pages how people can sign up and whether the
@@ -172,7 +174,11 @@ func (s *Server) getRegistration(w http.ResponseWriter, r *http.Request, _ *user
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, registrationInfo{Mode: mode, IsFirstAccount: isFirst, MailEnabled: mailConfig.isEnabled(), DefaultColorTheme: defaultColorTheme})
+	loginProviders, err := s.loginProviders(r.Context(), s.db)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, registrationInfo{Mode: mode, IsFirstAccount: isFirst, MailEnabled: mailConfig.isEnabled(), DefaultColorTheme: defaultColorTheme, LoginProviders: loginProviders})
 	return nil
 }
 
@@ -343,7 +349,7 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	var updated *user
 	err := s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
 		if newHash != nil {
-			if err := s.checkPasswordChange(r, tx, me.ID, body.CurrentPassword, *body.Password); err != nil {
+			if err := s.checkPasswordChange(r, tx, me, body.CurrentPassword, *body.Password); err != nil {
 				return err
 			}
 		}
@@ -384,7 +390,8 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 // checkPasswordChange runs inside the update's transaction with the user row locked, so an admin's
 // password reset or deactivation cannot slip in between the checks and the update. The session
 // must still exist: the reset deletes it.
-func (s *Server) checkPasswordChange(r *http.Request, tx pgx.Tx, userID, currentPassword, newPassword string) error {
+func (s *Server) checkPasswordChange(r *http.Request, tx pgx.Tx, me *user, currentPassword, newPassword string) error {
+	userID := me.ID
 	var currentHash string
 	err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated FOR NO KEY UPDATE`,
 		userID).Scan(&currentHash)
@@ -401,7 +408,14 @@ func (s *Server) checkPasswordChange(r *http.Request, tx pgx.Tx, userID, current
 	if !hasLiveSession {
 		return errUnauthorized
 	}
-	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(currentPassword)) != nil {
+	if currentHash == noPasswordHash {
+		// An account that signs in through a provider has no password to confirm. Its first
+		// password needs a fresh sign-in at the provider (sudo mode) instead: the session alone
+		// must not be enough to turn a stolen cookie into a lasting password login.
+		if err := requireSudoTx(r, tx, me); err != nil {
+			return err
+		}
+	} else if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(currentPassword)) != nil {
 		return newError(http.StatusForbidden, "current password is wrong")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(newPassword)) == nil {

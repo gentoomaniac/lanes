@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -59,10 +60,7 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return errUnauthorized
 	}
-	newSecret, err := newToken()
-	if err != nil {
-		return err
-	}
+	var newSecret string
 	var until, expires time.Time
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		var hash string
@@ -76,27 +74,7 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Password)) != nil {
 			return errWrongPassword
 		}
-		// Only the current secret opens the window. The row lock makes a logout that races this
-		// either come first (nothing is found and no cookie is set) or wait and delete the session
-		// under its previous secret.
-		var sessionKey []byte
-		err = tx.QueryRow(r.Context(),
-			`SELECT token_hash FROM sessions WHERE token_hash = $1 AND user_id = $2 AND expires_at > now() FOR UPDATE`,
-			hashToken(cookie.Value), me.ID).Scan(&sessionKey)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errUnauthorized
-		}
-		if err != nil {
-			return err
-		}
-		err = tx.QueryRow(r.Context(),
-			`UPDATE sessions SET prev_secret_hash = token_hash, prev_valid_until = now() + make_interval(secs => $3),
-			        token_hash = $4, sudo_until = now() + make_interval(secs => $5)
-			 WHERE token_hash = $1 AND user_id = $2 RETURNING sudo_until, expires_at`,
-			sessionKey, me.ID, sessionGrace.Seconds(), hashToken(newSecret), sudoWindow.Seconds()).Scan(&until, &expires)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errUnauthorized
-		}
+		newSecret, until, expires, err = openSudoWindow(r.Context(), tx, me.ID, cookie.Value)
 		return err
 	})
 	if err != nil {
@@ -105,6 +83,35 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 	s.setSessionCookie(w, newSecret, expires)
 	writeJSON(w, http.StatusOK, sudoResponse{SudoUntil: until})
 	return nil
+}
+
+// openSudoWindow opens the sudo window of the session the cookie value belongs to and replaces
+// the session's secret, which the caller sets as the new cookie. Only the current secret opens
+// the window. The row lock makes a logout that races this either come first (nothing is found
+// and no cookie is set) or wait and delete the session under its previous secret.
+func openSudoWindow(ctx context.Context, tx pgx.Tx, userID, cookieValue string) (newSecret string, until, expires time.Time, err error) {
+	if newSecret, err = newToken(); err != nil {
+		return "", time.Time{}, time.Time{}, err
+	}
+	var sessionKey []byte
+	err = tx.QueryRow(ctx,
+		`SELECT token_hash FROM sessions WHERE token_hash = $1 AND user_id = $2 AND expires_at > now() FOR UPDATE`,
+		hashToken(cookieValue), userID).Scan(&sessionKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", time.Time{}, time.Time{}, errUnauthorized
+	}
+	if err != nil {
+		return "", time.Time{}, time.Time{}, err
+	}
+	err = tx.QueryRow(ctx,
+		`UPDATE sessions SET prev_secret_hash = token_hash, prev_valid_until = now() + make_interval(secs => $3),
+		        token_hash = $4, sudo_until = now() + make_interval(secs => $5)
+		 WHERE token_hash = $1 AND user_id = $2 RETURNING sudo_until, expires_at`,
+		sessionKey, userID, sessionGrace.Seconds(), hashToken(newSecret), sudoWindow.Seconds()).Scan(&until, &expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", time.Time{}, time.Time{}, errUnauthorized
+	}
+	return newSecret, until, expires, err
 }
 
 // requireSudoTx fails with password_required unless the request's session confirmed the password

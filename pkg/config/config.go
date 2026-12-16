@@ -45,6 +45,13 @@ type Config struct {
 	TrelloAPIKey string `help:"Trello API key (a Power-Up key) for importing whole accounts from Trello." env:"TRELLO_API_KEY"`
 	PublicURL    string `help:"Address people reach Lanes at, e.g. https://lanes.example.com. Used in links in emails; an https address also makes the session cookie Secure." env:"PUBLIC_URL"`
 	MetricsToken string `help:"Bearer token that opens GET /metrics (Prometheus). Empty: the endpoint answers 404." env:"METRICS_TOKEN"`
+	// The OIDC settings win over the ones stored in the server settings, field by field: a value
+	// from the environment cannot be changed on the admin page.
+	OIDCIssuer       string `help:"Issuer address of the OIDC provider (its /.well-known/openid-configuration is read). Single sign-on needs the public URL too." env:"OIDC_ISSUER"`
+	OIDCClientID     string `help:"Client id Lanes has at the OIDC provider." env:"OIDC_CLIENT_ID"`
+	OIDCClientSecret string `help:"Client secret Lanes has at the OIDC provider." env:"OIDC_CLIENT_SECRET"`
+	OIDCName         string `help:"Name of the OIDC provider on the login button (Sign in with <name>)." env:"OIDC_NAME"`
+	OIDCScopes       string `help:"Scopes asked of the OIDC provider, separated by spaces; empty means openid email profile." env:"OIDC_SCOPES"`
 	// TrelloBaseURL replaces Trello's API address in tests (a fake server); it has no flag.
 	TrelloBaseURL string `kong:"-"`
 	// RegistrationOpen is the old switch: false means mode "admin". REGISTRATION_MODE wins.

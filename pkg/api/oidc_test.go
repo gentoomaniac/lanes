@@ -1,0 +1,770 @@
+package api_test
+
+import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gentoomaniac/lanes/pkg/config"
+)
+
+const (
+	fakeClientID     = "lanes-client"
+	fakeClientSecret = "super-secret-value"
+)
+
+// fakeIdP is a small OIDC provider: discovery, keys and a token endpoint that signs ID tokens
+// with a test key. The test plays the browser at the authorize step.
+type fakeIdP struct {
+	server *httptest.Server
+	key    *rsa.PrivateKey
+
+	mu    sync.Mutex
+	codes map[string]fakeCode
+}
+
+// fakeCode is what the token endpoint needs to answer a code: the login it belongs to and how
+// the test wants the ID token to look.
+type fakeCode struct {
+	nonce, challenge string
+	claims           map[string]any
+	key              *rsa.PrivateKey
+}
+
+func newFakeIdP(t *testing.T) *fakeIdP {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idp := &fakeIdP{key: key, codes: map[string]fakeCode{}}
+	mux := http.NewServeMux()
+	idp.server = httptest.NewServer(mux)
+	t.Cleanup(idp.server.Close)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                idp.server.URL,
+			"authorization_endpoint":                idp.server.URL + "/authorize",
+			"token_endpoint":                        idp.server.URL + "/token",
+			"jwks_uri":                              idp.server.URL + "/jwks",
+			"id_token_signing_alg_values_supported": []string{"RS256"},
+			"response_types_supported":              []string{"code"},
+			"subject_types_supported":               []string{"public"},
+		})
+	})
+	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]any{
+			"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "test",
+			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+		}}})
+	})
+	mux.HandleFunc("/token", idp.token)
+	return idp
+}
+
+func (idp *fakeIdP) token(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	// The client is checked before the code is used up: oauth2 retries with the other way of
+	// sending the credentials when the first is refused.
+	clientID, secret, hasBasic := r.BasicAuth()
+	if !hasBasic {
+		clientID, secret = r.Form.Get("client_id"), r.Form.Get("client_secret")
+	}
+	if clientID != fakeClientID || secret != fakeClientSecret {
+		http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
+		return
+	}
+	idp.mu.Lock()
+	code, ok := idp.codes[r.Form.Get("code")]
+	delete(idp.codes, r.Form.Get("code"))
+	idp.mu.Unlock()
+	sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+	if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != code.challenge {
+		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+		return
+	}
+	claims := map[string]any{
+		"iss": idp.server.URL, "aud": fakeClientID, "sub": "subject-1", "nonce": code.nonce,
+		"iat": time.Now().Unix(), "auth_time": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(),
+		"email": "person@example.com", "email_verified": true, "name": "Pat Person",
+	}
+	for name, value := range code.claims {
+		if value == nil {
+			delete(claims, name)
+		} else {
+			claims[name] = value
+		}
+	}
+	signer := idp.key
+	if code.key != nil {
+		signer = code.key
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "unused", "token_type": "Bearer", "id_token": signToken(signer, claims)})
+}
+
+func signToken(key *rsa.PrivateKey, claims map[string]any) string {
+	encode := func(v any) string {
+		raw, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(raw)
+	}
+	signingInput := encode(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "test"}) + "." + encode(claims)
+	sum := sha256.Sum256([]byte(signingInput))
+	signature, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature)
+}
+
+// oidcEnv is a Lanes server that trusts a fake provider.
+type oidcEnv struct {
+	*env
+	idp *fakeIdP
+}
+
+func newOIDCEnv(t *testing.T) *oidcEnv {
+	t.Helper()
+	idp := newFakeIdP(t)
+	e := newEnvWithConfig(t, config.Config{
+		RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test", OIDCIssuer: idp.server.URL, OIDCClientID: fakeClientID,
+		OIDCClientSecret: fakeClientSecret, OIDCName: "Test ID",
+	})
+	return &oidcEnv{env: e, idp: idp}
+}
+
+// loginOptions say what the test changes about a login.
+type loginOptions struct {
+	// query is added to the start request (next, invite).
+	query url.Values
+	// claims override or, as nil, remove claims of the ID token.
+	claims map[string]any
+	// key signs the ID token instead of the provider's key.
+	key *rsa.PrivateKey
+	// state replaces the state the callback is called with.
+	state string
+}
+
+// startLogin calls the start endpoint and plays the provider's authorize step: it takes the
+// parameters of the redirect and returns a code for them with the callback's address.
+func (e *oidcEnv) startLogin(t *testing.T, b *client, opts loginOptions) (callback string) {
+	t.Helper()
+	query := url.Values{"provider": {"oidc"}}
+	for name, values := range opts.query {
+		query[name] = values
+	}
+	resp, err := b.http.Get(b.url + "/api/auth/oidc/start?" + query.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("start: status %d", resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Location"), e.idp.server.URL+"/authorize?") {
+		return b.url + resp.Header.Get("Location") // refused before the provider: the login page
+	}
+	return e.authorize(t, b, resp.Header.Get("Location"), opts)
+}
+
+// authorize plays the provider's authorize step for the address Lanes sent the browser to: it
+// remembers the login's parameters and returns the callback address with a code for them.
+func (e *oidcEnv) authorize(t *testing.T, b *client, authURL string, opts loginOptions) string {
+	t.Helper()
+	location, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := location.Query()
+	if params.Get("code_challenge_method") != "S256" || params.Get("redirect_uri") != "http://lanes.test/api/auth/oidc/callback" ||
+		params.Get("client_id") != fakeClientID || params.Get("response_type") != "code" || !strings.Contains(params.Get("scope"), "openid") {
+		t.Fatalf("authorize request: %v", params)
+	}
+	codeBytes := make([]byte, 16)
+	_, _ = rand.Read(codeBytes)
+	code := base64.RawURLEncoding.EncodeToString(codeBytes)
+	e.idp.mu.Lock()
+	e.idp.codes[code] = fakeCode{nonce: params.Get("nonce"), challenge: params.Get("code_challenge"), claims: opts.claims, key: opts.key}
+	e.idp.mu.Unlock()
+	state := params.Get("state")
+	if opts.state != "" {
+		state = opts.state
+	}
+	return b.url + "/api/auth/oidc/callback?" + url.Values{"code": {code}, "state": {state}}.Encode()
+}
+
+// callback follows the callback address in the browser and returns where it was sent.
+func (e *oidcEnv) callback(t *testing.T, b *client, callback string) string {
+	t.Helper()
+	resp, err := b.http.Get(callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("callback: status %d", resp.StatusCode)
+	}
+	return resp.Header.Get("Location")
+}
+
+// startBound starts a link or a re-authentication of the logged-in client c and returns the
+// provider's address, or the status when Lanes refuses.
+func (e *oidcEnv) startBound(t *testing.T, c *client, path string) (authURL string, status int) {
+	t.Helper()
+	var out obj
+	status = c.do("POST", path, obj{"next": "/b/1"}, &out)
+	if status != http.StatusOK {
+		return "", status
+	}
+	return out["url"].(string), status
+}
+
+// signIn runs a whole login in the browser and returns where it was sent.
+func (e *oidcEnv) signIn(t *testing.T, b *client, opts loginOptions) string {
+	t.Helper()
+	callback := e.startLogin(t, b, opts)
+	if !strings.Contains(callback, "/api/auth/oidc/callback") {
+		return strings.TrimPrefix(callback, b.url)
+	}
+	return e.callback(t, b, callback)
+}
+
+func (e *oidcEnv) expectSignedIn(t *testing.T, b *client, location string) obj {
+	t.Helper()
+	if strings.Contains(location, "oidc_error") {
+		t.Fatalf("login failed: %s", location)
+	}
+	return b.expect(http.StatusOK, "GET", "/api/me", nil)
+}
+
+func (e *oidcEnv) expectRefused(t *testing.T, b *client, location, reason string) {
+	t.Helper()
+	if location != "/login?oidc_error="+reason {
+		t.Fatalf("redirected to %q, want the login page with %q", location, reason)
+	}
+	b.expectStatus(http.StatusUnauthorized, "GET", "/api/me", nil)
+}
+
+func TestOIDCLoginCreatesAnAccountOnce(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+
+	b := e.browser()
+	location := e.signIn(t, b, loginOptions{})
+	me := e.expectSignedIn(t, b, location)
+	if location != "/" || me["email"] != "person@example.com" || me["name"] != "Pat Person" || me["is_admin"] != false {
+		t.Fatalf("location %q, user %v", location, me)
+	}
+
+	again := e.browser()
+	secondLocation := e.signIn(t, again, loginOptions{claims: map[string]any{"email": "changed@example.com"}})
+	if got := e.expectSignedIn(t, again, secondLocation); got["id"] != me["id"] || got["email"] != "person@example.com" {
+		t.Fatalf("the subject, not the email, names the account: %v", got)
+	}
+
+	// The account has no password: the password login cannot match it, and it cannot unlink its only way in.
+	e.newClient().expectStatus(http.StatusUnauthorized, "POST", "/api/auth/login", obj{"email": "person@example.com", "password": "!"})
+	identities := b.expect(http.StatusOK, "GET", "/api/me/identities", nil)
+	if identities["has_password"] != false || len(identities["identities"].([]any)) != 1 {
+		t.Fatalf("identities: %v", identities)
+	}
+	b.expectStatus(http.StatusConflict, "DELETE", "/api/me/identities/oidc", nil)
+
+	// The sign-in opened the sudo window. Once it is over, the first password needs a fresh
+	// sign-in at the provider (re-authentication), not just the session.
+	e.endSudo()
+	b.expectStatus(http.StatusForbidden, "PATCH", "/api/me", obj{"password": "my-new-password"})
+	staleAuth := map[string]any{"auth_time": time.Now().Add(-time.Hour).Unix()}
+	authURL, _ := e.startBound(t, b, "/api/me/sudo/oidc")
+	if location := e.callback(t, b, e.authorize(t, b, authURL, loginOptions{claims: staleAuth})); location != "/b/1?oidc_error=failed" {
+		t.Fatalf("a stale sign-in redirected to %q", location)
+	}
+	authURL, _ = e.startBound(t, b, "/api/me/sudo/oidc")
+	params, _ := url.Parse(authURL)
+	if params.Query().Get("prompt") != "login" || params.Query().Get("max_age") != "0" {
+		t.Fatalf("the re-authentication must ask for a fresh sign-in: %v", params.Query())
+	}
+	if location := e.callback(t, b, e.authorize(t, b, authURL, loginOptions{})); location != "/b/1" {
+		t.Fatalf("re-authentication redirected to %q", location)
+	}
+	b.expect(http.StatusOK, "PATCH", "/api/me", obj{"password": "my-new-password"})
+	e.newClient().expect(http.StatusOK, "POST", "/api/auth/login", obj{"email": "person@example.com", "password": "my-new-password"})
+	b.expectStatus(http.StatusNoContent, "DELETE", "/api/me/identities/oidc", nil)
+}
+
+func TestOIDCNewAccountsFollowTheRegistrationMode(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	admin := e.register("admin")
+	team := admin.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"})
+	invite := admin.expect(http.StatusCreated, "POST", "/api/invites", obj{"team_id": id(team)})
+
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"registration_mode": "admin"})
+	b := e.browser()
+	e.expectRefused(t, b, e.signIn(t, b, loginOptions{}), "closed")
+
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"registration_mode": "invite"})
+	b = e.browser()
+	e.expectRefused(t, b, e.signIn(t, b, loginOptions{}), "closed")
+	b = e.browser()
+	e.expectRefused(t, b, e.signIn(t, b, loginOptions{query: url.Values{"invite": {"not-a-token"}}}), "closed")
+
+	b = e.browser()
+	location := e.signIn(t, b, loginOptions{query: url.Values{"invite": {invite["token"].(string)}}})
+	me := e.expectSignedIn(t, b, location)
+	members := admin.expect(http.StatusOK, "GET", "/api/teams/"+id(team), nil)["members"].([]any)
+	if len(members) != 2 || me["email"] != "person@example.com" {
+		t.Fatalf("the invite adds the new account to its team: %v", members)
+	}
+
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"registration_mode": "open"})
+	b = e.browser()
+	e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"sub": "subject-2", "email": "second@example.com"}}))
+}
+
+func TestOIDCNeverMakesTheFirstAccount(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	b := e.browser()
+	e.expectRefused(t, b, e.signIn(t, b, loginOptions{}), "first_account")
+}
+
+func TestOIDCNeverLinksIntoAnAccountWithAPassword(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+	e.register("alice")
+
+	// Anybody can register an address first, so the verified email of the real owner must not
+	// hand them the account and its password.
+	b := e.browser()
+	e.expectRefused(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"email": "ALICE@example.com"}}), "link_required")
+	var identities, users int
+	_ = e.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM external_identities), (SELECT count(*) FROM users)`).Scan(&identities, &users)
+	if identities != 0 || users != 2 {
+		t.Fatalf("%d identities and %d users after the refused login", identities, users)
+	}
+	e.login("alice") // the password still works
+
+	for _, unverified := range []map[string]any{
+		{"email": "alice@example.com", "email_verified": false},
+		{"email": "alice@example.com", "email_verified": nil},
+		{"email": "alice@example.com", "email_verified": "false"},
+		{"email": nil},
+	} {
+		b := e.browser()
+		e.expectRefused(t, b, e.signIn(t, b, loginOptions{claims: unverified}), "unverified")
+	}
+}
+
+func TestOIDCLinksByVerifiedEmailIntoAnAccountWithoutAPassword(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+	if _, err := e.pool.Exec(t.Context(), `INSERT INTO users (id, email, name, password_hash) VALUES (gen_random_uuid(), 'nopass@example.com', 'No Pass', '!')`); err != nil {
+		t.Fatal(err)
+	}
+	b := e.browser()
+	me := e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"email": "nopass@example.com"}}))
+	if me["name"] != "No Pass" {
+		t.Fatalf("expected the existing account, got %v", me)
+	}
+	// Another subject with the same verified email is a different person at the provider.
+	b = e.browser()
+	e.expectRefused(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"sub": "subject-2", "email": "nopass@example.com"}}), "failed")
+}
+
+func TestOIDCLinkFromTheProfile(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+	alice := e.register("alice")
+	alice.noRedirects()
+	bob := e.register("bob")
+	bob.noRedirects()
+
+	// Linking needs the password confirmed, and starts only for the session's own user.
+	e.endSudo()
+	if _, status := e.startBound(t, alice, "/api/me/identities/oidc/link"); status != http.StatusForbidden {
+		t.Fatalf("link without sudo: status %d", status)
+	}
+	alice.expect(http.StatusOK, "POST", "/api/me/sudo", obj{"password": alice.password})
+	bob.expect(http.StatusOK, "POST", "/api/me/sudo", obj{"password": bob.password})
+	authURL, status := e.startBound(t, alice, "/api/me/identities/oidc/link")
+	if status != http.StatusOK {
+		t.Fatalf("link start: status %d", status)
+	}
+	if params, _ := url.Parse(authURL); params.Query().Get("prompt") != "" {
+		t.Fatalf("linking does not need a fresh sign-in: %v", params.Query())
+	}
+	callback := e.authorize(t, alice, authURL, loginOptions{claims: map[string]any{"email": "someone-else@example.org"}})
+
+	// Another browser cannot finish alice's link: the cookie that binds it is alice's.
+	if got := e.callback(t, e.browser(), callback); got != "/login?oidc_error=failed" {
+		t.Fatalf("callback in another browser: %q", got)
+	}
+	authURL, _ = e.startBound(t, alice, "/api/me/identities/oidc/link")
+	callback = e.authorize(t, alice, authURL, loginOptions{claims: map[string]any{"email": "someone-else@example.org"}})
+	if got := e.callback(t, alice, callback); got != "/b/1?oidc_notice=linked" {
+		t.Fatalf("link redirected to %q", got)
+	}
+	identities := alice.expect(http.StatusOK, "GET", "/api/me/identities", nil)
+	if len(identities["identities"].([]any)) != 1 || identities["has_password"] != true {
+		t.Fatalf("identities: %v", identities)
+	}
+
+	// The link works whatever the email says: signing in now gives alice's account.
+	b := e.browser()
+	if me := e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"email": "someone-else@example.org"}})); me["id"] != alice.id {
+		t.Fatalf("signed in as %v", me)
+	}
+
+	// A subject linked to alice cannot be linked to bob.
+	authURL, _ = e.startBound(t, bob, "/api/me/identities/oidc/link")
+	if got := e.callback(t, bob, e.authorize(t, bob, authURL, loginOptions{})); got != "/b/1?oidc_error=already_linked" {
+		t.Fatalf("linking a taken subject redirected to %q", got)
+	}
+
+	// A link whose session ended meanwhile does nothing.
+	carol := e.register("carol")
+	carol.noRedirects()
+	authURL, _ = e.startBound(t, carol, "/api/me/identities/oidc/link")
+	callback = e.authorize(t, carol, authURL, loginOptions{claims: map[string]any{"sub": "subject-carol"}})
+	carol.expectStatus(http.StatusNoContent, "POST", "/api/auth/logout", nil)
+	if got := e.callback(t, carol, callback); got != "/b/1?oidc_error=failed" {
+		t.Fatalf("link after logout redirected to %q", got)
+	}
+	var linked int
+	_ = e.pool.QueryRow(t.Context(), `SELECT count(*) FROM external_identities WHERE subject = 'subject-carol'`).Scan(&linked)
+	if linked != 0 {
+		t.Fatal("an identity was linked to a logged-out session")
+	}
+}
+
+func TestOIDCUnlinkWithAPassword(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+	alice := e.register("alice")
+	alice.noRedirects()
+	authURL, _ := e.startBound(t, alice, "/api/me/identities/oidc/link")
+	e.callback(t, alice, e.authorize(t, alice, authURL, loginOptions{}))
+
+	alice.expectStatus(http.StatusNotFound, "DELETE", "/api/me/identities/other", nil)
+	alice.expectStatus(http.StatusNoContent, "DELETE", "/api/me/identities/oidc", nil)
+	if got := alice.expect(http.StatusOK, "GET", "/api/me/identities", nil); len(got["identities"].([]any)) != 0 {
+		t.Fatalf("identities after unlinking: %v", got)
+	}
+}
+
+func TestOIDCIdentitiesBelongToTheirIssuer(t *testing.T) {
+	t.Parallel()
+	first, second := newFakeIdP(t), newFakeIdP(t)
+	e := &oidcEnv{env: newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"}), idp: first}
+	admin := e.register("admin")
+	setIssuer := func(idp *fakeIdP) {
+		admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"oidc_issuer": idp.server.URL, "oidc_client_id": fakeClientID, "oidc_client_secret": fakeClientSecret})
+		e.idp = idp
+	}
+
+	setIssuer(first)
+	b := e.browser()
+	me := e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{}))
+
+	// The same subject at another issuer is another person, not the same account.
+	setIssuer(second)
+	b = e.browser()
+	other := e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"email": "other@example.com"}}))
+	if other["id"] == me["id"] {
+		t.Fatal("the subject of another issuer logged in as the account of the first")
+	}
+
+	setIssuer(first)
+	b = e.browser()
+	if again := e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{})); again["id"] != me["id"] {
+		t.Fatalf("back at the first issuer: %v", again)
+	}
+}
+
+func TestOIDCRefusesInvalidLogins(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, opts := range map[string]loginOptions{
+		"wrong state":    {state: "made-up"},
+		"wrong nonce":    {claims: map[string]any{"nonce": "another"}},
+		"missing nonce":  {claims: map[string]any{"nonce": nil}},
+		"wrong audience": {claims: map[string]any{"aud": "someone-else"}},
+		"wrong issuer":   {claims: map[string]any{"iss": "https://evil.example"}},
+		"expired":        {claims: map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}},
+		"no subject":     {claims: map[string]any{"sub": nil}},
+		"foreign key":    {key: otherKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := e.browser()
+			e.expectRefused(t, b, e.signIn(t, b, opts), "failed")
+		})
+	}
+
+	t.Run("callback without a login", func(t *testing.T) {
+		b := e.browser()
+		callback := e.startLogin(t, e.browser(), loginOptions{})
+		resp, err := b.http.Get(callback) // another browser: it has no cookie
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Location"); got != "/login?oidc_error=failed" {
+			t.Fatalf("redirected to %q", got)
+		}
+	})
+
+	t.Run("a login works once", func(t *testing.T) {
+		b := e.browser()
+		callback := e.startLogin(t, b, loginOptions{})
+		for i, want := range []string{"/", "/login?oidc_error=failed"} {
+			resp, err := b.http.Get(callback)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if got := resp.Header.Get("Location"); got != want {
+				t.Fatalf("attempt %d redirected to %q, want %q", i, got, want)
+			}
+		}
+	})
+
+	t.Run("the provider reports an error", func(t *testing.T) {
+		b := e.browser()
+		e.startLogin(t, b, loginOptions{})
+		resp, err := b.http.Get(b.url + "/api/auth/oidc/callback?error=access_denied&state=x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Location"); got != "/login?oidc_error=failed" {
+			t.Fatalf("redirected to %q", got)
+		}
+	})
+}
+
+func TestOIDCRefusesDeactivatedAccounts(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	admin := e.register("admin")
+
+	b := e.browser()
+	e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"email": "alice@example.com"}}))
+	var aliceID string
+	_ = e.pool.QueryRow(t.Context(), `SELECT id FROM users WHERE email = 'alice@example.com'`).Scan(&aliceID)
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/users/"+aliceID, obj{"deactivated": true})
+
+	b = e.browser()
+	e.expectRefused(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"email": "alice@example.com"}}), "deactivated")
+
+	// Not by a new identity with the same verified email either.
+	b = e.browser()
+	e.expectRefused(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"sub": "subject-2", "email": "alice@example.com"}}), "deactivated")
+}
+
+func TestOIDCNextIsASamePath(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+	for next, want := range map[string]string{
+		"/b/123?x=1":         "/b/123?x=1",
+		"//evil.example":     "/",
+		"https://evil.test/": "/",
+		`/\evil.example`:     "/",
+		"b/123":              "/",
+		"":                   "/",
+	} {
+		b := e.browser()
+		location := e.signIn(t, b, loginOptions{query: url.Values{"next": {next}}})
+		if location != want {
+			t.Errorf("next %q: redirected to %q, want %q", next, location, want)
+		}
+	}
+}
+
+func TestOIDCSettingsNeverShowTheSecret(t *testing.T) {
+	t.Parallel()
+	idp := newFakeIdP(t)
+	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"})
+	admin := e.register("admin")
+
+	secret := "stored-" + fakeClientSecret
+	patched := admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{
+		"oidc_issuer": idp.server.URL, "oidc_client_id": fakeClientID, "oidc_client_secret": secret, "oidc_name": "Corp",
+	})
+	if patched["oidc_client_secret_set"] != true || patched["oidc_enabled"] != true || patched["oidc_name"] != "Corp" ||
+		patched["oidc_redirect_url"] != "http://lanes.test/api/auth/oidc/callback" || patched["oidc_scopes"] != "openid email profile" {
+		t.Fatalf("settings: %v", patched)
+	}
+	var raw strings.Builder
+	for _, body := range []obj{patched, admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil), e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil)} {
+		encoded, _ := json.Marshal(body)
+		raw.Write(encoded)
+	}
+	if strings.Contains(raw.String(), secret) {
+		t.Fatal("the client secret was sent back")
+	}
+	providers := e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil)["login_providers"].([]any)
+	if len(providers) != 1 || providers[0].(obj)["name"] != "Corp" {
+		t.Fatalf("login providers: %v", providers)
+	}
+
+	cleared := admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"oidc_client_secret": ""})
+	if cleared["oidc_client_secret_set"] != false {
+		t.Fatalf("settings: %v", cleared)
+	}
+	admin.expectStatus(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"oidc_scopes": "email"})
+	admin.expectStatus(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"oidc_issuer": "ftp://id.example"})
+	e.endSudo()
+	admin.expectStatus(http.StatusForbidden, "PATCH", "/api/admin/settings", obj{"oidc_name": "Other"})
+}
+
+func TestOIDCEnvironmentWinsOverStoredSettings(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	admin := e.register("admin")
+
+	settings := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)
+	if settings["oidc_client_secret_set"] != true || settings["oidc_name"] != "Test ID" || len(settings["oidc_env_fields"].([]any)) != 4 {
+		t.Fatalf("settings: %v", settings)
+	}
+	admin.expectStatus(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"oidc_issuer": "https://other.example"})
+	admin.expectStatus(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"oidc_client_secret": "x"})
+	admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"oidc_scopes": "openid email"})
+}
+
+func TestOIDCIsOffWithoutAPublicURL(t *testing.T) {
+	t.Parallel()
+	idp := newFakeIdP(t)
+	e := newEnvWithConfig(t, config.Config{OIDCIssuer: idp.server.URL, OIDCClientID: fakeClientID})
+	e.register("admin")
+	anyone := e.browser()
+	if providers := anyone.expect(http.StatusOK, "GET", "/api/auth/registration", nil)["login_providers"].([]any); len(providers) != 0 {
+		t.Fatalf("login providers: %v", providers)
+	}
+	resp, err := anyone.http.Get(anyone.url + "/api/auth/oidc/start?provider=oidc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("Location"); got != "/login?oidc_error=unavailable" {
+		t.Fatalf("redirected to %q", got)
+	}
+}
+
+// browser is a client that does not follow redirects, so that a test sees each of them.
+func (e *env) browser() *client {
+	c := e.newClient()
+	c.noRedirects()
+	return c
+}
+
+func (c *client) noRedirects() {
+	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+}
+
+func TestOIDCRequestsAreLimitedPerAddress(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	b := e.browser()
+	var last string
+	for range 61 {
+		resp, err := b.http.Get(b.url + "/api/auth/oidc/start?provider=oidc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		last = resp.Header.Get("Location")
+	}
+	if last != "/login?oidc_error=limited" {
+		t.Fatalf("the 61st request was sent to %q", last)
+	}
+}
+
+func TestOIDCLoginOpensSudoOnlyAfterAFreshSignIn(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+	mintToken := func(b *client) int {
+		return b.do("POST", "/api/me/tokens", obj{"name": "test"}, nil)
+	}
+
+	b := e.browser()
+	e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{}))
+	if status := mintToken(b); status != http.StatusCreated {
+		t.Fatalf("a fresh sign-in gives sudo mode: status %d", status)
+	}
+
+	for name, authTime := range map[string]any{
+		"old":     time.Now().Add(-time.Hour).Unix(),
+		"missing": nil,
+		"future":  time.Now().Add(time.Hour).Unix(),
+	} {
+		b := e.browser()
+		e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{claims: map[string]any{"auth_time": authTime}}))
+		if status := mintToken(b); status != http.StatusForbidden {
+			t.Errorf("%s auth_time: status %d, want 403 password_required", name, status)
+		}
+		// Neither does a re-authentication accept it.
+		authURL, _ := e.startBound(t, b, "/api/me/sudo/oidc")
+		if got := e.callback(t, b, e.authorize(t, b, authURL, loginOptions{claims: map[string]any{"auth_time": authTime}})); got != "/b/1?oidc_error=failed" {
+			t.Errorf("%s auth_time: re-authentication redirected to %q", name, got)
+		}
+	}
+}
+
+func TestOIDCRefusesALoginStartedUnderOtherSettings(t *testing.T) {
+	t.Parallel()
+	first, second := newFakeIdP(t), newFakeIdP(t)
+	e := &oidcEnv{env: newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"}), idp: first}
+	admin := e.register("admin")
+	configure := func(idp *fakeIdP, clientID string) {
+		admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"oidc_issuer": idp.server.URL, "oidc_client_id": clientID, "oidc_client_secret": fakeClientSecret})
+	}
+	configure(first, fakeClientID)
+
+	// The row says which issuer and client the login started with.
+	b := e.browser()
+	callback := e.startLogin(t, b, loginOptions{})
+	if _, err := e.pool.Exec(t.Context(), `UPDATE oidc_logins SET issuer = 'https://old-provider.example'`); err != nil {
+		t.Fatal(err)
+	}
+	e.expectRefused(t, b, e.callback(t, b, callback), "unavailable")
+	b = e.browser()
+	callback = e.startLogin(t, b, loginOptions{})
+	if _, err := e.pool.Exec(t.Context(), `UPDATE oidc_logins SET client_id = 'another-client'`); err != nil {
+		t.Fatal(err)
+	}
+	e.expectRefused(t, b, e.callback(t, b, callback), "unavailable")
+
+	// Changing the settings drops the logins on their way.
+	b = e.browser()
+	callback = e.startLogin(t, b, loginOptions{})
+	configure(second, fakeClientID)
+	var pending int
+	_ = e.pool.QueryRow(t.Context(), `SELECT count(*) FROM oidc_logins`).Scan(&pending)
+	if pending != 0 {
+		t.Fatalf("%d logins left after the settings changed", pending)
+	}
+	e.expectRefused(t, b, e.callback(t, b, callback), "failed")
+}
