@@ -18,6 +18,7 @@ func typeNamed(t *testing.T, types []obj, name string) obj {
 }
 
 func TestSeededLinkTypes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("admin")
 
@@ -37,6 +38,7 @@ func TestSeededLinkTypes(t *testing.T) {
 }
 
 func TestLinkTypePermissions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("admin")
 	ada := e.register("ada")
@@ -76,6 +78,7 @@ func TestLinkTypePermissions(t *testing.T) {
 }
 
 func TestLinkTypeValidation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("admin")
 

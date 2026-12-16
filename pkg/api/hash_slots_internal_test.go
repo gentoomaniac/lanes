@@ -7,6 +7,7 @@ import (
 )
 
 func TestHashSlotsRunOutQuickly(t *testing.T) {
+	t.Parallel()
 	s := &Server{hashSlots: make(chan struct{}, 1), hashSlotWait: 20 * time.Millisecond}
 	release, err := s.acquireHashSlot(t.Context())
 	if err != nil {

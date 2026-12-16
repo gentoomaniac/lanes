@@ -10,6 +10,7 @@ import (
 )
 
 func TestWriteErrorAsksToRetryForDeadlocksAndTimeouts(t *testing.T) {
+	t.Parallel()
 	for name, code := range map[string]string{"deadlock": "40P01", "lock timeout": "55P03", "statement timeout": "57014"} {
 		recorder := httptest.NewRecorder()
 		// Wrapped, as the errors that come out of a transaction callback are.

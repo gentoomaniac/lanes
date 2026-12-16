@@ -32,6 +32,7 @@ func (b *demotingBody) Read(p []byte) (int, error) {
 // TestCommentWritesCheckAccessAfterTheBodyIsRead: patching a comment authorizes first and reads
 // the body afterwards; an editor demoted in between must get 403 and change nothing.
 func TestCommentWritesCheckAccessAfterTheBodyIsRead(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	s := &Server{db: pool}
 	ctx := t.Context()
@@ -72,6 +73,7 @@ func TestCommentWritesCheckAccessAfterTheBodyIsRead(t *testing.T) {
 // records that the user may read that board; revoking it before the board is locked fails the
 // lock with 404.
 func TestReadAccessToTheLinkTargetIsCheckedAgainUnderItsLock(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	s := &Server{db: pool}
 	ctx := t.Context()
@@ -112,6 +114,7 @@ func mustScan(t *testing.T, pool *pgxpool.Pool, sql string, into ...any) {
 
 // TestCreatingAListChecksAccessAfterTheBodyIsRead: the same for a create handler.
 func TestCreatingAListChecksAccessAfterTheBodyIsRead(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	s := &Server{db: pool}
 	ctx := t.Context()

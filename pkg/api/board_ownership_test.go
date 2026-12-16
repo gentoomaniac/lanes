@@ -6,6 +6,7 @@ import (
 )
 
 func TestOwnerTransfersTheBoardToAnAccountOrATeam(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob, cy, eve := e.register("ada"), e.register("bob"), e.register("cy"), e.register("eve")
 	crew := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
@@ -63,6 +64,7 @@ func TestOwnerTransfersTheBoardToAnAccountOrATeam(t *testing.T) {
 }
 
 func TestTransferToADeactivatedAccountIsRefused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	boardID := createBoard(ada, obj{"title": "Roadmap"})

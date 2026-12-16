@@ -47,6 +47,7 @@ func (f secretFixture) summary(c *client, card string) obj {
 }
 
 func TestBlockedCountsCardsTheReaderCannotRead(t *testing.T) {
+	t.Parallel()
 	f := newSecretFixture(t)
 
 	for name, c := range map[string]*client{"ada": f.ada, "bob": f.bob} {
@@ -70,6 +71,7 @@ func TestBlockedCountsCardsTheReaderCannotRead(t *testing.T) {
 }
 
 func TestBlockingCountsCardsTheReaderCannotRead(t *testing.T) {
+	t.Parallel()
 	f := newSecretFixture(t)
 	blocker := addCardTo(f.ada, f.openBoard, "Blocker")
 	f.ada.expect(http.StatusCreated, "POST", "/api/cards/"+blocker+"/links",
@@ -85,6 +87,7 @@ func TestBlockingCountsCardsTheReaderCannotRead(t *testing.T) {
 }
 
 func TestLinkTypeCountsOnlyShowWhatTheViewerMayKnow(t *testing.T) {
+	t.Parallel()
 	f := newSecretFixture(t)
 	countOf := func(c *client, path string) float64 {
 		return typeNamed(t, c.expectList(http.StatusOK, "GET", path, nil), "blocks")["link_count"].(float64)
@@ -107,6 +110,7 @@ func TestLinkTypeCountsOnlyShowWhatTheViewerMayKnow(t *testing.T) {
 }
 
 func TestAnonymousCannotProbeCardIds(t *testing.T) {
+	t.Parallel()
 	f := newSecretFixture(t)
 	anonymous := f.e.newClient()
 	missing := "00000000-0000-4000-8000-000000000000"
@@ -120,6 +124,7 @@ func TestAnonymousCannotProbeCardIds(t *testing.T) {
 }
 
 func TestTooLongBlockingChainIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(newEnv(t))
 	head, tail := f.addCard(f.todo, "head"), f.addCard(f.todo, "tail")
 	// One blocking chain of more cards than the cycle check is willing to walk, built directly.

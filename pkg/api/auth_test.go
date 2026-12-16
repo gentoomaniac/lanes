@@ -11,6 +11,7 @@ import (
 )
 
 func TestRegisterLoginLogout(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	first := e.newClient()
 
@@ -43,6 +44,7 @@ func TestRegisterLoginLogout(t *testing.T) {
 }
 
 func TestSessionCookieAttributes(t *testing.T) {
+	t.Parallel()
 	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, CookieSecure: true})
 	c := e.newClient()
 
@@ -63,6 +65,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 }
 
 func TestRegistrationClosedStillAllowsFirstUser(t *testing.T) {
+	t.Parallel()
 	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationAdmin})
 
 	e.newClient().expect(http.StatusCreated, "POST", "/api/auth/register",
@@ -72,6 +75,7 @@ func TestRegistrationClosedStillAllowsFirstUser(t *testing.T) {
 }
 
 func TestMutationsNeedCSRFHeader(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := e.newClient()
 	body := obj{"email": "ada@example.com", "name": "Ada", "password": "correct horse"}
@@ -86,6 +90,7 @@ func TestMutationsNeedCSRFHeader(t *testing.T) {
 }
 
 func TestProfileUpdate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := e.register("ada")
 
@@ -102,6 +107,7 @@ func TestProfileUpdate(t *testing.T) {
 }
 
 func TestUserSearch(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	e.register("bob")
@@ -114,6 +120,7 @@ func TestUserSearch(t *testing.T) {
 }
 
 func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	laptop := e.register("ada")
 	phone := e.newClient()
@@ -127,6 +134,7 @@ func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
 
 // The other tests hash with bcrypt.MinCost to stay fast; this one keeps the production cost covered.
 func TestPasswordsAreHashedWithTheProductionCost(t *testing.T) {
+	t.Parallel()
 	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen}, api.Options{})
 	c := e.newClient()
 	c.expect(http.StatusCreated, "POST", "/api/auth/register",

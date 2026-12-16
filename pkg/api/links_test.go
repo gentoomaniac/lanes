@@ -56,6 +56,7 @@ func (f linkFixture) cardSummary(card string) obj {
 }
 
 func TestLinkIsOneRowSeenFromBothEnds(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(newEnv(t))
 	a, b, c := f.addCard(f.todo, "A"), f.addCard(f.todo, "B"), f.addCard(f.todo, "C")
 
@@ -89,6 +90,7 @@ func TestLinkIsOneRowSeenFromBothEnds(t *testing.T) {
 }
 
 func TestSymmetricLinkExistsOnlyOnce(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(newEnv(t))
 	a, b := f.addCard(f.todo, "A"), f.addCard(f.todo, "B")
 
@@ -111,6 +113,7 @@ func TestSymmetricLinkExistsOnlyOnce(t *testing.T) {
 }
 
 func TestBlockingLinksCannotFormACycle(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(newEnv(t))
 	a, b, c, d := f.addCard(f.todo, "A"), f.addCard(f.todo, "B"), f.addCard(f.todo, "C"), f.addCard(f.todo, "D")
 	f.link(a, "blocks", b, "outward")
@@ -132,6 +135,7 @@ func TestBlockingLinksCannotFormACycle(t *testing.T) {
 }
 
 func TestBlockedFollowsTheDoneStateOfTheBlocker(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(newEnv(t))
 	blocker, blocked := f.addCard(f.todo, "blocker"), f.addCard(f.todo, "blocked")
 	other := f.addCard(f.todo, "other")
@@ -189,6 +193,7 @@ func TestBlockedFollowsTheDoneStateOfTheBlocker(t *testing.T) {
 }
 
 func TestHiddenCardPlaceholderNeverLeaksTheCard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -234,6 +239,7 @@ func TestHiddenCardPlaceholderNeverLeaksTheCard(t *testing.T) {
 }
 
 func TestLinkPermissions(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(newEnv(t))
 	observer, outsider := f.e.register("observer"), f.e.register("outsider")
 	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": observer.id, "role": "viewer"})
@@ -258,6 +264,7 @@ func TestLinkPermissions(t *testing.T) {
 }
 
 func TestBoardLinkTypesOnlyLinkCardsOfTheirBoard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newLinkFixture(e)
 	otherBoard := createBoard(f.owner, obj{"title": "Other"})
@@ -284,6 +291,7 @@ func TestBoardLinkTypesOnlyLinkCardsOfTheirBoard(t *testing.T) {
 }
 
 func TestDeletingALinkTypeInUseNeedsMoveTo(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newLinkFixture(e)
 	a, b, c := f.addCard(f.todo, "A"), f.addCard(f.todo, "B"), f.addCard(f.todo, "C")
@@ -315,6 +323,7 @@ func TestDeletingALinkTypeInUseNeedsMoveTo(t *testing.T) {
 }
 
 func TestLinkChangesAreSentToTheBoardsOfBothCards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newLinkFixture(e)
 	otherBoard := createBoard(f.owner, obj{"title": "Other"})

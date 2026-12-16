@@ -92,6 +92,7 @@ func waitForImport(t *testing.T, c *client) obj {
 }
 
 func TestAccountImportOfSeveralBoardsWithMappingAndFiles(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("a download left Trello: %s", r.URL)
@@ -191,6 +192,7 @@ func toStrings(value any) []string {
 }
 
 func TestAccountImportOneFailingBoardDoesNotStopTheOthers(t *testing.T) {
+	t.Parallel()
 	_, fake, ada := connectedFixture(t)
 	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Second"), "http://127.0.0.1:1")
 	// The first board is not served at all: Trello answers 404 for it.
@@ -209,6 +211,7 @@ func TestAccountImportOneFailingBoardDoesNotStopTheOthers(t *testing.T) {
 }
 
 func TestAccountImportAllowsOneRunningImportPerUser(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	release := make(chan struct{})
 	board := fakeBoard(fakeBoardOne, "Slow board")
@@ -238,6 +241,7 @@ func TestAccountImportAllowsOneRunningImportPerUser(t *testing.T) {
 }
 
 func TestAccountImportNeedsAValidRequestAndAConnection(t *testing.T) {
+	t.Parallel()
 	e, _, ada := connectedFixture(t)
 	other := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
 
@@ -258,6 +262,7 @@ func TestAccountImportNeedsAValidRequestAndAConnection(t *testing.T) {
 }
 
 func TestAccountImportOfAnotherUserIsInvisible(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Mine"), "http://127.0.0.1:1")
 	started := ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})
@@ -272,6 +277,7 @@ func TestAccountImportOfAnotherUserIsInvisible(t *testing.T) {
 }
 
 func TestAbandonedImportsAreFailedButLiveOnesAreNot(t *testing.T) {
+	t.Parallel()
 	e, _, ada := connectedFixture(t)
 	bob := e.register("bob")
 	// A staged file that nobody took over: the reaper has to delete it.

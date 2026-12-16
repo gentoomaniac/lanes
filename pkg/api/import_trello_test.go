@@ -70,6 +70,7 @@ const (
 )
 
 func TestTrelloPreviewSuggestsUsersAndCountsWhatWillBeImported(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	e.register("bobbuilder")
@@ -103,6 +104,7 @@ func TestTrelloPreviewSuggestsUsersAndCountsWhatWillBeImported(t *testing.T) {
 }
 
 func TestTrelloImportCreatesTheBoardWithEverything(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -159,6 +161,7 @@ func TestTrelloImportCreatesTheBoardWithEverything(t *testing.T) {
 }
 
 func TestTrelloImportIntoATeam(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -185,6 +188,7 @@ func TestTrelloImportIntoATeam(t *testing.T) {
 }
 
 func TestTrelloImportRejectsBadRequests(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	export := trelloFixture(t, "board.json")

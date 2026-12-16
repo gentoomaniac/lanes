@@ -40,6 +40,7 @@ func waitForStatus(t *testing.T, c *client, status string) obj {
 }
 
 func TestImportsBeyondTheWorkerLimitWaitInOrderAndCanBeCancelled(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "Slow board"))
 	request := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
@@ -79,6 +80,7 @@ func TestImportsBeyondTheWorkerLimitWaitInOrderAndCanBeCancelled(t *testing.T) {
 }
 
 func TestStartingImportsIsRateLimitedPerUser(t *testing.T) {
+	t.Parallel()
 	_, fake, ada := connectedFixture(t)
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
 	request := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
@@ -95,6 +97,7 @@ func TestStartingImportsIsRateLimitedPerUser(t *testing.T) {
 }
 
 func TestRunningImportStopsAfterTheBoardWhenCancelled(t *testing.T) {
+	t.Parallel()
 	_, fake, ada := connectedFixture(t)
 	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "First"))
 	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Second"), "http://127.0.0.1:1")
@@ -117,6 +120,7 @@ func TestRunningImportStopsAfterTheBoardWhenCancelled(t *testing.T) {
 }
 
 func TestImportStopsWhenTheConnectionEnds(t *testing.T) {
+	t.Parallel()
 	_, fake, ada := connectedFixture(t)
 	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "First"))
 	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Second"), "http://127.0.0.1:1")
@@ -139,6 +143,7 @@ func TestImportStopsWhenTheConnectionEnds(t *testing.T) {
 }
 
 func TestDownloadsStopAtTheImportBudget(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t, trelloDownloadLimits(12, 1<<30))
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
 
@@ -157,6 +162,7 @@ func TestDownloadsStopAtTheImportBudget(t *testing.T) {
 }
 
 func TestAFileThatLiesAboutItsSizeIsCutAndCounted(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
 
@@ -185,6 +191,7 @@ func dayUsed(t *testing.T, e *env) int64 {
 }
 
 func TestConcurrentReservationsNeverExceedTheDailyBudget(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const dailyBudget = 100
 	const attempts, size = 60, 7
@@ -209,6 +216,7 @@ func TestConcurrentReservationsNeverExceedTheDailyBudget(t *testing.T) {
 }
 
 func TestTheDailyBudgetIsSharedByTheBoardsOfAnImport(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t, trelloDownloadLimits(1<<30, 8))
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "One"), "http://127.0.0.1:1")
 	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Two"), "http://127.0.0.1:1")
@@ -221,6 +229,7 @@ func TestTheDailyBudgetIsSharedByTheBoardsOfAnImport(t *testing.T) {
 }
 
 func TestQueuedImportFailsWhenItsConnectionExpiredWhileWaiting(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	release := blockingBoard(fake, fakeBoard(fakeBoardOne, "Slow board"))
 	request := obj{"boards": []obj{{"trello_id": fakeBoardOne}}}
@@ -246,6 +255,7 @@ func TestQueuedImportFailsWhenItsConnectionExpiredWhileWaiting(t *testing.T) {
 }
 
 func TestDownloadsStopAtTheDailyBudgetOfTheInstance(t *testing.T) {
+	t.Parallel()
 	const dailyBudget = 1
 	if len(smallFileContent) <= dailyBudget {
 		t.Fatal("the fake attachment must not fit the budget, or the test passes without it")
@@ -261,6 +271,7 @@ func TestDownloadsStopAtTheDailyBudgetOfTheInstance(t *testing.T) {
 }
 
 func TestFilesOfABoardThatFailsAreDeleted(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
 	bob := e.register("bob")
@@ -282,6 +293,7 @@ func TestFilesOfABoardThatFailsAreDeleted(t *testing.T) {
 }
 
 func TestFilesOfAWrittenBoardAreNotStagedAnyMore(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
 	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})

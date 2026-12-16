@@ -21,6 +21,7 @@ func tokenIn(t *testing.T, text string) string {
 }
 
 func TestInviteIsMailedAndTheLinkWorks(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.setRegistrationMode(m.admin, "invite")
 
@@ -45,6 +46,7 @@ func TestInviteIsMailedAndTheLinkWorks(t *testing.T) {
 }
 
 func TestInviteMailNeedsMailAndValidAddresses(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	admin.expect(http.StatusBadRequest, "POST", "/api/invites", obj{"emails": []string{"bob@example.com"}})
@@ -68,6 +70,7 @@ func TestInviteMailNeedsMailAndValidAddresses(t *testing.T) {
 }
 
 func TestInviteMailFailureIsReportedWithoutDetails(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"smtp_port": 1})
 
@@ -83,6 +86,7 @@ func TestInviteMailFailureIsReportedWithoutDetails(t *testing.T) {
 }
 
 func TestInviteMailsAreRateLimited(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	twenty := make([]string, 20)
 	for i := range twenty {

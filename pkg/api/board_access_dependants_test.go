@@ -8,6 +8,7 @@ import (
 // TestBoardChatFollowsTheBoardRoles: everybody on the board reads its channel, editors write,
 // viewers do not, and readers of an instance or world board have no channel at all.
 func TestBoardChatFollowsTheBoardRoles(t *testing.T) {
+	t.Parallel()
 	f := newTeamBoardFixture(t)
 	f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"visibility": "instance"})
 	f.ada.expect(http.StatusCreated, "POST", f.teamsPath, obj{"team_id": f.teamID, "role": "viewer"})
@@ -37,6 +38,7 @@ func TestBoardChatFollowsTheBoardRoles(t *testing.T) {
 }
 
 func TestOwningTeamMembersChatAndEdit(t *testing.T) {
+	t.Parallel()
 	f := newTeamBoardFixture(t)
 	board := createBoard(f.ada, obj{"title": "Owned", "owner_team_id": f.teamID})
 	channel := f.bob.channelNamed("Owned")
@@ -48,6 +50,7 @@ func TestOwningTeamMembersChatAndEdit(t *testing.T) {
 // TestNotificationsStopWhenAMemberTeamLeavesTheBoard: a notification is only shown while the
 // user can still read what it is about.
 func TestNotificationsStopWhenAMemberTeamLeavesTheBoard(t *testing.T) {
+	t.Parallel()
 	f := newTeamBoardFixture(t)
 	f.ada.expect(http.StatusCreated, "POST", f.teamsPath, obj{"team_id": f.teamID, "role": "viewer"})
 	f.bob.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+f.boardID+"/watch", nil)
@@ -69,6 +72,7 @@ func TestNotificationsStopWhenAMemberTeamLeavesTheBoard(t *testing.T) {
 // TestCardLinksToInstanceBoardsAreNotHidden: links name cards the viewer may read, and the rule
 // is the access function, so a reader of an instance board sees the linked card.
 func TestCardLinksToInstanceBoardsAreNotHidden(t *testing.T) {
+	t.Parallel()
 	f := newSecretFixture(t)
 	other := func() obj {
 		links := f.bob.expectList(http.StatusOK, "GET", "/api/cards/"+f.visible+"/links", nil)

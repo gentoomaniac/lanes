@@ -6,6 +6,7 @@ import (
 )
 
 func TestTeamLifecycleAndRoles(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	owner := e.register("owner")
 	member := e.register("member")

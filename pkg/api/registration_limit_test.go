@@ -10,6 +10,7 @@ import (
 )
 
 func TestRegistrationIsLimitedPerClientAddress(t *testing.T) {
+	t.Parallel()
 	cfg := openRegistration
 	cfg.TrustedProxies = config.TrustedProxies{netip.MustParsePrefix("127.0.0.1/32")}
 	e := newEnvWithLimits(t, cfg, limitsOf(func(l *api.Limits) { l.RegistrationsPerAddress = 2 }))

@@ -6,6 +6,7 @@ import (
 )
 
 func TestNewNotificationsArriveOnEveryStreamOfTheRecipient(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob, cy := e.register("bob"), e.register("cy")
@@ -38,6 +39,7 @@ func TestNewNotificationsArriveOnEveryStreamOfTheRecipient(t *testing.T) {
 }
 
 func TestChatMentionArrivesAsNotificationFrame(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")

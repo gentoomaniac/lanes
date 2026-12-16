@@ -44,6 +44,7 @@ func newMailEnvOn(t *testing.T, e *env) mailEnv {
 }
 
 func TestMailIsOffUntilConfigured(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 
@@ -64,6 +65,7 @@ func TestMailIsOffUntilConfigured(t *testing.T) {
 }
 
 func TestMailSettingsStartFromTheConfig(t *testing.T) {
+	t.Parallel()
 	e := newEnvWithConfig(t, config.Config{
 		SMTPHost: "mail.example.com", SMTPFromAddress: "lanes@example.com", PublicURL: "https://lanes.example.com",
 		SMTPPassword: "from-env", SMTPPort: 465, SMTPTLS: mail.TLSImplicit,
@@ -76,6 +78,7 @@ func TestMailSettingsStartFromTheConfig(t *testing.T) {
 }
 
 func TestMailSettingsAreAdminOnlyAndKeepThePasswordSecret(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	bob := m.register("bob")
 
@@ -105,6 +108,7 @@ func TestMailSettingsAreAdminOnlyAndKeepThePasswordSecret(t *testing.T) {
 }
 
 func TestMailSettingsAreValidated(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	for _, invalid := range []obj{
 		{"smtp_port": 0},
@@ -123,6 +127,7 @@ func TestMailSettingsAreValidated(t *testing.T) {
 }
 
 func TestTestMailGoesToTheAdmin(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.admin.expect(http.StatusOK, "POST", "/api/admin/settings/test-mail", nil)
 
@@ -136,6 +141,7 @@ func TestTestMailGoesToTheAdmin(t *testing.T) {
 }
 
 func TestTestMailShowsTheAdminWhatWentWrong(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"smtp_port": 1})
 	failed := m.admin.expect(http.StatusBadGateway, "POST", "/api/admin/settings/test-mail", nil)
@@ -145,6 +151,7 @@ func TestTestMailShowsTheAdminWhatWentWrong(t *testing.T) {
 }
 
 func TestMailsPerUserAreRateLimited(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	for range 50 {
 		m.admin.expect(http.StatusOK, "POST", "/api/admin/settings/test-mail", nil)

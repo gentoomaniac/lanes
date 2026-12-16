@@ -43,6 +43,7 @@ func (f adminBoardsFixture) listed(query string) []any {
 }
 
 func TestAdminBoardEndpointsAreAdminOnly(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 
 	for _, who := range []*client{f.bob, f.eve} {
@@ -59,6 +60,7 @@ func TestAdminBoardEndpointsAreAdminOnly(t *testing.T) {
 }
 
 func TestDemotedAdminLosesTheBoardEndpoints(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.bob.id, obj{"is_admin": true})
 	f.bob.expect(http.StatusOK, "GET", f.listPath, nil)
@@ -71,6 +73,7 @@ func TestDemotedAdminLosesTheBoardEndpoints(t *testing.T) {
 }
 
 func TestAdminBoardListShowsMetadataOnly(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 	createBoard(f.bob, obj{"title": "Team board", "owner_team_id": team})
@@ -100,6 +103,7 @@ func TestAdminBoardListShowsMetadataOnly(t *testing.T) {
 }
 
 func TestAdminBoardListFiltersByUser(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 	f.bob.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": f.eve.id, "role": "member"})
@@ -142,6 +146,7 @@ func TestAdminBoardListFiltersByUser(t *testing.T) {
 }
 
 func TestAdminBoardListFiltersAndPages(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	team := id(f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 	const teamBoards = 54
@@ -194,6 +199,7 @@ func TestAdminBoardListFiltersAndPages(t *testing.T) {
 }
 
 func TestAdminListsAllTeams(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	f.bob.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"})
 	f.eve.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Alpha"})
@@ -205,6 +211,7 @@ func TestAdminListsAllTeams(t *testing.T) {
 }
 
 func TestAdminJoinGrantsAccessAndRecordsActivity(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	stream := f.bob.mustOpenStream(f.boardID)
 
@@ -236,6 +243,7 @@ func TestAdminJoinGrantsAccessAndRecordsActivity(t *testing.T) {
 }
 
 func TestAdminPatchBoard(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	team := id(f.eve.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 	stream := f.bob.mustOpenStream(f.boardID)
@@ -295,6 +303,7 @@ func (f adminBoardsFixture) adminActivityKinds() []string {
 }
 
 func TestEveryAccessGrantingChangeIsRecorded(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	team := id(f.eve.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Platform"}))
 
@@ -315,6 +324,7 @@ func TestEveryAccessGrantingChangeIsRecorded(t *testing.T) {
 }
 
 func TestAdminPatchOfAGoneBoardIs404(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	f.ada.expectStatus(http.StatusNoContent, "DELETE", f.boardPath, nil)
 
@@ -323,6 +333,7 @@ func TestAdminPatchOfAGoneBoardIs404(t *testing.T) {
 }
 
 func TestAdminTransferNeedsAnActiveUser(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.eve.id, obj{"deactivated": true})
 
@@ -338,6 +349,7 @@ func TestAdminTransferNeedsAnActiveUser(t *testing.T) {
 }
 
 func TestAdminDeleteBoardRemovesItsFiles(t *testing.T) {
+	t.Parallel()
 	f := newAdminBoardsFixture(t)
 	f.bob.uploadOK("/api/cards/"+f.cardID+"/attachments", "a.png", pngBytes(t))
 	if storedFiles(f.e) != 1 {

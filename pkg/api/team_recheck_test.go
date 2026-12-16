@@ -10,6 +10,7 @@ import (
 // with. The change must then fail instead of using the outdated role. The test holds the team
 // lock in a transaction of its own, demotes the actor there, and lets the request go on.
 func TestTeamChangesRecheckTheActorsRoleUnderTheLock(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		role   string // what the actor is demoted to

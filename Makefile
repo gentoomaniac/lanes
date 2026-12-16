@@ -15,7 +15,7 @@ test:
 	name=lanes-test-$$$$-$$(date +%s); \
 	trap 'podman rm -f --volumes "$$name" >/dev/null 2>&1 || true' EXIT; \
 	podman run -d --name "$$name" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data \
-		-e POSTGRES_PASSWORD=test "$(POSTGRES_IMAGE)" -c fsync=off >/dev/null; \
+		-e POSTGRES_PASSWORD=test "$(POSTGRES_IMAGE)" -c fsync=off -c max_connections=300 >/dev/null; \
 	ready=; \
 	for _ in $$(seq 120); do \
 		if podman exec "$$name" pg_isready -q -h 127.0.0.1 -U postgres; then ready=1; break; fi; \

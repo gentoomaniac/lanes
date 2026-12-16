@@ -6,6 +6,7 @@ import (
 )
 
 func TestAdminUserEndpointsAreAdminOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.register("ada")
 	bob := e.register("bob")
@@ -18,6 +19,7 @@ func TestAdminUserEndpointsAreAdminOnly(t *testing.T) {
 }
 
 func TestAdminListsUsers(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	e.register("bob")
@@ -30,6 +32,7 @@ func TestAdminListsUsers(t *testing.T) {
 }
 
 func TestAdminCreatedUserMustChangePassword(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 
@@ -65,6 +68,7 @@ func TestAdminCreatedUserMustChangePassword(t *testing.T) {
 }
 
 func TestPasswordResetForcesChangeAndEndsSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	bob := e.register("bob")
@@ -83,6 +87,7 @@ func TestPasswordResetForcesChangeAndEndsSessions(t *testing.T) {
 }
 
 func TestDeactivatedUserCannotLogInAndLosesSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	bob := e.register("bob")
@@ -102,6 +107,7 @@ func TestDeactivatedUserCannotLogInAndLosesSessions(t *testing.T) {
 }
 
 func TestLastActiveAdminCannotBeRemoved(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.register("ada")
 	bob := e.register("bob")

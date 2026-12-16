@@ -141,6 +141,7 @@ func (e *env) notifyBoard(boardID, eventType string) {
 }
 
 func TestStreamDeliversOnlyEventsOfItsBoard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	boardID := createBoard(ada, obj{"title": "One"})
@@ -157,6 +158,7 @@ func TestStreamDeliversOnlyEventsOfItsBoard(t *testing.T) {
 }
 
 func TestStreamEndsWhenTheBoardIsDeleted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	boardID := createBoard(ada, obj{"title": "Doomed"})
@@ -171,6 +173,7 @@ func TestStreamEndsWhenTheBoardIsDeleted(t *testing.T) {
 }
 
 func TestBoardDeletedIsNotSentToWhoLostAccessUnnoticed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -189,6 +192,7 @@ func TestBoardDeletedIsNotSentToWhoLostAccessUnnoticed(t *testing.T) {
 }
 
 func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -203,6 +207,7 @@ func TestStreamEndsWhenTheSubscriberLosesAccess(t *testing.T) {
 }
 
 func TestStreamsNeedALoginEvenForWorldBoards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	publicID := createBoard(f.ada, obj{"title": "Open", "visibility": "world", "owner_team_id": f.teamID})
@@ -232,6 +237,7 @@ func TestStreamsNeedALoginEvenForWorldBoards(t *testing.T) {
 }
 
 func TestStreamCarriesChatAndBoardEvents(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	stream := f.bob.mustOpenStream(f.teamBoard)
@@ -250,6 +256,7 @@ func TestStreamCarriesChatAndBoardEvents(t *testing.T) {
 
 // A tab that switches boards closes its stream and opens one for the new board.
 func TestSwitchingBoardsFollowsTheNewBoardOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	first := createBoard(ada, obj{"title": "One"})
@@ -269,6 +276,7 @@ func TestSwitchingBoardsFollowsTheNewBoardOnly(t *testing.T) {
 }
 
 func TestCardMoveByAnotherUserReachesTheSubscriberWithTheClientID(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -288,6 +296,7 @@ func TestCardMoveByAnotherUserReachesTheSubscriberWithTheClientID(t *testing.T) 
 }
 
 func TestChangesToWhatACardShowsEmitEvents(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	cardID := f.addCard(f.todo, "Plan")
@@ -306,6 +315,7 @@ func TestChangesToWhatACardShowsEmitEvents(t *testing.T) {
 }
 
 func TestRemovingATeamMemberEndsTheirStreamOnTeamBoards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -320,6 +330,7 @@ func TestRemovingATeamMemberEndsTheirStreamOnTeamBoards(t *testing.T) {
 }
 
 func TestStreamsOpenedWhileListenIsDownEndWhenItIsBack(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	boardID := createBoard(ada, obj{"title": "Flaky"})

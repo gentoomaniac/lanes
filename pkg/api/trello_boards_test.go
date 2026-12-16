@@ -24,6 +24,7 @@ func connectedFixture(t *testing.T, tweaks ...func(*api.Options)) (*env, *fakeTr
 }
 
 func TestTrelloBoardListingMarksImportedBoards(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	fake.handle("/1/members/me/boards", func(w http.ResponseWriter, r *http.Request) {
 		writeFakeJSON(w, []obj{
@@ -61,6 +62,7 @@ func TestTrelloBoardListingMarksImportedBoards(t *testing.T) {
 }
 
 func TestImportRecordsTheTrelloIDOfEveryObject(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	status, board, _ := ada.importTrelloFile(trelloFixture(t, "board.json"), obj{})
@@ -86,6 +88,7 @@ func TestImportRecordsTheTrelloIDOfEveryObject(t *testing.T) {
 }
 
 func TestTrelloBoardsNeedAConnectionAndReportTrelloFailures(t *testing.T) {
+	t.Parallel()
 	e, fake, ada := connectedFixture(t)
 	e.register("bob").expectStatus(http.StatusConflict, "GET", "/api/import/trello/boards", nil)
 
@@ -97,6 +100,7 @@ func TestTrelloBoardsNeedAConnectionAndReportTrelloFailures(t *testing.T) {
 }
 
 func TestTrelloMemberPreviewMergesTheMembersOfAllBoards(t *testing.T) {
+	t.Parallel()
 	_, fake, ada := connectedFixture(t)
 	fake.handle("/1/boards/"+fakeBoardOne+"/members", func(w http.ResponseWriter, r *http.Request) {
 		writeFakeJSON(w, []obj{{"id": trelloAda, "fullName": "Ada Example", "username": "ada"}, {"id": trelloBob, "fullName": "Bob", "username": "bob"}})

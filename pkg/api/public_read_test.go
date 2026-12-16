@@ -25,6 +25,7 @@ func newWorldBoardFixture(t *testing.T) worldBoardFixture {
 }
 
 func TestVisitorsReadWorldBoardsOnly(t *testing.T) {
+	t.Parallel()
 	f := newWorldBoardFixture(t)
 	visitor := f.e.newClient()
 	reads := []string{
@@ -48,6 +49,7 @@ func TestVisitorsReadWorldBoardsOnly(t *testing.T) {
 }
 
 func TestVisitorsCannotChangeAnything(t *testing.T) {
+	t.Parallel()
 	f := newWorldBoardFixture(t)
 	visitor := f.e.newClient()
 	list, card, attachment := f.todo, f.cardID, f.attachmentID
@@ -90,6 +92,7 @@ func TestVisitorsCannotChangeAnything(t *testing.T) {
 }
 
 func TestVisitorsAreLimitedPerAddress(t *testing.T) {
+	t.Parallel()
 	f := newWorldBoardFixture(t)
 	visitor := f.e.newClient()
 	for range 600 {
@@ -101,6 +104,7 @@ func TestVisitorsAreLimitedPerAddress(t *testing.T) {
 }
 
 func TestLoggedInStrangersReadInstanceBoardsOnly(t *testing.T) {
+	t.Parallel()
 	f := newWorldBoardFixture(t)
 	stranger := f.e.register("stranger")
 	for _, boardID := range []string{f.boardID, f.instanceBoard} {

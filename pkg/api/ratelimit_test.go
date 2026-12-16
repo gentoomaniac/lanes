@@ -7,6 +7,7 @@ import (
 )
 
 func TestRateLimiterAllowsTheLimitPerKey(t *testing.T) {
+	t.Parallel()
 	limiter := newRateLimiter(2, time.Hour)
 	if !limiter.allow("a", 1) || !limiter.allow("a", 1) || limiter.allow("a", 1) {
 		t.Error("key a should get exactly two events")
@@ -17,6 +18,7 @@ func TestRateLimiterAllowsTheLimitPerKey(t *testing.T) {
 }
 
 func TestRateLimiterEvictsWhenFull(t *testing.T) {
+	t.Parallel()
 	limiter := newRateLimiter(1, time.Hour)
 	for i := range rateLimiterMaxKeys {
 		if !limiter.allow(fmt.Sprint(i), 1) {
@@ -35,6 +37,7 @@ func TestRateLimiterEvictsWhenFull(t *testing.T) {
 }
 
 func TestKeepingRateLimiterNeitherEvictsLiveKeysNorRefusesNewOnes(t *testing.T) {
+	t.Parallel()
 	limiter := newKeepingRateLimiter(1, time.Hour)
 	for i := range rateLimiterMaxKeys {
 		if !limiter.allow(fmt.Sprint(i), 1) {
@@ -55,6 +58,7 @@ func TestKeepingRateLimiterNeitherEvictsLiveKeysNorRefusesNewOnes(t *testing.T) 
 }
 
 func TestKeepingRateLimiterEvictsExpiredKeys(t *testing.T) {
+	t.Parallel()
 	limiter := newKeepingRateLimiter(1, time.Millisecond)
 	for i := range rateLimiterMaxKeys {
 		limiter.allow(fmt.Sprint(i), 1)
@@ -67,6 +71,7 @@ func TestKeepingRateLimiterEvictsExpiredKeys(t *testing.T) {
 }
 
 func TestRateLimiterRefundsExactlyTheReservation(t *testing.T) {
+	t.Parallel()
 	limiter := newRateLimiter(2, time.Hour)
 	first, _, _ := limiter.reserve("a")
 	second, _, _ := limiter.reserve("a")
@@ -83,6 +88,7 @@ func TestRateLimiterRefundsExactlyTheReservation(t *testing.T) {
 }
 
 func TestRateLimiterRefundAfterTheEventLeftIsANoOp(t *testing.T) {
+	t.Parallel()
 	limiter := newRateLimiter(1, time.Millisecond)
 	old, _, _ := limiter.reserve("a")
 	time.Sleep(5 * time.Millisecond)
@@ -98,6 +104,7 @@ func TestRateLimiterRefundAfterTheEventLeftIsANoOp(t *testing.T) {
 }
 
 func TestRateLimiterClearForgetsAKey(t *testing.T) {
+	t.Parallel()
 	limiter := newRateLimiter(1, time.Hour)
 	limiter.allow("a", 1)
 	limiter.clear("a")

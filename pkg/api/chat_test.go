@@ -69,6 +69,7 @@ func newChatFixture(e *env) chatFixture {
 }
 
 func TestChatChannelsFollowTeamAndBoardMembership(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	privateBoard := createBoard(f.ada, obj{"title": "Secret"})
@@ -104,6 +105,7 @@ func TestChatChannelsFollowTeamAndBoardMembership(t *testing.T) {
 }
 
 func TestChatPermissions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	boardID := createBoard(f.ada, obj{"title": "Secret"})
@@ -149,6 +151,7 @@ func TestChatPermissions(t *testing.T) {
 }
 
 func TestChatPublicBoardChannelIsForRealMembersOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	createBoard(f.ada, obj{"title": "Open", "visibility": "world"})
@@ -171,6 +174,7 @@ func TestChatPublicBoardChannelIsForRealMembersOnly(t *testing.T) {
 }
 
 func TestChatArchivedBoardChannelIsReadOnlyAndUnlisted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	boardID := createBoard(f.ada, obj{"title": "Old"})
@@ -191,6 +195,7 @@ func TestChatArchivedBoardChannelIsReadOnlyAndUnlisted(t *testing.T) {
 }
 
 func TestChatBeforeCursorMustBelongToTheChannel(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	// "here" is older than the foreign cursor, so an unscoped cursor would return it.
@@ -204,6 +209,7 @@ func TestChatBeforeCursorMustBelongToTheChannel(t *testing.T) {
 }
 
 func TestChatHidesCardTitlesFromReadersWithoutAccess(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	secretBoard := createBoard(f.ada, obj{"title": "Hidden board"})
@@ -251,6 +257,7 @@ func TestChatHidesCardTitlesFromReadersWithoutAccess(t *testing.T) {
 }
 
 func TestChatPagingReturnsOldestFirstAndWalksBack(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	for i := 1; i <= 7; i++ {
@@ -281,6 +288,7 @@ func TestChatPagingReturnsOldestFirstAndWalksBack(t *testing.T) {
 }
 
 func TestChatThreadsKeepRepliesOutOfTheChannel(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	parent := id(f.ada.say(f.teamChannel, "question"))
@@ -324,6 +332,7 @@ func TestChatThreadsKeepRepliesOutOfTheChannel(t *testing.T) {
 }
 
 func TestChatEditSetsEditedAtAndValidatesBody(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	message := f.ada.say(f.teamChannel, "  first  ")
@@ -341,6 +350,7 @@ func TestChatEditSetsEditedAtAndValidatesBody(t *testing.T) {
 }
 
 func TestChatUnreadCountsAndMentions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	// Listing the channels starts the read markers.
@@ -373,6 +383,7 @@ func TestChatUnreadCountsAndMentions(t *testing.T) {
 }
 
 func TestChatNewMembersDoNotGetTheHistoryAsUnread(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	f.ada.say(f.teamChannel, "old")
@@ -384,6 +395,7 @@ func TestChatNewMembersDoNotGetTheHistoryAsUnread(t *testing.T) {
 }
 
 func TestChatMembersAreThePeopleOfTheChannel(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+f.teamBoard+"/members", obj{"user_id": f.cy.id, "role": "viewer"})
@@ -403,6 +415,7 @@ func TestChatMembersAreThePeopleOfTheChannel(t *testing.T) {
 }
 
 func TestDeletingBoardOrTeamRemovesItsChat(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newChatFixture(e)
 	f.ada.say(f.teamChannel, "bye")

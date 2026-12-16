@@ -38,6 +38,7 @@ func addCardTo(c *client, boardID, title string) string {
 }
 
 func TestSearchOnlyFindsCardsOnBoardsTheUserBelongsTo(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -91,6 +92,7 @@ func TestSearchOnlyFindsCardsOnBoardsTheUserBelongsTo(t *testing.T) {
 }
 
 func TestSearchMatchesTitleAndDescriptionAndSkipsArchivedCards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	byTitle := f.addCard(f.todo, "Fix the Login page")
@@ -131,6 +133,7 @@ func TestSearchMatchesTitleAndDescriptionAndSkipsArchivedCards(t *testing.T) {
 }
 
 func TestSearchReturnsAtMostFiftyCards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	for i := range 60 {
@@ -142,6 +145,7 @@ func TestSearchReturnsAtMostFiftyCards(t *testing.T) {
 }
 
 func TestSearchCanBeLimitedToOneBoard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	first := createBoard(ada, obj{"title": "First"})

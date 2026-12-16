@@ -6,6 +6,7 @@ import (
 )
 
 func TestListCanOnlyBeDeletedWhenArchivedAndTakesItsCardsAlong(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.done, "goes with the list")
@@ -31,6 +32,7 @@ func TestListCanOnlyBeDeletedWhenArchivedAndTakesItsCardsAlong(t *testing.T) {
 }
 
 func TestListCanBeMarkedAsDoneList(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	observer := e.register("observer")

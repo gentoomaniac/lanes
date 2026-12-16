@@ -13,6 +13,7 @@ import (
 // TestInTxRunsAgainAfterADeadlock: a transaction that Postgres aborts as a deadlock runs again
 // and succeeds, and the failed attempt left nothing behind.
 func TestInTxRunsAgainAfterADeadlock(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	s := &Server{db: pool}
 
@@ -40,6 +41,7 @@ func TestInTxRunsAgainAfterADeadlock(t *testing.T) {
 }
 
 func TestInTxGivesUpAfterThreeDeadlocksAndNeverRetriesOtherErrors(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	s := &Server{db: pool}
 

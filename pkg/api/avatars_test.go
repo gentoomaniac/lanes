@@ -91,6 +91,7 @@ func jpegWithEXIF(t *testing.T, secret string) []byte {
 const tinyWebP = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
 
 func TestAvatarUploadAcceptsEveryImageTypeAndStoresA256PNG(t *testing.T) {
+	t.Parallel()
 	var gifBuf, jpegBuf bytes.Buffer
 	if err := gif.Encode(&gifBuf, solid(50, 20), nil); err != nil {
 		t.Fatal(err)
@@ -127,6 +128,7 @@ func TestAvatarUploadAcceptsEveryImageTypeAndStoresA256PNG(t *testing.T) {
 }
 
 func TestAvatarIsCroppedToTheCentre(t *testing.T) {
+	t.Parallel()
 	// Left third red, middle third blue, right third green: a centre crop is all blue.
 	thirds := [3]color.NRGBA{{R: 255, A: 255}, {B: 255, A: 255}, {G: 255, A: 255}}
 	img := image.NewNRGBA(image.Rect(0, 0, 300, 100))
@@ -148,6 +150,7 @@ func TestAvatarIsCroppedToTheCentre(t *testing.T) {
 }
 
 func TestAvatarReencodingDropsEXIF(t *testing.T) {
+	t.Parallel()
 	const secret = "GPS-52.52N-13.40E"
 	e := newEnv(t)
 	ada := e.register("ada")
@@ -166,6 +169,7 @@ func TestAvatarReencodingDropsEXIF(t *testing.T) {
 }
 
 func TestAvatarUploadRefusesBadFiles(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	for name, tc := range map[string]struct {
@@ -190,12 +194,14 @@ func TestAvatarUploadRefusesBadFiles(t *testing.T) {
 }
 
 func TestAvatarAtThePixelLimitIsAccepted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	ada.putAvatarOK(encodePNG(t, image.NewGray(image.Rect(0, 0, 4096, 1))))
 }
 
 func TestReplacingAndDeletingAnAvatarRemovesTheOldFile(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	ada.putAvatarOK(encodePNG(t, solid(10, 10)))
@@ -214,6 +220,7 @@ func TestReplacingAndDeletingAnAvatarRemovesTheOldFile(t *testing.T) {
 }
 
 func TestAvatarServingHeadersAndVisibility(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	avatarURL := ada.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"].(string)
@@ -255,6 +262,7 @@ func TestAvatarServingHeadersAndVisibility(t *testing.T) {
 }
 
 func TestAvatarURLAppearsWhereverUsersDo(t *testing.T) {
+	t.Parallel()
 	f := newAttachmentFixture(t)
 	avatarURL := f.owner.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"]
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+f.cardID+"/comments", obj{"body": "hello"})
@@ -285,6 +293,7 @@ func TestAvatarURLAppearsWhereverUsersDo(t *testing.T) {
 }
 
 func TestAdminRemovesAnAvatar(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin, bob := e.register("ada"), e.register("bob")
 	bob.putAvatarOK(encodePNG(t, solid(10, 10)))
@@ -302,6 +311,7 @@ func TestAdminRemovesAnAvatar(t *testing.T) {
 }
 
 func TestAvatarVersionChangesWithEveryUpload(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	first := ada.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"]
@@ -312,6 +322,7 @@ func TestAvatarVersionChangesWithEveryUpload(t *testing.T) {
 }
 
 func TestAvatarUploadsAreRateLimitedPerUser(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
 	small := encodePNG(t, solid(4, 4))
@@ -329,6 +340,7 @@ func TestAvatarUploadsAreRateLimitedPerUser(t *testing.T) {
 }
 
 func TestAvatarRefusesPicturesWhoseHeaderAndBodyDisagree(t *testing.T) {
+	t.Parallel()
 	var gifBuf bytes.Buffer
 	if err := gif.Encode(&gifBuf, solid(50, 20), nil); err != nil {
 		t.Fatal(err)
@@ -362,6 +374,7 @@ func TestAvatarRefusesPicturesWhoseHeaderAndBodyDisagree(t *testing.T) {
 }
 
 func TestDisabledAccountsAndRevokedTokensCannotSetAnAvatar(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin, bob := e.register("ada"), e.register("bob")
 	created := bob.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": "t"})

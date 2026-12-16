@@ -6,6 +6,7 @@ import (
 )
 
 func TestArchivedBoardsAreListedForTheirMembersAndCanBeRestoredOrDeleted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")

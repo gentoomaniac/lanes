@@ -99,6 +99,7 @@ func imagePath(cardID, address, kind string) string {
 }
 
 func TestExtractLinkURLs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		title, description string
 		want               []string
@@ -116,6 +117,7 @@ func TestExtractLinkURLs(t *testing.T) {
 }
 
 func TestLinkPreviewsOfTitleAndDescription(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	titleURL := f.site.URL + "/title"
 	cardID := f.addCard(f.todo, titleURL)
@@ -158,6 +160,7 @@ func TestLinkPreviewsOfTitleAndDescription(t *testing.T) {
 }
 
 func TestLinkPreviewImagesFollowCardAccess(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	address := f.site.URL + "/secret"
 	cardID := f.addCard(f.todo, address)
@@ -196,6 +199,7 @@ func TestLinkPreviewImagesFollowCardAccess(t *testing.T) {
 }
 
 func TestLinkPreviewCacheLifetime(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	cardID := f.addCard(f.todo, f.site.URL+"/cached")
 	f.waitForPreviews(cardID, 1)
@@ -228,6 +232,7 @@ func TestLinkPreviewCacheLifetime(t *testing.T) {
 }
 
 func TestFailedLinkPreviewsAreCachedForADay(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	broken := newPreviewSite(t, http.StatusInternalServerError)
 	cardID := f.addCard(f.todo, broken.URL+"/down")
@@ -252,6 +257,7 @@ func TestFailedLinkPreviewsAreCachedForADay(t *testing.T) {
 }
 
 func TestLinkPreviewsCanBeTurnedOff(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	cardID := f.addCard(f.todo, f.site.URL+"/before")
 	f.waitForPreviews(cardID, 1)
@@ -286,6 +292,7 @@ func TestLinkPreviewsCanBeTurnedOff(t *testing.T) {
 }
 
 func TestLinkPreviewsNeverReachTheLocalNetwork(t *testing.T) {
+	t.Parallel()
 	e := newEnvWithWorkers(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, nil) // the server's own fetcher: the guard is as in production
 	site := newPreviewSite(t, http.StatusOK)
 	f := newBoardFixture(e)
@@ -305,6 +312,7 @@ func TestLinkPreviewsNeverReachTheLocalNetwork(t *testing.T) {
 }
 
 func TestPreviewsAreCachedPerBoardAndHiddenWhenExpired(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	address := f.site.URL + "/shared"
 	cardID := f.addCard(f.todo, address)
@@ -335,6 +343,7 @@ func TestPreviewsAreCachedPerBoardAndHiddenWhenExpired(t *testing.T) {
 }
 
 func TestFailedRefreshClearsTheOldContent(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	cardID := f.addCard(f.todo, f.site.URL+"/flaky")
 	f.waitForPreviews(cardID, 1)
@@ -374,6 +383,7 @@ func TestFailedRefreshClearsTheOldContent(t *testing.T) {
 }
 
 func TestBoardsHaveAFetchQuota(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t, func(o *api.Options) { o.PreviewFetchesPerBoardHour = 2 })
 	for _, name := range []string{"/q1", "/q2", "/q3"} {
 		f.addCard(f.todo, f.site.URL+name)
@@ -386,6 +396,7 @@ func TestBoardsHaveAFetchQuota(t *testing.T) {
 }
 
 func TestPreviewCacheEvictsTheLeastRecentlyUsed(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	oldCard := f.addCard(f.todo, f.site.URL+"/old")
 	f.waitForPreviews(oldCard, 1)
@@ -408,6 +419,7 @@ func TestPreviewCacheEvictsTheLeastRecentlyUsed(t *testing.T) {
 }
 
 func TestTitleOnlyLinksAreMarked(t *testing.T) {
+	t.Parallel()
 	f := newPreviewFixture(t)
 	address := f.site.URL + "/marked"
 	cardID := f.addCard(f.todo, address)

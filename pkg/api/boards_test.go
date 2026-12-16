@@ -11,6 +11,7 @@ func createBoard(c *client, fields obj) string {
 }
 
 func TestNewBoardHasDefaultLabelsAndCreatorIsOwner(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 
@@ -32,6 +33,7 @@ func TestNewBoardHasDefaultLabelsAndCreatorIsOwner(t *testing.T) {
 }
 
 func TestPrivateBoardIsHiddenFromOtherUsers(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -43,6 +45,7 @@ func TestPrivateBoardIsHiddenFromOtherUsers(t *testing.T) {
 }
 
 func TestTeamMembersEditTheirTeamsBoardAndTeamAdminsOwnIt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -76,6 +79,7 @@ func TestTeamMembersEditTheirTeamsBoardAndTeamAdminsOwnIt(t *testing.T) {
 }
 
 func TestObserverCannotEdit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -99,6 +103,7 @@ func TestObserverCannotEdit(t *testing.T) {
 }
 
 func TestPublicBoardIsReadableLoggedOutButNotWritable(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	boardID := createBoard(ada, obj{"title": "Open", "visibility": "world"})
@@ -116,6 +121,7 @@ func TestPublicBoardIsReadableLoggedOutButNotWritable(t *testing.T) {
 }
 
 func TestBoardListingGroupsBoards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	bob := e.register("bob")
@@ -154,6 +160,7 @@ func TestBoardListingGroupsBoards(t *testing.T) {
 }
 
 func TestLabelsCanBeEdited(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ada := e.register("ada")
 	boardID := createBoard(ada, obj{"title": "Labels"})

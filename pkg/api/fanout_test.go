@@ -54,6 +54,7 @@ func (f boardFixture) addBoardMember(user *client, role string) {
 }
 
 func TestFanOutReachesWatchersThroughCardListAndBoard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	onCard, onList, onBoard := e.register("on-card"), e.register("on-list"), e.register("on-board")
@@ -78,6 +79,7 @@ func TestFanOutReachesWatchersThroughCardListAndBoard(t *testing.T) {
 }
 
 func TestFanOutSkipsTheActor(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	card := f.addCard(f.todo, "mine")
@@ -88,6 +90,7 @@ func TestFanOutSkipsTheActor(t *testing.T) {
 }
 
 func TestFanOutCoversTheMutationsThatNotify(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")
@@ -113,6 +116,7 @@ func TestFanOutCoversTheMutationsThatNotify(t *testing.T) {
 }
 
 func TestFanOutNotifiesTheUsersAMutationIsAbout(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob, cy := e.register("bob"), e.register("cy")
@@ -133,6 +137,7 @@ func TestFanOutNotifiesTheUsersAMutationIsAbout(t *testing.T) {
 }
 
 func TestFanOutMentionsInCommentsAndChat(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob, outsider := e.register("bob"), e.register("outsider")
@@ -154,6 +159,7 @@ func TestFanOutMentionsInCommentsAndChat(t *testing.T) {
 }
 
 func TestFanOutDropsUsersWhoLostAccess(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
 	bob := e.register("bob")

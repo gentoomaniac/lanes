@@ -16,6 +16,7 @@ import (
 // admin whose request was authenticated before the demotion: me still says admin, the database
 // no longer does.
 func TestRequireActiveAdminTxSeesChangesSinceTheRequestWasAuthenticated(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	s := &Server{db: pool}
 	ctx := context.Background()

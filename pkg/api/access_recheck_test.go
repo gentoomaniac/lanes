@@ -13,6 +13,7 @@ import (
 // body or upload is read. Here the editor is demoted, then removed, between that check and the
 // transaction of the mutation, which must refuse.
 func TestMutationsCheckAccessAgainInTheirTransaction(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.New(t)
 	s := &Server{db: pool}
 	ctx := t.Context()
