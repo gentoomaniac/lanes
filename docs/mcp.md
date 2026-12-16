@@ -77,7 +77,7 @@ is an error that asks for the id). Cards are addressed by id, which `get_board` 
 | `add_checklist`, `set_checklist_item` | Checklists; check, uncheck or add an item |
 | `list_link_types`, `link_cards` | Relations such as "blocks" between cards |
 | `post_chat_message` | Message in a board's chat channel |
-| `list_notifications` | Your unread notifications |
+| `list_notifications` | Your unread notifications: mentions, being added, due dates, changes to what you watch and, if you turned them on, chat messages (with `excerpt`) |
 
 Labels are chosen by name (unnamed labels by colour). Moving cards between boards is not
 offered, because the API does not. Boards have no description field, so a project's purpose
