@@ -11,6 +11,7 @@ command -v jq > /dev/null || { echo "backup-test needs jq" >&2; exit 1; }
 id=$$-$(date +%s)
 pod_a=lanes-bt-a-$id
 pod_b=lanes-bt-b-$id
+pod_vol=lanes-bt-vol-$id
 image=localhost/lanes-server:bt-$id
 scratch=$HOME/.cache/trello-work/backup-restore/test-$id
 export BACKUP_DIR=$scratch/backups
@@ -18,6 +19,8 @@ postgres_image=${POSTGRES_IMAGE:-docker.io/library/postgres:17}
 
 cleanup() {
   podman pod rm -f "$pod_a" "$pod_b" > /dev/null 2>&1 || true
+  podman rm -f "$pod_vol-init" > /dev/null 2>&1 || true
+  podman volume rm -f "$pod_vol" > /dev/null 2>&1 || true
   podman rmi -f "$image" > /dev/null 2>&1 || true
   # The files belong to a sub-uid; only the user namespace may delete them.
   podman unshare rm -rf "$scratch" 2> /dev/null || true
@@ -114,6 +117,19 @@ wait_healthy "$pod_b"
 api "$pod_b" GET "/api/attachments/$attachment" | cmp - "$scratch/upload.bin" || fail "the attachment differs after --force"
 check "--force replaces a non-empty instance"
 
+# A restore whose dump does not load must leave the instance as it was. Postgres templates make
+# the load fail: a "users" table in template1 exists in every new database.
+psql_b() { podman exec "$pod_b-postgres" psql -U lanes -d "$1" -tAc "$2"; }
+psql_b template1 'CREATE TABLE users()' > /dev/null
+if LANES_POD=$pod_b deploy/restore.sh --force "$backup" > "$scratch/failed-load.log" 2>&1; then fail "a dump that cannot load was restored"; fi
+psql_b template1 'DROP TABLE users' > /dev/null
+grep -q "nothing was changed" "$scratch/failed-load.log" || fail "failed load: wrong message: $(cat "$scratch/failed-load.log")"
+[ "$(podman inspect -f '{{.State.Running}}' "$pod_b-server")" = true ] || fail "a failed load stopped the server"
+[ "$(psql_b postgres "SELECT count(*) FROM pg_database WHERE datname = 'lanes_restore'")" = 0 ] || fail "the temporary database was left behind"
+[ "$(api "$pod_b" GET /api/boards | jq -r '.personal | length')" = 1 ] || fail "a failed load changed the database"
+api "$pod_b" GET "/api/attachments/$attachment" | cmp - "$scratch/upload.bin" || fail "a failed load changed the files"
+check "a dump that does not load leaves the instance untouched"
+
 # lanes files (docs/operations.md) in a one-off container of the pod, with the server stopped.
 orphan=$scratch/files-$pod_b/ab/abcdefabcdefabcdefabcdefabcdefab
 podman unshare sh -c "mkdir -p '$(dirname "$orphan")' && echo stray > '$orphan' && chown -R 65532:65532 '$(dirname "$orphan")'"
@@ -132,7 +148,18 @@ check "lanes files finds and deletes an orphan, and the restored store has none"
 sleep 1 # backup directories are named by the second
 FILES_DIR=$scratch/files-$pod_b LANES_POD=$pod_b deploy/backup.sh --if-present > /dev/null
 [ "$(ls "$BACKUP_DIR" | wc -l)" = 2 ] || fail "--if-present took no backup of an existing database"
-LANES_POD=lanes-bt-missing-$id deploy/backup.sh --if-present 2> /dev/null || fail "--if-present failed for a missing pod"
-check "--if-present backs up an existing database and skips a missing pod"
+LANES_POD=lanes-bt-missing-$id PG_VOLUME=lanes-bt-no-volume-$id deploy/backup.sh --if-present 2> /dev/null || fail "--if-present failed with nothing to back up"
+[ "$(ls "$BACKUP_DIR" | wc -l)" = 2 ] || fail "--if-present backed up a database that does not exist"
+# The pod is down but its volume has a database (after make down): a temporary Postgres dumps it.
+podman run -d --name "$pod_vol-init" -v "$pod_vol:/var/lib/postgresql/data" \
+  -e POSTGRES_USER=lanes -e POSTGRES_PASSWORD=lanes -e POSTGRES_DB=lanes "$postgres_image" > /dev/null
+for _ in $(seq 120); do podman exec "$pod_vol-init" pg_isready -q -h 127.0.0.1 -U lanes && break; sleep 0.5; done
+podman exec "$pod_vol-init" psql -U lanes -d lanes -qc 'CREATE TABLE goose_db_version (version_id bigint); INSERT INTO goose_db_version VALUES (7)'
+podman rm -f "$pod_vol-init" > /dev/null
+sleep 1
+LANES_POD=lanes-bt-missing-$id PG_VOLUME=$pod_vol FILES_DIR=$scratch/files-$pod_b deploy/backup.sh --if-present > /dev/null
+[ "$(ls "$BACKUP_DIR" | wc -l)" = 3 ] || fail "no backup of the database on the volume of a stopped pod"
+grep -q "migration: 7" "$BACKUP_DIR"/lanes-*/manifest.txt || fail "the backup of the stopped pod's volume lacks its data"
+check "--if-present backs up a running or stopped pod's database and skips when there is none"
 
 echo "backup-test passed"

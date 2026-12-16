@@ -7,8 +7,10 @@
 # Nothing is touched before the backup has been verified (checksums, the dump and the file
 # archive are read through once). The restore refuses to overwrite data: it stops when the
 # database holds users or the file store holds files, unless --force says that they may be
-# replaced. The server container is stopped during the restore and started again at the end.
-# The Postgres container must be running; the database is dropped and created anew, so the
+# replaced. The files are unpacked next to the file store and the dump is loaded into a temporary
+# database first; only when both worked is the server container stopped, the old database
+# dropped, the new one renamed into place and the file store replaced, and the server started
+# again. A failure before that changes nothing. The Postgres container must be running; the
 # restore also works into a database the server has already migrated (and left empty).
 #
 # Settings: the same environment variables as backup.sh, plus
@@ -49,24 +51,59 @@ if [ "$users" != 0 ] || [ "$stored_files" != 0 ]; then
   echo "replacing $users users and $stored_files files (--force)"
 fi
 
+# Everything that can fail without harming the instance happens first: the files are unpacked
+# next to the file store and the dump is loaded into a database of its own. Only then is the
+# server stopped and both swapped in.
+staging="$files_dir.restoring"
+temp_db="${db_name}_restore"
+cleanup_staging() {
+  podman unshare rm -rf "$staging"
+  psql_value "DROP DATABASE IF EXISTS $temp_db WITH (FORCE)" postgres > /dev/null 2>&1 || true
+}
+trap cleanup_staging EXIT
+
+echo "unpacking the file store into $staging"
+podman unshare rm -rf "$staging"
+podman unshare mkdir "$staging"
+podman unshare tar -C "$staging" -xpf "$backup/files.tar" || die "files.tar does not unpack; nothing was changed"
+
+echo "loading the dump into the temporary database $temp_db"
+psql_value "DROP DATABASE IF EXISTS $temp_db WITH (FORCE)" postgres > /dev/null
+psql_value "CREATE DATABASE $temp_db OWNER $db_user" postgres > /dev/null
+podman exec -i "$pg" pg_restore -U "$db_user" -d "$temp_db" --no-owner --exit-on-error < "$backup/db.dump" ||
+  die "the dump does not load; nothing was changed"
+
 server_was_running=
 if [ "$(podman inspect -f '{{.State.Running}}' "$server" 2>/dev/null || true)" = true ]; then
   server_was_running=1
   echo "stopping $server"
   podman stop "$server" > /dev/null
 fi
+# From here on the instance is being replaced. A failure leaves it as the message says, and
+# the server runs again if it ran before.
+swapping=1
+on_exit() {
+  status=$?
+  cleanup_staging
+  if [ "$status" != 0 ] && [ -n "${swapping:-}" ]; then
+    echo "restore FAILED while replacing the data: the database $db_name and the file store $files_dir may be half replaced." >&2
+    echo "The backup $backup is untouched; run the restore again (with --force) after fixing the error above." >&2
+  fi
+  if [ -n "$server_was_running" ]; then
+    echo "starting $server" >&2
+    podman start "$server" > /dev/null || true
+  fi
+}
+trap on_exit EXIT
 
-echo "restoring the database $db_name"
-psql_value "DROP DATABASE IF EXISTS $db_name WITH (FORCE)" postgres > /dev/null
-psql_value "CREATE DATABASE $db_name OWNER $db_user" postgres > /dev/null
-podman exec -i "$pg" pg_restore -U "$db_user" -d "$db_name" --no-owner --exit-on-error < "$backup/db.dump"
+echo "replacing the database $db_name"
+psql_value "DROP DATABASE $db_name WITH (FORCE)" postgres > /dev/null
+psql_value "ALTER DATABASE $temp_db RENAME TO $db_name" postgres > /dev/null
 
-echo "restoring the file store $files_dir"
+echo "replacing the file store $files_dir"
 podman unshare find "$files_dir" -mindepth 1 -delete
-podman unshare tar -C "$files_dir" -xpf "$backup/files.tar"
+# Entries move one by one: the directory itself may be a bind mount and has to stay.
+podman unshare find "$staging" -mindepth 1 -maxdepth 1 -exec mv -t "$files_dir" {} +
 
-if [ -n "$server_was_running" ]; then
-  echo "starting $server"
-  podman start "$server" > /dev/null
-fi
+swapping=
 echo "restored $backup"

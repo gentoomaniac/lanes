@@ -42,9 +42,11 @@ git tag v0.1.0
 git push github v0.1.0
 ```
 
-Before tagging, set the default of `LANES_VERSION` in `docker-compose.yml` (it appears in both
-image names) to the new version, so that the compose file of a release pulls that release's images
-and not whatever is newest.
+The release is a commit on `main` whose `docker-compose.yml` has the new version as the default
+of `LANES_VERSION` (it appears in both image names), so that the compose file of a tag pulls the
+images of that tag. Merge that change as a pull request, then tag the merge commit at once: the
+images are pushed by the tag's workflow run, so until it has finished (a few minutes) `docker
+compose pull` on `main` asks for images that do not exist yet.
 
 The `release` job runs goreleaser (`.goreleaser.yaml`): static `lanes` binaries for linux
 amd64 and arm64 (plain binary and `tar.gz`), `sha256sums.txt` and a changelog, attached to a
