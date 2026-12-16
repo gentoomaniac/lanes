@@ -659,6 +659,11 @@ func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(
 		if keys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1`, boardID); err != nil {
 			return err
 		}
+		chatKeys, err := deleteChatFileRows(r.Context(), tx, `channel_id IN (SELECT id FROM chat_channels WHERE board_id = $1)`, boardID)
+		if err != nil {
+			return err
+		}
+		keys = append(keys, chatKeys...)
 		if _, err = tx.Exec(r.Context(), `DELETE FROM boards WHERE id = $1`, boardID); err != nil {
 			return err
 		}

@@ -1653,8 +1653,8 @@ Built. The "Boards" tab of `/admin` (instance admins) lists and manages every bo
 
 Asked for by the user on 2026-12-15: a chat with history and threads in a side panel that is
 collapsed by default, where `#` links cards and `@` mentions people. Defaults taken (see
-"User decisions"). Built (see "what was built" below); reactions, attachments and typing
-indicators come in a later round.
+"User decisions"). Built (see "what was built" below); reactions are in "Reactions", files
+in "Chat files" below and typing indicators in "Typing indicators".
 
 - **Panel.** A narrow rail on the right edge of every logged-in page with a chat icon and an
   unread badge. Clicking it opens a ~360 px side panel that pushes the page content aside (the
@@ -1692,6 +1692,7 @@ Data model:
 chat_channels(id, kind: team|board, team_id NULL, board_id NULL, created_at)   -- unique per team / board
 chat_messages(id, channel_id, parent_id NULL, user_id, body, created_at, edited_at, deleted_at)
 chat_reads(channel_id, user_id, last_read_at)
+chat_files(id, channel_id, message_id NULL, filename, content_type, size_bytes, storage_key, uploaded_by, created_at)
 ```
 
 ### Chat: what was built
@@ -1736,15 +1737,18 @@ API (all under `/api/chat`, all need a login):
 |---------------|-------|
 | `GET /channels` | `[{id, kind, team_id, board_id, name, team_name, can_write, unread, unread_mentions}]`, teams first, then boards by name |
 | `GET /channels/{id}/messages?before=&limit=` | top-level messages, `{messages (oldest first), has_more}`; the newest page by default, `before` is the id of the oldest message already loaded; `limit` 1 to 50 (default 50) |
-| `POST /channels/{id}/messages` | `{body, parent_id?}` creates a message or a reply; `201` with the message |
+| `POST /channels/{id}/messages` | `{body, parent_id?, file_ids?}` creates a message or a reply; `201` with the message. `body` may be empty when there are files |
 | `GET /channels/{id}/members` | `[{id, name, avatar_color, avatar_url}]`, the people the `@` picker offers (team members, or the people with a role on the board) |
 | `PUT /channels/{id}/read` | marks everything as read; `204` |
 | `GET /messages/{id}` | one message (the client fetches it when an event arrives, so that refs are resolved for it) |
 | `GET /messages/{id}/replies?before=&limit=` | the newest replies of a message, like the messages of a channel: `{messages, has_more}`, oldest first, at most 50; `before` pages back |
-| `PATCH /messages/{id}` / `DELETE /messages/{id}` | `{body}` / soft delete, own messages only |
+| `PATCH /messages/{id}` / `DELETE /messages/{id}` | `{body, file_ids?}` / soft delete, own messages only |
+| `POST /channels/{id}/files` | multipart `file`, a draft for the next message (write access); `201` with the file |
+| `GET /files/{id}` / `DELETE /files/{id}` | download (read access to the channel) / remove an own draft or a file of an own message |
 
 A message is `{id, channel_id, parent_id, user_id, user_name, avatar_color, avatar_url, body, created_at,
-edited_at, deleted, reply_count, last_reply_at, refs}`; `reply_count` and `last_reply_at`
+edited_at, deleted, reply_count, last_reply_at, refs, files}`, `files` being
+`[{id, filename, content_type, size_bytes, created_at}]`; `reply_count` and `last_reply_at`
 ignore deleted replies.
 
 Live: the second NOTIFY channel is `chat_events` with `{type, channel_id, message_id,
@@ -1757,6 +1761,58 @@ once, even if no `channels.changed` reached the stream). `channels.changed` relo
 is forwarded so the client reloads its channel list; it is sent when team or board members
 change (only to that user, `user_id`), when a team or board is created, renamed, changed or
 deleted (to everyone). `client_id` works like for boards.
+
+### Chat files
+
+Files and pasted images in messages and thread replies (user, 2026-12-16; the defaults below were
+taken by the coordinator).
+
+- **Own table.** `chat_files` (migration 00039), not `attachments` with a message id:
+  attachments belong to a board and a card (both `NOT NULL`, with their covers, counts, activity
+  and the board-wide download rule), and a team channel has neither. A table of its own leaves all
+  card queries and the cover/count rules untouched; what it reuses is the code that matters:
+  `storeUpload` (sniffed type, upload limit with `413`, the store's disk check with `507`),
+  `requireStorageFor`, `serveStoredFile` and the draft sweep. Its key column is in `pkg/orphans`.
+  Rows cascade with their channel, message row and uploader.
+- **Drafts.** The message does not exist while the file is uploaded, so
+  `POST /api/chat/channels/{id}/files` stores a draft (`message_id NULL`): it needs write access to
+  the channel (the same rule as posting; viewers get `403`, non-members `404`, checked before the
+  body is read), is limited to 10 unsent files per uploader and channel, and is downloadable by its
+  uploader only (`404` for everybody else, `Cache-Control: no-store`). `POST /messages` and
+  `PATCH /messages/{id}` take `file_ids` (at most 10): in the message's transaction one
+  `UPDATE ... WHERE id = ANY(ids) AND message_id IS NULL AND channel_id = <the channel> AND
+  uploaded_by = <the author>` claims them and the request is refused with `400` (nothing saved)
+  unless every id matched, so somebody else's draft, a draft of another channel, a taken file and
+  an unknown id all fail the same way. A message holds at most 10 files (an edit adds to the
+  existing ones). Drafts older than a day are deleted with their files by the same worker as
+  the drafts of comments.
+- **Quota and locks.** Chat files count against the uploader's storage quota exactly like card
+  attachments (`uploadedBytesSQL` sums `chat_files` too), drafts included until they are claimed,
+  deleted or swept. The upload runs in the channel transaction (`inChannelTxLocking`: team share
+  lock or board lock, as for posting) with the uploader's row `FOR NO KEY UPDATE`, so their uploads
+  take turns and `requireStorageFor` is atomic; the refusal removes the stored file.
+- **Download.** `GET /api/chat/files/{id}` needs read access to the channel, checked on every
+  request (no anonymous access; a user who left the team or board gets `404` at once). Same
+  headers as attachments: sniffed type, `nosniff`, `CSP: sandbox`, inline only for PNG, JPEG, GIF
+  and WebP, the id as ETag.
+- **Deleted messages.** An edit updates the message `WHERE deleted_at IS NULL` and answers `404`
+  when nothing matched, before it claims files, so an edit racing another tab's deletion cannot
+  attach files to a deleted message; downloads, deletes and the `files` of a message also ignore
+  files of deleted messages, as a second line.
+- **Deleting.** Deleting a message (soft) deletes its file rows in the transaction and the
+  stored files after the commit; deleting a team or board does the same for the channels that go
+  with it (`deleteChatFileRows` before the cascade). Editing a message keeps its files.
+  `DELETE /api/chat/files/{id}` removes an own draft, or a file of an own message
+  (`message.updated` is sent); a message without text keeps at least one file (`400`, delete the
+  message instead).
+- **Payloads.** Every message (REST, so also what the client fetches when a live event arrives;
+  live events themselves carry ids only) has `files`; the MCP tool `post_chat_message` returns
+  only the new id and sends no files. A message may have no text when it has files; its
+  notification excerpt is then "(file)".
+- **Frontend.** The composer has an attach button, takes pasted images and dropped files and
+  uploads them as drafts (shown as chips with a remove button) before sending. A message shows
+  images as thumbnails that open the full image in a new tab and other files as chips with the
+  name and size.
 
 Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for logged-in users):
 
@@ -2028,7 +2084,7 @@ Built. Files of cards and photos for board backgrounds.
   fails with `ErrInsufficientStorage`. `writeError` answers it as `507` with a message that names
   the disk space, which is what uploads, board photos and avatars return; link preview fetches log
   it and skip the picture, and a Trello import records it as its error. `lanes files` (`pkg/orphans`, run with the server stopped) lists files
-  that no row refers to (the keys in `attachments`, `background_photos`, `users.avatar_key`,
+  that no row refers to (the keys in `attachments`, `chat_files`, `background_photos`, `users.avatar_key`,
   `link_previews` and `trello_imports.staged_keys`) and rows whose file is missing, and with
   `--delete` removes the orphans; a new table that holds keys has to be added to `pkg/orphans`.
   An S3 backend would be another `Store` picked in `cmd/lanes/main.go`; nothing else changes.
@@ -2049,7 +2105,7 @@ Built. Files of cards and photos for board backgrounds.
 - **Storage quota.** The server setting `storage_limit_mb` (MiB per user, 0 = unlimited, the
   default) and the per-user override `users.storage_limit_mb` (NULL = follow the setting, 0 =
   unlimited; set by instance admins in `PATCH /api/admin/users/{id}`). A user's usage is the sum of
-  `size_bytes` of the `attachments` and `background_photos` rows with `uploaded_by` = the user.
+  `size_bytes` of the `attachments`, `chat_files` and `background_photos` rows with `uploaded_by` = the user.
   Avatars (one small fixed-size picture) and link preview pictures (fetched by the server) do not
   count, and neither do the files of a Trello import, which has its own download budgets. A bot is
   a user row of its own, so its uploads count against the bot, with the server default unless an
