@@ -158,7 +158,7 @@ func (s *Server) replaceAvatar(w http.ResponseWriter, r *http.Request, caller *u
 	targetID = strings.ToLower(targetID)
 	var oldKey *string
 	var updated *user
-	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err := s.inTxWithLocks(r.Context(), userLocks{caller.ID: lockUpdate, targetID: lockUpdate}, func(tx pgx.Tx) error {
 		// inTx retries on a deadlock: nothing may be left over from the failed attempt.
 		oldKey, updated = nil, nil
 		rows, err := tx.Query(r.Context(),

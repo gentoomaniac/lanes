@@ -64,10 +64,10 @@ type connectStateResponse struct {
 }
 
 func (s *Server) registerTrelloAccountRoutes() {
-	s.routeAuthed("GET /api/import/trello/account", s.getTrelloAccount)
-	s.routeAuthed("POST /api/import/trello/connect-state", s.createTrelloConnectState)
-	s.routeAuthed("PUT /api/import/trello/connection", s.connectTrello)
-	s.routeAuthed("DELETE /api/import/trello/connection", s.disconnectTrello)
+	s.routeAuthed("GET /api/import/trello/account", peopleOnly(s.getTrelloAccount))
+	s.routeAuthed("POST /api/import/trello/connect-state", peopleOnly(s.createTrelloConnectState))
+	s.routeAuthed("PUT /api/import/trello/connection", peopleOnly(s.connectTrello))
+	s.routeAuthed("DELETE /api/import/trello/connection", peopleOnly(s.disconnectTrello))
 }
 
 func (s *Server) getTrelloAccount(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -98,10 +98,14 @@ func (s *Server) createTrelloConnectState(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	state := base64.RawURLEncoding.EncodeToString(raw)
-	_, err := s.db.Exec(r.Context(),
-		`INSERT INTO trello_connect_states (user_id, state, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))
-		 ON CONFLICT (user_id) DO UPDATE SET state = $2, expires_at = excluded.expires_at`,
-		me.ID, state, trelloConnectStateLifetime.Seconds())
+	// Every write of a request runs in a transaction that checks the credential again (runTx).
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(),
+			`INSERT INTO trello_connect_states (user_id, state, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))
+			 ON CONFLICT (user_id) DO UPDATE SET state = $2, expires_at = excluded.expires_at`,
+			me.ID, state, trelloConnectStateLifetime.Seconds())
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -131,10 +135,12 @@ func (s *Server) connectTrello(w http.ResponseWriter, r *http.Request, me *user)
 	if apiKey == "" {
 		apiKey = body.APIKey
 	} else {
-		var consumed string
-		err := s.db.QueryRow(r.Context(),
-			`DELETE FROM trello_connect_states WHERE user_id = $1 AND state = $2 AND expires_at > now() RETURNING state`,
-			me.ID, body.State).Scan(&consumed)
+		err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+			var consumed string
+			return tx.QueryRow(r.Context(),
+				`DELETE FROM trello_connect_states WHERE user_id = $1 AND state = $2 AND expires_at > now() RETURNING state`,
+				me.ID, body.State).Scan(&consumed)
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return badRequest("this connection request is not valid or has expired: start again from the import page")
 		}
@@ -167,12 +173,14 @@ func (s *Server) connectTrello(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	var expiresAt time.Time
-	err = s.db.QueryRow(r.Context(),
-		`INSERT INTO trello_connections (user_id, credentials, trello_username, expires_at)
-		 VALUES ($1, $2, $3, now() + make_interval(secs => $4))
-		 ON CONFLICT (user_id) DO UPDATE SET credentials = $2, trello_username = $3, created_at = now(), expires_at = excluded.expires_at
-		 RETURNING expires_at`,
-		me.ID, sealed, trelloMe.Username, trelloConnectionLifetime.Seconds()).Scan(&expiresAt)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(),
+			`INSERT INTO trello_connections (user_id, credentials, trello_username, expires_at)
+			 VALUES ($1, $2, $3, now() + make_interval(secs => $4))
+			 ON CONFLICT (user_id) DO UPDATE SET credentials = $2, trello_username = $3, created_at = now(), expires_at = excluded.expires_at
+			 RETURNING expires_at`,
+			me.ID, sealed, trelloMe.Username, trelloConnectionLifetime.Seconds()).Scan(&expiresAt)
+	})
 	if err != nil {
 		return err
 	}
@@ -181,7 +189,11 @@ func (s *Server) connectTrello(w http.ResponseWriter, r *http.Request, me *user)
 }
 
 func (s *Server) disconnectTrello(w http.ResponseWriter, r *http.Request, me *user) error {
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM trello_connections WHERE user_id = $1`, me.ID); err != nil {
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `DELETE FROM trello_connections WHERE user_id = $1`, me.ID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

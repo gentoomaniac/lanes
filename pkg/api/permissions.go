@@ -105,6 +105,34 @@ func recordAccess(ctx context.Context, check accessCheck) {
 	}
 }
 
+// recheckAuthentication repeats in the transaction what authenticate checked before the body was
+// read: the account is still active and an API token still valid. runTx holds the account's row
+// FOR SHARE and the token row is locked here, so a disabled bot, a deactivated person or a revoked
+// token cannot slip through a request that was already on its way: the change that ends the
+// credential either waits for us or comes first.
+func recheckAuthentication(ctx context.Context, tx pgx.Tx) error {
+	auth := authOf(ctx)
+	if auth.user == nil {
+		return nil
+	}
+	var isActive bool
+	err := tx.QueryRow(ctx, `SELECT NOT deactivated FROM users WHERE id = $1`, auth.user.ID).Scan(&isActive)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isActive) {
+		return errUnauthorized
+	}
+	if err != nil || !auth.usesToken() {
+		return err
+	}
+	var tokenID string
+	err = tx.QueryRow(ctx,
+		`SELECT id FROM api_tokens WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) FOR SHARE`,
+		auth.tokenID).Scan(&tokenID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errUnauthorized
+	}
+	return err
+}
+
 // recheckAccess repeats the write access the request was granted on the board (every board when
 // boardID is empty) in the transaction: 403 or 404 when it is gone.
 func recheckAccess(ctx context.Context, tx pgx.Tx, boardID string) error {

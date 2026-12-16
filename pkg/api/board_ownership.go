@@ -145,9 +145,9 @@ func lockTransferUsers(ctx context.Context, tx pgx.Tx, actorID string, current, 
 		return nil
 	}
 	var isActive bool
-	err := tx.QueryRow(ctx, `SELECT NOT deactivated FROM users WHERE id = $1`, *target.UserID).Scan(&isActive)
+	err := tx.QueryRow(ctx, `SELECT NOT deactivated AND NOT is_bot FROM users WHERE id = $1`, *target.UserID).Scan(&isActive)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isActive) {
-		return badRequest("the owner must be an active user")
+		return badRequest("the owner must be an active person")
 	}
 	return err
 }

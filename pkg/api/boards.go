@@ -37,6 +37,10 @@ type boardMember struct {
 	Email       string  `json:"email,omitempty"`
 	AvatarColor string  `json:"avatar_color"`
 	AvatarURL   *string `json:"avatar_url"`
+	IsBot       bool    `json:"is_bot"`
+	BotOwner    string  `json:"bot_owner,omitempty"`
+	// BotOwnerKind is you, person, your_team or team, see botOwnerColumns.
+	BotOwnerKind string `json:"bot_owner_kind,omitempty" enum:"you,person,your_team,team"`
 	// Role is the effective role: owner, editor or viewer.
 	Role string `json:"role" enum:"owner,editor,viewer"`
 	// Source says where the person is managed: "owner" (the owning account), "board" (an
@@ -253,7 +257,10 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if err := checkVisibility(body.Visibility); err != nil {
 		return err
 	}
-	// Without a team the board is owned by its creator.
+	// Without a team the board is owned by its creator, which a bot can never be.
+	if me.IsBot && body.OwnerTeamID == nil {
+		return errBotsCannot
+	}
 	ownerUserID := &me.ID
 	if body.OwnerTeamID != nil {
 		ownerUserID = nil
@@ -582,7 +589,11 @@ func (s *Server) unstarBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM board_stars WHERE board_id = $1 AND user_id = $2`, boardID, me.ID); err != nil {
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `DELETE FROM board_stars WHERE board_id = $1 AND user_id = $2`, boardID, me.ID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

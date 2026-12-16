@@ -54,7 +54,17 @@ func (s *Server) inBoardTx(ctx context.Context, boardID string, fn func(tx pgx.T
 // inBoardTxWithUsers is inBoardTx for a change that writes rows referencing several users (the
 // actor and somebody else): they are locked first, see inTxLockingUsers.
 func (s *Server) inBoardTxWithUsers(ctx context.Context, boardID string, userIDs []string, fn func(tx pgx.Tx) error) error {
-	return s.inTxLockingUsers(ctx, userIDs, func(tx pgx.Tx) error {
+	locks := make(userLocks, len(userIDs))
+	for _, id := range userIDs {
+		locks[id] = lockKeyShare
+	}
+	return s.inBoardTxWithLocks(ctx, boardID, locks, fn)
+}
+
+// inBoardTxWithLocks is inBoardTxWithUsers with a lock mode per user: whoever is put somewhere
+// (a member of a board or a card) is locked FOR SHARE, which the deletion of a bot waits for.
+func (s *Server) inBoardTxWithLocks(ctx context.Context, boardID string, locks userLocks, fn func(tx pgx.Tx) error) error {
+	return s.inTxWithLocks(ctx, locks, func(tx pgx.Tx) error {
 		if err := lockBoard(ctx, tx, boardID); err != nil {
 			return err
 		}

@@ -31,12 +31,16 @@ type teamMember struct {
 	Email       string  `json:"email"`
 	AvatarColor string  `json:"avatar_color"`
 	AvatarURL   *string `json:"avatar_url"`
-	Role        string  `json:"role" enum:"owner,admin,member"`
+	IsBot       bool    `json:"is_bot"`
+	BotOwner    string  `json:"bot_owner,omitempty"`
+	// BotOwnerKind is you, person, your_team or team, see botOwnerColumns.
+	BotOwnerKind string `json:"bot_owner_kind,omitempty" enum:"you,person,your_team,team"`
+	Role         string `json:"role" enum:"owner,admin,member"`
 }
 
 func (s *Server) registerTeamRoutes() {
 	s.routeAuthed("GET /api/teams", s.listTeams)
-	s.routeAuthed("POST /api/teams", s.createTeam)
+	s.routeAuthed("POST /api/teams", peopleOnly(s.createTeam))
 	s.routeAuthed("GET /api/teams/{id}", s.getTeam)
 	s.routeAuthed("PATCH /api/teams/{id}", s.patchTeam)
 	s.routeAuthed("DELETE /api/teams/{id}", s.deleteTeam)
@@ -179,16 +183,16 @@ func (s *Server) writeTeam(w http.ResponseWriter, r *http.Request, status int, t
 		return err
 	}
 	rows, err := s.db.Query(r.Context(),
-		`SELECT u.id, u.name, u.email, u.avatar_color, `+avatarURLColumn("u.")+`, tm.role
+		`SELECT u.id, u.name, u.email, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, `+botOwnerColumns("u.", "$2::uuid", true)+`, tm.role
 		 FROM team_members tm JOIN users u ON u.id = tm.user_id
-		 WHERE tm.team_id = $1 ORDER BY lower(u.name)`, teamID)
+		 WHERE tm.team_id = $1 ORDER BY lower(u.name)`, teamID, viewerOf(r.Context()))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var m teamMember
-		if err := rows.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &m.Role); err != nil {
+		if err := rows.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &m.IsBot, &m.BotOwnerKind, &m.BotOwner, &m.Role); err != nil {
 			return err
 		}
 		t.Members = append(t.Members, m)
@@ -269,7 +273,13 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	var boardIDs, keys []string
+	var retired retiredBots
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		// The team's bots are locked first, in user order and before the team, like manageBot
+		// locks its bot before the team. Nothing adds a bot once the team is locked below.
+		if _, err := tx.Exec(r.Context(), `SELECT 1 FROM users WHERE bot_owner_team_id = $1 ORDER BY id FOR UPDATE`, teamID); err != nil {
+			return err
+		}
 		// Lock the team first so that no board is created in or moved into it from here on, then
 		// its boards, owned and shared (in id order, like everything that locks several boards),
 		// so that no upload lands after the keys are collected and no change of a member team
@@ -302,6 +312,11 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
+		// Its bots stay as deleted rows: the comments and messages they wrote, and the replies of
+		// people under them, must not go with the team.
+		if retired, err = retireBots(r.Context(), tx, `bot_owner_team_id = $1`, teamID); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
 			return err
 		}
@@ -317,6 +332,9 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 			if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
 				return err
 			}
+		}
+		if err := notifyRetired(r, tx, retired); err != nil {
+			return err
 		}
 		return notifyChannelsChanged(r, tx, "")
 	})
@@ -348,14 +366,20 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 		return err
 	}
 	var actorRole string
-	err = s.inTxLockingUsers(r.Context(), []string{me.ID, userID}, func(tx pgx.Tx) error {
+	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
 		if body.Role != teamRoleMember {
 			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+			if err := refuseBotInCharge(r.Context(), tx, userID); err != nil {
 				return err
 			}
 		}
 		var err error
 		if actorRole, err = lockTeamAsRole(r.Context(), tx, me, teamID, teamRoleAdmin); err != nil {
+			return err
+		}
+		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
 			return err
 		}
 		if body.Role == teamRoleOwner && actorRole != teamRoleOwner {
@@ -408,6 +432,9 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
+			if err := refuseBotInCharge(r.Context(), tx, targetID); err != nil {
+				return err
+			}
 		}
 		var targetRole string
 		actorRole, targetRole, err = lockTeamRoles(r.Context(), tx, teamID, me.ID, targetID)
@@ -454,6 +481,7 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
+	var removedIDs []string // the member and the bots that went with them
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		actorRole, targetRole, err := lockTeamRoles(r.Context(), tx, teamID, me.ID, targetID)
 		if err != nil {
@@ -469,15 +497,33 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 				return err
 			}
 		}
-		_, err = tx.Exec(r.Context(), `DELETE FROM team_members WHERE team_id = $1 AND user_id = $2`,
-			teamID, targetID)
+		// A person's bots go with them: a team that took in a bot because of its owner has no
+		// reason to keep it once the owner is gone.
+		rows, err := tx.Query(r.Context(),
+			`DELETE FROM team_members WHERE team_id = $1
+			   AND (user_id = $2 OR user_id IN (SELECT id FROM users WHERE bot_owner_user_id = $2))
+			 RETURNING user_id`, teamID, targetID)
 		if err != nil {
+			return err
+		}
+		if removedIDs, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return err
 		}
 		if err := dropWatchesWithoutMembership(r.Context(), tx, boardsOfTeamSQL, teamID); err != nil {
 			return err
 		}
-		return notifyTeamMembersChanged(r, tx, teamID, targetID)
+		if err := notifyTeamMembersChanged(r, tx, teamID, targetID); err != nil {
+			return err
+		}
+		// The bots that went with the person have their channels changed too.
+		for _, removedID := range removedIDs {
+			if removedID != targetID {
+				if err := notifyChannelsChanged(r, tx, removedID); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -532,9 +578,9 @@ func (s *Server) resolveUser(ctx context.Context, req memberRequest) (string, er
 	var err error
 	switch {
 	case req.UserID != "":
-		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE id::text = $1`, req.UserID).Scan(&userID)
+		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE id::text = $1 AND NOT deactivated AND NOT bot_deleted`, req.UserID).Scan(&userID)
 	case req.Email != "":
-		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE lower(email) = $1`, normalizeEmail(req.Email)).Scan(&userID)
+		err = s.db.QueryRow(ctx, `SELECT id FROM users WHERE lower(email) = $1 AND NOT deactivated AND NOT bot_deleted`, normalizeEmail(req.Email)).Scan(&userID)
 	default:
 		return "", badRequest("user_id or email is required")
 	}

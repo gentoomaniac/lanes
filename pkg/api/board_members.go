@@ -19,7 +19,7 @@ const (
 // is the effective one, the strongest of all sources; explicit_role is the row the board's
 // editors can change, if there is one (it may be weaker than what a team gives).
 var boardMembersSQL = `
-	SELECT u.id, u.name, u.email, u.avatar_color, ` + avatarURLColumn("u.") + `, a.level,
+	SELECT u.id, u.name, u.email, u.avatar_color, ` + avatarURLColumn("u.") + `, u.is_bot, ` + botOwnerColumns("u.", "$3::uuid", true) + `, a.level,
 	       CASE WHEN b.owner_user_id = u.id THEN '` + memberSourceOwner + `'
 	            WHEN bm.role IS NOT NULL THEN '` + memberSourceBoard + `'
 	            ELSE '` + memberSourceTeam + `' END, bm.role
@@ -36,14 +36,14 @@ var boardMembersSQL = `
 
 // boardMembers lists the people with a role on the board, or only onlyUserID when given.
 func (s *Server) boardMembers(ctx context.Context, boardID string, onlyUserID *string) ([]boardMember, error) {
-	rows, err := s.db.Query(ctx, boardMembersSQL, boardID, onlyUserID)
+	rows, err := s.db.Query(ctx, boardMembersSQL, boardID, onlyUserID, viewerOf(ctx))
 	if err != nil {
 		return nil, err
 	}
 	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (boardMember, error) {
 		var m boardMember
 		var level boardRole
-		err := row.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &level, &m.Source, &m.ExplicitRole)
+		err := row.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &m.IsBot, &m.BotOwnerKind, &m.BotOwner, &level, &m.Source, &m.ExplicitRole)
 		m.Role = level.String()
 		return m, err
 	})
@@ -101,7 +101,10 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	err = s.inBoardTxWithUsers(r.Context(), boardID, []string{me.ID, userID}, func(tx pgx.Tx) error {
+	err = s.inBoardTxWithLocks(r.Context(), boardID, userLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
+		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
+			return err
+		}
 		if err := requireNotOwner(r.Context(), tx, boardID, userID); err != nil {
 			return err
 		}

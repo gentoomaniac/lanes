@@ -29,8 +29,8 @@ const (
 )
 
 func (s *Server) registerTrelloImportRoutes() {
-	s.routeUploadUpTo("POST /api/import/trello/preview", s.previewTrelloImport, trelloimport.MaxExportBytes)
-	s.routeUploadUpTo("POST /api/import/trello", s.importTrello, trelloimport.MaxExportBytes)
+	s.routeUploadUpTo("POST /api/import/trello/preview", peopleOnly(s.previewTrelloImport), trelloimport.MaxExportBytes)
+	s.routeUploadUpTo("POST /api/import/trello", peopleOnly(s.importTrello), trelloimport.MaxExportBytes)
 }
 
 type trelloMemberPreview struct {
@@ -116,7 +116,7 @@ func (s *Server) suggestUsers(r *http.Request, members []trelloimport.Member) (m
 	}
 	rows, err := s.db.Query(r.Context(),
 		`SELECT id, name, avatar_color, `+avatarURLColumn("")+`, lower(name), lower(split_part(email, '@', 1)) FROM users
-		 WHERE lower(name) = ANY($1) OR lower(split_part(email, '@', 1)) = ANY($2)
+		 WHERE NOT is_bot AND (lower(name) = ANY($1) OR lower(split_part(email, '@', 1)) = ANY($2))
 		 ORDER BY lower(name), id LIMIT $3`,
 		slices.Collect(maps.Keys(membersByName)), slices.Collect(maps.Keys(membersByUsername)), maxSuggestionCandidates)
 	if err != nil {
@@ -311,7 +311,7 @@ func parseTrelloMapping(options trelloImportOptions) (mapping map[string]string,
 func checkImportAccess(ctx context.Context, tx pgx.Tx, importerID string, teamID *string, mappedUserIDs []string) error {
 	if teamID == nil {
 		var existing int
-		err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE id = ANY($1::uuid[])`, mappedUserIDs).Scan(&existing)
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE id = ANY($1::uuid[]) AND NOT is_bot`, mappedUserIDs).Scan(&existing)
 		if err != nil {
 			return err
 		}
@@ -335,7 +335,8 @@ func checkImportAccess(ctx context.Context, tx pgx.Tx, importerID string, teamID
 		return errNotFound
 	}
 	var inTeam int
-	err = tx.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE team_id = $1 AND user_id = ANY($2::uuid[])`,
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM team_members tm JOIN users u ON u.id = tm.user_id
+		 WHERE tm.team_id = $1 AND tm.user_id = ANY($2::uuid[]) AND NOT u.is_bot`,
 		*teamID, mappedUserIDs).Scan(&inTeam)
 	if err != nil {
 		return err

@@ -79,10 +79,10 @@ var (
 )
 
 func (s *Server) registerTrelloImportJobRoutes() {
-	s.routeAuthed("POST /api/import/trello/imports", s.startTrelloImport)
-	s.routeAuthed("GET /api/import/trello/imports/latest", s.getLatestTrelloImport)
-	s.routeAuthed("GET /api/import/trello/imports/{id}", s.getTrelloImport)
-	s.routeAuthed("POST /api/import/trello/imports/{id}/cancel", s.cancelTrelloImport)
+	s.routeAuthed("POST /api/import/trello/imports", peopleOnly(s.startTrelloImport))
+	s.routeAuthed("GET /api/import/trello/imports/latest", peopleOnly(s.getLatestTrelloImport))
+	s.routeAuthed("GET /api/import/trello/imports/{id}", peopleOnly(s.getTrelloImport))
+	s.routeAuthed("POST /api/import/trello/imports/{id}/cancel", peopleOnly(s.cancelTrelloImport))
 }
 
 // importBoardState is the progress and result of one chosen board; the list of them is the
@@ -256,8 +256,11 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 		return err
 	}
 	var importID string
-	err = s.db.QueryRow(r.Context(), `INSERT INTO trello_imports (user_id, status, boards) VALUES ($1, 'queued', $2) RETURNING id`,
-		me.ID, rawBoards).Scan(&importID)
+	// In a transaction that checks the token again; the job is queued only once it committed.
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), `INSERT INTO trello_imports (user_id, status, boards) VALUES ($1, 'queued', $2) RETURNING id`,
+			me.ID, rawBoards).Scan(&importID)
+	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return newError(http.StatusConflict, "an import of yours is still waiting or running")
@@ -620,7 +623,7 @@ func restrictMapping(ctx context.Context, tx pgx.Tx, importerID string, teamID *
 			userIDs = append(userIDs, userID)
 		}
 	}
-	query := `SELECT id FROM users WHERE id = ANY($1::uuid[])`
+	query := `SELECT id FROM users WHERE id = ANY($1::uuid[]) AND NOT is_bot`
 	args := []any{userIDs}
 	if teamID != nil {
 		var locked int
@@ -634,7 +637,8 @@ func restrictMapping(ctx context.Context, tx pgx.Tx, importerID string, teamID *
 		if !isMember {
 			return nil, 0, newError(http.StatusNotFound, "you are not a member of the team")
 		}
-		query = `SELECT user_id FROM team_members WHERE team_id = $2 AND user_id = ANY($1::uuid[])`
+		query = `SELECT tm.user_id FROM team_members tm JOIN users u ON u.id = tm.user_id
+		 WHERE tm.team_id = $2 AND tm.user_id = ANY($1::uuid[]) AND NOT u.is_bot`
 		args = append(args, *teamID)
 	}
 	rows, err := tx.Query(ctx, query, args...)

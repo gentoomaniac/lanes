@@ -218,6 +218,7 @@ func (s *Server) registerRoutes() {
 	s.handle("GET /api/openapi.json", true, s.serveOpenAPI)
 	s.registerAuthRoutes()
 	s.registerAPITokenRoutes()
+	s.registerBotRoutes()
 	s.registerSudoRoutes()
 	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
@@ -497,7 +498,7 @@ const maxTxAttempts = 3
 // fn (files, events and mail follow after it), so running it again is safe. fn must set what it
 // reports to the caller, not add to it.
 func (s *Server) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	return s.inTxLockingUsers(ctx, nil, fn)
+	return s.inTxWithLocks(ctx, nil, fn)
 }
 
 // inTxLockingUsers is inTx that first locks the given users FOR KEY SHARE, together and in id
@@ -505,9 +506,41 @@ func (s *Server) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 // the person it adds, mentions or imports) would otherwise take their foreign key locks one at a
 // time, in the order of its inserts, and deadlock with patchUser, which locks users in id order.
 func (s *Server) inTxLockingUsers(ctx context.Context, userIDs []string, fn func(tx pgx.Tx) error) error {
+	locks := make(userLocks, len(userIDs))
+	for _, id := range userIDs {
+		locks[strings.ToLower(id)] = lockKeyShare
+	}
+	return s.inTxWithLocks(ctx, locks, fn)
+}
+
+// userLocks says which row lock a transaction takes on which users before it does anything else.
+type userLocks map[string]string
+
+// lockNone in userLocks leaves the row to the transaction's own locking (patchUser locks all
+// admins itself and must not hold its own row before that).
+const lockNone = ""
+
+// lockRank orders the row locks by strength.
+var lockRank = map[string]int{lockNone: 0, lockKeyShare: 1, lockShare: 2, lockNoKeyUpdate: 3, lockUpdate: 4}
+
+// inTxWithLocks is inTxLockingUsers with a lock mode per user. The acting account of the request
+// is always locked, at least FOR SHARE (recheckAuthentication relies on it), so a handler that
+// updates the actor's own row, which would be an upgrade of that lock and deadlock with a second
+// request of the same user, names the actor here with FOR NO KEY UPDATE.
+func (s *Server) inTxWithLocks(ctx context.Context, locks userLocks, fn func(tx pgx.Tx) error) error {
+	merged := make(userLocks, len(locks)+1)
+	for id, mode := range locks {
+		merged[strings.ToLower(id)] = mode
+	}
+	if actor := authOf(ctx).user; actor != nil {
+		if mode, isNamed := merged[actor.ID]; !isNamed || (mode != lockNone && lockRank[mode] < lockRank[lockShare]) {
+			merged[actor.ID] = lockShare
+		}
+	}
+	locks = merged
 	var err error
 	for attempt := 1; ; attempt++ {
-		err = s.runTx(ctx, userIDs, fn)
+		err = s.runTx(ctx, locks, fn)
 		if !isRetryable(err) || attempt == maxTxAttempts {
 			return err
 		}
@@ -527,20 +560,21 @@ func isRetryable(err error) bool {
 	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")
 }
 
-func (s *Server) runTx(ctx context.Context, userIDs []string, fn func(tx pgx.Tx) error) error {
+func (s *Server) runTx(ctx context.Context, locks userLocks, fn func(tx pgx.Tx) error) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
-	if len(userIDs) > 0 {
-		if err := lockUsers(ctx, tx, lockKeyShare, userIDs...); err != nil {
-			return err
-		}
+	if err := lockUsersWithModes(ctx, tx, locks); err != nil {
+		return err
 	}
 	// The access the request was granted is checked again before anything changes, also by
 	// transactions that do not lock their board (those that do check again under the lock). It
 	// cannot be after fn: a change may take away the actor's own access, like leaving a board.
+	if err := recheckAuthentication(ctx, tx); err != nil {
+		return err
+	}
 	if err := recheckAccess(ctx, tx, ""); err != nil {
 		return err
 	}

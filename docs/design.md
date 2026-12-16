@@ -74,7 +74,8 @@ browser ──HTTP :8080──▶ nginx (web container)
 ```
 users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avatar_updated_at NULL,
       theme, color_theme, is_admin, created_at, must_change_password, deactivated, last_login_at,
-      last_active_at)
+      last_active_at, is_bot, bot_owner_user_id NULL, bot_owner_team_id NULL,
+      bot_admin_disabled)   -- bots: see "Bot accounts"
 sessions(token_hash pk, user_id, created_at, expires_at, sudo_until NULL)
 api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, created_at, expires_at NULL,
            last_used_at NULL, revoked_at NULL)
@@ -163,13 +164,15 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/logout` | clears session |
 | `GET /api/me` / `PATCH /api/me` | profile; patch `{name, theme, color_theme, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
-| `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?}` (the secret is in this one response only) / revoke |
+| `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
+| `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{id}` | bot accounts, see "Bot accounts": list my bots (`?team_id=` the team's, for its owners and admins) / create `{name, team_id?}` / rename or `{disabled}` / delete; login session only |
+| `GET/POST /api/bots/{id}/tokens`, `DELETE /api/bots/{id}/tokens/{tokenId}` | the bot's API tokens, same shape as `/api/me/tokens`; creating needs the password confirmed; login session only |
 | `PUT /api/me/avatar` / `DELETE /api/me/avatar` | upload (multipart `file`) or remove my avatar → user; see "Avatars" |
 | `GET /api/users/{id}/avatar?v=` | the avatar PNG; 404 without one |
-| `GET /api/users?q=` | search users by name/email (for invites) |
+| `GET /api/users?q=` | search users by name/email (for invites); bots are found too, with `is_bot` |
 | `GET /api/teams` / `POST /api/teams` | my teams / create `{name, description}` |
 | `GET/PATCH/DELETE /api/teams/{id}` | team with members |
-| `POST /api/teams/{id}/members` | `{user_id or email, role}` |
+| `POST /api/teams/{id}/members` | `{user_id or email, role}`; a deactivated person or a deleted bot is `400 "no such user"`, here, on boards and cards, and as the target of a board transfer |
 | `PATCH/DELETE /api/teams/{id}/members/{userId}` | change role / remove (also leave) |
 | `GET /api/boards` | boards I am a member of: `{personal, teams: [{team, boards}], shared, starred}` |
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
@@ -212,9 +215,9 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, link_previews_enabled, link_preview_cache_mb, default_color_theme, smtp_*, public_url, mail_enabled}` plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
-| `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`) / create `{name, email, password}`; the user must change the password on first login |
+| `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot` and the `bot_owner`'s name) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
-| `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}`; a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
+| `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password}` (a bot takes only `deactivated`: 400 for the others); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
 | `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
@@ -672,15 +675,24 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   target account together, then the owning and target team FOR SHARE, then the board, and fails
   with `409` if the owner changed in between (so it cannot deadlock with `deleteTeam`, a team
   change or `patchUser`).
-- **Global lock order.** Users (all in one statement, id order), then teams (id order), then boards
+- **Global lock order.** Users (in id order, each row with its own mode, see below), then teams (id order), then boards
   (id order), then lists and cards; written down at `lockBoard` in `position.go`. A team role
   change locks the boards the team owns before it changes the role. Creates (lists, comments,
   cards, labels, checklists and items, attachments, links, chat messages), stars and chat read
   markers run in a transaction that rechecks the access first. A change that writes rows for the
   actor and another user (adding a member or a card member, a comment or chat message with
   mentions, an import) first locks both FOR KEY SHARE in id order (`inTxLockingUsers`), as
-  `patchUser` takes its locks; the reset link of an admin locks the admin and the target FOR NO
-  KEY UPDATE together. Notification fan-out to watchers is not locked in advance. As a safety net
+  `patchUser` takes its locks. **Every write transaction also holds the acting account's row
+  FOR SHARE** (`inTxWithLocks`, next to `recheckAuthentication`), taken in the same id order.
+  It is a lock on a hot row under parallel calls of one account (a bot with many requests), but
+  it is what makes a disabling or a deactivation wait for the writes that were already
+  authenticated. A handler that changes rows of users itself must not upgrade a lock it holds,
+  because two requests that hold the weaker one then deadlock: it names the stronger lock for
+  those rows up front (`userLocks`): the reset link of an admin and avatar changes lock the admin
+  and the target, `patchMe`, token and bot creation and notification settings lock the actor's own
+  row FOR NO KEY UPDATE, `manageBot` the bot FOR UPDATE (which also waits for a transaction that
+  is putting the bot somewhere, see `refuseRetiredBot`; whoever is added to a team, board or card is locked FOR SHARE for that, and `retireBots` takes `FOR UPDATE` on the bots itself before it changes them), and `patchUser` opts out (`lockNone`)
+  because it locks all admins itself in id order. Notification fan-out to watchers is not locked in advance. As a safety net
   `inTx` runs a transaction again, up to three times with a short random pause, when Postgres
   aborts it as a deadlock (40P01) or serialization failure (40001); that is safe because the
   callers write files, events and mail only after the transaction, never inside it.
@@ -730,7 +742,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
 - Readers (a logged-in non-member or a visitor) see a notice, no board menu, star or watch.
   The top bar search has "Include public boards".
 
-## API tokens, bot accounts and MCP (steps 1 and 3 built)
+## API tokens, bot accounts and MCP (all three built)
 
 Asked by the user on 2026-12-15 ("an MCP connection to have agents use it and move cards; a
 separate user type for those"). Today the JSON API under `/api` is complete for the web app,
@@ -785,16 +797,86 @@ contract. Plan, in three steps:
      a descriptor names no route, or a reference dangles. The instance admin routes under
      `/api/admin/` are left out on purpose (tokens cannot use them; `adminPrefix`). Routes are
      recorded by `Server.handle`, which every route registration goes through.
-2. **Bot accounts** (the separate user type). Owned by a person or by a team, like boards
-   (user: "or team, since service accounts for a team owned by a person are bad"). A team bot
-   is managed by the team's owners and admins and survives people leaving; a personal bot is
-   managed by its person. Instance admins can manage all bots. No password and no login page,
-   token only; instance admins and the bot's owner can disable it; shown with a "bot" badge;
-   cannot be instance admin. Added to boards and teams like people (editor or viewer), so the
-   board decides what a bot may touch. Settings per bot: scopes on its tokens (read, write cards,
-   write boards, chat), allowed boards, and whether it may create boards. Activity and
-   notifications name the bot and its owner (person or team). A team bot can only be added to
-   boards and teams it is allowed into by that team's admins.
+2. **Bot accounts** (the separate user type). Built (`pkg/api/bots.go`). Owned by a person or by
+   a team, like boards (user: "or team, since service accounts for a team owned by a person are
+   bad"). A bot is a `users` row with `is_bot`, so it gets memberships, activity and comments
+   like a person; everything else is what makes it only a token holder:
+   - **No login.** The password hash is `!` (matches nothing), the email a made-up
+     `bot-<id>@bots.invalid`, and the login, the "forgot password" lookup and the admin's reset
+     link skip bots. An admin cannot give a bot a password or the admin right (400), and the
+     database refuses `is_admin` on a bot (check constraint). It has no session, so every route
+     that needs one (profile, sudo, token management, `/api/admin/`) is closed to it; it never
+     has admin rights through a token either.
+   - **Owner.** `bot_owner_user_id` (personal) or `bot_owner_team_id` (team), exactly one. A
+     personal bot is managed by its person, a team bot by the team's owners and admins (checked
+     inside the transaction under the team lock, so a demotion that happened while the request
+     waited counts; lock order users, then the team, as everywhere: `deleteTeam` first locks the
+     team's bots, like `manageBot` locks its bot before the team). Anybody else gets 404 (403 for
+     a plain team member). Instance admins have
+     no management rights over other people's bots either: like board content, that is the
+     owner's; admins disable a bot in the Users tab (`PATCH /api/admin/users/{id}`
+     `{deactivated}`), which is all they need to stop one. At most 20 bots per owner.
+   - **Authentication is checked again in every write.** `runTx` repeats, inside the
+     transaction and with the rows locked `FOR SHARE`, that the account is still active and
+     the API token unrevoked and unexpired (`recheckAuthentication`). A request that was
+     authenticated and is still sending its body when the bot is disabled, the token revoked or
+     the person deactivated therefore fails with 401 instead of writing: the change that ends
+     the credential either waits for the write to commit or comes first. The own-state writes
+     that used to bypass `runTx` (notification read marks and settings, chat read markers,
+     unstar, the connection state of the Trello account import) go through it too, with the call
+     to Trello outside the transaction, and a Trello import is queued only after the transaction
+     that records it committed. Only `last_active_at` is still written outside it.
+   - **Managing is session-only** (`/api/bots*` is in `isSessionOnly`, like token minting), and
+     creating a token for a bot needs the confirmed password like creating one's own. Bot tokens
+     are the personal access tokens of "API tokens" above (same table, format, 600 requests per
+     minute, 50 per bot), with the read or write scope.
+   - **Disabled** is the `deactivated` flag, so the existing check on every token request (the
+     token joins its user, `NOT deactivated`) stops the tokens at once. Disabling also revokes
+     the bot's tokens for good, like deactivating a person: enabling it again needs new tokens.
+     An admin's disabling sets `bot_admin_disabled`; the owner cannot enable the bot until an
+     admin does (403). Deactivating a person disables their personal bots the same way;
+     reactivating the person does not enable them again, the person does (an admin cannot
+     enable a personal bot whose owner is deactivated: 409).
+   - **Deleting** a bot retires it (`retireBots`, `bot_deleted`): the row stays, disabled, like
+     people are never deleted, so what it wrote (comments, chat messages and the replies of
+     people under them, cards, files) keeps its place and its name. It loses its tokens, its
+     board, team and card memberships and watches, and is hidden from the lists, the search, the
+     Users tab and every management call (404, also for admins). Deleting a team retires its
+     bots the same way (the owner column is set to NULL by the foreign key). The streams of a
+     retired bot end and the boards and teams it was in are told that their members changed.
+   - **What a bot may be.** Members are added by whoever may add members, with the same
+     endpoints and checks as for people, so a bot never gets more than the person who added it
+     could give, and its owner's own access does not carry over (Bob's bot sees nothing of what
+     Bob sees). It is a board editor or viewer or a plain team member, never a team owner or
+     admin (400 in the API, a trigger in the database), never a board owner (transfer to a bot
+     is a 400, a bot cannot create a personal board or a team or import from Trello; it may
+     create boards for a team it is a member of, which the team owns), never an instance admin.
+     Every Trello import route is closed to bots (`peopleOnly`), and import mappings skip them.
+     A deleted bot cannot be put back anywhere: member lookups skip it and every change that
+     gives an account a place checks `bot_deleted` under the account's row lock. `users.is_bot` cannot be
+     changed after the insert (trigger), so a person cannot be turned into a bot that keeps
+     their ownerships.
+   - **Leaving.** A team bot lives on when people leave: it belongs to the team, whose current
+     admins manage it. When the team is deleted its bots are deleted. A personal bot leaves a
+     team together with its owner (removed or leaving), so a person cannot keep a foot in a team
+     through a bot; explicit memberships on single boards stay, since someone with the right to
+     do so gave them.
+   - **Shown as bots.** `is_bot` is in the user, team member, board member and card member
+     objects; the UI marks them with a badge saying whose it is, because anyone can make a bot
+     called "Deploy" and the person who adds one must see whose it is. The user search, the team
+     and the board member lists carry `bot_owner_kind` and `bot_owner`, as the asking account may
+     know them (`botOwnerColumns`): `you`, `person` (the owner's name and email, which the
+     search shows to every account anyway), `your_team` (the team's name) or `team` (a team the
+     viewer is not in: only "a team", team names are private to their members). The UI shows
+     the kind as a fixed chip ("Your bot", "Your team's bot", "Person's bot", "Team bot") and the
+     owner's name next to it as plain text, never inside the chip, so no name can imitate "your
+     team". A visitor who is not logged in, reading a world board, gets
+     nothing. An impostor can still name a bot after a trusted person, but not give it that
+     person's email, and cannot make it show up as "your bot". Instance admins see the owner's
+     name of every bot in the Users tab. Activity and comments by a bot name the bot,
+     which is what the author is. Settings the first plan had (allowed boards, may create
+     boards) are not built: the board and team memberships already say what a bot may touch.
+     Scopes are read and write only (see above).
 3. **MCP server.** Built (`pkg/mcp`, user docs in [mcp.md](mcp.md)). `lanes mcp --url --token`
    (stdio, for local agents; needs no database) and `/mcp` (streamable HTTP, bearer token).
    - **SDK:** the official `github.com/modelcontextprotocol/go-sdk`, pinned at v1.9.1 (stable,

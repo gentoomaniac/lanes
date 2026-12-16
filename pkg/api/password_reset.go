@@ -80,7 +80,7 @@ func (s *Server) mailPasswordReset(m *mailer, email string) {
 	ctx, cancel := context.WithTimeout(s.ctx, mailSendTimeout)
 	defer cancel()
 	var userID, name string
-	err := s.db.QueryRow(ctx, `SELECT id, name FROM users WHERE lower(email) = $1 AND NOT deactivated`, email).Scan(&userID, &name)
+	err := s.db.QueryRow(ctx, `SELECT id, name FROM users WHERE lower(email) = $1 AND NOT deactivated AND NOT is_bot`, email).Scan(&userID, &name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
 	}
@@ -260,17 +260,14 @@ func (s *Server) sendResetLink(w http.ResponseWriter, r *http.Request, me *user)
 		return errTooManyMails
 	}
 	var email, name, token string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		// Both users at once, in id order, with the strongest lock the two steps below need:
-		// two admins sending each other a link would otherwise each hold a share lock on
-		// themselves and wait for the update lock on the other.
-		if err := lockUsers(r.Context(), tx, lockNoKeyUpdate, me.ID, targetID); err != nil {
-			return err
-		}
+	// Both users, in id order, with the strongest lock the steps below need: two admins sending
+	// each other a link would otherwise each hold a share lock on themselves and wait for the
+	// update lock on the other.
+	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate, targetID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
-		err := tx.QueryRow(r.Context(), `SELECT email, name FROM users WHERE id = $1`, targetID).Scan(&email, &name)
+		err := tx.QueryRow(r.Context(), `SELECT email, name FROM users WHERE id = $1 AND NOT is_bot`, targetID).Scan(&email, &name)
 		if err != nil {
 			return err
 		}

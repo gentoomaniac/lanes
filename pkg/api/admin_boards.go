@@ -270,12 +270,33 @@ func lockUsersInOrder(ctx context.Context, tx pgx.Tx, userIDs ...string) error {
 }
 
 // The row locks that lockUsers takes. A foreign key to a user takes KEY SHARE, which is what a
-// transaction that merely references users needs to hold early; patchUser takes UPDATE.
+// transaction that merely references users needs to hold early; patchUser takes UPDATE. The
+// acting account of a request is held FOR SHARE (see inTxWithLocks), which a handler that
+// changes the row itself takes as FOR NO KEY UPDATE from the start: asking for more later is an
+// upgrade, and two requests that both hold the weaker lock then wait for each other.
 const (
 	lockKeyShare    = "FOR KEY SHARE"
 	lockShare       = "FOR SHARE"
 	lockNoKeyUpdate = "FOR NO KEY UPDATE"
+	lockUpdate      = "FOR UPDATE"
 )
+
+// lockUsersWithModes locks the users one by one in id order, each with its own mode, which has
+// the order of lockUsers' single statement. Rows that do not exist are skipped.
+func lockUsersWithModes(ctx context.Context, tx pgx.Tx, locks userLocks) error {
+	ids := make([]string, 0, len(locks))
+	for id, mode := range locks {
+		if _, err := parseID(id); err == nil && mode != lockNone {
+			ids = append(ids, strings.ToLower(id))
+		}
+	}
+	for _, id := range sortedUnique(ids...) {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 `+locks[id], id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // lockUsers locks the users in one statement, in id order, with the given row lock. Rows that do
 // not exist are not an error here: whoever needs them finds them missing.

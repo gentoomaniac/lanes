@@ -16,8 +16,8 @@ import (
 const maxBoardsPerImport = 50
 
 func (s *Server) registerTrelloBoardRoutes() {
-	s.routeAuthed("GET /api/import/trello/boards", s.listTrelloBoards)
-	s.routeAuthed("POST /api/import/trello/members", s.previewTrelloMembers)
+	s.routeAuthed("GET /api/import/trello/boards", peopleOnly(s.listTrelloBoards))
+	s.routeAuthed("POST /api/import/trello/members", peopleOnly(s.previewTrelloMembers))
 }
 
 // trelloBoardListing is a board of the connected Trello account as offered for selection.
