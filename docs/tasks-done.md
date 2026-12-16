@@ -184,3 +184,9 @@
    with guards against a second Postgres on the volume. Uploads get 507 below
    `MIN_FREE_DISK_MB`; `lanes files [--delete]` finds orphan files; compose pins
    `LANES_VERSION`. See docs/operations.md.
+45. **Architecture quick wins** (2026-12-16, architecture review). Board and chat events are
+   sent inside the change's transaction; the web app drops board, card, thread and channel
+   answers a newer request outdated; channel access checks no longer count unread messages;
+   card comments and thread replies are paged; every API request is logged at Info with route
+   pattern, status and duration (no paths, so no secrets); a short `smoke` browser job runs on
+   pull requests.
