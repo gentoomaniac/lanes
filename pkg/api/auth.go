@@ -521,6 +521,8 @@ type userSearchResult struct {
 	user
 	BotOwner     string `json:"bot_owner" doc:"For a bot, whose it is: the owner's name and email, the name of one of your teams, or \"a team\"."`
 	BotOwnerKind string `json:"bot_owner_kind" enum:",you,person,your_team,team" doc:"For a bot, the kind of owner as it concerns the caller."`
+	// Bot is set for a bot: whose it is, to show it with its owner's avatar.
+	Bot *botBadge `json:"bot"`
 }
 
 func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) error {
@@ -547,6 +549,12 @@ func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) er
 		if err := rows.Err(); err != nil {
 			return err
 		}
+	}
+	err := attachBotBadges(r.Context(), s, viewerOf(r.Context()), found, func(u *userSearchResult) (string, **botBadge) {
+		return u.ID, &u.Bot
+	})
+	if err != nil {
+		return err
 	}
 	writeJSON(w, http.StatusOK, found)
 	return nil

@@ -50,6 +50,12 @@ func (s *Server) boardMembers(ctx context.Context, boardID string, onlyUserID *s
 	if members == nil {
 		members = []boardMember{}
 	}
+	if err != nil {
+		return nil, err
+	}
+	err = attachBotBadges(ctx, s, viewerOf(ctx), members, func(m *boardMember) (string, **botBadge) {
+		return m.UserID, &m.Bot
+	})
 	return members, err
 }
 

@@ -19,6 +19,7 @@ type activityItem struct {
 	UserName    *string         `json:"user_name"`
 	AvatarColor *string         `json:"avatar_color"`
 	AvatarURL   *string         `json:"avatar_url"`
+	Bot         *botBadge       `json:"bot" db:"-"`
 	CreatedAt   time.Time       `json:"created_at"`
 	Body        *string         `json:"body"`
 	EditedAt    *time.Time      `json:"edited_at"`
@@ -89,6 +90,12 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 		return err
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[activityItem])
+	if err != nil {
+		return err
+	}
+	err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), items, func(item *activityItem) (string, **botBadge) {
+		return deref(item.UserID), &item.Bot
+	})
 	if err != nil {
 		return err
 	}

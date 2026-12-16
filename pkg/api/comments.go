@@ -16,6 +16,7 @@ type comment struct {
 	UserName    string     `json:"user_name"`
 	AvatarColor string     `json:"avatar_color"`
 	AvatarURL   *string    `json:"avatar_url"`
+	Bot         *botBadge  `json:"bot" db:"-"`
 	Body        string     `json:"body"`
 	CreatedAt   time.Time  `json:"created_at"`
 	EditedAt    *time.Time `json:"edited_at"`
@@ -23,6 +24,12 @@ type comment struct {
 
 var commentQuery = `SELECT co.id, co.user_id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, co.body, co.created_at, co.edited_at
 	FROM comments co JOIN users u ON u.id = co.user_id`
+
+func (s *Server) attachCommentBots(ctx context.Context, comments []comment) error {
+	return attachBotBadges(ctx, s, viewerOf(ctx), comments, func(c *comment) (string, **botBadge) {
+		return c.UserID, &c.Bot
+	})
+}
 
 // commentPageSize is how many comments the card shows and listComments returns at most.
 const commentPageSize = 50
@@ -53,6 +60,9 @@ func (s *Server) cardComments(ctx context.Context, cardID string, before *string
 	}
 	comments, err := pgx.CollectRows(rows, pgx.RowToStructByPos[comment])
 	if err != nil {
+		return commentPage{}, err
+	}
+	if err := s.attachCommentBots(ctx, comments); err != nil {
 		return commentPage{}, err
 	}
 	page := commentPage{HasMore: len(comments) > limit}
@@ -209,6 +219,10 @@ func (s *Server) writeComment(w http.ResponseWriter, r *http.Request, status int
 	if err != nil {
 		return err
 	}
-	writeJSON(w, status, saved)
+	one := []comment{saved}
+	if err := s.attachCommentBots(r.Context(), one); err != nil {
+		return err
+	}
+	writeJSON(w, status, one[0])
 	return nil
 }

@@ -19,6 +19,8 @@ type adminUser struct {
 	LastLoginAt *time.Time `json:"last_login_at"`
 	// LastActiveAt is the last authenticated request, accurate to the lastActiveInterval.
 	LastActiveAt *time.Time `json:"last_active_at"`
+	// Bot is set for a bot: whose it is, to show it with its owner's avatar.
+	Bot *botBadge `json:"bot"`
 	// BotOwner names the person or team that owns a bot, empty for people.
 	BotOwner string `json:"bot_owner"`
 	// StorageLimitMB is the user's own quota in MiB: null follows the server setting, 0 is none.
@@ -50,6 +52,12 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, me *user) err
 		return err
 	}
 	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (adminUser, error) { return scanAdminUser(row) })
+	if err != nil {
+		return err
+	}
+	err = attachBotBadges(r.Context(), s, &me.ID, users, func(u *adminUser) (string, **botBadge) {
+		return u.ID, &u.Bot
+	})
 	if err != nil {
 		return err
 	}

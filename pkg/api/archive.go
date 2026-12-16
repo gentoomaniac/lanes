@@ -18,10 +18,11 @@ const (
 
 // archivedBy is who archived a card, taken from the activity log.
 type archivedBy struct {
-	UserID      string  `json:"user_id"`
-	Name        string  `json:"name"`
-	AvatarColor string  `json:"avatar_color"`
-	AvatarURL   *string `json:"avatar_url"`
+	UserID      string    `json:"user_id"`
+	Name        string    `json:"name"`
+	AvatarColor string    `json:"avatar_color"`
+	AvatarURL   *string   `json:"avatar_url"`
+	Bot         *botBadge `json:"bot"`
 }
 
 // archivedCard is an archived card with where it came from and when it was archived.
@@ -153,6 +154,16 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 		cards = append(cards, card)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), cards, func(card *archivedCard) (string, **botBadge) {
+		if card.ArchivedBy == nil {
+			return "", nil
+		}
+		return card.ArchivedBy.UserID, &card.ArchivedBy.Bot
+	})
+	if err != nil {
 		return nil, nil, err
 	}
 

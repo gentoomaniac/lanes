@@ -31,8 +31,10 @@ type teamMember struct {
 	Email       string  `json:"email"`
 	AvatarColor string  `json:"avatar_color"`
 	AvatarURL   *string `json:"avatar_url"`
-	IsBot       bool    `json:"is_bot"`
-	BotOwner    string  `json:"bot_owner,omitempty"`
+	// Bot is set for a bot: whose it is, to show it with its owner's avatar.
+	Bot      *botBadge `json:"bot"`
+	IsBot    bool      `json:"is_bot"`
+	BotOwner string    `json:"bot_owner,omitempty"`
 	// BotOwnerKind is you, person, your_team or team, see botOwnerColumns.
 	BotOwnerKind string `json:"bot_owner_kind,omitempty" enum:"you,person,your_team,team"`
 	Role         string `json:"role" enum:"owner,admin,member"`
@@ -205,6 +207,12 @@ func (s *Server) writeTeam(w http.ResponseWriter, r *http.Request, status int, t
 		t.Members = append(t.Members, m)
 	}
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), t.Members, func(m *teamMember) (string, **botBadge) {
+		return m.UserID, &m.Bot
+	})
+	if err != nil {
 		return err
 	}
 	writeJSON(w, status, t)

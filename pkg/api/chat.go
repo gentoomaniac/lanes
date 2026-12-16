@@ -59,6 +59,7 @@ type chatMessage struct {
 	UserName    string     `json:"user_name"`
 	AvatarColor string     `json:"avatar_color"`
 	AvatarURL   *string    `json:"avatar_url"`
+	Bot         *botBadge  `json:"bot" db:"-"`
 	Body        string     `json:"body" doc:"Markdown with #card:<id> and @user:<id> references; empty when deleted."`
 	CreatedAt   time.Time  `json:"created_at"`
 	EditedAt    *time.Time `json:"edited_at"`
@@ -83,16 +84,18 @@ type chatCardRef struct {
 }
 
 type chatUserRef struct {
-	Name        string  `json:"name"`
-	AvatarColor string  `json:"avatar_color"`
-	AvatarURL   *string `json:"avatar_url"`
+	Name        string    `json:"name"`
+	AvatarColor string    `json:"avatar_color"`
+	AvatarURL   *string   `json:"avatar_url"`
+	Bot         *botBadge `json:"bot"`
 }
 
 type chatMember struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	AvatarColor string  `json:"avatar_color"`
-	AvatarURL   *string `json:"avatar_url"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	AvatarColor string    `json:"avatar_color"`
+	AvatarURL   *string   `json:"avatar_url"`
+	Bot         *botBadge `json:"bot" db:"-"`
 }
 
 type channelAccess struct{ read, write bool }
@@ -300,6 +303,12 @@ func (s *Server) queryChatMessages(ctx context.Context, readerID, clauses string
 	if err != nil {
 		return nil, err
 	}
+	err = attachBotBadges(ctx, s, &readerID, messages, func(m *chatMessage) (string, **botBadge) {
+		return m.UserID, &m.Bot
+	})
+	if err != nil {
+		return nil, err
+	}
 	return messages, s.resolveChatRefs(ctx, readerID, messages)
 }
 
@@ -349,6 +358,19 @@ func (s *Server) resolveChatRefs(ctx context.Context, readerID string, messages 
 		if err := rows.Err(); err != nil {
 			return err
 		}
+	}
+	mentioned := make([]string, 0, len(knownUsers))
+	for id := range knownUsers {
+		mentioned = append(mentioned, id)
+	}
+	badges, err := s.botBadgesOf(ctx, &readerID, mentioned)
+	if err != nil {
+		return err
+	}
+	for id, badge := range badges {
+		ref := knownUsers[id]
+		ref.Bot = badge
+		knownUsers[id] = ref
 	}
 	for i := range messages {
 		refs := chatRefs{Cards: map[string]*chatCardRef{}, Users: map[string]chatUserRef{}}
@@ -437,7 +459,7 @@ func (s *Server) listChatMembers(w http.ResponseWriter, r *http.Request, me *use
 			return err
 		}
 		for _, m := range boardMembers {
-			members = append(members, chatMember{ID: m.UserID, Name: m.Name, AvatarColor: m.AvatarColor, AvatarURL: m.AvatarURL})
+			members = append(members, chatMember{ID: m.UserID, Name: m.Name, AvatarColor: m.AvatarColor, AvatarURL: m.AvatarURL, Bot: m.Bot})
 		}
 	} else {
 		rows, err := s.db.Query(r.Context(),
@@ -447,6 +469,12 @@ func (s *Server) listChatMembers(w http.ResponseWriter, r *http.Request, me *use
 			return err
 		}
 		if members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[chatMember]); err != nil {
+			return err
+		}
+		err = attachBotBadges(r.Context(), s, viewerOf(r.Context()), members, func(m *chatMember) (string, **botBadge) {
+			return m.ID, &m.Bot
+		})
+		if err != nil {
 			return err
 		}
 	}
