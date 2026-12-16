@@ -71,7 +71,7 @@ func newEnvWithOptions(t *testing.T, cfg config.Config, opts api.Options) *env {
 	t.Helper()
 	pool := dbtest.New(t)
 	filesDir := t.TempDir()
-	store, err := storage.NewFilesystem(filesDir)
+	store, err := storage.NewFilesystem(filesDir, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

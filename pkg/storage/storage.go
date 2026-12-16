@@ -15,6 +15,9 @@ var (
 	ErrTooLarge = errors.New("file too large")
 	// ErrNotFound is returned by Open for a key that holds nothing.
 	ErrNotFound = errors.New("file not found")
+	// ErrInsufficientStorage is returned by Put when storing the data would leave less free disk
+	// space than the configured minimum.
+	ErrInsufficientStorage = errors.New("not enough free disk space for uploads")
 )
 
 // Store saves and serves file contents under keys it chooses itself, so callers never build

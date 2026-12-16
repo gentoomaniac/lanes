@@ -23,6 +23,7 @@ type Config struct {
 	ListenAddr       string `help:"Address the HTTP server listens on." env:"LISTEN_ADDR" default:":8000"`
 	CookieSecure     bool   `help:"Mark the session cookie Secure (needs HTTPS)." env:"COOKIE_SECURE" default:"false" negatable:""`
 	AttachmentsDir   string `help:"Directory where uploaded files are stored." env:"ATTACHMENTS_DIR" default:"/var/lib/lanes/files"`
+	MinFreeDiskMB    int    `help:"Free disk space in megabytes that uploads must leave on the filesystem of the attachments directory; 0 turns the check off." env:"MIN_FREE_DISK_MB" default:"512"`
 	MaxUploadMB      int    `help:"Largest accepted upload in megabytes." env:"MAX_UPLOAD_MB" default:"25"`
 	RegistrationMode string `help:"Registration mode until an instance admin changes it in the server settings: open, invite or admin. The first account can always register." env:"REGISTRATION_MODE" enum:"open,invite,admin," default:""`
 	// The SMTP settings and PublicURL are initial values: an instance admin can store others in the

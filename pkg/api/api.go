@@ -406,6 +406,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &apiErr):
 	case errors.Is(err, pgx.ErrNoRows):
 		apiErr = errNotFound
+	case errors.Is(err, storage.ErrInsufficientStorage):
+		apiErr = newError(http.StatusInsufficientStorage, "the server is low on disk space and cannot store more files; tell an administrator")
 	case errors.As(err, &pgErr) && pgErr.Code == "23503":
 		// A row this request refers to was deleted while it ran.
 		apiErr = errNotFound

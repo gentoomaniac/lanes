@@ -15,7 +15,7 @@ import (
 func newStore(t *testing.T) (*storage.Filesystem, string) {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := storage.NewFilesystem(dir)
+	store, err := storage.NewFilesystem(dir, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

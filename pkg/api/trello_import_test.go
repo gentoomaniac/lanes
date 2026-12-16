@@ -300,7 +300,7 @@ func TestImportsLeftByARestartAreFailedWithAMessage(t *testing.T) {
 		}
 	}
 
-	store, err := storage.NewFilesystem(e.filesDir)
+	store, err := storage.NewFilesystem(e.filesDir, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
