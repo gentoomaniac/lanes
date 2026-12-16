@@ -99,6 +99,13 @@ type Server struct {
 	fileImports        *userGate
 	fileImportStarts   *rateLimiter
 	fileImportDeadline time.Duration
+	// boardCopies, boardCopyStarts and boardCopyDeadline limit the copies of template boards,
+	// see templates.go.
+	boardCopies       *userGate
+	boardCopyStarts   *rateLimiter
+	boardCopyDeadline time.Duration
+	// cardCopyStarts limits the cards made from template cards.
+	cardCopyStarts *rateLimiter
 	// avatarSlots limits the pictures decoded at once, avatarLimit how often one user uploads.
 	avatarSlots    chan struct{}
 	avatarSlotWait time.Duration
@@ -226,6 +233,10 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		fileImports:            newFileImportGate(lim),
 		fileImportStarts:       newRateLimiter(lim.FileImportsPerUserPerHour, rateWindow),
 		fileImportDeadline:     lim.FileImportDeadline,
+		boardCopies:            newUserGate(lim.BoardCopySlots, lim.BoardCopyQueue, lim.BoardCopyWait, errBoardCopyRunning),
+		boardCopyStarts:        newRateLimiter(lim.BoardCopiesPerUserPerHour, rateWindow),
+		boardCopyDeadline:      lim.BoardCopyDeadline,
+		cardCopyStarts:         newRateLimiter(lim.CardCopiesPerUserPerHour, rateWindow),
 		avatarSlots:            make(chan struct{}, maxConcurrentAvatarUploads),
 		avatarSlotWait:         avatarSlotWait,
 		avatarLimit:            newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),

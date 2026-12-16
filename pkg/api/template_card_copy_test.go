@@ -130,3 +130,18 @@ func TestCardFromTemplateIsRecordedInTheActivity(t *testing.T) {
 		t.Fatalf("activity: %v", items[0])
 	}
 }
+
+func TestCardsFromTemplatesAreLimitedPerHour(t *testing.T) {
+	t.Parallel()
+	lim := api.DefaultLimits()
+	lim.CardCopiesPerUserPerHour = 2
+	e := newEnvWithLimits(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, lim)
+	f := newBoardFixture(e)
+	template := f.addCard(f.todo, "Template")
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+template, obj{"is_template": true})
+
+	f.owner.expect(http.StatusCreated, "POST", "/api/lists/"+f.done+"/cards", obj{"template_id": template})
+	f.owner.expect(http.StatusCreated, "POST", "/api/lists/"+f.done+"/cards", obj{"template_id": template})
+	f.owner.expect(http.StatusTooManyRequests, "POST", "/api/lists/"+f.done+"/cards", obj{"template_id": template})
+	f.addCard(f.done, "A plain card is not limited here")
+}

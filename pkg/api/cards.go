@@ -200,6 +200,9 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if templateID, err = parseID(body.TemplateID); err != nil {
 			return badRequest("template_id must be a template card of this board")
 		}
+		if !s.cardCopyStarts.allow(me.ID, 1) {
+			return errTooManyCardCopies
+		}
 	}
 	var cardID string
 	var created cardDetail

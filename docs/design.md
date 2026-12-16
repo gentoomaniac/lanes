@@ -183,7 +183,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `PATCH/DELETE /api/teams/{id}/members/{userId}` | change role / remove (also leave) |
 | `GET /api/boards` | boards I am a member of: `{personal, teams: [{team, boards}], shared, starred, templates}` (boards marked as templates are in `templates` only, see "Templates") |
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
-| `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members` |
+| `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members`. With `template_id` (a board I can read that is marked as a template) and `keep_due_dates?`: a copy of its labels, lists and cards; `title` and `background` default to the template's, see "Templates" |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts, reactions (`[{emoji, count, mine}]`, no names) |
 | `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility, activity_visibility, is_template}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
@@ -2719,6 +2719,44 @@ are the normal ones.
   dates, links, the template mark. `copyTemplateCard` and `copyChecklists` (`pkg/api/templates.go`) do it
   with set-based statements. The `card_created` activity carries `template_id` next to `list_id` and
   `title`; the template is on the same board, so everybody who sees the entry may see it.
+- **Board from a template.** `POST /api/boards` with `template_id` (and the usual `owner_team_id`,
+  `visibility`, `background`, plus `keep_due_dates`, default false). The caller needs to read the template
+  (`requireBoardRole` as reader, so an unreadable or unknown template is `404`, and the access is checked
+  again under the lock); a board that is not marked as a template is `400`. The owner is checked as for any
+  new board: a personal board (not for bots), or a team the caller is a member of. The transaction locks
+  users, then the team (share), then the template board FOR SHARE (`txPlan.SharedBoards`, the one shared
+  board lock of the plan; a board in `Boards` as well is locked FOR UPDATE), as the lock plan wants; the new
+  board needs no lock. Sharing keeps copies of a popular template from queueing behind each other, while the
+  template's editors, who lock it FOR UPDATE, wait for the copy, which therefore sees one consistent state.
+  A closed (archived) template can still be copied by its id. Copied: title and background (unless the request gives them; a photo background only stays when the
+  photo is in the library of the new owner, else the default background), the labels, the open lists with
+  their done flag, the open cards (not archived, in a list that is not archived) with description, cover
+  colour, labels, checklists with unchecked items, positions and the template mark of card templates, and
+  the due and start dates with `keep_due_dates` (`due_complete` is always reset). Not copied: members and
+  teams, comments, attachments (so no cover image), activity, chat, card links, watches, stars, the
+  visibility (the new board is `members` unless the request says otherwise) and the template mark of the
+  board. The creator is the owner, as for any new board. `copyTemplateBoard` copies each kind with one
+  statement (`INSERT ... SELECT` over `unnest`ed old and new ids), so a 5,000 card template is a handful of
+  statements. The counts of the content limits are checked against the template (lists, labels and open
+  cards, `400` with the usual message) and everything is one transaction, so a refused copy leaves nothing
+  behind; the per-card counts hold for a copy because they held for the template. Link previews of the
+  copied cards are not fetched until a card changes.
+- **Copy limits.** The counts of the content limits would allow a template of millions of rows, which a
+  100 byte request could copy over and over. So a board copy (`POST /api/boards` with `template_id`) is
+  limited like a file import (`userGate`, pkg/api/file_import_gate.go; see "Abuse limits"), and a template
+  has a size budget (`budgets.Counts.TemplateRows`, 25,000: its open cards, checklists, checklist items and
+  label links; `TemplateTextBytes`, 16 MiB: the bytes of their titles, descriptions and items), checked under
+  the lock next to the counts (`requireTemplateFits`, `400` "the template is too big to copy"), and every
+  statement of the copy has a database `statement_timeout` of the copy's deadline, because the request's
+  context only closes the client's connection while Postgres runs on and holds the share lock. The answer is
+  read with the request's own context, so a copy that committed just before the deadline still answers. A
+  card copy is one card; a user may make 200 per hour (`429`, `limits.CardCopiesPerUserPerHour`).
+- **Activity.** The new board records `board_created_from_template` with no data. Neither the
+  title nor the id of the template is recorded, on purpose: the entry is read by whoever may see the new
+  board's activity, who may not read the template, the data is returned as stored, and the id of a `world`
+  template is the link to it. The interface shows "created this board from a template", without a link or
+  a name. A card made from a template records
+  `card_created` with `template_id` and `title` (see above).
 
 ## Trello import
 
@@ -3316,7 +3354,13 @@ counted by `Server.clientIP`, see "Client address" below.
   reads its body, so unfinished, malformed and empty bodies count against the per-address limit
   like failed logins (a throttled address is
   refused without a body read; its log line then has no email hash).
-- **Trello file imports and previews** (`fileImportGate`, pkg/api/file_import_gate.go): both
+- **Board copies from templates** (the same `userGate`): admitted after the access check, one per user at
+  a time (`429`), at most 20 starts per hour (`429`; only starts that got into the gate count, and one the
+  server refused itself with a 4xx is given back, except a template over the copy budget, whose
+  measuring holds the template FOR SHARE; the Trello imports keep counting every start, as before), 2 at once with 4 more waiting
+  up to 10 seconds (then `503 busy, try again`), and a minute end to end, after which the context rolls
+  the copy back (`limits.BoardCopy*`). A template over the size budget is refused, see "Templates".
+- **Trello file imports and previews** (`userGate`, pkg/api/file_import_gate.go): both
   parse an export in memory and the import writes for a long time, so they are admitted before
   the body is read. A user has one at a time (`429`) and at most 30 starts per hour (`429`,
   preview and import together). Of all users 2 run at once and 8 more wait up to 30 seconds for

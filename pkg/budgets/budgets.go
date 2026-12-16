@@ -29,6 +29,13 @@ type Counts struct {
 	// ChecklistItemsPerCard counts the items of all checklists of the card.
 	ChecklistItemsPerCard int
 	AttachmentsPerCard    int
+
+	// TemplateRows and TemplateTextBytes bound what one copy of a template board writes: the open
+	// cards, their checklists, checklist items and label links (rows), and the bytes of their
+	// titles, descriptions and items (text). The counts above would allow 5,000 cards with
+	// 64K descriptions and 1,000 items each; a copy of that is refused.
+	TemplateRows      int
+	TemplateTextBytes int
 }
 
 // Default returns the budgets of a real server.
@@ -42,5 +49,7 @@ func Default() Counts {
 		ChecklistsPerCard:     50,
 		ChecklistItemsPerCard: 1_000,
 		AttachmentsPerCard:    100,
+		TemplateRows:          25_000,
+		TemplateTextBytes:     16 << 20,
 	}
 }

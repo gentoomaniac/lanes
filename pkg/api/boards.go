@@ -247,16 +247,20 @@ type createBoardRequest struct {
 	Title       string  `json:"title"`
 	OwnerTeamID *string `json:"owner_team_id" doc:"The team that owns the board; omit to own it yourself."`
 	Visibility  string  `json:"visibility" enum:"members,instance,world" doc:"Defaults to members."`
-	Background  string  `json:"background"`
+	Background  string  `json:"background" doc:"Defaults to the template's background, else to the default one."`
+	// TemplateID makes the board a copy of a template board the caller can read.
+	TemplateID string `json:"template_id" doc:"A board marked as a template: its labels, open lists and open cards are copied. Title and background default to the template's."`
+	// KeepDueDates keeps the due and start dates of the copied cards; they are dropped otherwise.
+	KeepDueDates bool `json:"keep_due_dates"`
 }
 
-func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) error {
+func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (result error) {
 	var body createBoardRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
 	title := strings.TrimSpace(body.Title)
-	if title == "" {
+	if title == "" && body.TemplateID == "" {
 		return badRequest("title is required")
 	}
 	if err := checkTitle("title", title); err != nil {
@@ -264,9 +268,6 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	}
 	if body.Visibility == "" {
 		body.Visibility = visibilityMembers
-	}
-	if body.Background == "" {
-		body.Background = defaultBackground
 	}
 	if strings.HasPrefix(body.Background, photoPrefix) {
 		return badRequest("a photo background is set by uploading the photo")
@@ -291,8 +292,29 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 		}
 	}
 
+	// The answer is read with the context of the request, not with the deadline of the copy: a copy
+	// that committed just before it must not answer with an error and invite a second try.
+	answerCtx := r.Context()
+	// A template the caller cannot read is a 404; the board is share-locked, and the access checked again, in the transaction.
+	var templateID string
+	var plan txPlan
+	if body.TemplateID != "" {
+		var err error
+		if templateID, err = parseID(body.TemplateID); err != nil {
+			return err
+		}
+		if _, err := s.requireBoardRole(r.Context(), me, templateID, roleReader); err != nil {
+			return err
+		}
+		var finish func(error)
+		if r, finish, err = s.admitBoardCopy(r, me); err != nil {
+			return err
+		}
+		defer func() { finish(result) }()
+		plan.SharedBoards = []string{templateID}
+	}
 	var boardID string
-	plan := txPlan{Teams: rowLocks{}}
+	plan.Teams = rowLocks{}
 	if body.OwnerTeamID != nil {
 		plan.Teams.raise(*body.OwnerTeamID, lockShare)
 	}
@@ -302,16 +324,53 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 				return err
 			}
 		}
+		background := body.Background
+		var template templateBoard
+		if templateID != "" {
+			var err error
+			if template, err = readTemplateBoard(r.Context(), tx, templateID); err != nil {
+				return err
+			}
+			if !template.isTemplate {
+				return badRequest("template_id must be a board that is marked as a template")
+			}
+			if title == "" {
+				title = template.title
+			}
+			if background == "" {
+				background, err = ownedPhotoOrDefault(r.Context(), tx, template.background, ownerUserID, body.OwnerTeamID)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if background == "" {
+			background = defaultBackground
+		}
 		err := tx.QueryRow(r.Context(),
 			`INSERT INTO boards (title, owner_user_id, owner_team_id, created_by, visibility, background)
 			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			title, ownerUserID, body.OwnerTeamID, me.ID, body.Visibility, body.Background).Scan(&boardID)
+			title, ownerUserID, body.OwnerTeamID, me.ID, body.Visibility, background).Scan(&boardID)
 		if err != nil {
 			return err
 		}
-		for _, color := range defaultLabelColors {
-			if _, err := tx.Exec(r.Context(), `INSERT INTO labels (board_id, color) VALUES ($1, $2)`, boardID, color); err != nil {
+		if templateID != "" {
+			if err := s.copyTemplateBoard(r.Context(), tx, templateID, boardID, me.ID, body.KeepDueDates); err != nil {
 				return err
+			}
+			// Neither the title nor the id of the template is recorded: whoever reads the new board's
+			// activity may not read the template, and the id of a world board is a link to it.
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, ActorID: me.ID, Kind: "board_created_from_template", Data: map[string]any{},
+			})
+			if err != nil {
+				return err
+			}
+		} else {
+			for _, color := range defaultLabelColors {
+				if _, err := tx.Exec(r.Context(), `INSERT INTO labels (board_id, color) VALUES ($1, $2)`, boardID, color); err != nil {
+					return err
+				}
 			}
 		}
 		if err := autoWatch(r.Context(), tx, settingWatchCreatedBoards, me.ID, "board", boardID, boardID); err != nil {
@@ -325,7 +384,7 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	created, err := s.loadBoard(r.Context(), me.ID, boardID)
+	created, err := s.loadBoard(answerCtx, me.ID, boardID)
 	if err != nil {
 		return err
 	}
