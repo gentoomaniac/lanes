@@ -85,7 +85,10 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	if role < roleViewer {
 		return badRequest("user is not a member of this board")
 	}
-	err = s.inBoardTxWithUsers(r.Context(), boardID, []string{me.ID, userID}, func(tx pgx.Tx) error {
+	err = s.inBoardTxWithLocks(r.Context(), boardID, userLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
+		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(r.Context(),
 			`INSERT INTO card_members (card_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, userID)
 		if err != nil || tag.RowsAffected() == 0 {

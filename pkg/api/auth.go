@@ -34,9 +34,11 @@ type user struct {
 	AvatarURL   *string `json:"avatar_url"`
 	Theme       string  `json:"theme" enum:"system,light,dark"`
 	// ColorTheme is the user's own colour theme (see theme.go); empty follows the instance default.
-	ColorTheme string    `json:"color_theme"`
-	IsAdmin    bool      `json:"is_admin"`
-	CreatedAt  time.Time `json:"created_at"`
+	ColorTheme string `json:"color_theme"`
+	IsAdmin    bool   `json:"is_admin"`
+	// IsBot marks an account that only exists for API tokens, see bots.go.
+	IsBot     bool      `json:"is_bot"`
+	CreatedAt time.Time `json:"created_at"`
 	// MustChangePassword is set for accounts with a password an admin chose; until the user
 	// replaces it, serve only allows the calls in allowedWhilePasswordChangeIsDue.
 	MustChangePassword bool `json:"must_change_password"`
@@ -46,11 +48,11 @@ type user struct {
 const registrationLockID = 7_368_201
 
 // userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn.
-var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, created_at, must_change_password, color_theme`
+var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme`
 
 func scanUser(row pgx.Row) (*user, error) {
 	var u user
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
 	return &u, err
 }
 
@@ -221,9 +223,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		var passwordHash string
 		var isDeactivated bool
 		err := tx.QueryRow(r.Context(),
-			`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 FOR NO KEY UPDATE`,
+			`SELECT password_hash, deactivated, `+userColumns+` FROM users WHERE lower(email) = $1 AND NOT is_bot FOR NO KEY UPDATE`,
 			normalizeEmail(body.Email)).Scan(&passwordHash, &isDeactivated, &u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL,
-			&u.Theme, &u.IsAdmin, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
+			&u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
 		if errors.Is(err, pgx.ErrNoRows) {
 			_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(body.Password))
 			return invalid
@@ -319,7 +321,7 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	}
 
 	var updated *user
-	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err := s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
 		if newHash != nil {
 			if err := s.checkPasswordChange(r, tx, me.ID, body.CurrentPassword, *body.Password); err != nil {
 				return err
@@ -364,7 +366,7 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 // must still exist: the reset deletes it.
 func (s *Server) checkPasswordChange(r *http.Request, tx pgx.Tx, userID, currentPassword, newPassword string) error {
 	var currentHash string
-	err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated FOR UPDATE`,
+	err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated FOR NO KEY UPDATE`,
 		userID).Scan(&currentHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errUnauthorized
@@ -402,24 +404,34 @@ func (s *Server) takePasswordCheck(userID string) error {
 	return nil
 }
 
+// userSearchResult is a user as found by the search; a bot also names its owner, so that bots
+// with the same name can be told apart before somebody adds the wrong one.
+type userSearchResult struct {
+	user
+	BotOwner     string `json:"bot_owner" doc:"For a bot, whose it is: the owner's name and email, the name of one of your teams, or \"a team\"."`
+	BotOwnerKind string `json:"bot_owner_kind" enum:",you,person,your_team,team" doc:"For a bot, the kind of owner as it concerns the caller."`
+}
+
 func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) error {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	found := []user{}
+	found := []userSearchResult{}
 	if query != "" {
 		rows, err := s.db.Query(r.Context(),
-			`SELECT `+userColumns+` FROM users
+			`SELECT `+userColumns+`, `+botOwnerColumns("users.", "$3::uuid", true)+` FROM users
 			 WHERE NOT deactivated AND (name ILIKE '%' || $1 || '%' OR email ILIKE '%' || $1 || '%')
-			 ORDER BY lower(name) LIMIT $2`, escapeLike(query), userSearchLimit)
+			 ORDER BY lower(name) LIMIT $2`, escapeLike(query), userSearchLimit, viewerOf(r.Context()))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			u, err := scanUser(rows)
+			var u userSearchResult
+			err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt,
+				&u.MustChangePassword, &u.ColorTheme, &u.BotOwnerKind, &u.BotOwner)
 			if err != nil {
 				return err
 			}
-			found = append(found, *u)
+			found = append(found, u)
 		}
 		if err := rows.Err(); err != nil {
 			return err

@@ -75,7 +75,7 @@ type authResult struct {
 	// tokenID is set when an API token authenticated the request; the session cookie is then
 	// not looked at at all.
 	tokenID string
-	// scope is the scope of that token.
+	// scope is the scope of the token: tokenScopeRead or tokenScopeWrite.
 	scope string
 }
 
@@ -91,8 +91,13 @@ func withAuth(r *http.Request, auth authResult) *http.Request {
 // tokenIDOf is the id of the API token that authenticated the request, empty for a session or
 // a logged-out visitor.
 func tokenIDOf(r *http.Request) string {
-	auth, _ := r.Context().Value(authContextKey{}).(authResult)
-	return auth.tokenID
+	return authOf(r.Context()).tokenID
+}
+
+// authOf is how the request authenticated; the zero value for work that is not a request.
+func authOf(ctx context.Context) authResult {
+	auth, _ := ctx.Value(authContextKey{}).(authResult)
+	return auth
 }
 
 // authenticate finds the user of the request. Without an Authorization header that is the
@@ -117,7 +122,7 @@ func (s *Server) authenticate(r *http.Request) (authResult, error) {
 		 FROM (SELECT id AS token_id, user_id, scope FROM api_tokens
 		       WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())) t
 		 JOIN users ON users.id = t.user_id AND NOT users.deactivated`,
-		hashToken(secret)).Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt,
+		hashToken(secret)).Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt,
 		&u.MustChangePassword, &u.ColorTheme, &tokenID, &scope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return authResult{}, errUnauthorized
@@ -157,7 +162,7 @@ func (s *Server) admitToken(w http.ResponseWriter, r *http.Request, auth authRes
 }
 
 // isSessionOnly is true for the routes that need a login session, since a stolen token must not
-// be able to mint new tokens, change the password or act as an instance admin. Admins may
+// be able to mint new tokens (its own or a bot's), change the password or act as an instance admin. Admins may
 // use a token for everything else, with their normal rights.
 func isSessionOnly(pattern string) bool {
 	_, path, _ := strings.Cut(pattern, " ")
@@ -165,7 +170,7 @@ func isSessionOnly(pattern string) bool {
 	case "PATCH /api/me", "POST /api/me/sudo", "POST /api/auth/logout":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, adminPrefix)
+	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, "/api/bots") || strings.HasPrefix(path, adminPrefix)
 }
 
 func (s *Server) listAPITokens(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -261,12 +266,13 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user
 		return err
 	}
 	var created apiToken
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	// The lock on the user row also makes the count of active tokens exact.
+	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
 		// The body may have stalled while an admin reset the password or deactivated the user.
 		// Under the user row lock, the session and the account must still be in order.
 		var mustChangePassword bool
 		err := tx.QueryRow(r.Context(),
-			`SELECT must_change_password FROM users WHERE id = $1 AND NOT deactivated FOR UPDATE`,
+			`SELECT must_change_password FROM users WHERE id = $1 AND NOT deactivated FOR NO KEY UPDATE`,
 			me.ID).Scan(&mustChangePassword)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errUnauthorized

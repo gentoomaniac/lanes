@@ -216,22 +216,28 @@ func (s *Server) markNotificationRead(w http.ResponseWriter, r *http.Request, me
 	if err != nil {
 		return errNotFound
 	}
-	tag, err := s.db.Exec(r.Context(),
-		`UPDATE notifications SET read_at = coalesce(read_at, now()) WHERE id = $1 AND user_id = $2`,
-		notificationID, me.ID)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		tag, err := tx.Exec(r.Context(),
+			`UPDATE notifications SET read_at = coalesce(read_at, now()) WHERE id = $1 AND user_id = $2`,
+			notificationID, me.ID)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return err
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return errNotFound
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 func (s *Server) markAllNotificationsRead(w http.ResponseWriter, r *http.Request, me *user) error {
-	if _, err := s.db.Exec(r.Context(),
-		`UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL`, me.ID); err != nil {
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL`, me.ID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -269,14 +275,16 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	var settings notificationSettings
-	err := s.db.QueryRow(r.Context(),
-		`UPDATE users SET `+settingWatchCreatedBoards+` = coalesce($2, `+settingWatchCreatedBoards+`),
-		        `+settingWatchCreatedCards+` = coalesce($3, `+settingWatchCreatedCards+`),
-		        `+settingWatchCardsAddedTo+` = coalesce($4, `+settingWatchCardsAddedTo+`)
-		 WHERE id = $1
-		 RETURNING `+settingWatchCreatedBoards+`, `+settingWatchCreatedCards+`, `+settingWatchCardsAddedTo,
-		me.ID, body.WatchCreatedBoards, body.WatchCreatedCards, body.WatchCardsAddedTo).
-		Scan(&settings.WatchCreatedBoards, &settings.WatchCreatedCards, &settings.WatchCardsAddedTo)
+	err := s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(),
+			`UPDATE users SET `+settingWatchCreatedBoards+` = coalesce($2, `+settingWatchCreatedBoards+`),
+			        `+settingWatchCreatedCards+` = coalesce($3, `+settingWatchCreatedCards+`),
+			        `+settingWatchCardsAddedTo+` = coalesce($4, `+settingWatchCardsAddedTo+`)
+			 WHERE id = $1
+			 RETURNING `+settingWatchCreatedBoards+`, `+settingWatchCreatedCards+`, `+settingWatchCardsAddedTo,
+			me.ID, body.WatchCreatedBoards, body.WatchCreatedCards, body.WatchCardsAddedTo).
+			Scan(&settings.WatchCreatedBoards, &settings.WatchCreatedCards, &settings.WatchCardsAddedTo)
+	})
 	if err != nil {
 		return err
 	}

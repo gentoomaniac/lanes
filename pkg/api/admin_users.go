@@ -19,14 +19,16 @@ type adminUser struct {
 	LastLoginAt *time.Time `json:"last_login_at"`
 	// LastActiveAt is the last authenticated request, accurate to the lastActiveInterval.
 	LastActiveAt *time.Time `json:"last_active_at"`
+	// BotOwner names the person or team that owns a bot, empty for people.
+	BotOwner string `json:"bot_owner"`
 }
 
-var adminUserColumns = userColumns + `, deactivated, last_login_at, last_active_at`
+var adminUserColumns = userColumns + `, deactivated, last_login_at, last_active_at, ` + botOwnerNameForAdmins("users.")
 
 func scanAdminUser(row pgx.Row) (adminUser, error) {
 	var u adminUser
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt,
-		&u.MustChangePassword, &u.ColorTheme, &u.Deactivated, &u.LastLoginAt, &u.LastActiveAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt,
+		&u.MustChangePassword, &u.ColorTheme, &u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner)
 	return u, err
 }
 
@@ -40,7 +42,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, me *user) err
 	if err := requireInstanceAdmin(me); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT `+adminUserColumns+` FROM users ORDER BY lower(name)`)
+	rows, err := s.db.Query(r.Context(), `SELECT `+adminUserColumns+` FROM users WHERE NOT bot_deleted ORDER BY lower(name)`)
 	if err != nil {
 		return err
 	}
@@ -157,23 +159,24 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 
 	var updated adminUser
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	// The admin's own row is left to the statement below, which locks all admins in id order.
+	err = s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNone}, func(tx pgx.Tx) error {
 		// Locking every active admin makes concurrent demotions take turns, so the count of
 		// remaining admins below cannot be outdated. The target is locked in the same statement:
 		// user rows are always locked all at once in id order (see "Admin boards panel" in
 		// docs/design.md), or two transactions could each hold a row the other waits for.
 		rows, err := tx.Query(r.Context(),
-			`SELECT id, is_admin, deactivated FROM users WHERE (is_admin AND NOT deactivated) OR id = $1 ORDER BY id FOR UPDATE`,
+			`SELECT id, is_admin, deactivated, is_bot, bot_deleted FROM users WHERE (is_admin AND NOT deactivated) OR id = $1 ORDER BY id FOR UPDATE`,
 			targetID)
 		if err != nil {
 			return err
 		}
 		var activeAdmins []string
-		var wasAdmin, wasDeactivated, isTargetFound bool
+		var wasAdmin, wasDeactivated, isBot, isDeleted, isTargetFound bool
 		for rows.Next() {
 			var rowID string
-			var isAdminRow, isDeactivatedRow bool
-			if err := rows.Scan(&rowID, &isAdminRow, &isDeactivatedRow); err != nil {
+			var isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow bool
+			if err := rows.Scan(&rowID, &isAdminRow, &isDeactivatedRow, &isBotRow, &isDeletedRow); err != nil {
 				return err
 			}
 			if isAdminRow && !isDeactivatedRow {
@@ -181,13 +184,13 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			}
 			// The id as the database spells it, so that the comparisons below do not depend on case.
 			if rowID == strings.ToLower(targetID) {
-				targetID, wasAdmin, wasDeactivated, isTargetFound = rowID, isAdminRow, isDeactivatedRow, true
+				targetID, wasAdmin, wasDeactivated, isBot, isDeleted, isTargetFound = rowID, isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow, true
 			}
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if !isTargetFound {
+		if !isTargetFound || isDeleted {
 			return pgx.ErrNoRows
 		}
 		// The admin check at the top ran before the body was read and may be outdated: an admin who
@@ -198,6 +201,22 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		}
 		if !slices.Contains(activeAdmins, me.ID) || !hasLiveSession {
 			return errForbidden
+		}
+		// A bot has no password and is never an instance admin; an admin can only disable it.
+		if isBot && (newHash != nil || (body.IsAdmin != nil && *body.IsAdmin)) {
+			return badRequest("a bot has no password and cannot be an instance admin")
+		}
+		if isBot && body.Deactivated != nil && !*body.Deactivated && wasDeactivated {
+			var isOwnerDeactivated bool
+			err := tx.QueryRow(r.Context(),
+				`SELECT coalesce(bool_or(o.deactivated), false) FROM users b JOIN users o ON o.id = b.bot_owner_user_id WHERE b.id = $1`,
+				targetID).Scan(&isOwnerDeactivated)
+			if err != nil {
+				return err
+			}
+			if isOwnerDeactivated {
+				return newError(http.StatusConflict, "the bot's owner is deactivated, reactivate the owner first")
+			}
 		}
 		// A stolen admin cookie must not be able to make another admin, set a password or bring an
 		// account back; those need a recently confirmed password.
@@ -222,8 +241,9 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 
 		updated, err = scanAdminUser(tx.QueryRow(r.Context(),
 			`UPDATE users SET is_admin = $2, deactivated = $3, password_hash = coalesce($4, password_hash),
-			        must_change_password = must_change_password OR $4::text IS NOT NULL
-			 WHERE id = $1 RETURNING `+adminUserColumns, targetID, isAdmin, isDeactivated, newHash))
+			        must_change_password = must_change_password OR $4::text IS NOT NULL,
+			        bot_admin_disabled = CASE WHEN $5::boolean IS NULL THEN bot_admin_disabled ELSE is_bot AND $5 END
+			 WHERE id = $1 RETURNING `+adminUserColumns, targetID, isAdmin, isDeactivated, newHash, body.Deactivated))
 		if err != nil {
 			return err
 		}
@@ -240,6 +260,11 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		}
 		if err := revokeAPITokens(r.Context(), tx, targetID); err != nil {
 			return err
+		}
+		if isDeactivated && !wasDeactivated {
+			if err := disableBotsOf(r.Context(), tx, targetID); err != nil {
+				return err
+			}
 		}
 		return notifyUserRevoked(r.Context(), tx, targetID)
 	})

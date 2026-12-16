@@ -264,9 +264,12 @@ func (s *Server) listChatChannels(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(r.Context(),
-		`INSERT INTO chat_reads (channel_id, user_id, last_read_at)
-		 SELECT unnest($2::uuid[]), $1, now() ON CONFLICT DO NOTHING`, me.ID, ids)
+	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(),
+			`INSERT INTO chat_reads (channel_id, user_id, last_read_at)
+			 SELECT unnest($2::uuid[]), $1, now() ON CONFLICT DO NOTHING`, me.ID, ids)
+		return err
+	})
 	if err != nil {
 		return err
 	}
