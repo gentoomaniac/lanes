@@ -109,3 +109,65 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # A few browser checks (web/e2e/ci-smoke.mjs) against the built server and frontend: the full
+  # walk-through is `make e2e` and too long for a PR. Not a required check.
+  smoke:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
+      LISTEN_ADDR: 127.0.0.1:8081
+      LANES_API: http://127.0.0.1:8081
+      BASE_URL: http://127.0.0.1:4173
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the server and the frontend
+        run: |
+          go build -o "$RUNNER_TEMP/lanes" ./cmd/lanes
+          cd web
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Start the server and the frontend
+        run: |
+          export ATTACHMENTS_DIR="$RUNNER_TEMP/files"
+          mkdir -p "$ATTACHMENTS_DIR"
+          "$RUNNER_TEMP/lanes" serve > "$RUNNER_TEMP/server.log" 2>&1 &
+          (cd web && node_modules/.bin/vite preview --host 127.0.0.1 --port 4173 > "$RUNNER_TEMP/preview.log" 2>&1 &)
+          curl -sf --retry 30 --retry-delay 1 --retry-connrefused "$BASE_URL/api/healthz"
+
+      - name: Browser checks
+        run: CHROME="$(command -v google-chrome)" node web/e2e/ci-smoke.mjs
+
+      - name: Server log
+        if: failure()
+        run: cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/preview.log"
