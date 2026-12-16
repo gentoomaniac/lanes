@@ -10,6 +10,18 @@
   margin-top: 8px;
 }
 
+/* A checkbox beside its text: the base label is a column of small muted text. */
+.checkbox-label {
+  flex-direction: row;
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.checkbox-label > input {
+  flex: none;
+}
+
 .mode-options {
   display: flex;
   flex-direction: column;

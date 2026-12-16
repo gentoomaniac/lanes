@@ -86,7 +86,7 @@ function GeneralTab() {
       <h2>Uploads</h2>
       <MegabytesForm label="Largest file (MB)" max={1024} key={settings.max_upload_mb} megabytes={settings.max_upload_mb} onSave={(megabytes) => save({ max_upload_mb: megabytes })} />
       <h2>Link previews</h2>
-      <label className="row">
+      <label className="row checkbox-label">
         <input type="checkbox" checked={settings.link_previews_enabled} onChange={(e) => void save({ link_previews_enabled: e.target.checked })} />
         Show previews of linked web pages on cards (the server fetches the pages and keeps the pictures)
       </label>
