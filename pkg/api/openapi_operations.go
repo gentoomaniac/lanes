@@ -36,9 +36,10 @@ var operationDocs = map[string]operationDoc{
 	"PATCH /api/me/notification-settings": {ID: "updateNotificationSettings", Desc: "Change the watching and desktop notification switches; absent fields stay as they are.", Body: patchNotificationSettingsRequest{}, Response: notificationSettings{}},
 
 	// API tokens
-	"GET /api/me/tokens":         {ID: "listApiTokens", Desc: "List the user's active API tokens (never the secrets). Not available with an API token.", Response: []apiToken{}},
-	"POST /api/me/tokens":        {ID: "createApiToken", Desc: "Create an API token; the secret is in this response only. At most 50 active tokens (409). Needs a confirmed password (403 password_required, see confirmPassword). Not available with an API token.", Body: createAPITokenRequest{}, Required: []string{"name"}, Response: createdAPIToken{}, Status: http.StatusCreated},
-	"DELETE /api/me/tokens/{id}": {ID: "revokeApiToken", Desc: "Revoke an API token at once. Not available with an API token."},
+	"POST /api/me/sign-out-everywhere": {ID: "signOutEverywhere", Desc: "Breach button: end every session of the user (this one too), their API tokens, the tokens of their personal bots and the invite links they made; unlink_providers also unlinks Google, GitHub and single sign-on logins (409 without a password). Needs a confirmed password (403 password_required, see confirmPassword). Mails the user while email is on. Not available with an API token.", Body: signOutEverywhereRequest{}, Status: http.StatusNoContent},
+	"GET /api/me/tokens":               {ID: "listApiTokens", Desc: "List the user's active API tokens (never the secrets). Not available with an API token.", Response: []apiToken{}},
+	"POST /api/me/tokens":              {ID: "createApiToken", Desc: "Create an API token; the secret is in this response only. At most 50 active tokens (409). Needs a confirmed password (403 password_required, see confirmPassword). Not available with an API token.", Body: createAPITokenRequest{}, Required: []string{"name"}, Response: createdAPIToken{}, Status: http.StatusCreated},
+	"DELETE /api/me/tokens/{id}":       {ID: "revokeApiToken", Desc: "Revoke an API token at once. Not available with an API token."},
 
 	// Bot accounts
 	"GET /api/bots":                          {ID: "listBots", Desc: "List the bots the user owns, or those of the team named by team_id (team owners and admins). Bots are accounts for API tokens only. Not available with an API token.", Query: []queryParam{{"team_id", "string", "List this team's bots instead of the user's own."}}, Response: []bot{}},

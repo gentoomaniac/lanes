@@ -169,7 +169,7 @@ func (s *Server) admitToken(w http.ResponseWriter, r *http.Request, auth authRes
 func isSessionOnly(pattern string) bool {
 	_, path, _ := strings.Cut(pattern, " ")
 	switch pattern {
-	case "PATCH /api/me", "POST /api/auth/logout":
+	case "PATCH /api/me", "POST /api/auth/logout", "POST /api/me/sign-out-everywhere":
 		return true
 	}
 	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, "/api/me/identities") || strings.HasPrefix(path, "/api/me/sudo") || strings.HasPrefix(path, "/api/bots") || strings.HasPrefix(path, adminPrefix)

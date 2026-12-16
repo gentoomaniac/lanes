@@ -34,6 +34,18 @@ func TestPasswordResetMailWarnsThatLoginsAreUnlinked(t *testing.T) {
 	}
 }
 
+func TestSignedOutEverywhereMentionsUnlinkedLoginsOnlyWhenTheyWere(t *testing.T) {
+	for _, unlinked := range []bool{false, true} {
+		msg, err := SignedOutEverywhere(site, "Ada", unlinked, "https://lanes.example.com/login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(msg.Text, "unlinked"); got != unlinked {
+			t.Errorf("unlinked %v: the text says unlinked %v:\n%s", unlinked, got, msg.Text)
+		}
+	}
+}
+
 func TestUserTextIsEscapedInHTMLAndKeptInText(t *testing.T) {
 	name := `<script>alert("x")</script> & Co`
 	msg, err := Invite(site, name, "R&D", "https://lanes.example.com/register?invite=t", time.Now())

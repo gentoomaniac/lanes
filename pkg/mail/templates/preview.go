@@ -24,6 +24,9 @@ func WritePreviews(dir string, site Site) error {
 		{"password-reset", func() (mail.Message, error) {
 			return PasswordReset(site, "Ada Lovelace", site.URL+"/reset-password?token=sample")
 		}},
+		{"signed-out-everywhere", func() (mail.Message, error) {
+			return SignedOutEverywhere(site, "Ada Lovelace", true, site.URL+"/login")
+		}},
 		{"invite", func() (mail.Message, error) {
 			return Invite(site, "Grace Hopper", "", site.URL+"/register?invite=sample", expiresAt)
 		}},

@@ -36,6 +36,26 @@ func PasswordReset(site Site, name, link string) (mail.Message, error) {
 	})
 }
 
+// SignedOutEverywhere tells the user that all their sessions, tokens and invites were ended.
+func SignedOutEverywhere(site Site, name string, unlinkedProviders bool, loginLink string) (mail.Message, error) {
+	ended := "All your sessions were ended, and your API tokens, those of your bots and the invite links you made stopped working."
+	if unlinkedProviders {
+		ended += " Google, GitHub and other single sign-on logins were unlinked from your account."
+	}
+	return message(site, "You were signed out of Lanes everywhere", Content{
+		Preheader: "All your sessions were ended.",
+		Heading:   "Signed out everywhere",
+		Intro: []string{
+			"Hello " + name + ",",
+			ended,
+			"You are signed out on every device and need to log in again.",
+		},
+		Button: &Button{Label: "Log in", URL: loginLink},
+		Outro:  []string{"If this was not you, someone may have your password: use \"Forgot password\" on the login page to choose a new one."},
+		Reason: "You got this mail because someone signed out of your Lanes account everywhere.",
+	})
+}
+
 // Invite mails an invite link. teamName is empty for an invite to the instance itself.
 func Invite(site Site, inviterName, teamName, link string, expiresAt time.Time) (mail.Message, error) {
 	where := "Lanes"
