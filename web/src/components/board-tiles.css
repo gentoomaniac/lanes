@@ -77,6 +77,29 @@
   }
 }
 
+/* A board tile for people who hid the board backgrounds: the page's own colours. */
+.tile-plain {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.tile-plain .tile-link {
+  color: var(--text);
+  background: none;
+}
+
+.tile-plain .tile-link:hover {
+  background: var(--surface-hover);
+}
+
+.tile-plain .tile-star {
+  color: var(--text-muted);
+}
+
+.tile-plain .tile-star.starred {
+  color: var(--primary);
+}
+
 .tile-create {
   background: var(--button-bg);
   border: 0;

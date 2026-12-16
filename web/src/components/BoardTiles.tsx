@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { api } from "../api";
-import { backgroundStyle } from "../backgrounds";
+import { boardBackgroundStyle } from "../backgrounds";
+import { useSession } from "../session";
 import type { Board } from "../types";
 import "./board-tiles.css";
 
@@ -15,6 +16,8 @@ interface BoardTilesProps {
 }
 
 export function BoardTiles({ boards, onChanged, onCreate, teamNames }: BoardTilesProps) {
+  const { user } = useSession();
+  const areBackgroundsShown = user?.show_board_backgrounds ?? true;
   const toggleStar = async (board: Board) => {
     await (board.starred ? api.delete(`/boards/${board.id}/star`) : api.put(`/boards/${board.id}/star`));
     onChanged();
@@ -23,7 +26,7 @@ export function BoardTiles({ boards, onChanged, onCreate, teamNames }: BoardTile
   return (
     <div className="tiles">
       {boards.map((board) => (
-        <div key={board.id} className="tile" style={backgroundStyle(board.background)}>
+        <div key={board.id} className={`tile ${areBackgroundsShown ? "" : "tile-plain"}`} style={boardBackgroundStyle(board.background, areBackgroundsShown)}>
           <Link to={`/b/${board.id}`} className="tile-link">
             <span className="tile-title">
               {board.title}

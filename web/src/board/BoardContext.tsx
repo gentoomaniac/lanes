@@ -6,7 +6,7 @@ import type { CardFilter } from "./filter";
 import type { BoardEvent } from "./liveUpdates";
 
 /** The board fields a member may change, as the PATCH /boards/{id} body takes them. */
-export type BoardPatch = Partial<Pick<Board, "title" | "background" | "visibility" | "is_template" | "show_archive_lane">> & {
+export type BoardPatch = Partial<Pick<Board, "title" | "background" | "color_theme" | "visibility" | "is_template" | "show_archive_lane">> & {
   activity_visibility?: Partial<ActivityVisibility>;
 };
 

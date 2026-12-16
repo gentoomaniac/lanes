@@ -80,10 +80,25 @@ function CustomThemeEditor({ initial, isDark, onUse }: { initial: CustomColors; 
   );
 }
 
-/** The colour theme part of the profile dialog: presets, a custom theme, sharing and reset. */
-export function ThemeSection({ user, instanceTheme, save }: { user: User; instanceTheme: ThemeSpec; save: (colorTheme: string) => Promise<boolean> }) {
-  const own = parseTheme(user.color_theme);
-  const current = own ?? instanceTheme;
+interface ThemeSectionProps {
+  /** Whose light or dark mode the previews are drawn in. */
+  user: User;
+  legend: string;
+  /** Says which theme is in use now. */
+  summary: string;
+  /** The stored theme string; empty for none. */
+  value: string;
+  /** What is shown selected while there is no theme of its own; null selects nothing. */
+  fallback: ThemeSpec | null;
+  /** The button that goes back to no theme of its own. */
+  resetLabel: string;
+  save: (colorTheme: string) => Promise<boolean>;
+}
+
+/** Picks a colour theme: presets, a custom theme, sharing and reset. For a user, and for a board. */
+export function ThemeSection({ user, legend, summary, value, fallback, resetLabel, save }: ThemeSectionProps) {
+  const own = parseTheme(value);
+  const current = own ?? fallback;
   const isDark = isDarkMode(user);
   const [pasted, setPasted] = useState("");
   const [message, setMessage] = useState("");
@@ -112,12 +127,12 @@ export function ThemeSection({ user, instanceTheme, save }: { user: User; instan
 
   return (
     <fieldset className="theme-section">
-      <legend>Colour theme</legend>
-      <p className="hint">{own ? `Your theme: ${themeName(own)}.` : `You use the instance's theme: ${themeName(instanceTheme)}.`} Board backgrounds are not changed by it.</p>
+      <legend>{legend}</legend>
+      <p className="hint">{summary}</p>
       <div className="theme-presets" role="radiogroup" aria-label="Colour theme">
         {PRESETS.map((preset) => {
           const spec: ThemeSpec = { kind: "preset", id: preset.id };
-          const isSelected = current.kind === "preset" && current.id === preset.id;
+          const isSelected = current?.kind === "preset" && current.id === preset.id;
           return (
             <button key={preset.id} role="radio" aria-checked={isSelected} className={`theme-tile ${isSelected ? "selected" : ""}`} title={preset.description} onClick={() => void choose(spec)}>
               <ThemePreview theme={spec} isDark={isDark} />
@@ -128,13 +143,15 @@ export function ThemeSection({ user, instanceTheme, save }: { user: User; instan
       </div>
 
       <h3>Custom theme</h3>
-      <CustomThemeEditor initial={current.kind === "custom" ? current : DEFAULT_CUSTOM} isDark={isDark} onUse={(spec) => void choose(spec)} />
+      <CustomThemeEditor initial={current?.kind === "custom" ? current : DEFAULT_CUSTOM} isDark={isDark} onUse={(spec) => void choose(spec)} />
 
       <h3>Share</h3>
-      <div className="row">
-        <input className="theme-string" readOnly aria-label="Theme string" value={themeString(current)} onFocus={(e) => e.target.select()} />
-        <CopyButton text={themeShareText(current)} label="Copy theme" onCopied={reportCopy} />
-      </div>
+      {current && (
+        <div className="row">
+          <input className="theme-string" readOnly aria-label="Theme string" value={themeString(current)} onFocus={(e) => e.target.select()} />
+          <CopyButton text={themeShareText(current)} label="Copy theme" onCopied={reportCopy} />
+        </div>
+      )}
       <div className="row">
         <input className="theme-string" aria-label="Paste a theme" placeholder="Paste a theme string or link" value={pasted} onChange={(e) => setPasted(e.target.value)} />
         <button className="button" disabled={pasted.trim() === ""} onClick={() => void applyPasted()}>
@@ -148,7 +165,7 @@ export function ThemeSection({ user, instanceTheme, save }: { user: User; instan
       )}
       <div className="row">
         <button className="button" disabled={own === null} onClick={resetToInstance}>
-          Reset to the instance theme
+          {resetLabel}
         </button>
       </div>
     </fieldset>

@@ -20,6 +20,10 @@ export interface User {
   theme: Theme;
   /** The user's own colour theme string; empty follows the instance default. */
   color_theme: string;
+  /** A board's own colour theme replaces the user's while its page is open. */
+  use_board_themes: boolean;
+  /** Off: boards show the plain page background instead of their colour or photo. */
+  show_board_backgrounds: boolean;
   is_admin: boolean;
   /** A bot account: it only exists for API tokens and cannot log in. */
   is_bot: boolean;
@@ -95,6 +99,8 @@ export interface Board {
   created_by: string | null;
   visibility: Visibility;
   background: string;
+  /** The board's own colour theme string; empty for none, people keep their own. */
+  color_theme: string;
   archived: boolean;
   /** New boards can be made as copies of this board. */
   is_template: boolean;
