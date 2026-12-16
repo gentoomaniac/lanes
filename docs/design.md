@@ -729,6 +729,12 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   `boardRoleAtLeastSQL` all call it, so lists, search, chat, notifications and watches cannot
   disagree with the permission checks. Matrix tests (`access_matrix_test.go`) run owner kind x
   visibility x relation x endpoint group.
+- **Answers read on the transaction's connection.** A change answers from the transaction that
+  checked the access (a read on the pool after the commit could show what a revocation in between
+  should have hidden), and a loader that is handed a transaction or `db` never reaches for `s.db`
+  (a nested pool read holds a second connection while the transaction keeps the first, so
+  concurrent changes can empty the pool and wait for each other). `answer_in_tx_guard_internal_test.go`
+  checks both by syntax.
 - **Tables.** `boards.owner_user_id` xor `boards.owner_team_id` (a check constraint), `created_by`,
   `visibility`. The owner has no `board_members` row (a transfer deletes the new owner's row and
   adds the previous owner as an editor). Team owners get no row either: they are on the board
