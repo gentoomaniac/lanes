@@ -480,6 +480,10 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   After a resync the board is refetched once. Board, card, thread and channel-list fetches each
   share a request guard (`newestRequestGuard`, `web/src/newestRequest.ts`): only the answer to
   the newest request is applied, so a slow older one cannot overwrite newer state.
+  `newestRequestPerKeyGuard` does the same per key (the chat message refetched after an event).
+  The card dialog's own change (PATCH) takes part in its guard, and its section updaters ignore
+  answers that come in after another card was opened. A load error is cleared when a new load
+  starts or a later one succeeds.
 - **Limit.** Each open, visible tab still holds one connection; a sixth tab of the same browser
   that is open at the same time waits until one is free (hidden tabs give theirs back after 5
   minutes). HTTP/2, which comes with TLS at the reverse proxy, lifts the limit.

@@ -72,6 +72,7 @@ export function CardModal() {
 
   useEffect(() => {
     setCard(null);
+    setLoadError("");
     const isNewest = beginCardRequest();
     api.get<CardDetail>(`/cards/${cardId}`).then(
       (loaded) => isNewest() && setCard(loaded),
@@ -99,7 +100,10 @@ export function CardModal() {
           (fresh) => {
             if (!isNewest()) return;
             if (fresh.archived && !isArchived.current) closeWithNotice("This card was archived.");
-            else setCard(fresh);
+            else {
+              setCard(fresh);
+              setLoadError("");
+            }
           },
           (e) => {
             if (!isNewest()) return;
@@ -129,15 +133,21 @@ export function CardModal() {
   // An archived card is read-only until it is restored.
   const canEdit = canEditBoard && !card.archived;
 
-  // The sections below only render once the card is loaded, so their updaters never see null.
-  const setLoadedCard = setCard as Dispatch<SetStateAction<CardDetail>>;
+  // The sections below only render once the card is loaded. An answer that comes in after another
+  // card was opened must not change that one.
+  const setLoadedCard: Dispatch<SetStateAction<CardDetail>> = (update) =>
+    setCard((current) => (current?.id === card.id ? (typeof update === "function" ? update(current) : update) : current));
   const list = view.lists.find((candidate) => candidate.id === card.list_id);
   const labels = view.labels.filter((label) => card.labels.some((cardLabel) => cardLabel.id === label.id));
 
   // Done, archived and the list decide what a linked card blocks, so the board is refetched for those.
   const patchCard = (patch: Record<string, unknown>) =>
     attempt(async () => {
-      setCard(await api.patch<CardDetail>(`/cards/${card.id}`, patch));
+      const isNewest = beginCardRequest();
+      const saved = await api.patch<CardDetail>(`/cards/${card.id}`, patch);
+      // The answer of a card we left is not shown, and a newer load (an event refetch that the
+      // change itself caused, say) wins over it: that one is read after the change.
+      if (isNewest()) setCard(saved);
       if ("archived" in patch) archiveChanged();
       if (card.link_count > 0) await reload();
     });
@@ -172,7 +182,7 @@ export function CardModal() {
   const toggleWatch = () =>
     attempt(async () => {
       await setWatching("cards", card.id, !card.watching);
-      setCard({ ...card, watching: !card.watching });
+      setLoadedCard((current) => ({ ...current, watching: !card.watching }));
     });
 
   const deleteCard = () =>

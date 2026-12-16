@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "../api";
+import { newestRequestPerKeyGuard } from "../newestRequest";
 import { ChatComposer } from "./ChatComposer";
 import { useChatEvents } from "./ChatProvider";
 import { MessageItem } from "./MessageItem";
@@ -21,6 +22,8 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
   const [members, setMembers] = useState<ChatMember[]>([]);
   const [error, setError] = useState("");
   const [reloads, setReloads] = useState(0);
+  // Events for one message can overlap; the answer to the older fetch must not replace the newer.
+  const beginMessageRequest = useMemo(newestRequestPerKeyGuard, [channel.id]);
 
   useEffect(() => {
     // A slow answer for the channel or state we left must not replace the current one.
@@ -52,8 +55,9 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
       // A reply changes the summary of its parent, which is what the channel shows of it.
       const shownId = event.parent_id ?? event.message_id;
       const isNewTopLevel = event.type === "message.created" && !event.parent_id;
+      const isNewest = beginMessageRequest(shownId);
       api.get<ChatMessage>(`/chat/messages/${shownId}`).then(
-        (message) => setMessages((current) => current && upsert(current, message, isNewTopLevel)),
+        (message) => isNewest() && setMessages((current) => current && upsert(current, message, isNewTopLevel)),
         () => {},
       );
     }

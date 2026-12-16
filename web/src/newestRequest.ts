@@ -10,3 +10,19 @@ export function newestRequestGuard(): () => () => boolean {
     return () => mine === latest;
   };
 }
+
+/**
+ * The same for requests per key (a message id): a newer request for a key outdates older ones
+ * for that key only.
+ */
+export function newestRequestPerKeyGuard(): (key: string) => () => boolean {
+  const guards = new Map<string, ReturnType<typeof newestRequestGuard>>();
+  return (key) => {
+    let beginKeyRequest = guards.get(key);
+    if (!beginKeyRequest) {
+      beginKeyRequest = newestRequestGuard();
+      guards.set(key, beginKeyRequest);
+    }
+    return beginKeyRequest();
+  };
+}
