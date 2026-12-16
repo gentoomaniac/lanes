@@ -318,6 +318,9 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			if err := disableBotsOf(r.Context(), tx, targetID); err != nil {
 				return err
 			}
+			if err := stopTrelloImportsOf(r.Context(), tx, targetID); err != nil {
+				return err
+			}
 		}
 		return notifyUserRevoked(r.Context(), tx, targetID)
 	})

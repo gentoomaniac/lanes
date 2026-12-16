@@ -74,6 +74,8 @@ const (
 
 var (
 	errImportCancelled = errors.New("the import was cancelled")
+	// errImporterDeactivated stops an import whose account was deactivated.
+	errImporterDeactivated = newError(http.StatusForbidden, "this account is deactivated")
 	// errImportDeadline marks the end of an import that ran out of time.
 	errImportDeadline = errors.New("the import took too long")
 )
@@ -284,6 +286,36 @@ func (s *Server) startTrelloImport(w http.ResponseWriter, r *http.Request, me *u
 	return nil
 }
 
+// requireActiveImporter runs in every transaction that writes an imported board, after the
+// importer's row was locked (inTxLockingUsers): the deactivation locks it exclusively, so an
+// import cannot write as an account that was deactivated while the import waited or ran.
+func requireActiveImporter(ctx context.Context, tx pgx.Tx, importerID string) error {
+	var isDeactivated bool
+	if err := tx.QueryRow(ctx, `SELECT deactivated FROM users WHERE id = $1`, importerID).Scan(&isDeactivated); err != nil {
+		return err
+	}
+	if isDeactivated {
+		return errImporterDeactivated
+	}
+	return nil
+}
+
+// stopTrelloImportsOf ends the Trello imports of a user who was deactivated: queued ones never
+// run, running ones stop at their next step, and the stored Trello token goes, so that nothing
+// can be read for the account any more.
+func stopTrelloImportsOf(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE trello_imports SET cancel_requested = true,
+		        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
+		        finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
+		 WHERE user_id = $1 AND status IN ('queued', 'running')`, userID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM trello_connections WHERE user_id = $1`, userID)
+	return err
+}
+
 // failTrelloImport ends an import that is queued or running, deletes the staged files and the
 // token like a normal end would, and says whether it did.
 func (s *Server) failTrelloImport(ctx context.Context, importID, reason string) bool {
@@ -472,6 +504,8 @@ func (j *trelloImportJob) finishStopped(ctx context.Context, reason error) {
 		j.finish(ctx, importCancelled, "")
 	case errors.Is(reason, errTrelloNotConnected):
 		j.finish(ctx, importFailed, connectionEndedReason)
+	case errors.Is(reason, errImporterDeactivated):
+		j.finish(ctx, importFailed, "The account was deactivated during the import.")
 	case errors.Is(reason, errImportDeadline):
 		j.finish(ctx, importFailed, "The import took too long and was stopped.")
 	case errors.Is(reason, context.Canceled):
@@ -548,6 +582,9 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 	}
 	var plan *trelloimport.Plan
 	err = j.s.inTxLockingUsers(ctx, append([]string{j.userID}, slices.Collect(maps.Values(j.mapping))...), func(tx pgx.Tx) error {
+		if err := requireActiveImporter(ctx, tx, j.userID); err != nil {
+			return err
+		}
 		mapping, leftOut, err := restrictMapping(ctx, tx, j.userID, board.TeamID, j.mapping)
 		if err != nil {
 			return err
@@ -571,6 +608,9 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		j.dropStaged(context.WithoutCancel(ctx), files)
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
+		}
+		if errors.Is(err, errImporterDeactivated) {
+			return err // no board of this import is written any more
 		}
 		return fail("Could not write the board.", err)
 	}
