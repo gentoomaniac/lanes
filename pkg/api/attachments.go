@@ -48,9 +48,10 @@ type attachment struct {
 	SizeBytes   int64     `json:"size_bytes"`
 	UploadedBy  *string   `json:"uploaded_by"`
 	CreatedAt   time.Time `json:"created_at"`
+	IsDeleted   bool      `json:"is_deleted" doc:"A file its uploader cleaned up: only the name and type are left, as a placeholder; there is nothing to download."`
 }
 
-const attachmentColumns = `id, card_id, comment_id, filename, content_type, size_bytes, uploaded_by, created_at`
+const attachmentColumns = `id, card_id, comment_id, filename, content_type, size_bytes, uploaded_by, created_at, deleted_at IS NOT NULL`
 
 func (s *Server) registerAttachmentRoutes() {
 	s.routeUpload("POST /api/cards/{id}/attachments", s.uploadAttachment)
@@ -161,7 +162,7 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 				`SELECT count(*) FROM attachments WHERE card_id = $1 AND is_draft AND uploaded_by = $2`, cardID, me.ID)
 		} else {
 			err = requireRoom(r.Context(), tx, "attachments", s.budgets.AttachmentsPerCard,
-				`SELECT count(*) FROM attachments WHERE card_id = $1 AND comment_id IS NULL AND NOT is_draft`, cardID)
+				`SELECT count(*) FROM attachments WHERE card_id = $1 AND comment_id IS NULL AND NOT is_draft AND deleted_at IS NULL`, cardID)
 		}
 		if err != nil {
 			return err
@@ -170,7 +171,7 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by, is_draft)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+attachmentColumns,
 			boardID, cardID, upload.Filename, upload.ContentType, upload.Size, upload.Key, me.ID, isDraft).
-			Scan(&created.ID, &created.CardID, &created.CommentID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.UploadedBy, &created.CreatedAt)
+			Scan(&created.ID, &created.CardID, &created.CommentID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.UploadedBy, &created.CreatedAt, &created.IsDeleted)
 		if err != nil || isDraft {
 			return err
 		}
@@ -246,8 +247,8 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	if _, err := s.requireRoleFor(r.Context(), me, kindAttachment, attachmentID, roleReader); err != nil {
 		return err
 	}
-	var filename, contentType, key string
-	var uploaderID *string
+	var filename, contentType string
+	var key, uploaderID *string
 	var isDraft, isWorldReadable bool
 	err = s.db.QueryRow(r.Context(),
 		`SELECT a.filename, a.content_type, a.storage_key, a.uploaded_by, a.is_draft, b.visibility = 'world'
@@ -256,6 +257,9 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
+	if key == nil {
+		return errFileDeleted
+	}
 	// A draft is nobody's but its uploader's until a comment claims it.
 	if isDraft && (me == nil || uploaderID == nil || *uploaderID != me.ID) {
 		return errNotFound
@@ -263,7 +267,7 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	if isDraft {
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	return s.serveStoredFile(w, r, attachmentID, filename, contentType, key, isWorldReadable && !isDraft)
+	return s.serveStoredFile(w, r, attachmentID, filename, contentType, *key, isWorldReadable && !isDraft)
 }
 
 // serveStoredFile sends a stored file whose access the caller has checked. The file never
@@ -339,11 +343,12 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 	return nil
 }
 
-// deleteAttachmentRows deletes the attachments matching the constant SQL condition (arguments
+// deleteAttachmentRows deletes the attachments (placeholders too) matching the constant SQL condition (arguments
 // as $1...) and returns their storage keys. Callers hold the board's row lock (inBoardTx). Pass the keys to removeFiles once the transaction
 // has committed: a file is never removed for a change that was rolled back.
 func deleteAttachmentRows(ctx context.Context, tx pgx.Tx, where string, args ...any) ([]string, error) {
-	rows, err := tx.Query(ctx, `DELETE FROM attachments WHERE `+where+` RETURNING storage_key`, args...)
+	rows, err := tx.Query(ctx,
+		`WITH gone AS (DELETE FROM attachments WHERE `+where+` RETURNING storage_key) SELECT storage_key FROM gone WHERE storage_key IS NOT NULL`, args...)
 	if err != nil {
 		return nil, err
 	}

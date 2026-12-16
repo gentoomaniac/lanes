@@ -20,8 +20,8 @@ var references = []struct {
 	name  string
 	query string
 }{
-	{"attachment", `SELECT 'attachment ' || id, storage_key FROM attachments`},
-	{"chat file", `SELECT 'chat file ' || id, storage_key FROM chat_files`},
+	{"attachment", `SELECT 'attachment ' || id, storage_key FROM attachments WHERE storage_key IS NOT NULL`},
+	{"chat file", `SELECT 'chat file ' || id, storage_key FROM chat_files WHERE storage_key IS NOT NULL`},
 	{"board background photo", `SELECT 'background photo ' || id, storage_key FROM background_photos`},
 	{"avatar", `SELECT 'avatar of user ' || id, avatar_key FROM users WHERE avatar_key IS NOT NULL`},
 	{"link preview picture", `SELECT 'link preview picture of board ' || board_id || ' ' || url, image_key FROM link_previews WHERE image_key IS NOT NULL`},

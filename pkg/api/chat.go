@@ -154,16 +154,9 @@ func (s *Server) inChannelTxMentioning(ctx context.Context, me *user, channelID 
 // inChannelTxLocking is inChannelTx with the user locks given, for a request that locks the
 // author harder than the others do (an upload, see requireStorageFor).
 func (s *Server) inChannelTxLocking(ctx context.Context, me *user, channelID string, needWrite bool, users rowLocks, fn func(tx pgx.Tx) error) error {
-	var teamID, boardID *string
-	err := s.db.QueryRow(ctx, `SELECT team_id, board_id FROM chat_channels WHERE id = $1`, channelID).Scan(&teamID, &boardID)
+	plan, err := s.channelLockPlan(ctx, channelID, users)
 	if err != nil {
 		return err
-	}
-	plan := txPlan{Users: users, Teams: rowLocks{}}
-	if teamID != nil {
-		plan.Teams.raise(*teamID, lockShare)
-	} else {
-		plan.Boards = []string{*boardID}
 	}
 	return s.inTxPlanned(ctx, plan, func(tx pgx.Tx) error {
 		access, err := channelAccessIn(ctx, tx, me.ID, channelID)
@@ -177,6 +170,23 @@ func (s *Server) inChannelTxLocking(ctx context.Context, me *user, channelID str
 		}
 		return fn(tx)
 	})
+}
+
+// channelLockPlan is the locks of what decides the access to the channel: its team, or the board
+// of a board channel, besides the users given.
+func (s *Server) channelLockPlan(ctx context.Context, channelID string, users rowLocks) (txPlan, error) {
+	var teamID, boardID *string
+	err := s.db.QueryRow(ctx, `SELECT team_id, board_id FROM chat_channels WHERE id = $1`, channelID).Scan(&teamID, &boardID)
+	if err != nil {
+		return txPlan{}, err
+	}
+	plan := txPlan{Users: users, Teams: rowLocks{}}
+	if teamID != nil {
+		plan.Teams.raise(*teamID, lockShare)
+	} else {
+		plan.Boards = []string{*boardID}
+	}
+	return plan, nil
 }
 
 // requireChannel fails with 404 unless the user can read the channel, and with 403 if write

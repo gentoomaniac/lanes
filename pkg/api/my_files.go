@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,13 +60,18 @@ var errBadCursor = badRequest("cursor is not one this list gave")
 
 func (s *Server) registerMyFileRoutes() {
 	s.routeAuthed("GET /api/me/files", s.listMyFiles)
+	s.routeAuthed("DELETE /api/me/files/{source}/{id}", s.deleteMyFile)
 }
+
+// myFilesColumns names the columns of myFilesSQL.
+const myFilesColumns = `(source, id, filename, content_type, size_bytes, created_at, kind, is_readable,
+	board_id, board_title, card_id, card_title, channel_id, channel_name, team_id, team_name, can_delete)`
 
 // myFilesSQL selects the user's ($1) files of the three tables that count toward the quota.
 // A place that the user cannot read gets no ids and titles, and the file is deletable by its
 // uploader there; where they can read it, can_delete follows the rules of the file's own delete
-// endpoint (deleteAttachment, deleteChatFile, deleteBackgroundPhoto), which the delete of
-// /api/me/files runs.
+// endpoint (deleteAttachment, deleteChatFile, deleteBackgroundPhoto), except that a photo in use
+// may go too (its boards get the default background); deleteMyFile checks it again.
 var myFilesSQL = fmt.Sprintf(`
 SELECT 'attachment' AS source, a.id, a.filename, a.content_type, a.size_bytes, a.created_at,
        CASE WHEN a.is_draft THEN 'draft' WHEN a.comment_id IS NOT NULL THEN 'comment' ELSE 'card' END AS kind,
@@ -78,7 +85,7 @@ JOIN boards b ON b.id = a.board_id
 JOIN cards c ON c.id = a.card_id
 LEFT JOIN comments co ON co.id = a.comment_id
 CROSS JOIN LATERAL (SELECT board_access_level(a.board_id, $1::uuid) AS role) r
-WHERE a.uploaded_by = $1
+WHERE a.uploaded_by = $1 AND a.deleted_at IS NULL
 UNION ALL
 SELECT 'chat_file', f.id, f.filename, f.content_type, f.size_bytes, f.created_at,
        CASE WHEN f.message_id IS NULL THEN 'draft' ELSE 'chat' END,
@@ -88,19 +95,19 @@ SELECT 'chat_file', f.id, f.filename, f.content_type, f.size_bytes, f.created_at
        coalesce(ch.can_write, true)
 FROM chat_files f
 LEFT JOIN LATERAL (%[3]s) ch ON true
-WHERE f.uploaded_by = $1
+WHERE f.uploaded_by = $1 AND f.deleted_at IS NULL
 UNION ALL
 SELECT 'background_photo', p.id, p.filename, p.content_type, p.size_bytes, p.created_at, 'board_photo',
        v.manages OR v.needed,
        NULL::uuid, NULL::text, NULL::uuid, NULL::text, NULL::uuid, NULL::text,
-       tm.team_id, t.name,
-       (v.manages OR NOT v.needed) AND NOT EXISTS (SELECT 1 FROM boards u WHERE u.background = '%[4]s' || p.id::text)
+       CASE WHEN v.manages OR v.needed THEN tm.team_id END, CASE WHEN v.manages OR v.needed THEN t.name END,
+       v.manages OR NOT v.needed
 FROM background_photos p
-CROSS JOIN LATERAL (SELECT %[5]s AS manages, %[6]s AS needed) v
+CROSS JOIN LATERAL (SELECT %[4]s AS manages, %[5]s AS needed) v
 LEFT JOIN team_members tm ON tm.team_id = p.owner_team_id AND tm.user_id = $1
 LEFT JOIN teams t ON t.id = tm.team_id
 WHERE p.uploaded_by = $1`,
-	roleReader, roleEditor, channelsSQL("$1::uuid", "f.channel_id"), photoPrefix,
+	roleReader, roleEditor, channelsSQL("$1::uuid", "f.channel_id"),
 	libraryManagerSQL("$1::uuid"), photoNeededSQL("$1::uuid"))
 
 // listMyFiles returns the user's own uploads, largest first or newest first, with the totals of
@@ -138,8 +145,7 @@ func (s *Server) listMyFiles(w http.ResponseWriter, r *http.Request, me *user) e
 		SELECT f.source, f.id::text, f.filename, f.content_type, f.size_bytes, f.created_at, f.kind, f.is_readable,
 		       f.board_id::text, f.board_title, f.card_id::text, f.card_title, f.channel_id::text, f.channel_name,
 		       f.team_id::text, f.team_name, f.can_delete
-		FROM (`+myFilesSQL+`) AS f(source, id, filename, content_type, size_bytes, created_at, kind, is_readable,
-		       board_id, board_title, card_id, card_title, channel_id, channel_name, team_id, team_name, can_delete)
+		FROM (`+myFilesSQL+`) AS f`+myFilesColumns+`
 		WHERE $2::`+order.cursorType+` IS NULL OR (f.`+order.column+`, f.id) < ($2::`+order.cursorType+`, $3::uuid)
 		ORDER BY f.`+order.column+` DESC, f.id DESC LIMIT $4`, me.ID, afterValue, afterID, limit+1)
 	if err != nil {
@@ -169,4 +175,220 @@ func (f myFile) cursorValue(sortName string) string {
 		return f.CreatedAt.Format(time.RFC3339Nano)
 	}
 	return strconv.FormatInt(f.SizeBytes, 10)
+}
+
+// requireMyFileDeletable fails unless the user's file is listed for them with can_delete, so
+// that the page's delete never allows more than the list offers. A file of somebody else is
+// not listed for the user, which makes it a 404 like an unknown id.
+func requireMyFileDeletable(ctx context.Context, tx pgx.Tx, userID, source, fileID string) error {
+	var canDelete bool
+	err := tx.QueryRow(ctx,
+		`SELECT f.can_delete FROM (`+myFilesSQL+`) AS f`+myFilesColumns+` WHERE f.source = $2 AND f.id = $3::uuid`,
+		userID, source, fileID).Scan(&canDelete)
+	switch {
+	case err != nil:
+		return err
+	case !canDelete:
+		return newError(http.StatusForbidden, "you may not delete this file")
+	}
+	return nil
+}
+
+// maxPlaceholdersPerParent bounds the placeholders of one card, comment or message: placeholders
+// count toward no file limit and no quota, so without a bound somebody who uploads and deletes
+// over and over would grow the rows that every read of that card or message collects.
+const maxPlaceholdersPerParent = 20
+
+// placeholderParents is, per table, what a placeholder belongs to: the comment (else the card) of
+// an attachment, the message of a chat file.
+var placeholderParents = map[string]string{
+	"attachments": "coalesce(comment_id, card_id)",
+	"chat_files":  "message_id",
+}
+
+// tombstoneFile removes the stored file of the rows of table that match where (arguments as
+// $1...), but keeps the rows as placeholders ("Deleted file") that count for no bytes, and
+// returns the storage keys to pass to removeFiles once the transaction has committed. The oldest
+// placeholders of the same parent beyond maxPlaceholdersPerParent are removed. table is a code
+// constant.
+func tombstoneFile(ctx context.Context, tx pgx.Tx, table, where string, args ...any) ([]string, error) {
+	rows, err := tx.Query(ctx,
+		`WITH old AS (SELECT id, storage_key FROM `+table+` WHERE `+where+` AND deleted_at IS NULL FOR UPDATE)
+		 UPDATE `+table+` t SET deleted_at = now(), size_bytes = 0, storage_key = NULL
+		 FROM old WHERE t.id = old.id RETURNING old.storage_key`, args...)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(keys) == 0 {
+		return keys, err
+	}
+	parent := placeholderParents[table]
+	_, err = tx.Exec(ctx, fmt.Sprintf(
+		`DELETE FROM %[1]s WHERE id IN (
+		   SELECT id FROM (
+		     SELECT id, row_number() OVER (PARTITION BY %[2]s ORDER BY deleted_at DESC, id DESC) AS place
+		     FROM %[1]s
+		     WHERE deleted_at IS NOT NULL AND %[2]s IN (SELECT %[2]s FROM %[1]s WHERE %[3]s)) ranked
+		   WHERE place > %[4]d)`,
+		table, parent, where, maxPlaceholdersPerParent), args...)
+	return keys, err
+}
+
+// deleteMyFile deletes one of the caller's own files with the rules of the list (can_delete).
+// A file that is shown somewhere (a card attachment, a comment's or message's file) stays as a
+// placeholder; a draft nobody has seen and a photo are removed.
+func (s *Server) deleteMyFile(w http.ResponseWriter, r *http.Request, me *user) error {
+	fileID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var keys []string
+	switch r.PathValue("source") {
+	case "attachment":
+		keys, err = s.deleteMyAttachment(r, me, fileID)
+	case "chat_file":
+		keys, err = s.deleteMyChatFile(r, me, fileID)
+	case "background_photo":
+		keys, err = s.deleteMyPhoto(r, me, fileID)
+	default:
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	s.removeFiles(r.Context(), keys)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) deleteMyAttachment(r *http.Request, me *user, fileID string) (keys []string, err error) {
+	var boardID, cardID string
+	err = s.db.QueryRow(r.Context(),
+		`SELECT board_id, card_id FROM attachments WHERE id = $1 AND uploaded_by = $2 AND deleted_at IS NULL`, fileID, me.ID).
+		Scan(&boardID, &cardID)
+	if err != nil {
+		return nil, err
+	}
+	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		keys = nil // set only below, and only for the last run
+		if err := requireMyFileDeletable(r.Context(), tx, me.ID, "attachment", fileID); err != nil {
+			return err
+		}
+		var isDraft bool
+		if err := tx.QueryRow(r.Context(), `SELECT is_draft FROM attachments WHERE id = $1 FOR UPDATE`, fileID).Scan(&isDraft); err != nil {
+			return err
+		}
+		var err error
+		if isDraft {
+			keys, err = deleteAttachmentRows(r.Context(), tx, `id = $1`, fileID)
+		} else {
+			keys, err = tombstoneFile(r.Context(), tx, "attachments", `id = $1`, fileID)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE cards SET cover_attachment_id = NULL WHERE cover_attachment_id = $1`, fileID); err != nil {
+			return err
+		}
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})
+	})
+	return keys, err
+}
+
+func (s *Server) deleteMyChatFile(r *http.Request, me *user, fileID string) (keys []string, err error) {
+	var channelID string
+	err = s.db.QueryRow(r.Context(),
+		`SELECT channel_id FROM chat_files WHERE id = $1 AND uploaded_by = $2 AND deleted_at IS NULL`, fileID, me.ID).Scan(&channelID)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := s.channelLockPlan(r.Context(), channelID, rowLocks{me.ID: lockKeyShare})
+	if err != nil {
+		return nil, err
+	}
+	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
+		keys = nil
+		if err := requireMyFileDeletable(r.Context(), tx, me.ID, "chat_file", fileID); err != nil {
+			return err
+		}
+		var messageID, parentID *string
+		if err := tx.QueryRow(r.Context(), `SELECT message_id FROM chat_files WHERE id = $1`, fileID).Scan(&messageID); err != nil {
+			return err
+		}
+		var err error
+		if messageID == nil {
+			keys, err = deleteChatFileRows(r.Context(), tx, `id = $1 AND message_id IS NULL`, fileID)
+		} else {
+			// The message is locked before its file, like the edit and the deletion of the message do.
+			err = tx.QueryRow(r.Context(), `SELECT parent_id FROM chat_messages WHERE id = $1 FOR UPDATE`, *messageID).Scan(&parentID)
+			if err == nil {
+				keys, err = tombstoneFile(r.Context(), tx, "chat_files", `id = $1 AND message_id = $2`, fileID, *messageID)
+			}
+		}
+		switch {
+		case err != nil:
+			return err
+		case len(keys) == 0:
+			return errNotFound // a message took the draft or deleted the file meanwhile
+		case messageID == nil:
+			return nil
+		}
+		return notifyChat(r, tx, chatEvent{Type: eventMessageUpdated, ChannelID: channelID, MessageID: *messageID, ParentID: deref(parentID)})
+	})
+	return keys, err
+}
+
+// deleteMyPhoto removes the photo; the boards that use it get the default background, so they
+// are locked with the plan, and a board that took the photo since is a conflict.
+func (s *Server) deleteMyPhoto(r *http.Request, me *user, fileID string) (keys []string, err error) {
+	var ownerTeamID *string
+	err = s.db.QueryRow(r.Context(),
+		`SELECT owner_team_id FROM background_photos WHERE id = $1 AND uploaded_by = $2`, fileID, me.ID).Scan(&ownerTeamID)
+	if err != nil {
+		return nil, err
+	}
+	boardIDs, err := boardsUsingPhoto(r.Context(), s.db, fileID)
+	if err != nil {
+		return nil, err
+	}
+	plan := txPlan{Users: rowLocks{me.ID: lockKeyShare}, Teams: rowLocks{}}.readBoards(boardIDs...)
+	if ownerTeamID != nil {
+		plan.Teams.raise(*ownerTeamID, lockShare)
+	}
+	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
+		keys = nil
+		if err := lockRow(r.Context(), tx, `SELECT 1 FROM background_photos WHERE id = $1 FOR UPDATE`, fileID); err != nil {
+			return err
+		}
+		if err := requireMyFileDeletable(r.Context(), tx, me.ID, "background_photo", fileID); err != nil {
+			return err
+		}
+		using, err := boardsUsingPhoto(r.Context(), tx, fileID)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(using, boardIDs) {
+			return newError(http.StatusConflict, "a board started using the photo, try again")
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE boards SET background = $2 WHERE background = $3 || $1::text`, fileID, defaultBackground, photoPrefix); err != nil {
+			return err
+		}
+		for _, boardID := range using {
+			if err := notify(r, tx, event{BoardID: boardID, Type: eventBoardUpdated}); err != nil {
+				return err
+			}
+		}
+		keys, err = deletePhotoRows(r.Context(), tx, `id = $1`, fileID)
+		return err
+	})
+	return keys, err
+}
+
+func boardsUsingPhoto(ctx context.Context, q querier, photoID string) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT id FROM boards WHERE background = $2 || $1::text ORDER BY id`, photoID, photoPrefix)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

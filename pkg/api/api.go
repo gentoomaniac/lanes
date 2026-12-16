@@ -487,6 +487,8 @@ var (
 	errUnauthorized = newError(http.StatusUnauthorized, "login required")
 	errForbidden    = newError(http.StatusForbidden, "not allowed")
 	errNotFound     = newError(http.StatusNotFound, "not found")
+	// errFileDeleted answers the download of a file that was cleaned up, to those who may read it.
+	errFileDeleted = newError(http.StatusGone, "this file was deleted")
 )
 
 func badRequest(message string) *apiError {

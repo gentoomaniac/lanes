@@ -161,3 +161,19 @@ func TestMyFilesPageBySizeAndByDate(t *testing.T) {
 	f.bob.expectStatus(http.StatusBadRequest, "GET", "/api/me/files?cursor=nonsense", nil)
 	f.bob.expectStatus(http.StatusBadRequest, "GET", "/api/me/files?limit=101", nil)
 }
+
+// The team of a photo library is named only while the user is in that team.
+func TestMyFilesNameTheTeamOfAPhotoLibraryOnlyWhileInIt(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newChatFixture(e)
+	f.bob.uploadBackgroundPhoto(f.teamBoard, pngBytes(t))
+	if photo := fileNamed(t, myFiles(f.bob, ""), "bg.png"); photo["team_name"] != "Crew" || photo["team_id"] != f.teamID {
+		t.Fatalf("photo of the team's library: %v", photo)
+	}
+	f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+f.teamID+"/members/"+f.bob.id, nil)
+	photo := fileNamed(t, myFiles(f.bob, ""), "bg.png")
+	if photo["is_readable"] != false || photo["team_id"] != nil || photo["team_name"] != nil || photo["can_delete"] != true {
+		t.Errorf("photo of a team bob left: %v", photo)
+	}
+}
