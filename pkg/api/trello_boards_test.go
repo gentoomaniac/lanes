@@ -15,7 +15,7 @@ const (
 func connectedFixture(t *testing.T) (*env, *fakeTrello, *client) {
 	t.Helper()
 	fake := newFakeTrello(t)
-	e := newEnvWithConfig(t, fake.config())
+	e := newEnvWithWorkers(t, fake.config(), nil)
 	ada := e.register("ada")
 	ada.connectTrello()
 	return e, fake, ada
