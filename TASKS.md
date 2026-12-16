@@ -3,7 +3,26 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-The queue is empty.
+The refactorings from the code-quality review (2026-12-16, user: "Start 1)"); the reviewers'
+reports with every location are in `~/.cache/trello-work/code-review/` (api-a-k.md, api-l-z.md,
+go-other.md, web.md). No visible change for users.
+
+1. **Shared helpers in the backend.** One "end all access" helper (password reset, sign out
+   everywhere); one user column list; one LIKE escaper; `pageLimit`/`parseID`/`userIDOf` used
+   everywhere; one `insertIdentity`; one settings table instead of six places per setting;
+   `isUniqueViolation`, deactivated/password checks and the session cookie read shared.
+2. **Test infrastructure.** One `newEnv(t, opts...)`; shared helpers (createList, createCard,
+   waitFor, mustExec, fixtures) in helpers_test.go; typed accessors for decoded JSON; consistent
+   test file names.
+3. **Web hooks and component splits.** `useAction` + `<FormError>`, `useLoad`,
+   `useRefreshOnEvent`, `patchBoard` in the board context; split BoardSettings, CardModal and the
+   board context (UI state apart from board data).
+4. **Split the e2e suite.** smoke.mjs into step modules with a shared context and step
+   filtering; outcome-based waits instead of fixed sleeps; scoped expected errors; one helper
+   module for smoke, ci-smoke and readme-shots.
+5. **Split long handlers and mixed files.** patchUser, deleteTeam, createBoard, patchCard,
+   login; oidc.go, link_previews.go, events.go and auth.go by concern; one pagination scheme
+   where the API allows it.
 
 ## Later
 
@@ -16,6 +35,4 @@ The queue is empty.
   labels, due dates and descriptions over the GraphQL API, outbound only; members and comments
   stay internal; mirroring a non-public board asks for confirmation. Later: issues and comments
   back from GitHub. Same sync engine as linked Trello boards.
-- Board and card templates
 - Personal inbox, automation rules
-- Chat attachments, typing indicators (user wants them, 2026-12-15; chat reactions came with the emoji reactions)
