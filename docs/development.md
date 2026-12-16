@@ -23,7 +23,8 @@ and is not part of `make check`. The script builds its own server binary with `-
 only that build can make link previews fetch, from exactly that local address (the test page
 server), and a normal build has no such switch. The stack also has the generic OIDC, Google and GitHub login providers configured
 (never contacted) so the login page shows its row of buttons. The ports are free ones from the kernel (podman picks the Postgres host port), so
-`make e2e` can run in several worktrees at once, and the script waits (60 s) for
+`make e2e` can run in several worktrees at once; two runs from the same directory cannot, as
+`vite preview` refuses to start a second time for one project there. The script waits (60 s) for
 `/api/healthz` through the web server before the first page load and names what did not come
 up if it fails.
 The smoke test is a list of steps in `web/e2e/steps/` (one module per area: auth, cards, chat,
