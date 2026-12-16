@@ -1,8 +1,9 @@
 import type { BoardEvent } from "./board/liveUpdates";
 import type { ChatEvent } from "./chat/types";
 import type { NotificationFrame } from "./notifications/types";
-import { forgetSavedBoards } from "./offlineSaving";
-import { reportNetworkFailure } from "./online";
+import { forgetSavedBoards } from "./offlineSaving.ts";
+import { reportNetworkFailure } from "./online.ts";
+import { retryDelayMs } from "./retryDelay.ts";
 
 // The one event stream of this tab, GET /api/me/events (see "Live updates" in docs/design.md).
 // Browsers allow six HTTP/1.1 connections per origin, so a tab holds at most one stream, and
@@ -23,7 +24,7 @@ interface Follower<Event> {
 interface BoardFollower extends Follower<BoardEvent> {
   boardId: string;
   onLiveChange: (isLive: boolean) => void;
-  /** The server refused the stream for this board; the stream goes on without it. */
+  /** The server refused the stream for this board; the stream goes on without it until the next retry. */
   isRefused: boolean;
 }
 
@@ -36,15 +37,19 @@ let isSuspended = false;
 let isKeptOpenWhenHidden = false;
 let isReopenQueued = false;
 let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let failedAttempts = 0;
 
 /** Sends the board's events, and RESYNC after interruptions, to onEvent until the returned function is called. */
 export function followBoard(boardId: string, onEvent: (event: BoardEvent) => void, onLiveChange: (isLive: boolean) => void): () => void {
   const follower: BoardFollower = { boardId, onEvent, onLiveChange, hasOpened: false, isRefused: false };
   board = follower;
+  stopRetrying();
   reopenSoon();
   return () => {
     if (board !== follower) return;
     board = null;
+    stopRetrying();
     reopenSoon();
   };
 }
@@ -122,23 +127,26 @@ function reopen() {
       if (follower?.hasOpened) follower.onEvent(RESYNC);
       if (follower) follower.hasOpened = true;
     }
-    board?.onLiveChange(true);
+    // A board the server refused is not followed: the page must not claim to be live.
+    board?.onLiveChange(followedBoard !== null);
+    if (followedBoard || !board) failedAttempts = 0;
   };
   opened.onerror = () => {
     reportNetworkFailure();
     board?.onLiveChange(false);
-    // The browser retries a broken stream by itself, but not one the server refused: the board
-    // is gone, the login ended or the server is down. The followers refetch to find out which;
-    // the chat goes on without the board (and resyncs when that stream opens).
+    // The browser retries a broken stream by itself, but not one the server answered with an
+    // error: the board is gone, the login ended or the server is down (nginx answers 502 while
+    // it restarts). The followers refetch to find out which: a board that is really gone ends
+    // its page, a login that ended reloads it. Meanwhile the chat goes on without the board
+    // (and resyncs when that stream opens), and the stream is tried again with the board after
+    // a growing pause.
     if (opened.readyState !== EventSource.CLOSED) return;
-    if (followedBoard) {
-      followedBoard.isRefused = true;
-      followedBoard.onEvent(RESYNC);
-      reopen();
-    } else {
-      chat?.onEvent(RESYNC);
-      notifications.forEach((follower) => follower.onEvent(RESYNC));
-    }
+    chat?.onEvent(RESYNC);
+    notifications.forEach((follower) => follower.onEvent(RESYNC));
+    if (followedBoard) followedBoard.isRefused = true;
+    board?.onEvent(RESYNC);
+    retryLater();
+    if (followedBoard) reopen();
   };
   opened.addEventListener("board", (message) => board?.onEvent(JSON.parse(message.data)));
   // Access to the board ended: its saved copy goes, and the page refetches to find out and close it.
@@ -158,16 +166,30 @@ function reopen() {
   });
 }
 
+// Nothing else would try a closed stream again. The board is part of the retry, since a passing
+// server error is the likeliest reason it was refused; the growing pause keeps a board that is
+// really gone from looping until its page, told to resync, leaves it and stopRetrying ends it.
+function retryLater() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => {
+    if (board) board.isRefused = false;
+    reopen();
+  }, retryDelayMs(failedAttempts++));
+}
+
+function stopRetrying() {
+  clearTimeout(retryTimer);
+  failedAttempts = 0;
+}
+
 function suspend() {
   isSuspended = true;
+  stopRetrying();
   source?.close();
   source = null;
   board?.onLiveChange(false);
 }
 
-// Coming back is also the moment to try a refused board again: it may have been a passing
-// server error. Retrying it at once, whenever the chat stream opens, would loop on a board that
-// is really gone.
 function resume() {
   if (!isSuspended) return;
   isSuspended = false;
