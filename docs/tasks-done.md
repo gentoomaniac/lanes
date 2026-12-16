@@ -353,3 +353,8 @@
    lock and the plan is made again when they changed. A guard refuses a later lock clause on
    users, teams or boards. Reviewed by Sonnet and Claude Opus (two rounds each, Opus standing in
    for Sol).
+71. **Smaller follow-ups from the reviews** (2026-12-16). Logged-out board views share four
+   global slots (load and encode only; the answer is sent after the slot is free), `/mcp` bodies
+   get a read deadline that really reaches the connection, and two e2e races are gone (the
+   archive panel after a viewport switch, the workspace calendar's cards). Reviewed by Sonnet
+   (two rounds) and Haiku.
