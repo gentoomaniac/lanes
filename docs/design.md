@@ -528,6 +528,14 @@ Later on 2026-12-15:
   the lane and the panel refetch; other tabs' changes arrive as live events. Tabs Cards and
   Lists share a title search, which the server does. The board menu is the settings dialog, so
   its "Archive" entry is that dialog's Archive section.
+- **Instance admins and board content** (user, 2026-12-16): admins do not read boards directly.
+  Boards stay private even from the instance owner; an admin who needs the content joins the
+  board, which is logged.
+- **Offline reading** (user, 2026-12-16): the default stands (on in the installed app, off in a
+  browser tab, a profile switch, no encryption). Whatever a user could read until access ended
+  may stay on the device, since they could have saved it anyway; what matters is that no
+  updates arrive after the revocation, and the app drops boards it lost access to once it is
+  back online.
 
 ## Board ownership and access
 
