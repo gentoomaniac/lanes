@@ -41,9 +41,15 @@ func newLoginTestServer() *Server {
 	lim.LoginFailuresPerAddress = 2
 	return &Server{
 		loginByAddress: newKeepingRateLimiter(lim.LoginFailuresPerAddress, lim.LoginWindow),
-		loginByAccount: newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
+		loginByAccount: newAccountRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
 		throttleLog:    newThrottleLogger(zerolog.Nop(), lim.LoginWindow),
+
+		loginByUnknownEmail: newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
 	}
+}
+
+func exists(isExisting bool) func() (bool, error) {
+	return func() (bool, error) { return isExisting, nil }
 }
 
 // A client over its address limit must not be able to churn made-up emails through the account
@@ -52,17 +58,17 @@ func TestThrottledAddressDoesNotTouchTheAccountLimiter(t *testing.T) {
 	t.Parallel()
 	s := newLoginTestServer()
 	for i := range 2 {
-		if _, err := s.takeLoginAttempt(accountKey(fmt.Sprint("a", i)), "203.0.113.7"); err != nil {
+		if _, err := s.takeLoginAttempt(accountKey(fmt.Sprint("a", i)), "203.0.113.7", exists(false)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	accounts := len(s.loginByAccount.hits)
+	accounts := len(s.loginByUnknownEmail.hits)
 	for i := range 100 {
-		if _, err := s.takeLoginAttempt(accountKey(fmt.Sprint("churn", i)), "203.0.113.7"); err == nil {
+		if _, err := s.takeLoginAttempt(accountKey(fmt.Sprint("churn", i)), "203.0.113.7", exists(false)); err == nil {
 			t.Fatal("a throttled address got through")
 		}
 	}
-	if got := len(s.loginByAccount.hits); got != accounts {
+	if got := len(s.loginByUnknownEmail.hits); got != accounts {
 		t.Errorf("account limiter holds %d keys, want %d", got, accounts)
 	}
 }
@@ -70,31 +76,60 @@ func TestThrottledAddressDoesNotTouchTheAccountLimiter(t *testing.T) {
 // Filling the limiters with made-up emails and addresses must not lock out everyone else.
 func TestFullLimitersDoNotBlockAFreshLogin(t *testing.T) {
 	t.Parallel()
+	const capacity = 5
 	s := newLoginTestServer()
 	s.loginByAddress = newKeepingRateLimiter(30, time.Hour)
-	for i := range rateLimiterMaxKeys {
+	s.loginByAddress.maxKeys = capacity
+	s.loginByUnknownEmail.maxKeys = capacity
+	for i := range capacity {
 		s.loginByAddress.allow(fmt.Sprint("address", i), 1)
-		s.loginByAccount.allow(fmt.Sprint("account", i), 1)
+		s.loginByUnknownEmail.allow(fmt.Sprint("email", i), 1)
 	}
-	attempt, err := s.takeLoginAttempt(accountKey("fresh@example.com"), "203.0.113.7")
+	attempt, err := s.takeLoginAttempt(accountKey("fresh@example.com"), "203.0.113.7", exists(false))
 	if err != nil {
 		t.Fatalf("fresh login refused: %v", err)
 	}
 	s.refundLoginAttempt(attempt)
-	if len(s.loginByAddress.hits) != rateLimiterMaxKeys || len(s.loginByAccount.hits) != rateLimiterMaxKeys {
+	if len(s.loginByAddress.hits) != capacity || len(s.loginByUnknownEmail.hits) != capacity {
 		t.Error("a live key was evicted")
+	}
+}
+
+// The attack this guards against: fill the limiter with made-up emails, then guess a real
+// password unthrottled. A real account has its own limiter that made-up emails cannot reach.
+func TestFullUnknownEmailLimiterDoesNotDisableTheAccountLimit(t *testing.T) {
+	t.Parallel()
+	s := newLoginTestServer()
+	s.loginByAccount = newAccountRateLimiter(2, time.Hour)
+	s.loginByUnknownEmail.maxKeys = 3
+	for i := range 10 {
+		if _, err := s.takeLoginAttempt(accountKey(fmt.Sprint("made-up", i)), fmt.Sprint("198.51.100.", i), exists(false)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := len(s.loginByUnknownEmail.hits); got != 3 {
+		t.Fatalf("unknown email limiter holds %d keys, want it full at 3", got)
+	}
+	account := accountKey("ada@example.com")
+	for range 2 {
+		if _, err := s.takeLoginAttempt(account, "203.0.113.7", exists(true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.takeLoginAttempt(account, "203.0.113.8", exists(true)); err == nil {
+		t.Error("a real account was guessed at without limit")
 	}
 }
 
 func TestRefusedAccountGivesTheAddressAttemptBack(t *testing.T) {
 	t.Parallel()
 	s := newLoginTestServer()
-	s.loginByAccount = newKeepingRateLimiter(1, time.Hour)
+	s.loginByAccount = newAccountRateLimiter(1, time.Hour)
 	account := accountKey("a@example.com")
-	if _, err := s.takeLoginAttempt(account, "203.0.113.7"); err != nil {
+	if _, err := s.takeLoginAttempt(account, "203.0.113.7", exists(true)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.takeLoginAttempt(account, "203.0.113.7"); err == nil {
+	if _, err := s.takeLoginAttempt(account, "203.0.113.7", exists(true)); err == nil {
 		t.Fatal("second attempt on the account got through")
 	}
 	if got := len(s.loginByAddress.hits["203.0.113.7"]); got != 1 {
