@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -185,10 +186,7 @@ func (s *Server) cancelTrelloImport(w http.ResponseWriter, r *http.Request, me *
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
 		var status string
 		err := tx.QueryRow(r.Context(),
-			`UPDATE trello_imports SET cancel_requested = true,
-			        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
-			        finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
-			 WHERE id = $1 AND user_id = $2 AND status IN ('queued', 'running') RETURNING status`, importID, me.ID).Scan(&status)
+			cancelTrelloImportsSQL+` AND id = $2 RETURNING status`, me.ID, importID).Scan(&status)
 		if err != nil || status != importCancelled {
 			return err
 		}
@@ -303,15 +301,18 @@ func requireActiveImporter(ctx context.Context, tx pgx.Tx, importerID string) er
 	return nil
 }
 
+// cancelTrelloImportsSQL cancels the queued and running imports of the user in $1: a queued one
+// is over at once, a running one stops at its next step. Add conditions and RETURNING to it.
+const cancelTrelloImportsSQL = `UPDATE trello_imports SET cancel_requested = true,
+	        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
+	        finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
+	 WHERE user_id = $1 AND status IN ('queued', 'running')`
+
 // stopTrelloImportsOf ends the Trello imports of a user who was deactivated: queued ones never
 // run, running ones stop at their next step, and the stored Trello token goes, so that nothing
 // can be read for the account any more.
 func stopTrelloImportsOf(ctx context.Context, tx pgx.Tx, userID string) error {
-	_, err := tx.Exec(ctx,
-		`UPDATE trello_imports SET cancel_requested = true,
-		        status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
-		        finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
-		 WHERE user_id = $1 AND status IN ('queued', 'running')`, userID)
+	_, err := tx.Exec(ctx, cancelTrelloImportsSQL, userID)
 	if err != nil {
 		return err
 	}
@@ -722,6 +723,40 @@ func (j *trelloImportJob) refundDailyBytes(ctx context.Context, day time.Time, b
 	}
 }
 
+// budgetedDownload is the outcome of downloadWithinBudget.
+type budgetedDownload struct {
+	file trelloimport.StoredFile
+	// isBudgetSpent is set when the daily budget could not take the download; nothing was fetched.
+	isBudgetSpent bool
+	// err is the failure of the download itself, for the caller to turn into a warning.
+	err error
+}
+
+// downloadWithinBudget runs download under a reservation of the daily download budget for up to
+// allowance bytes, refunds what the download did not use and saves the import's progress. The
+// error it returns ends the import: the budget could not be read, Trello is not connected any
+// more or the import was cancelled.
+func (j *trelloImportJob) downloadWithinBudget(ctx context.Context, allowance int64, download func() (trelloimport.StoredFile, error)) (budgetedDownload, error) {
+	// One byte more than the file may have is read to tell that it is too large, so that byte
+	// is reserved too.
+	reserved := allowance + 1
+	day, isReserved, err := j.reserveDailyBytes(ctx, reserved)
+	if err != nil {
+		return budgetedDownload{}, err
+	}
+	if !isReserved {
+		return budgetedDownload{isBudgetSpent: true}, nil
+	}
+	bytesBefore := j.bytesDownloaded
+	file, err := download()
+	j.refundDailyBytes(context.WithoutCancel(ctx), day, reserved-(j.bytesDownloaded-bytesBefore))
+	j.save(ctx) // the bytes count even when the download failed
+	if errors.Is(err, errTrelloNotConnected) || context.Cause(ctx) != nil {
+		return budgetedDownload{}, cmp.Or(err, context.Cause(ctx))
+	}
+	return budgetedDownload{file: file, err: err}, nil
+}
+
 // downloadFiles fetches the files attached to the cards that will be imported and stores them.
 // A file is left as a link when it is over the upload limit or what is left of the budgets, or
 // when its download fails; the warnings say how many. Trello's announced size is only a first
@@ -774,31 +809,20 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 				tooLarge++
 				continue
 			}
-			// One byte more than the file may have is read to tell that it is too large, so that
-			// byte is reserved too.
-			reserved := allowance + 1
-			day, isReserved, err := j.reserveDailyBytes(ctx, reserved)
+			download, err := j.downloadWithinBudget(ctx, allowance, func() (trelloimport.StoredFile, error) {
+				return j.downloadFile(ctx, card.ID, attachment, allowance)
+			})
 			if err != nil {
 				return files, nil, err
 			}
-			if !isReserved {
-				tooLarge++
-				continue
-			}
-			bytesBefore := j.bytesDownloaded
-			stored, err := j.downloadFile(ctx, card.ID, attachment, allowance)
-			j.refundDailyBytes(context.WithoutCancel(ctx), day, reserved-(j.bytesDownloaded-bytesBefore))
-			j.save(ctx) // the bytes count even when the download failed
 			switch {
-			case errors.Is(err, errTrelloNotConnected) || context.Cause(ctx) != nil:
-				return files, nil, cmpError(err, context.Cause(ctx))
-			case errors.Is(err, trello.ErrTooLarge) || errors.Is(err, storage.ErrTooLarge):
+			case download.isBudgetSpent || errors.Is(download.err, trello.ErrTooLarge) || errors.Is(download.err, storage.ErrTooLarge):
 				tooLarge++
-			case err != nil:
-				log.Warn().Err(err).Str("import", j.id).Msg("download a Trello attachment")
+			case download.err != nil:
+				log.Warn().Err(download.err).Str("import", j.id).Msg("download a Trello attachment")
 				failed++
 			default:
-				files[attachment.ID] = stored
+				files[attachment.ID] = download.file
 				j.filesDone++
 				board.Files++
 				j.save(ctx)
@@ -812,14 +836,6 @@ func (j *trelloImportJob) downloadFiles(ctx context.Context, export *trelloimpor
 		warnings = append(warnings, fmt.Sprintf("%d files could not be downloaded and stay links in the card descriptions.", failed))
 	}
 	return files, warnings, nil
-}
-
-// cmpError returns the first error that is not nil.
-func cmpError(first, second error) error {
-	if first != nil {
-		return first
-	}
-	return second
 }
 
 // countingReader adds the bytes read to a counter.
@@ -913,26 +929,19 @@ func (j *trelloImportJob) downloadBackground(ctx context.Context, export *trello
 	if allowance <= 0 {
 		return nil, photoWarning(export.Name), nil
 	}
-	reserved := allowance + 1 // one byte more is read to tell that the photo is too large
-	day, isReserved, err := j.reserveDailyBytes(ctx, reserved)
-	if err != nil {
-		return nil, "", err
-	}
-	if !isReserved {
-		return nil, photoWarning(export.Name), nil
-	}
-	bytesBefore := j.bytesDownloaded
-	file, err := j.downloadPhoto(ctx, photoURL, allowance)
-	j.refundDailyBytes(context.WithoutCancel(ctx), day, reserved-(j.bytesDownloaded-bytesBefore))
-	j.save(ctx)
+	download, err := j.downloadWithinBudget(ctx, allowance, func() (trelloimport.StoredFile, error) {
+		return j.downloadPhoto(ctx, photoURL, allowance)
+	})
 	switch {
-	case errors.Is(err, errTrelloNotConnected) || context.Cause(ctx) != nil:
-		return nil, "", cmpError(err, context.Cause(ctx))
 	case err != nil:
-		log.Warn().Err(err).Str("import", j.id).Msg("download a Trello background photo")
+		return nil, "", err
+	case download.isBudgetSpent:
+		return nil, photoWarning(export.Name), nil
+	case download.err != nil:
+		log.Warn().Err(download.err).Str("import", j.id).Msg("download a Trello background photo")
 		return nil, photoWarning(export.Name), nil
 	}
-	return &file, "", nil
+	return &download.file, "", nil
 }
 
 func (j *trelloImportJob) downloadPhoto(ctx context.Context, photoURL string, maxBytes int64) (trelloimport.StoredFile, error) {
