@@ -29,7 +29,11 @@ or any branch by hand: `gh workflow run tests.yaml --ref <branch>`.
 
 `make test-ci` is `make test` without the throwaway podman container: it uses the Postgres that
 `TEST_DATABASE_URL` points at and fails if the variable is unset (without it the integration
-tests would silently skip).
+tests would silently skip). It runs the whole suite with the race detector in about 30 seconds
+on 4 cores (`taskset -c 0-3`), most of it `pkg/api`; see [development.md](development.md) for why.
+`actions/setup-go` caches the module and build caches by default, so the job needs no extra cache
+step, and one job is enough: there is no reason to split the Go tests or to drop `-race` from a
+package.
 
 ## Cutting a release
 
