@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router";
 import { ArchivedBoards } from "../components/ArchivedBoards";
 import { BoardTiles } from "../components/BoardTiles";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
+import { Icon } from "../components/Icon";
 import type { BoardGroups } from "../types";
 import { useLoad } from "../useLoad";
 import { teamPath } from "./settings/sections";
@@ -35,6 +36,17 @@ export function HomePage() {
       {groups.starred.length > 0 && (
         <Section title="★ Starred boards">
           <BoardTiles boards={groups.starred} onChanged={load} teamNames={teamNames} />
+        </Section>
+      )}
+      {groups.recent.length > 0 && (
+        <Section
+          title={
+            <>
+              <Icon name="clock" size={20} /> Recently viewed
+            </>
+          }
+        >
+          <BoardTiles boards={groups.recent} onChanged={load} teamNames={teamNames} />
         </Section>
       )}
       <Section title="Personal boards">
