@@ -213,6 +213,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
 | `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden}`, see "Browser notifications" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
+| `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, default_color_theme, smtp_*, public_url, mail_enabled}` plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
@@ -415,9 +416,11 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   then one frame per event, named after its kind: `event: board`, `event: chat` or `event: notification`, then
   `data: <payload>`. A `: ping` comment follows every 25s. Before each board event the server
   checks the subscriber's access to the board again; if it is gone the stream ends without
-  sending it. That holds for `board.deleted` too: it is sent after the delete, so it ends the
-  stream unsent (it would end the stream anyway). The browser then reconnects, is refused, and
-  carries on without the board (see Frontend).
+  sending it; the only frame the subscriber gets then is `event: access` with
+  `{type: "access.revoked", board_id}` (their own board id, nothing else), so the app can delete the
+  saved copy, and the stream ends. That holds for `board.deleted` too: it is sent after the delete,
+  so it ends the stream unsent (it would end the stream anyway). The browser then reconnects, is
+  refused, and carries on without the board (see Frontend).
 - **Revoked users.** Deactivating a user or resetting their password deletes their sessions and, in
   the same transaction, sends `pg_notify('user_events', {type: "user.revoked", user_id})`; every
   server process then closes all streams of that user. Each ping also checks that the stream's

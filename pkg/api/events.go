@@ -43,7 +43,7 @@ const (
 // refetch what they show. It is the payload of pg_notify, which is limited to 8000 bytes.
 type event struct {
 	BoardID string `json:"board_id"`
-	// Type is board.updated, board.deleted, members.changed, list.created|updated|moved|deleted,
+	// Type is access.revoked (only to the subscriber who lost access), board.updated, board.deleted, members.changed, list.created|updated|moved|deleted,
 	// card.created|updated|moved|deleted or card.detail (labels, members, checklists, comments).
 	Type   string `json:"type"`
 	CardID string `json:"card_id,omitempty"`
@@ -445,9 +445,19 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 			switch e := e.(type) {
 			case event:
 				// Also for board.deleted: once the board is gone this ends the stream without
-				// sending it, so it never reaches someone who had lost access before.
+				// sending it, so it never reaches someone who had lost access before. The
+				// subscriber only hears that access ended, so the app can drop its saved copy.
+				//
+				// The read below runs after the event was delivered, so after its commit. An
+				// event that is sent therefore committed before the access was revoked (the
+				// revocation commits after this read saw access): it is older than the loss,
+				// which is allowed. Every event committed later finds the access gone.
 				role, err := boardRoleOf(r.Context(), s.db, userID, boardID)
-				if err != nil || role == roleNone {
+				if err != nil {
+					return nil
+				}
+				if role == roleNone {
+					writeEvent("access", event{BoardID: boardID, Type: "access.revoked"})
 					return nil
 				}
 				if !writeEvent("board", e) || e.Type == "board.deleted" {
