@@ -172,7 +172,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
-| `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
+| `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}`, `GET`/`POST /api/me/files/cleanup` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
 | `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
@@ -2467,6 +2467,18 @@ Asked for by the user on 2026-12-16 ("how can a user clean up their files?"): th
   page, unlike `DELETE /api/background-photos/{id}`, does not refuse a photo in use) and a
   `board.updated` event; they are locked with the transaction, and a board that takes the photo
   meanwhile makes it `409`.
+- **Clean up** (user, 2026-12-17: "clean up older than ..."). `GET /api/me/files/cleanup?before=<RFC
+  3339>` answers `{count, bytes}` (one `count(*)` and `sum`, no rows loaded) of the files that the
+  caller may delete (`can_delete`) and that were uploaded before that time: what the page's
+  confirmation names. `POST` with the same query deletes up to 200 of them, oldest first, one file
+  at a time (each its own transaction, so a client that goes away leaves a consistent state) with
+  the rules and the placeholders of the single delete, and answers `{count, bytes, remaining}`; a
+  file that cannot be deleted any more (a role changed since) is skipped. The page repeats the
+  `POST` while `remaining` and `count` are above 0 and shows the progress. The user's own files
+  only. **Photos that a board uses are left out**, in the preview and the run: a time-based
+  cleanup must not quietly give other people's boards the default background; such a photo is
+  deleted one by one from the list, with the reset. The page offers presets (30 days, 90 days, a
+  year) and a date.
 
 ## Avatars
 
