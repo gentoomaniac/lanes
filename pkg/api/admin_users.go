@@ -149,6 +149,16 @@ func notifyUser(ctx context.Context, tx pgx.Tx, e userEvent) error {
 // active personal bots are deactivated with it).
 const patchUserLockSet = `((is_admin AND NOT deactivated) OR id = $1 OR ($2 AND bot_owner_user_id = $1 AND NOT deactivated))`
 
+// patchUserRequest is the body of patchUser. It is an alias of an unnamed struct on purpose: the
+// type error readJSON returns names the struct, and clients see that text.
+type patchUserRequest = struct {
+	IsAdmin     *bool   `json:"is_admin"`
+	Deactivated *bool   `json:"deactivated"`
+	Password    *string `json:"password"`
+	// StorageLimitMB: null goes back to the server setting, 0 is unlimited.
+	StorageLimitMB optionalLimit `json:"storage_limit_mb"`
+}
+
 // patchUser changes admin rights, deactivates or reactivates a user, or resets the password
 // (which forces the user to choose a new one). Deactivating and resetting end the user's sessions.
 func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -159,13 +169,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	var body struct {
-		IsAdmin     *bool   `json:"is_admin"`
-		Deactivated *bool   `json:"deactivated"`
-		Password    *string `json:"password"`
-		// StorageLimitMB: null goes back to the server setting, 0 is unlimited.
-		StorageLimitMB optionalLimit `json:"storage_limit_mb"`
-	}
+	var body patchUserRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -210,77 +214,26 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		if err := requireSameIDs(r.Context(), tx, plannedIDs, `SELECT id FROM users WHERE `+patchUserLockSet, targetID, isDeactivating); err != nil {
 			return err
 		}
-		rows, err := tx.Query(r.Context(),
-			`SELECT id, is_admin, deactivated, is_bot, bot_deleted FROM users WHERE `+patchUserLockSet+` ORDER BY id`,
-			targetID, isDeactivating)
+		locked, err := loadLockedUsers(r.Context(), tx, targetID, isDeactivating)
 		if err != nil {
 			return err
 		}
-		var activeAdmins []string
-		var wasAdmin, wasDeactivated, isBot, isDeleted, isTargetFound bool
-		for rows.Next() {
-			var rowID string
-			var isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow bool
-			if err := rows.Scan(&rowID, &isAdminRow, &isDeactivatedRow, &isBotRow, &isDeletedRow); err != nil {
-				return err
-			}
-			if isAdminRow && !isDeactivatedRow {
-				activeAdmins = append(activeAdmins, rowID)
-			}
-			if rowID == targetID {
-				wasAdmin, wasDeactivated, isBot, isDeleted, isTargetFound = isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow, true
-			}
-		}
-		if err := rows.Err(); err != nil {
+		if err := checkUserPatch(r, tx, me, targetID, body, newHash, locked); err != nil {
 			return err
-		}
-		if !isTargetFound || isDeleted {
-			return pgx.ErrNoRows
-		}
-		// The admin check at the top ran before the body was read and may be outdated: an admin who
-		// was demoted or deactivated meanwhile, or whose session ended, must not go on (the
-		// session was rechecked by the plan).
-		if !slices.Contains(activeAdmins, me.ID) {
-			return errForbidden
-		}
-		// A bot has no password and is never an instance admin; an admin can only disable it.
-		if isBot && (newHash != nil || (body.IsAdmin != nil && *body.IsAdmin)) {
-			return badRequest("a bot has no password and cannot be an instance admin")
-		}
-		if isBot && body.Deactivated != nil && !*body.Deactivated && wasDeactivated {
-			var isOwnerDeactivated bool
-			err := tx.QueryRow(r.Context(),
-				`SELECT coalesce(bool_or(o.deactivated), false) FROM users b JOIN users o ON o.id = b.bot_owner_user_id WHERE b.id = $1`,
-				targetID).Scan(&isOwnerDeactivated)
-			if err != nil {
-				return err
-			}
-			if isOwnerDeactivated {
-				return newError(http.StatusConflict, "the bot's owner is deactivated, reactivate the owner first")
-			}
-		}
-		// A stolen admin cookie must not be able to make another admin, set a password or bring an
-		// account back; those need a recently confirmed password.
-		isGrantingAdmin := body.IsAdmin != nil && *body.IsAdmin != wasAdmin
-		isReactivating := wasDeactivated && body.Deactivated != nil && !*body.Deactivated
-		if isGrantingAdmin || isReactivating || newHash != nil {
-			if err := requireSudoTx(r, tx, me); err != nil {
-				return err
-			}
 		}
 		var wasStorageLimitMB *int
 		err = tx.QueryRow(r.Context(), `SELECT storage_limit_mb FROM users WHERE id = $1`, targetID).Scan(&wasStorageLimitMB)
 		if err != nil {
 			return err
 		}
-		isAdmin, isDeactivated := wasAdmin, wasDeactivated
+		isAdmin, isDeactivated := locked.wasAdmin, locked.wasDeactivated
 		if body.IsAdmin != nil {
 			isAdmin = *body.IsAdmin
 		}
 		if body.Deactivated != nil {
 			isDeactivated = *body.Deactivated
 		}
-		isLastAdmin := len(activeAdmins) == 1 && activeAdmins[0] == targetID
+		isLastAdmin := len(locked.activeAdmins) == 1 && locked.activeAdmins[0] == targetID
 		if isLastAdmin && (!isAdmin || isDeactivated) {
 			return newError(http.StatusConflict, "there must be at least one active instance admin")
 		}
@@ -296,11 +249,11 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			return err
 		}
 		changes := map[string]any{}
-		if isAdmin != wasAdmin {
-			changes["is_admin"] = auditChange(wasAdmin, isAdmin)
+		if isAdmin != locked.wasAdmin {
+			changes["is_admin"] = auditChange(locked.wasAdmin, isAdmin)
 		}
-		if isDeactivated != wasDeactivated {
-			changes["deactivated"] = auditChange(wasDeactivated, isDeactivated)
+		if isDeactivated != locked.wasDeactivated {
+			changes["deactivated"] = auditChange(locked.wasDeactivated, isDeactivated)
 		}
 		if body.StorageLimitMB.isSet {
 			changes["storage_limit_mb"] = auditChange(wasStorageLimitMB, body.StorageLimitMB.value)
@@ -309,7 +262,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			// The password itself is never kept; setting it ends the sessions and tokens.
 			changes["password_set"] = true
 		}
-		if isDeactivated != wasDeactivated || newHash != nil {
+		if isDeactivated != locked.wasDeactivated || newHash != nil {
 			changes["sessions_revoked"], changes["tokens_revoked"] = true, true
 		}
 		if len(changes) > 0 {
@@ -319,32 +272,113 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			}
 		}
 		// Reactivating deletes too: cookies that raced the deactivation must not come back to life.
-		if isDeactivated == wasDeactivated && newHash == nil {
+		if isDeactivated == locked.wasDeactivated && newHash == nil {
 			return nil
 		}
-		// A reset link must not outlive the password or the account state it was issued for.
-		if _, err = tx.Exec(r.Context(), `DELETE FROM password_resets WHERE user_id = $1`, targetID); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, targetID); err != nil {
-			return err
-		}
-		if err := revokeAPITokens(r.Context(), tx, targetID); err != nil {
-			return err
-		}
-		if isDeactivated && !wasDeactivated {
-			if err := disableBotsOf(r.Context(), tx, targetID); err != nil {
-				return err
-			}
-			if err := stopTrelloImportsOf(r.Context(), tx, targetID); err != nil {
-				return err
-			}
-		}
-		return notifyUserRevoked(r.Context(), tx, targetID)
+		return endUserSessions(r.Context(), tx, targetID, isDeactivated && !locked.wasDeactivated)
 	})
 	if err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, updated)
 	return nil
+}
+
+// lockedUsers is what patchUser reads under the locks of its plan.
+type lockedUsers struct {
+	activeAdmins                    []string
+	wasAdmin, wasDeactivated, isBot bool
+}
+
+// loadLockedUsers reads the users patchUser has locked: the active admins and the state of the
+// target. A target that does not exist or is a deleted bot is pgx.ErrNoRows.
+func loadLockedUsers(ctx context.Context, tx pgx.Tx, targetID string, isDeactivating bool) (lockedUsers, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id, is_admin, deactivated, is_bot, bot_deleted FROM users WHERE `+patchUserLockSet+` ORDER BY id`,
+		targetID, isDeactivating)
+	if err != nil {
+		return lockedUsers{}, err
+	}
+	var locked lockedUsers
+	var isDeleted, isTargetFound bool
+	for rows.Next() {
+		var rowID string
+		var isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow bool
+		if err := rows.Scan(&rowID, &isAdminRow, &isDeactivatedRow, &isBotRow, &isDeletedRow); err != nil {
+			return lockedUsers{}, err
+		}
+		if isAdminRow && !isDeactivatedRow {
+			locked.activeAdmins = append(locked.activeAdmins, rowID)
+		}
+		if rowID == targetID {
+			locked.wasAdmin, locked.wasDeactivated, locked.isBot, isDeleted, isTargetFound = isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow, true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return lockedUsers{}, err
+	}
+	if !isTargetFound || isDeleted {
+		return lockedUsers{}, pgx.ErrNoRows
+	}
+	return locked, nil
+}
+
+// checkUserPatch refuses a change the acting admin may not make to the target: the admin must
+// still be an active admin, a bot has its own restrictions, and the sensitive changes need a
+// recently confirmed password.
+func checkUserPatch(r *http.Request, tx pgx.Tx, me *user, targetID string, body patchUserRequest, newHash *string, locked lockedUsers) error {
+	// The admin check at the top ran before the body was read and may be outdated: an admin who
+	// was demoted or deactivated meanwhile, or whose session ended, must not go on (the
+	// session was rechecked by the plan).
+	if !slices.Contains(locked.activeAdmins, me.ID) {
+		return errForbidden
+	}
+	// A bot has no password and is never an instance admin; an admin can only disable it.
+	if locked.isBot && (newHash != nil || (body.IsAdmin != nil && *body.IsAdmin)) {
+		return badRequest("a bot has no password and cannot be an instance admin")
+	}
+	if locked.isBot && body.Deactivated != nil && !*body.Deactivated && locked.wasDeactivated {
+		var isOwnerDeactivated bool
+		err := tx.QueryRow(r.Context(),
+			`SELECT coalesce(bool_or(o.deactivated), false) FROM users b JOIN users o ON o.id = b.bot_owner_user_id WHERE b.id = $1`,
+			targetID).Scan(&isOwnerDeactivated)
+		if err != nil {
+			return err
+		}
+		if isOwnerDeactivated {
+			return newError(http.StatusConflict, "the bot's owner is deactivated, reactivate the owner first")
+		}
+	}
+	// A stolen admin cookie must not be able to make another admin, set a password or bring an
+	// account back; those need a recently confirmed password.
+	isGrantingAdmin := body.IsAdmin != nil && *body.IsAdmin != locked.wasAdmin
+	isReactivating := locked.wasDeactivated && body.Deactivated != nil && !*body.Deactivated
+	if isGrantingAdmin || isReactivating || newHash != nil {
+		return requireSudoTx(r, tx, me)
+	}
+	return nil
+}
+
+// endUserSessions ends everything the user is signed in with. A reset link must not outlive the
+// password or the account state it was issued for. When the user is being deactivated, their
+// bots are disabled and their Trello imports stopped.
+func endUserSessions(ctx context.Context, tx pgx.Tx, userID string, isDeactivating bool) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	if err := revokeAPITokens(ctx, tx, userID); err != nil {
+		return err
+	}
+	if isDeactivating {
+		if err := disableBotsOf(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := stopTrelloImportsOf(ctx, tx, userID); err != nil {
+			return err
+		}
+	}
+	return notifyUserRevoked(ctx, tx, userID)
 }
