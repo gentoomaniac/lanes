@@ -1080,7 +1080,8 @@ Backend decisions taken while building:
   Write needs, on top of that, the effective role editor (viewers read only) and an open board; members keep reading the
   history of an archived board but cannot write there (`403`). A channel the user cannot read
   is a `404`. One query (`channelsOf`) decides all of this for the channel list, the REST
-  handlers and the event stream, so they cannot drift apart. The list leaves out archived boards.
+  handlers and the event stream, so they cannot drift apart. The list leaves out archived boards. That query does not count
+  unread messages: only `GET /chat/channels` adds them (`unreadCounts`), so access checks stay cheap.
 - **Messages.** Body is Markdown, at most 4000 characters, stored trimmed and as sent. Only
   the author can edit or delete, and only while they can still write in the channel. Delete is
   soft: the row stays (so a deleted parent keeps its thread), `body` is emptied, and the API

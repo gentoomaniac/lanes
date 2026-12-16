@@ -133,7 +133,7 @@ var operationDocs = map[string]operationDoc{
 	"GET /api/search": {ID: "searchCards", Desc: "Find open cards by title or description on the boards the user is a member of. Use to locate a card when its board is unknown.", Query: []queryParam{{"q", "string", "Text to look for."}, {"board_id", "string", "Only search this board."}, {"include_public", "boolean", "Also search the instance and world boards the user only reads."}}, Response: []searchResult{}},
 
 	// Chat
-	"GET /api/chat/channels":                {ID: "listChatChannels", Desc: "List the chat channels the user can read, with unread counts.", Response: []chatChannel{}},
+	"GET /api/chat/channels":                {ID: "listChatChannels", Desc: "List the chat channels the user can read, with unread counts.", Response: []chatChannelListing{}},
 	"GET /api/chat/channels/{id}/messages":  {ID: "listChatMessages", Desc: "Read the newest top-level messages of a channel; page back with before.", Query: []queryParam{{"limit", "integer", "Page size."}, {"before", "string", "Only messages older than this message id."}}, Response: messagePage{}},
 	"GET /api/chat/channels/{id}/members":   {ID: "listChatMembers", Desc: "List the people who can read a channel, for @mentions.", Response: []chatMember{}},
 	"POST /api/chat/channels/{id}/messages": {ID: "postChatMessage", Desc: "Post a message to a channel, or a reply with parent_id. Markdown; mention cards as #card:<id> and people as @user:<id>.", Body: chatMessageRequest{}, Required: []string{"body"}, Response: chatMessage{}, Status: http.StatusCreated},

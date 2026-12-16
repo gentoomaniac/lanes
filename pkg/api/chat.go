@@ -28,8 +28,8 @@ var (
 	userRefPattern = regexp.MustCompile(`@user:(` + uuidPattern + `)`)
 )
 
-// chatChannel is a channel in the user's channel list. Name is the team's name or the board's
-// title; TeamName is the team of a board channel.
+// chatChannel is a channel the user can read. Name is the team's name or the board's title;
+// TeamName is the team of a board channel.
 type chatChannel struct {
 	ID       string  `json:"id"`
 	Kind     string  `json:"kind"`
@@ -38,8 +38,13 @@ type chatChannel struct {
 	Name     string  `json:"name"`
 	TeamName *string `json:"team_name"`
 	CanWrite bool    `json:"can_write"`
-	// Unread counts messages and replies of others since the user last marked the channel as
-	// read; UnreadMentions is the part of them that mentions the user.
+}
+
+// chatChannelListing is a channel in the user's channel list. Unread counts messages and
+// replies of others since the user last marked the channel as read; UnreadMentions is the part
+// of them that mentions the user.
+type chatChannelListing struct {
+	chatChannel
 	Unread         int `json:"unread"`
 	UnreadMentions int `json:"unread_mentions"`
 }
@@ -175,7 +180,8 @@ func (s *Server) requireChannel(ctx context.Context, me *user, channelID string,
 // its channel. Editors write, viewers read. This is the one place that
 // decides who may read or write a channel. The list leaves out archived boards; with onlyID
 // the result is that channel alone, archived or not: members keep reading the history of an
-// archived board but cannot write there.
+// archived board but cannot write there. It does not count unread messages, which only the
+// channel list needs (see unreadCounts), so that authorization stays cheap.
 func (s *Server) channelsOf(ctx context.Context, userID, onlyID string) ([]chatChannel, error) {
 	return channelsIn(ctx, s.db, userID, onlyID)
 }
@@ -191,7 +197,7 @@ func channelsIn(ctx context.Context, db querier, userID, onlyID string) ([]chatC
 		only = &onlyID
 	}
 	rows, err := db.Query(ctx,
-		`SELECT c.*, u.unread, u.mentions
+		`SELECT c.*
 		 FROM (
 		   SELECT ch.id, ch.kind, ch.team_id, ch.board_id, t.name AS name, NULL::text AS team_name, true AS can_write
 		   FROM chat_channels ch
@@ -206,13 +212,6 @@ func channelsIn(ctx context.Context, db querier, userID, onlyID string) ([]chatC
 		   LEFT JOIN teams t ON t.id = b.owner_team_id
 		   WHERE ($2::uuid IS NULL OR ch.id = $2) AND (NOT b.archived OR $2::uuid IS NOT NULL) AND `+isMemberOfBoard+`
 		 ) c
-		 CROSS JOIN LATERAL (
-		   SELECT count(*) AS unread,
-		          count(*) FILTER (WHERE position('@user:' || $1::text IN m.body) > 0) AS mentions
-		   FROM chat_reads cr
-		   JOIN chat_messages m ON m.channel_id = c.id AND m.created_at > cr.last_read_at
-		   WHERE cr.channel_id = c.id AND cr.user_id = $1::uuid AND m.user_id <> $1::uuid AND m.deleted_at IS NULL
-		 ) u
 		 ORDER BY c.kind DESC, lower(c.name), c.id`, userID, only)
 	if err != nil {
 		return nil, err
@@ -222,6 +221,31 @@ func channelsIn(ctx context.Context, db querier, userID, onlyID string) ([]chatC
 		channels = []chatChannel{}
 	}
 	return channels, err
+}
+
+// unreadCounts counts, per channel, the messages and replies of others since the user last read
+// it, and those that mention the user. Channels without unread messages are not in the result.
+func (s *Server) unreadCounts(ctx context.Context, userID string, channelIDs []string) (map[string]chatChannelListing, error) {
+	rows, err := s.db.Query(ctx,
+		`SELECT cr.channel_id, count(*), count(*) FILTER (WHERE position('@user:' || $1::text IN m.body) > 0)
+		 FROM chat_reads cr
+		 JOIN chat_messages m ON m.channel_id = cr.channel_id AND m.created_at > cr.last_read_at
+		 WHERE cr.user_id = $1::uuid AND cr.channel_id = ANY($2::uuid[]) AND m.user_id <> $1::uuid AND m.deleted_at IS NULL
+		 GROUP BY cr.channel_id`, userID, channelIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]chatChannelListing{}
+	for rows.Next() {
+		var channelID string
+		var count chatChannelListing
+		if err := rows.Scan(&channelID, &count.Unread, &count.UnreadMentions); err != nil {
+			return nil, err
+		}
+		counts[channelID] = count
+	}
+	return counts, rows.Err()
 }
 
 // listChatChannels also starts the read marker of channels the user has not seen before at
@@ -235,13 +259,22 @@ func (s *Server) listChatChannels(w http.ResponseWriter, r *http.Request, me *us
 	for i, c := range channels {
 		ids[i] = c.ID
 	}
+	// Counted before the markers below are started, so that a new channel has nothing unread.
+	counts, err := s.unreadCounts(r.Context(), me.ID, ids)
+	if err != nil {
+		return err
+	}
 	_, err = s.db.Exec(r.Context(),
 		`INSERT INTO chat_reads (channel_id, user_id, last_read_at)
 		 SELECT unnest($2::uuid[]), $1, now() ON CONFLICT DO NOTHING`, me.ID, ids)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, channels)
+	listing := make([]chatChannelListing, len(channels))
+	for i, c := range channels {
+		listing[i] = chatChannelListing{chatChannel: c, Unread: counts[c.ID].Unread, UnreadMentions: counts[c.ID].UnreadMentions}
+	}
+	writeJSON(w, http.StatusOK, listing)
 	return nil
 }
 
