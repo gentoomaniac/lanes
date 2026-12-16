@@ -411,3 +411,10 @@
    them under a per-provider lock that settings changes take first. Linking an external login
    holds the session until it commits, so a logout can't slip past it. Reviewed by Sonnet and
    Sol (three rounds).
+
+81. **Chat files and typing indicators** (2026-12-16, Lanes card; reactions came earlier). Files
+   and pasted images in chat messages and thread replies (drafts claimed by the message, the
+   uploader's storage limit, download only for channel readers, deleted with the message, at
+   most 10 per message, unsent drafts removed by the composer or swept after a day), and "Name
+   is typing…" notices (no storage; per place and per person limits; only readers get them).
+   Reviewed by Sonnet (two rounds) and Sol (three rounds).
