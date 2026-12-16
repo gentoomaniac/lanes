@@ -41,4 +41,13 @@ export interface NotificationSettings {
   watch_created_boards: boolean;
   watch_created_cards: boolean;
   watch_cards_added_to: boolean;
+  /** Master switch of the desktop notifications; off until the user turns it on. */
+  browser_notifications: boolean;
+  browser_chat_messages: boolean;
+  browser_mentions: boolean;
+  browser_card_updates: boolean;
+  browser_added: boolean;
+  browser_due_soon: boolean;
+  /** Show them only while this tab is hidden. */
+  browser_only_hidden: boolean;
 }

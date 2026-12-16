@@ -1,4 +1,5 @@
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
+import { BrowserNotifier } from "./browserNotifications/BrowserNotifier";
 import { ChatDock } from "./chat/ChatDock";
 import { TopBar } from "./components/TopBar";
 import { BoardPage } from "./board/BoardPage";
@@ -33,6 +34,7 @@ function AppShell() {
         <Outlet />
       </div>
       {user && <ChatDock />}
+      {user && <BrowserNotifier />}
     </div>
   );
 }

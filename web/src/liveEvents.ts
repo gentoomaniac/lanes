@@ -32,6 +32,7 @@ let chat: Follower<ChatEvent> | null = null;
 let notifications: Follower<NotificationFrame | typeof RESYNC> | null = null;
 let source: EventSource | null = null;
 let isSuspended = false;
+let isKeptOpenWhenHidden = false;
 let isReopenQueued = false;
 let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -57,6 +58,32 @@ export function followChat(onEvent: (event: ChatEvent) => void): () => void {
     chat = null;
     reopenSoon();
   };
+}
+
+/** A frame of the stream as the desktop notifications see it, next to the follower of the same kind. */
+export type ObservedFrame = { kind: "notification"; frame: NotificationFrame } | { kind: "chat"; event: ChatEvent };
+
+const observers = new Set<(frame: ObservedFrame) => void>();
+
+/**
+ * Sends every notification and chat frame to `observer` until the returned function is called.
+ * Unlike a follower it does not open the stream and gets no resyncs: it only listens in, so it
+ * can sit next to the chat and the bell, which hold the stream.
+ */
+export function observeFrames(observer: (frame: ObservedFrame) => void): () => void {
+  observers.add(observer);
+  return () => void observers.delete(observer);
+}
+
+/**
+ * The tab that shows the desktop notifications keeps its stream while hidden, since a hidden
+ * tab is exactly when they are wanted; every other hidden tab still gives its connection back.
+ */
+export function keepOpenWhenHidden(isKept: boolean) {
+  isKeptOpenWhenHidden = isKept;
+  clearTimeout(hiddenTimer);
+  if (isKept) resume();
+  else if (document.visibilityState === "hidden") hiddenTimer = setTimeout(suspend, HIDDEN_CLOSE_MS);
 }
 
 /** Like followBoard, for the new notifications of the logged-in user. */
@@ -117,8 +144,16 @@ function reopen() {
     }
   };
   opened.addEventListener("board", (message) => board?.onEvent(JSON.parse(message.data)));
-  opened.addEventListener("chat", (message) => chat?.onEvent(JSON.parse(message.data)));
-  opened.addEventListener("notification", (message) => notifications?.onEvent(JSON.parse(message.data)));
+  opened.addEventListener("chat", (message) => {
+    const event: ChatEvent = JSON.parse(message.data);
+    chat?.onEvent(event);
+    observers.forEach((observer) => observer({ kind: "chat", event }));
+  });
+  opened.addEventListener("notification", (message) => {
+    const frame: NotificationFrame = JSON.parse(message.data);
+    notifications?.onEvent(frame);
+    observers.forEach((observer) => observer({ kind: "notification", frame }));
+  });
 }
 
 function suspend() {
@@ -143,6 +178,6 @@ window.addEventListener("pagehide", suspend);
 window.addEventListener("pageshow", resume);
 document.addEventListener("visibilitychange", () => {
   clearTimeout(hiddenTimer);
-  if (document.visibilityState === "hidden") hiddenTimer = setTimeout(suspend, HIDDEN_CLOSE_MS);
-  else resume();
+  if (document.visibilityState !== "hidden") resume();
+  else if (!isKeptOpenWhenHidden) hiddenTimer = setTimeout(suspend, HIDDEN_CLOSE_MS);
 });

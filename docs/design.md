@@ -1797,6 +1797,46 @@ cards you create. Built as part of the activity log task. Defaults taken:
 - **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
   tokens; the comment composer has no picker for them yet.
 
+### Browser notifications
+
+Asked for by the user on 2026-12-15: desktop notifications for chat and card updates while Lanes
+is open, with the kinds chosen in the user settings. Built on the browser's Notification API.
+
+- **Source.** The `notification` and `chat` frames of the tab's one stream (`GET /api/me/events`).
+  `observeFrames` in `liveEvents.ts` hands them to `BrowserNotifier` (`web/src/browserNotifications/`)
+  without opening a second stream or taking a follower's place. A `notification` frame becomes a
+  desktop notification worded like the panel entry (`describe.ts`); a `message.created` chat frame
+  loads the message (`GET /api/chat/messages/{id}`, so the access check is the server's) and shows
+  the sender, the channel and the text with mentions and card links as plain text.
+- **Settings** (`GET/PATCH /api/me/notification-settings`, columns of `users`): the master switch
+  `browser_notifications` is **off** until the user turns it on, which asks the browser for
+  permission (needs the click). Then one switch per kind (chat messages in my channels, mentions,
+  updates on watched cards, being added to a card, board or team, due soon, all on) and "only when
+  the Lanes tab is hidden" (on). They live on the server, so they follow the user to every browser;
+  the permission is per browser. The section sits in the Notifications fieldset of the profile
+  dialog (`BrowserNotificationSettings`); it saves at once and tells the other tabs through a
+  `BroadcastChannel`, so the tab that shows the notifications uses them without a reload.
+- **Kinds** (`policy.ts`, pure and unit tested): by `reason` of the entry: mention, added, due,
+  else a card update. A chat mention reaches the user as a `notification` frame (`chat_mentioned`)
+  and as a chat frame; the chat frame of a message that mentions the user is skipped and the
+  notification is shown if either "mentions" or "chat messages" is on, so there is one popup.
+- **Own actions.** Notification frames are never about the user's own actions (the fan-out
+  excludes the actor); chat messages by the user are skipped.
+- **One tab shows them** (`leader.ts`): every tab with the feature on queues for a Web Lock
+  (`lanes-browser-notifications`); the holder shows the notifications. When it closes or crashes
+  the browser grants the lock to the next tab, so no tab needs to talk to another. The leader
+  keeps its stream open while hidden (`keepOpenWhenHidden`; other hidden tabs still close theirs
+  after 5 minutes). "Only when hidden" looks at the leader tab alone: while another Lanes tab is
+  in front and the leader is behind it, notifications still show.
+- **Click.** Focuses the leader's window and navigates it to the card (board, team), or opens the
+  chat on the channel (`lanes:open-chat`). The `tag` is the notification or message id, so a
+  repeated delivery replaces instead of duplicating.
+- **Secure context.** `Notification` and Web Locks need HTTPS or localhost. The settings section
+  says so when they are missing and links the HTTPS section of docs/configuration.md.
+- **Not built:** Web Push (notifications with no Lanes tab open): a later step that needs a
+  service worker push handler, VAPID keys in the server settings and subscriptions per browser.
+  No mail copies either (see the SMTP hook above).
+
 ## Trello import
 
 Asked for by the user on 2026-12-15: an importer to move data over from Trello. Built, except the two follow-ups named below.
