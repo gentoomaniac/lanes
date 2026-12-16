@@ -17,14 +17,16 @@ type adminUser struct {
 	user
 	Deactivated bool       `json:"deactivated"`
 	LastLoginAt *time.Time `json:"last_login_at"`
+	// LastActiveAt is the last authenticated request, accurate to the lastActiveInterval.
+	LastActiveAt *time.Time `json:"last_active_at"`
 }
 
-var adminUserColumns = userColumns + `, deactivated, last_login_at`
+var adminUserColumns = userColumns + `, deactivated, last_login_at, last_active_at`
 
 func scanAdminUser(row pgx.Row) (adminUser, error) {
 	var u adminUser
 	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.CreatedAt,
-		&u.MustChangePassword, &u.ColorTheme, &u.Deactivated, &u.LastLoginAt)
+		&u.MustChangePassword, &u.ColorTheme, &u.Deactivated, &u.LastLoginAt, &u.LastActiveAt)
 	return u, err
 }
 

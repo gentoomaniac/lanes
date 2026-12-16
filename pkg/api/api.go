@@ -88,6 +88,8 @@ type Server struct {
 	previews *linkPreviewJobs
 	// passwordCost is the bcrypt cost of new password hashes.
 	passwordCost int
+	// lastActive throttles the writes of users.last_active_at, see last_active.go.
+	lastActive *lastActiveTracker
 	// downloadBytesPerImport and downloadBytesPerDay are the download budgets of Trello imports.
 	downloadBytesPerImport, downloadBytesPerDay int64
 }
@@ -127,6 +129,8 @@ type Options struct {
 	// NoWorkers leaves out the background workers: notification jobs, Trello imports and their
 	// cleanup, link preview fetches. Most tests need none of them; they start per server.
 	NoWorkers bool
+	// Now is the clock of the last-active tracking; tests give a fake one. Nil: the real clock.
+	Now func() time.Time
 }
 
 // NewWithOptions is New with the settings that only tests change.
@@ -143,6 +147,9 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	}
 	if opts.PasswordCost == 0 {
 		opts.PasswordCost = bcrypt.DefaultCost
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
 	}
 	lim := opts.Limits
 	if opts.DownloadBytesPerImport == 0 {
@@ -177,6 +184,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		trelloStartLimit:       newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
 		trustedProxies:         cfg.TrustedProxies,
 		passwordCost:           opts.PasswordCost,
+		lastActive:             newLastActiveTracker(lastActiveInterval, opts.Now),
 		downloadBytesPerImport: opts.DownloadBytesPerImport,
 		downloadBytesPerDay:    opts.DownloadBytesPerDay,
 	}
@@ -330,6 +338,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginR
 		}
 	}
 	me := auth.user
+	if me != nil {
+		s.touchLastActive(r.Context(), me.ID)
+	}
 	r = withAuth(r, auth)
 	if loginRequired && me == nil {
 		return errUnauthorized
