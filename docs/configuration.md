@@ -34,8 +34,8 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 their own limit in the Users tab (0 for unlimited, empty to follow the server setting). It counts
 the attachments, chat files and board background photos the user uploaded; avatars and link preview pictures
 do not count. An upload over the limit is refused with `403`, existing files stay. A bot has its
-own usage and limit (the server setting unless an admin gave it one). People see their usage in
-their profile. The free disk space check (`MIN_FREE_DISK_MB`) applies in addition.
+own usage and limit (the server setting unless an admin gave it one). People see their usage, and can delete files or clean up old ones, on
+Settings > Storage. The free disk space check (`MIN_FREE_DISK_MB`) applies in addition.
 
 **Audit log.** Instance admins see who did what in the "Audit log" tab of the server settings:
 logins and failed logins, password and token events, invites, admin actions and every setting

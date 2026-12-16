@@ -719,3 +719,43 @@ export interface AdminBoardPage {
   boards: AdminBoard[];
   next_cursor: string | null;
 }
+
+/** A file of the Storage page: one of the user's own uploads that counts against their quota. */
+export interface MyFile {
+  source: "attachment" | "chat_file" | "background_photo";
+  id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  created_at: string;
+  kind: "card" | "comment" | "chat" | "board_photo" | "draft";
+  /** False when the user cannot read the place of the file any more; its ids and titles are then null. */
+  is_readable: boolean;
+  board_id: string | null;
+  board_title: string | null;
+  card_id: string | null;
+  card_title: string | null;
+  channel_id: string | null;
+  channel_name: string | null;
+  team_id: string | null;
+  team_name: string | null;
+  can_delete: boolean;
+}
+
+export interface MyFilesPage {
+  items: MyFile[];
+  next_cursor: string | null;
+  storage_used_bytes: number;
+  storage_limit_mb: number;
+}
+
+/** What a cleanup of old files finds, or has deleted. */
+export interface CleanupSummary {
+  count: number;
+  bytes: number;
+}
+
+/** One batch of the cleanup: what it deleted, and how many files are still to go. */
+export interface CleanupResult extends CleanupSummary {
+  remaining: number;
+}

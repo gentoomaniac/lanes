@@ -1,0 +1,62 @@
+/* The Storage page: the quota, the cleanup and the list of the user's files. */
+.storage-quota progress {
+  width: 100%;
+  max-width: 420px;
+}
+
+/* Labels sit beside their field here, not above it. */
+.storage-page label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.storage-cleanup-row,
+.storage-toolbar {
+  flex-wrap: wrap;
+}
+
+.storage-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.storage-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.storage-file-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.storage-file-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.storage-file-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .storage-file {
+    flex-wrap: wrap;
+  }
+
+  .storage-file-meta {
+    align-items: flex-start;
+  }
+}
