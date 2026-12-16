@@ -16,7 +16,7 @@ Promise.all(servers.map((s) => new Promise((ready) => s.on("listening", ready)))
   console.log(servers.map((s) => s.address().port).join(" "));
   servers.forEach((s) => s.close());
 });')
-pids=()
+pids=() # bash 4.4+ expands an empty array safely under set -u
 server_bin=
 files_dir=
 mkdir -p "$HOME/.cache/trello-work"
@@ -46,20 +46,32 @@ fi
 db_port=$(podman port "$name" 5432/tcp | sed 's/.*://')
 
 DATABASE_URL="postgres://postgres:test@127.0.0.1:$db_port/postgres?sslmode=disable" \
-  ATTACHMENTS_DIR="$files_dir" LANES_E2E_PREVIEW_ADDRESS="127.0.0.1:$preview_port" LISTEN_ADDR="127.0.0.1:$api_port" "$server_bin" serve >/dev/null 2>&1 &
-pids+=($!)
-(cd web && LANES_API="http://127.0.0.1:$api_port" exec node_modules/.bin/vite preview --host 127.0.0.1 --port "$web_port" >/dev/null 2>&1) &
-pids+=($!)
+  ATTACHMENTS_DIR="$files_dir" LANES_E2E_PREVIEW_ADDRESS="127.0.0.1:$preview_port" LISTEN_ADDR="127.0.0.1:$api_port" "$server_bin" serve >"$files_dir/server.log" 2>&1 &
+server_pid=$!
+# exec makes the subshell's pid the pid of vite itself, so killing it stops vite.
+(cd web && LANES_API="http://127.0.0.1:$api_port" exec node_modules/.bin/vite preview --host 127.0.0.1 --port "$web_port" >"$files_dir/web.log" 2>&1) &
+web_pid=$!
+pids=("$server_pid" "$web_pid")
+
+fail_start() {
+  echo "e2e: $1" >&2
+  tail -n 20 "$files_dir/server.log" "$files_dir/web.log" >&2
+  exit 1
+}
 
 # Through the web server's /api proxy, so one answer proves both the web server and the API are up.
+# A process that died would otherwise leave us probing whatever else now listens on its port.
 healthz="http://127.0.0.1:$web_port/api/healthz"
+is_up=false
 for _ in $(seq 120); do
-  curl -sf "$healthz" >/dev/null && break
+  kill -0 "$server_pid" 2>/dev/null || fail_start "the server (API on :$api_port) exited"
+  kill -0 "$web_pid" 2>/dev/null || fail_start "the web server (:$web_port) exited"
+  if curl -sf --max-time 2 "$healthz" >/dev/null; then
+    is_up=true
+    break
+  fi
   sleep 0.5
 done
-if ! curl -sf "$healthz" >/dev/null; then
-  echo "e2e: stack not up after 60s: $healthz does not answer (web server on :$web_port or API on :$api_port)" >&2
-  exit 1
-fi
+$is_up || fail_start "stack not up after 60s: $healthz does not answer (web server on :$web_port or API on :$api_port)"
 
 PREVIEW_PORT="$preview_port" BASE_URL="http://127.0.0.1:$web_port" node "web/e2e/${E2E_SCRIPT:-smoke.mjs}"

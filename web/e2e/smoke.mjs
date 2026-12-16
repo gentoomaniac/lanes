@@ -14,6 +14,7 @@ mkdirSync(shotsDir, { recursive: true });
 const fixture = fileURLToPath(new URL("../../testdata/trello/board.json", import.meta.url));
 const problems = [];
 let isConnectionCut = false;
+let connectionRestoredAt = 0;
 /** Statuses a test provokes on purpose (a revoked board answers 404), so that their console errors are no problem. */
 const expectedStatus = [];
 const unique = Date.now().toString(36);
@@ -25,7 +26,9 @@ await page.setViewport({ width: 1280, height: 800 });
 let isForbiddenExpected = false; // the wrong password of the visibility dialog
 page.on("console", (message) => {
   // The 401 of GET /api/me for logged-out visitors is expected, and so are the failures of requests while the test cut the connection.
-  const isExpected = message.text().includes("401") || (isConnectionCut && /ERR_INTERNET_DISCONNECTED|ERR_FAILED/.test(message.text())) || expectedStatus.some((status) => message.text().includes(status)) || (isForbiddenExpected && message.text().includes("403"));
+  // The browser can deliver the message of a request that failed while cut just after the restore (more often on a busy machine).
+  const isLateCutFailure = message.text().includes("ERR_INTERNET_DISCONNECTED") && Date.now() - connectionRestoredAt < 2000;
+  const isExpected = message.text().includes("401") || (isConnectionCut && /ERR_INTERNET_DISCONNECTED|ERR_FAILED/.test(message.text())) || isLateCutFailure || expectedStatus.some((status) => message.text().includes(status)) || (isForbiddenExpected && message.text().includes("403"));
   if (message.type() === "error" && !isExpected) problems.push(`console: ${message.text()}`);
 });
 page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
@@ -330,10 +333,8 @@ async function setOffline(isOffline) {
   await workerSession?.detach().catch(() => {});
   workerSession = null;
   if (!isOffline) {
-    // The console messages of requests that failed while cut can arrive after the connection is
-    // back (more often on a busy machine), so the flag falls only after a short grace period.
-    await sleep(1000);
     isConnectionCut = false;
+    connectionRestoredAt = Date.now();
     return;
   }
   const workerTarget = browser.targets().find((target) => target.type() === "service_worker");
