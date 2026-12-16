@@ -385,13 +385,17 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		if err := lockBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
-		var wasVisibility string
-		if err := tx.QueryRow(r.Context(), `SELECT visibility FROM boards WHERE id = $1`, boardID).Scan(&wasVisibility); err != nil {
+		before, err := readBoardSettings(r.Context(), tx, boardID)
+		if err != nil {
 			return err
 		}
+		wasVisibility := before.Visibility
 		if target != nil {
 			from, err := transferBoardOwnership(r.Context(), tx, boardID, *target, lockedFor)
 			if err != nil {
+				return err
+			}
+			if err := recordBoardTransfer(r.Context(), tx, boardID, from, *target, true); err != nil {
 				return err
 			}
 			if !from.equals(*target) {
@@ -405,6 +409,12 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 				if err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_joined", struct{}{}); err != nil {
 					return err
 				}
+				if err := recordAudit(r.Context(), tx, auditEntry{
+					Kind: auditBoardAdminJoined, TargetType: auditTargetBoard, TargetID: boardID,
+					Details: map[string]any{"as_owner": true},
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		if body.Visibility != nil && *body.Visibility != wasVisibility {
@@ -413,10 +423,13 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 				return err
 			}
 		}
-		_, err := tx.Exec(r.Context(),
+		_, err = tx.Exec(r.Context(),
 			`UPDATE boards SET archived = coalesce($2, archived), visibility = coalesce($3, visibility) WHERE id = $1`,
 			boardID, body.Archived, body.Visibility)
 		if err != nil {
+			return err
+		}
+		if err := recordBoardSettingChanges(r.Context(), tx, boardID, before, true); err != nil {
 			return err
 		}
 		updated, err = loadAdminBoard(r.Context(), tx, me.ID, boardID)
@@ -477,6 +490,9 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 				return err
 			}
 			if err := logAdminActivity(r.Context(), tx, boardID, me.ID, "admin_joined", struct{}{}); err != nil {
+				return err
+			}
+			if err := recordAudit(r.Context(), tx, auditEntry{Kind: auditBoardAdminJoined, TargetType: auditTargetBoard, TargetID: boardID}); err != nil {
 				return err
 			}
 		}

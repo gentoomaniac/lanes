@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -315,14 +316,48 @@ func getSetting[T any](ctx context.Context, q rowQuerier, key string, fallback T
 	return value, err
 }
 
+// secretSettings are the settings whose value the audit log never keeps, only that it changed.
+var secretSettings = map[string]bool{settingSMTPPassword: true, settingOIDCClientSecret: true}
+
+// setSetting stores a setting and records the change, with the old and the new value, in the
+// audit log. A setting that was never stored has no old value (null), the default applies then.
+// Storing the value it already has records nothing.
 func setSetting(ctx context.Context, tx pgx.Tx, key string, value any, userID string) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx,
+	// A row lock cannot serialise the first writes of a key that has no row yet, a lock on the
+	// key does: the second writer then reads what the first one stored as its old value.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('server_setting:' || $1, 0))`, key); err != nil {
+		return err
+	}
+	var oldRaw []byte
+	err = tx.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, key).Scan(&oldRaw)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if _, err = tx.Exec(ctx,
 		`INSERT INTO server_settings (key, value, updated_by) VALUES ($1, $2, $3)
 		 ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now(), updated_by = $3`,
-		key, raw, userID)
-	return err
+		key, raw, userID); err != nil {
+		return err
+	}
+	var oldValue, newValue any
+	if oldRaw != nil {
+		if err := json.Unmarshal(oldRaw, &oldValue); err != nil {
+			return err
+		}
+	}
+	if err := json.Unmarshal(raw, &newValue); err != nil {
+		return err
+	}
+	if oldRaw != nil && reflect.DeepEqual(oldValue, newValue) {
+		return nil
+	}
+	details := auditChange(oldValue, newValue)
+	if secretSettings[key] {
+		details = auditSecretChanged()
+	}
+	return recordAudit(ctx, tx, auditEntry{Kind: auditSettingChanged, TargetType: auditTargetSetting, TargetID: key, Details: details})
 }

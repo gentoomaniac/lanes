@@ -92,6 +92,9 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 		if err != nil {
 			return err
 		}
+		if err := recordBoardTransfer(r.Context(), tx, boardID, from, target, false); err != nil {
+			return err
+		}
 		entry := activityEntry{
 			BoardID: &boardID, ActorID: me.ID, Kind: "board_transferred",
 			Data: map[string]any{"from": from, "to": target},
@@ -113,6 +116,18 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 	}
 	writeJSON(w, http.StatusOK, updated)
 	return nil
+}
+
+// recordBoardTransfer records a change of the owner in the audit log; handing the board to its
+// owner changes nothing and records nothing.
+func recordBoardTransfer(ctx context.Context, tx pgx.Tx, boardID string, from, to boardOwner, asAdmin bool) error {
+	if from.equals(to) {
+		return nil
+	}
+	return recordAudit(ctx, tx, auditEntry{
+		Kind: auditBoardTransferred, TargetType: auditTargetBoard, TargetID: boardID,
+		Details: map[string]any{"from": from, "to": to, "as_admin": asAdmin},
+	})
 }
 
 // errOwnerChanged answers a transfer that lost a race with another change of the owner.

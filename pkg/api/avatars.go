@@ -201,7 +201,10 @@ func (s *Server) replaceAvatar(w http.ResponseWriter, r *http.Request, caller *u
 		updated, err = scanUser(tx.QueryRow(r.Context(),
 			`UPDATE users SET avatar_key = $2::text, avatar_updated_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
 			 WHERE id = $1 RETURNING `+userColumns, targetID, newKey))
-		return err
+		if err != nil || oldKey == nil || newKey != nil || targetID == caller.ID {
+			return err
+		}
+		return recordAudit(r.Context(), tx, auditEntry{Kind: auditUserAvatarRemoved, TargetType: auditTargetUser, TargetID: targetID})
 	})
 	if err != nil {
 		if newKey != nil {

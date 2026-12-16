@@ -107,7 +107,13 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, me *user) er
 		created, err = scanAdminUser(tx.QueryRow(r.Context(),
 			`INSERT INTO users (email, name, password_hash, must_change_password) VALUES ($1, $2, $3, true)
 			 RETURNING `+adminUserColumns, signup.email, signup.name, signup.passwordHash))
-		return err
+		if err != nil {
+			return err
+		}
+		return recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditUserCreated, TargetType: auditTargetUser, TargetID: created.ID,
+			Details: map[string]any{"email": created.Email, "name": created.Name},
+		})
 	})
 	if err != nil {
 		return err
@@ -235,6 +241,11 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 				return err
 			}
 		}
+		var wasStorageLimitMB *int
+		err = tx.QueryRow(r.Context(), `SELECT storage_limit_mb FROM users WHERE id = $1`, targetID).Scan(&wasStorageLimitMB)
+		if err != nil {
+			return err
+		}
 		isAdmin, isDeactivated := wasAdmin, wasDeactivated
 		if body.IsAdmin != nil {
 			isAdmin = *body.IsAdmin
@@ -256,6 +267,29 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			body.StorageLimitMB.isSet, body.StorageLimitMB.value))
 		if err != nil {
 			return err
+		}
+		changes := map[string]any{}
+		if isAdmin != wasAdmin {
+			changes["is_admin"] = auditChange(wasAdmin, isAdmin)
+		}
+		if isDeactivated != wasDeactivated {
+			changes["deactivated"] = auditChange(wasDeactivated, isDeactivated)
+		}
+		if body.StorageLimitMB.isSet {
+			changes["storage_limit_mb"] = auditChange(wasStorageLimitMB, body.StorageLimitMB.value)
+		}
+		if newHash != nil {
+			// The password itself is never kept; setting it ends the sessions and tokens.
+			changes["password_set"] = true
+		}
+		if isDeactivated != wasDeactivated || newHash != nil {
+			changes["sessions_revoked"], changes["tokens_revoked"] = true, true
+		}
+		if len(changes) > 0 {
+			err = recordAudit(r.Context(), tx, auditEntry{Kind: auditUserUpdated, TargetType: auditTargetUser, TargetID: targetID, Details: changes})
+			if err != nil {
+				return err
+			}
 		}
 		// Reactivating deletes too: cookies that raced the deactivation must not come back to life.
 		if isDeactivated == wasDeactivated && newHash == nil {
