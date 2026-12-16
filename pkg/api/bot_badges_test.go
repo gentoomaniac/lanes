@@ -46,10 +46,10 @@ func TestBotSummariesNameTheOwnerAndTheTeamForThoseWhoMayKnow(t *testing.T) {
 	// the team, for a member of it.
 	check := func(viewer *client, wantTeamName any) {
 		t.Helper()
-		comments := viewer.expect(http.StatusOK, "GET", "/api/cards/"+card+"/comments", nil)["comments"].([]any)
+		comments := listOf(t, viewer.expect(http.StatusOK, "GET", "/api/cards/"+card+"/comments", nil), "comments")
 		byName := map[string]obj{}
 		for _, c := range comments {
-			byName[c.(obj)["user_name"].(string)] = c.(obj)
+			byName[strOf(t, c.(obj), "user_name")] = c.(obj)
 		}
 		if botOf(t, byName["ada"]) != nil {
 			t.Errorf("a person with a bot badge: %v", byName["ada"])
@@ -73,10 +73,10 @@ func TestBotSummariesNameTheOwnerAndTheTeamForThoseWhoMayKnow(t *testing.T) {
 
 	// Every other place a bot shows up carries it: the card, its activity, the board, the user search.
 	detail := bob.expect(http.StatusOK, "GET", "/api/cards/"+card, nil)
-	if members := detail["members"].([]any); len(members) != 1 || botOf(t, members[0].(obj))["kind"] != "person" {
+	if members := listOf(t, detail, "members"); len(members) != 1 || botOf(t, members[0].(obj))["kind"] != "person" {
 		t.Errorf("card members: %v", members)
 	}
-	feed := bob.expect(http.StatusOK, "GET", "/api/cards/"+card+"/activity", nil)["items"].([]any)
+	feed := listOf(t, bob.expect(http.StatusOK, "GET", "/api/cards/"+card+"/activity", nil), "items")
 	bots := 0
 	for _, item := range feed {
 		if botOf(t, item.(obj)) != nil {
@@ -86,7 +86,7 @@ func TestBotSummariesNameTheOwnerAndTheTeamForThoseWhoMayKnow(t *testing.T) {
 	if bots != 2 {
 		t.Errorf("%d bot items in the card activity, want 2", bots)
 	}
-	for _, member := range bob.expect(http.StatusOK, "GET", "/api/boards/"+board, nil)["members"].([]any) {
+	for _, member := range listOf(t, bob.expect(http.StatusOK, "GET", "/api/boards/"+board, nil), "members") {
 		m := member.(obj)
 		if (botOf(t, m) != nil) != (m["is_bot"] == true) {
 			t.Errorf("board member %v", m)
@@ -96,7 +96,7 @@ func TestBotSummariesNameTheOwnerAndTheTeamForThoseWhoMayKnow(t *testing.T) {
 	if len(found) != 1 || botOf(t, found[0])["kind"] != "person" {
 		t.Errorf("user search: %v", found)
 	}
-	boardFeed := bob.expect(http.StatusOK, "GET", "/api/boards/"+board+"/activity", nil)["items"].([]any)
+	boardFeed := listOf(t, bob.expect(http.StatusOK, "GET", "/api/boards/"+board+"/activity", nil), "items")
 	if len(boardFeed) == 0 {
 		t.Fatal("no board activity")
 	}
@@ -120,7 +120,7 @@ func TestVisitorsSeeABotWithoutItsOwner(t *testing.T) {
 	card := createCard(ada, list, "Ship")
 	e.withToken(token, "POST", "/api/cards/"+card+"/comments", obj{"body": "hello"})
 
-	comments := e.newClient().expect(http.StatusOK, "GET", "/api/cards/"+card+"/comments", nil)["comments"].([]any)
+	comments := listOf(t, e.newClient().expect(http.StatusOK, "GET", "/api/cards/"+card+"/comments", nil), "comments")
 	badge := botOf(t, comments[0].(obj))
 	if badge["kind"] != "person" || badge["owner"] != nil {
 		t.Errorf("badge for a visitor: %v", badge)
@@ -159,7 +159,7 @@ func TestBotBadgeInBoardActivityChatNotificationsAndAdminList(t *testing.T) {
 	}
 	// Board activity: the bot's move carries the badge, the person's changes none.
 	var moves int
-	for _, item := range bob.expect(http.StatusOK, "GET", "/api/boards/"+board+"/activity", nil)["items"].([]any) {
+	for _, item := range listOf(t, bob.expect(http.StatusOK, "GET", "/api/boards/"+board+"/activity", nil), "items") {
 		if item.(obj)["kind"] == "card_moved" {
 			moves++
 			wantPerson("board activity", botOf(t, item.(obj)))
@@ -171,7 +171,7 @@ func TestBotBadgeInBoardActivityChatNotificationsAndAdminList(t *testing.T) {
 		t.Fatalf("%d moves in the board activity", moves)
 	}
 	// Chat messages.
-	messages := bob.expect(http.StatusOK, "GET", "/api/chat/channels/"+channel+"/messages", nil)["messages"].([]any)
+	messages := listOf(t, bob.expect(http.StatusOK, "GET", "/api/chat/channels/"+channel+"/messages", nil), "messages")
 	if len(messages) != 1 {
 		t.Fatalf("chat messages: %v", messages)
 	}
@@ -197,8 +197,8 @@ func TestBotBadgeInBoardActivityChatNotificationsAndAdminList(t *testing.T) {
 	}
 	// A visitor reading the world board learns no owner from its member list either.
 	sawBot := false
-	for _, member := range e.newClient().expect(http.StatusOK, "GET", "/api/boards/"+board, nil)["members"].([]any) {
-		if badge := botOf(t, member.(obj)); badge != nil {
+	for _, member := range objsOf(t, e.newClient().expect(http.StatusOK, "GET", "/api/boards/"+board, nil), "members") {
+		if badge := botOf(t, member); badge != nil {
 			sawBot = true
 			if badge["owner"] != nil {
 				t.Errorf("owner shown to a visitor: %v", badge)

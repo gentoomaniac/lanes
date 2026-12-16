@@ -17,10 +17,10 @@ func TestNewBoardHasDefaultLabelsAndCreatorIsOwner(t *testing.T) {
 	if view["my_role"] != "owner" {
 		t.Fatalf("creator should be the owner: %v", view["my_role"])
 	}
-	if got := len(view["labels"].([]any)); got != 6 {
+	if got := len(listOf(t, view, "labels")); got != 6 {
 		t.Fatalf("want 6 default labels, got %d", got)
 	}
-	board := view["board"].(obj)
+	board := objOf(t, view, "board")
 	if board["visibility"] != "members" || board["owner_team_id"] != nil || board["owner_user_id"] != ada.id || board["created_by"] != ada.id {
 		t.Fatalf("defaults wrong: %v", board)
 	}
@@ -57,7 +57,7 @@ func TestTeamMembersEditTheirTeamsBoardAndTeamAdminsOwnIt(t *testing.T) {
 	if view["my_role"] != "editor" {
 		t.Fatalf("team member should be a board editor: %v", view["my_role"])
 	}
-	if got := len(view["members"].([]any)); got != 3 {
+	if got := len(listOf(t, view, "members")); got != 3 {
 		t.Fatalf("board should list the 3 team members, got %d", got)
 	}
 	bob.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"title": "Renamed"})
@@ -131,24 +131,24 @@ func TestBoardListingGroupsBoards(t *testing.T) {
 	ada.expectStatus(http.StatusNoContent, "PUT", "/api/boards/"+personal+"/star", nil)
 
 	listing := ada.expect(http.StatusOK, "GET", "/api/boards", nil)
-	if len(listing["personal"].([]any)) != 2 || len(listing["starred"].([]any)) != 1 {
+	if len(listOf(t, listing, "personal")) != 2 || len(listOf(t, listing, "starred")) != 1 {
 		t.Fatalf("ada's listing wrong: %v", listing)
 	}
-	teams := listing["teams"].([]any)
-	if len(teams) != 1 || len(teams[0].(obj)["boards"].([]any)) != 1 {
+	teams := listOf(t, listing, "teams")
+	if len(teams) != 1 || len(listOf(t, teams[0].(obj), "boards")) != 1 {
 		t.Fatalf("ada's team boards wrong: %v", teams)
 	}
 
 	listing = bob.expect(http.StatusOK, "GET", "/api/boards", nil)
-	if len(listing["personal"].([]any)) != 0 || len(listing["shared"].([]any)) != 1 {
+	if len(listOf(t, listing, "personal")) != 0 || len(listOf(t, listing, "shared")) != 1 {
 		t.Fatalf("bob's listing wrong: %v", listing)
 	}
-	if len(listing["teams"].([]any)[0].(obj)["boards"].([]any)) != 1 {
+	if len(listOf(t, objsOf(t, listing, "teams")[0], "boards")) != 1 {
 		t.Fatalf("bob should see the team board: %v", listing)
 	}
 
 	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+personal, obj{"archived": true})
-	if got := len(ada.expect(http.StatusOK, "GET", "/api/boards", nil)["personal"].([]any)); got != 1 {
+	if got := len(listOf(t, ada.expect(http.StatusOK, "GET", "/api/boards", nil), "personal")); got != 1 {
 		t.Fatalf("archived board should leave the listing, got %d personal", got)
 	}
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+personal, nil)
@@ -167,7 +167,7 @@ func TestLabelsCanBeEdited(t *testing.T) {
 		t.Fatalf("label not updated: %v", updated)
 	}
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/labels/"+id(created), nil)
-	if got := len(ada.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)["labels"].([]any)); got != 6 {
+	if got := len(listOf(t, ada.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil), "labels")); got != 6 {
 		t.Fatalf("want 6 labels after delete, got %d", got)
 	}
 }

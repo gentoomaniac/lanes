@@ -9,7 +9,7 @@ import (
 func (f boardFixture) archivedTitles(kind, query string) (titles []string, next any) {
 	page := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived?kind="+kind+"&"+query, nil)
 	for _, item := range page[kind].([]any) {
-		titles = append(titles, item.(obj)["title"].(string))
+		titles = append(titles, strOf(f.owner.t, item.(obj), "title"))
 	}
 	return titles, page["next"]
 }
@@ -23,7 +23,7 @@ func TestShowArchiveLaneIsABoardSettingForEditors(t *testing.T) {
 	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": viewer.id, "role": "viewer"})
 	stream := f.owner.mustOpenStream(f.boardID)
 
-	if f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["board"].(obj)["show_archive_lane"] != false {
+	if objOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "board")["show_archive_lane"] != false {
 		t.Fatal("the archive lane starts hidden")
 	}
 	viewer.expectStatus(http.StatusForbidden, "PATCH", f.boardViewPath, obj{"show_archive_lane": true})
@@ -33,7 +33,7 @@ func TestShowArchiveLaneIsABoardSettingForEditors(t *testing.T) {
 	if got := stream.next(); got["type"] != "board.updated" {
 		t.Fatalf("event: %v", got)
 	}
-	if viewer.expect(http.StatusOK, "GET", f.boardViewPath, nil)["board"].(obj)["show_archive_lane"] != true {
+	if objOf(t, viewer.expect(http.StatusOK, "GET", f.boardViewPath, nil), "board")["show_archive_lane"] != true {
 		t.Fatal("the setting is the board's, for everybody")
 	}
 }
@@ -50,7 +50,7 @@ func TestArchivedSearchAndPagination(t *testing.T) {
 	for _, title := range []string{"Old A", "Old B", "Old C"} {
 		createList(f.owner, f.boardID, title)
 	}
-	lists := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["lists"].([]any)
+	lists := listOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "lists")
 	for _, l := range lists[2:] {
 		f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+id(l.(obj)), obj{"archived": true})
 	}
@@ -103,8 +103,8 @@ func TestArchivedCardsShowWhoArchivedThem(t *testing.T) {
 	card := f.addCard(f.todo, "gone")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+card, obj{"archived": true})
 
-	item := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived?kind=cards", nil)["cards"].([]any)[0].(obj)
-	if item["list_title"] != "To do" || item["archived_by"].(obj)["user_id"] != f.owner.id || item["archived_at"] == nil {
+	item := objsOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived?kind=cards", nil), "cards")[0]
+	if item["list_title"] != "To do" || objOf(t, item, "archived_by")["user_id"] != f.owner.id || item["archived_at"] == nil {
 		t.Fatalf("archived card: %v", item)
 	}
 }
@@ -145,7 +145,7 @@ func TestViewersCannotRestoreOrDeleteArchivedCards(t *testing.T) {
 	card := f.addCard(f.todo, "closed")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+card, obj{"archived": true})
 
-	if got := viewer.expect(http.StatusOK, "GET", f.boardViewPath+"/archived?kind=cards", nil)["cards"].([]any); len(got) != 1 {
+	if got := listOf(t, viewer.expect(http.StatusOK, "GET", f.boardViewPath+"/archived?kind=cards", nil), "cards"); len(got) != 1 {
 		t.Fatalf("viewers read the archive: %v", got)
 	}
 	viewer.expectStatus(http.StatusForbidden, "PATCH", "/api/cards/"+card, obj{"archived": false})
@@ -163,8 +163,8 @@ func TestArchivedWithoutKindReturnsEverythingAsBefore(t *testing.T) {
 	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.done, obj{"archived": true})
 
 	archived := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived", nil)
-	cards := archived["cards"].([]any)
-	if len(archived["lists"].([]any)) != 1 || len(cards) != 2 || archived["next"] != nil || archived["truncated"] != false {
+	cards := listOf(t, archived, "cards")
+	if len(listOf(t, archived, "lists")) != 1 || len(cards) != 2 || archived["next"] != nil || archived["truncated"] != false {
 		t.Fatalf("everything is returned: %v", archived)
 	}
 	for _, c := range cards {
@@ -185,8 +185,8 @@ func TestArchivedCardsSayWhetherTheViewerWatchesThem(t *testing.T) {
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+other, obj{"archived": true})
 
 	page := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived?kind=cards", nil)
-	for _, c := range page["cards"].([]any) {
-		card := c.(obj)
+	for _, c := range objsOf(t, page, "cards") {
+		card := c
 		if want := id(card) == watched; card["watching"] != want {
 			t.Errorf("archived card %v: watching %v, want %v", card["title"], card["watching"], want)
 		}

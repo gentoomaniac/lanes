@@ -39,7 +39,7 @@ func newAdminBoardsFixture(t *testing.T) adminBoardsFixture {
 
 func (f adminBoardsFixture) listed(query string) []any {
 	f.ada.t.Helper()
-	return f.ada.expect(http.StatusOK, "GET", f.listPath+query, nil)["boards"].([]any)
+	return listOf(f.ada.t, f.ada.expect(http.StatusOK, "GET", f.listPath+query, nil), "boards")
 }
 
 func TestAdminBoardEndpointsAreAdminOnly(t *testing.T) {
@@ -54,7 +54,7 @@ func TestAdminBoardEndpointsAreAdminOnly(t *testing.T) {
 		who.expect(http.StatusForbidden, "POST", f.boardPath+"/join", nil)
 	}
 	f.e.newClient().expect(http.StatusUnauthorized, "GET", f.listPath, nil)
-	if board := f.bob.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["board"].(obj); board["archived"] != false {
+	if board := objOf(t, f.bob.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil), "board"); board["archived"] != false {
 		t.Fatalf("a refused request changed the board: %v", board)
 	}
 }
@@ -77,10 +77,10 @@ func TestAdminMemberCountMatchesTheMembersOfTheBoard(t *testing.T) {
 
 	counts := map[string]float64{}
 	for _, board := range f.listed("") {
-		counts[board.(obj)["id"].(string)] = board.(obj)["member_count"].(float64)
+		counts[strOf(t, board.(obj), "id")] = numOf(t, board.(obj), "member_count")
 	}
 	for _, boardID := range []string{f.boardID, teamBoard} {
-		members := f.bob.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)["members"].([]any)
+		members := listOf(t, f.bob.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil), "members")
 		if float64(len(members)) != counts[boardID] {
 			t.Errorf("board %s: %d members listed, count %v", boardID, len(members), counts[boardID])
 		}
@@ -110,16 +110,16 @@ func TestAdminBoardListShowsMetadataOnly(t *testing.T) {
 	createBoard(f.bob, obj{"title": "Team board", "owner_team_id": team})
 
 	body := f.ada.expect(http.StatusOK, "GET", f.listPath, nil)
-	boards := body["boards"].([]any)
+	boards := listOf(t, body, "boards")
 	if len(boards) != 2 || body["next_cursor"] != nil {
 		t.Fatalf("list: %v", body)
 	}
 	// The team board was created last and comes first.
 	teamBoard, secret := boards[0].(obj), boards[1].(obj)
-	if teamBoard["owner_team"].(obj)["name"] != "Platform" || teamBoard["member_count"] != float64(1) {
+	if objOf(t, teamBoard, "owner_team")["name"] != "Platform" || teamBoard["member_count"] != float64(1) {
 		t.Errorf("team board: %v", teamBoard)
 	}
-	if secret["title"] != secretBoardTitle || secret["owner_team"] != nil || secret["owner_user"].(obj)["name"] != "bob" ||
+	if secret["title"] != secretBoardTitle || secret["owner_team"] != nil || objOf(t, secret, "owner_user")["name"] != "bob" ||
 		secret["card_count"] != float64(1) || secret["member_count"] != float64(1) || secret["is_member"] != false ||
 		secret["last_activity"] == nil || secret["created_at"] == nil {
 		t.Errorf("personal board: %v", secret)
@@ -168,9 +168,9 @@ func TestAdminBoardListFiltersByUser(t *testing.T) {
 
 	// Eve reaches the secret board and the team's shared boards: two pages.
 	first := f.ada.expect(http.StatusOK, "GET", f.listPath+"?user_id="+f.eve.id, nil)
-	second := f.ada.expect(http.StatusOK, "GET", f.listPath+"?user_id="+f.eve.id+"&cursor="+first["next_cursor"].(string), nil)
-	if len(first["boards"].([]any)) != 50 || len(second["boards"].([]any)) != teamBoards+1-50 || second["next_cursor"] != nil {
-		t.Errorf("pages of eve's boards: %d and %d", len(first["boards"].([]any)), len(second["boards"].([]any)))
+	second := f.ada.expect(http.StatusOK, "GET", f.listPath+"?user_id="+f.eve.id+"&cursor="+strOf(t, first, "next_cursor"), nil)
+	if len(listOf(t, first, "boards")) != 50 || len(listOf(t, second, "boards")) != teamBoards+1-50 || second["next_cursor"] != nil {
+		t.Errorf("pages of eve's boards: %d and %d", len(listOf(t, first, "boards")), len(listOf(t, second, "boards")))
 	}
 	f.ada.expect(http.StatusNotFound, "GET", f.listPath+"?user_id=junk", nil)
 	f.ada.expect(http.StatusBadRequest, "GET", f.listPath+"?user_id="+f.eve.id+"&relation=boss", nil)
@@ -191,8 +191,8 @@ func TestAdminBoardListFiltersAndPages(t *testing.T) {
 	pages := 0
 	for {
 		page := f.ada.expect(http.StatusOK, "GET", path, nil)
-		for _, b := range page["boards"].([]any) {
-			boardID := b.(obj)["id"].(string)
+		for _, b := range objsOf(t, page, "boards") {
+			boardID := strOf(t, b, "id")
 			if seen[boardID] {
 				t.Fatalf("board %v is on two pages", boardID)
 			}
@@ -202,7 +202,7 @@ func TestAdminBoardListFiltersAndPages(t *testing.T) {
 		if page["next_cursor"] == nil {
 			break
 		}
-		path = f.listPath + "?cursor=" + page["next_cursor"].(string)
+		path = f.listPath + "?cursor=" + strOf(t, page, "next_cursor")
 	}
 	if want := teamBoards + 2; pages != 2 || len(seen) != want {
 		t.Errorf("%d pages with %d boards, want 2 with %d", pages, len(seen), want)
@@ -292,7 +292,7 @@ func TestAdminPatchBoard(t *testing.T) {
 
 	// Moving into a team: the team's people own the board, Bob stays on it as an editor.
 	moved := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_team_id": team})
-	if moved["owner_team"].(obj)["id"] != team || moved["owner_user"] != nil || moved["visibility"] != "members" || moved["member_count"] != float64(2) {
+	if objOf(t, moved, "owner_team")["id"] != team || moved["owner_user"] != nil || moved["visibility"] != "members" || moved["member_count"] != float64(2) {
 		t.Errorf("moved board: %v", moved)
 	}
 	if role := f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "owner" {
@@ -310,7 +310,7 @@ func TestAdminPatchBoard(t *testing.T) {
 	f.ada.expect(http.StatusNotFound, "PATCH", f.listPath+"/"+missingID, obj{"archived": true})
 
 	personal := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_user_id": f.eve.id, "visibility": "instance"})
-	if personal["owner_team"] != nil || personal["owner_user"].(obj)["name"] != "eve" || personal["visibility"] != "instance" {
+	if personal["owner_team"] != nil || objOf(t, personal, "owner_user")["name"] != "eve" || personal["visibility"] != "instance" {
 		t.Errorf("personal board: %v", personal)
 	}
 	if role := f.eve.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["my_role"]; role != "owner" {
@@ -374,7 +374,7 @@ func TestAdminTransferNeedsAnActiveUser(t *testing.T) {
 
 	f.ada.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.eve.id, obj{"deactivated": false})
 	transferred := f.ada.expect(http.StatusOK, "PATCH", f.boardPath, obj{"owner_user_id": f.eve.id})
-	if transferred["owner_user"].(obj)["name"] != "eve" || transferred["member_count"] != float64(2) {
+	if objOf(t, transferred, "owner_user")["name"] != "eve" || transferred["member_count"] != float64(2) {
 		t.Errorf("transferred board: %v", transferred)
 	}
 }

@@ -26,7 +26,7 @@ func TestArchivedBoardsAreListedForTheirMembersAndCanBeRestoredOrDeleted(t *test
 	roles := func(c *client) map[string]string {
 		got := map[string]string{}
 		for _, b := range c.expectList(http.StatusOK, "GET", "/api/boards/archived", nil) {
-			got[b["title"].(string)] = b["my_role"].(string)
+			got[strOf(t, b, "title")] = strOf(t, b, "my_role")
 		}
 		return got
 	}

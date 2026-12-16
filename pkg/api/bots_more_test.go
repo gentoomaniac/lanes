@@ -78,7 +78,7 @@ func TestDeletedBotKeepsWhatItWrote(t *testing.T) {
 	if list := ada.expectList(http.StatusOK, "GET", "/api/bots", nil); len(list) != 0 {
 		t.Fatalf("bots after the delete: %v", list)
 	}
-	for _, m := range ada.expect(http.StatusOK, "GET", "/api/teams/"+team, nil)["members"].([]any) {
+	for _, m := range listOf(t, ada.expect(http.StatusOK, "GET", "/api/teams/"+team, nil), "members") {
 		if m.(map[string]any)["user_id"] == botID {
 			t.Errorf("deleted bot still in the team: %v", m)
 		}
@@ -178,7 +178,7 @@ func TestBotsWithOneNameAreToldApartByTheirOwner(t *testing.T) {
 	}
 
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": bobBot, "role": "member"})
-	for _, m := range ada.expect(http.StatusOK, "GET", "/api/teams/"+team, nil)["members"].([]any) {
+	for _, m := range listOf(t, ada.expect(http.StatusOK, "GET", "/api/teams/"+team, nil), "members") {
 		if m := m.(map[string]any); m["user_id"] == bobBot && (m["bot_owner"] != "bob <bob@example.com>" || m["bot_owner_kind"] != "person") {
 			t.Errorf("team member without its owner: %v", m)
 		}
@@ -187,7 +187,7 @@ func TestBotsWithOneNameAreToldApartByTheirOwner(t *testing.T) {
 	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": teamBot, "role": "viewer"})
 	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+board, obj{"visibility": "world"})
 	ownerOnBoard := func(c *client) (string, string) {
-		for _, m := range c.expect(http.StatusOK, "GET", "/api/boards/"+board, nil)["members"].([]any) {
+		for _, m := range listOf(t, c.expect(http.StatusOK, "GET", "/api/boards/"+board, nil), "members") {
 			if m := m.(map[string]any); m["user_id"] == teamBot {
 				kind, _ := m["bot_owner_kind"].(string)
 				label, _ := m["bot_owner"].(string)
@@ -261,15 +261,15 @@ func TestEndedCredentialsStopRequestsThatAreStillSending(t *testing.T) {
 	}{
 		{"disabled bot", func() (string, string) {
 			created := ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "a"})
-			return created["token"].(string), id(created)
+			return strOf(t, created, "token"), id(created)
 		}, func(string) { ada.expect(http.StatusOK, "PATCH", "/api/bots/"+botID, obj{"disabled": true}) }},
 		{"revoked token", func() (string, string) {
 			created := ada.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": "b"})
-			return created["token"].(string), id(created)
+			return strOf(t, created, "token"), id(created)
 		}, func(tokenID string) { ada.expectStatus(http.StatusNoContent, "DELETE", "/api/me/tokens/"+tokenID, nil) }},
 		{"deactivated person", func() (string, string) {
 			created := ada.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": "c"})
-			return created["token"].(string), id(created)
+			return strOf(t, created, "token"), id(created)
 		}, func(string) {
 			admin.expect(http.StatusOK, "PATCH", "/api/admin/users/"+ada.id, obj{"deactivated": true})
 		}},

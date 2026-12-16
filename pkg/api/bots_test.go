@@ -14,7 +14,7 @@ func newBot(t *testing.T, e *env, owner *client, name string, teamID string) (bo
 		body["team_id"] = teamID
 	}
 	botID = id(owner.expect(http.StatusCreated, "POST", "/api/bots", body))
-	token = owner.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "ci"})["token"].(string)
+	token = strOf(t, owner.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "ci"}), "token")
 	return botID, token
 }
 
@@ -29,7 +29,7 @@ func TestBotLifecycleAndTokens(t *testing.T) {
 	if created["name"] != "Triage" || created["owner_user_id"] != ada.id || created["owner_team_id"] != nil || created["disabled"] != false {
 		t.Fatalf("created bot: %v", created)
 	}
-	token := ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "ci", "scope": "write"})["token"].(string)
+	token := strOf(t, ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "ci", "scope": "write"}), "token")
 
 	// The token acts as the bot: a bot account, no admin, its own id.
 	status, me := e.withToken(token, "GET", "/api/me", nil)
@@ -62,7 +62,7 @@ func TestBotLifecycleAndTokens(t *testing.T) {
 	if status, _ := e.withToken(token, "GET", "/api/me", nil); status != http.StatusUnauthorized {
 		t.Fatalf("revoked bot token: %d", status)
 	}
-	token = ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "again"})["token"].(string)
+	token = strOf(t, ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "again"}), "token")
 	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/bots/"+botID, nil)
 	if status, _ := e.withToken(token, "GET", "/api/me", nil); status != http.StatusUnauthorized {
 		t.Fatalf("token of a deleted bot: %d", status)
@@ -188,7 +188,7 @@ func TestDisabledBotTokensStopAtOnce(t *testing.T) {
 	if status, _ := e.withToken(token, "GET", "/api/me", nil); status != http.StatusUnauthorized {
 		t.Fatalf("old token after enabling: %d", status)
 	}
-	fresh := ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "fresh"})["token"].(string)
+	fresh := strOf(t, ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "fresh"}), "token")
 	if status, _ := e.withToken(fresh, "GET", "/api/me", nil); status != http.StatusOK {
 		t.Fatalf("new token: %d", status)
 	}
@@ -330,7 +330,7 @@ func TestBotAccessIsWhatPeopleGiveIt(t *testing.T) {
 	if status, _ := e.withToken(token, "DELETE", "/api/boards/"+board, nil); status != http.StatusForbidden {
 		t.Fatalf("bot deletes the board: %d", status)
 	}
-	for _, m := range ada.expect(http.StatusOK, "GET", "/api/boards/"+board, nil)["members"].([]any) {
+	for _, m := range listOf(t, ada.expect(http.StatusOK, "GET", "/api/boards/"+board, nil), "members") {
 		if m := m.(map[string]any); m["user_id"] == botID && m["is_bot"] != true {
 			t.Errorf("board member list does not mark the bot: %v", m)
 		}
@@ -355,7 +355,7 @@ func TestBotsCannotBeInChargeOfAnything(t *testing.T) {
 	ada.expectStatus(http.StatusBadRequest, "POST", "/api/teams/"+team+"/members", obj{"user_id": botID, "role": "admin"})
 	ada.expectStatus(http.StatusBadRequest, "POST", "/api/teams/"+team+"/members", obj{"user_id": botID, "role": "owner"})
 	team2 := ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": botID, "role": "member"})
-	for _, m := range team2["members"].([]any) {
+	for _, m := range listOf(t, team2, "members") {
 		if m.(map[string]any)["user_id"] == botID && m.(map[string]any)["is_bot"] != true {
 			t.Errorf("team member list does not mark the bot: %v", m)
 		}
@@ -404,7 +404,7 @@ func TestBotReadTokenOnlyReads(t *testing.T) {
 	board := id(ada.expect(http.StatusCreated, "POST", "/api/boards", obj{"title": "Plans"}))
 	list := createList(ada, board, "Todo")
 	ada.expect(http.StatusCreated, "POST", "/api/boards/"+board+"/members", obj{"user_id": botID, "role": "editor"})
-	token := ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "ro", "scope": "read"})["token"].(string)
+	token := strOf(t, ada.expect(http.StatusCreated, "POST", "/api/bots/"+botID+"/tokens", obj{"name": "ro", "scope": "read"}), "token")
 
 	if status, _ := e.withToken(token, "GET", "/api/boards/"+board, nil); status != http.StatusOK {
 		t.Fatalf("read token reads: %d", status)

@@ -19,8 +19,8 @@ func TestBoardCardsCarryGroupedReactionsWithoutNames(t *testing.T) {
 	summary := func(c *client) string {
 		board := c.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)
 		var parts []string
-		for _, g := range board["cards"].([]any)[0].(obj)["reactions"].([]any) {
-			group := g.(obj)
+		for _, g := range objsOf(t, objsOf(t, board, "cards")[0], "reactions") {
+			group := g
 			if _, hasUsers := group["users"]; hasUsers {
 				t.Errorf("board summary names reactors: %v", group)
 			}
@@ -43,7 +43,7 @@ func TestBoardCardsCarryGroupedReactionsWithoutNames(t *testing.T) {
 	}
 
 	// A card without reactions has [], and the answer to creating a card carries the field too.
-	listID := f.ada.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)["lists"].([]any)[0].(obj)["id"].(string)
+	listID := strOf(t, objsOf(t, f.ada.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil), "lists")[0], "id")
 	created := f.ada.expect(http.StatusCreated, "POST", "/api/lists/"+listID+"/cards", obj{"title": "Fresh"})
 	if reactions, ok := created["reactions"].([]any); !ok || len(reactions) != 0 {
 		t.Errorf("fresh card reactions = %v", created["reactions"])

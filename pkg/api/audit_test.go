@@ -140,7 +140,7 @@ func TestAuditLogRecordsSessionPasswordAndTokenEvents(t *testing.T) {
 	}
 
 	created := ada.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": "ci", "scope": "read"})
-	secret := created["token"].(string)
+	secret := strOf(t, created, "token")
 	tokenRow := e.onlyAuditRow("token.created")
 	if tokenRow.TargetID != id(created) || tokenRow.Details["name"] != "ci" || tokenRow.Details["scope"] != "read" || *tokenRow.ActorID != ada.id {
 		t.Fatalf("token row: %+v", tokenRow)
@@ -156,7 +156,7 @@ func TestAuditLogRecordsSessionPasswordAndTokenEvents(t *testing.T) {
 	if row := e.onlyAuditRow("bot.created"); row.TargetID != id(bot) || row.Details["name"] != "robot" {
 		t.Fatalf("bot row: %+v", row)
 	}
-	if row := e.onlyAuditRow("bot.updated"); row.Details["disabled"].(obj)["new"] != true {
+	if row := e.onlyAuditRow("bot.updated"); objOf(t, row.Details, "disabled")["new"] != true {
 		t.Fatalf("bot update row: %+v", row)
 	}
 
@@ -183,7 +183,7 @@ func TestAuditLogRecordsSessionPasswordAndTokenEvents(t *testing.T) {
 	}
 
 	text := e.auditText()
-	for _, secretText := range []string{secret, botToken["token"].(string), "a-new-password", "after-the-reset", ada.password, link} {
+	for _, secretText := range []string{secret, strOf(t, botToken, "token"), "a-new-password", "after-the-reset", ada.password, link} {
 		if strings.Contains(text, secretText) {
 			t.Fatalf("the audit log holds a secret: %q", secretText)
 		}
@@ -200,7 +200,7 @@ func TestAuditLogRecordsInvitesAndSignUps(t *testing.T) {
 	if row := e.onlyAuditRow("invite.created"); row.TargetID != id(invite) || row.Details["max_uses"] != float64(2) || *row.ActorID != admin.id {
 		t.Fatalf("invite row: %+v", row)
 	}
-	e.signup(http.StatusCreated, "bob", invite["token"].(string))
+	e.signup(http.StatusCreated, "bob", strOf(t, invite, "token"))
 	claimed := e.onlyAuditRow("invite.claimed")
 	if claimed.TargetID != id(invite) || claimed.ActorKind != "anonymous" {
 		t.Fatalf("claim row: %+v", claimed)
@@ -214,7 +214,7 @@ func TestAuditLogRecordsInvitesAndSignUps(t *testing.T) {
 	if row := e.onlyAuditRow("invite.revoked"); row.TargetID != id(invite) {
 		t.Fatalf("revoke row: %+v", row)
 	}
-	if text := e.auditText(); strings.Contains(text, invite["token"].(string)) {
+	if text := e.auditText(); strings.Contains(text, strOf(t, invite, "token")) {
 		t.Fatal("the invite link's secret is in the audit log")
 	}
 }
@@ -228,7 +228,7 @@ func TestAuditLogIsForInstanceAdminsOnly(t *testing.T) {
 	bob.expect(http.StatusForbidden, "GET", "/api/admin/audit-log", nil)
 	e.newClient().expect(http.StatusUnauthorized, "GET", "/api/admin/audit-log", nil)
 	page := admin.expect(http.StatusOK, "GET", "/api/admin/audit-log", nil)
-	if len(page["entries"].([]any)) == 0 {
+	if len(listOf(t, page, "entries")) == 0 {
 		t.Fatalf("the admin sees no entries: %v", page)
 	}
 	if _, err := e.pool.Exec(t.Context(), `UPDATE users SET is_admin = true WHERE id = $1`, bob.id); err != nil {
@@ -254,7 +254,7 @@ func TestAuditLogFiltersAndPages(t *testing.T) {
 	cursor := ""
 	for pages := 0; ; pages++ {
 		page := admin.expect(http.StatusOK, "GET", "/api/admin/audit-log?limit=2&cursor="+cursor, nil)
-		all = append(all, page["entries"].([]any)...)
+		all = append(all, listOf(t, page, "entries")...)
 		next, _ := page["next_cursor"].(string)
 		if next == "" {
 			break
@@ -270,12 +270,12 @@ func TestAuditLogFiltersAndPages(t *testing.T) {
 	}
 	seen := map[float64]bool{}
 	for i, entry := range all {
-		rowID := entry.(obj)["id"].(float64)
+		rowID := numOf(t, entry.(obj), "id")
 		if seen[rowID] {
 			t.Fatalf("row %v listed twice", rowID)
 		}
 		seen[rowID] = true
-		if i > 0 && entry.(obj)["at"].(string) > all[i-1].(obj)["at"].(string) {
+		if i > 0 && strOf(t, entry.(obj), "at") > strOf(t, all[i-1].(obj), "at") {
 			t.Fatalf("not newest first at %d", i)
 		}
 	}
@@ -285,7 +285,7 @@ func TestAuditLogFiltersAndPages(t *testing.T) {
 
 	count := func(query string) int {
 		t.Helper()
-		return len(admin.expect(http.StatusOK, "GET", "/api/admin/audit-log?"+query, nil)["entries"].([]any))
+		return len(listOf(t, admin.expect(http.StatusOK, "GET", "/api/admin/audit-log?"+query, nil), "entries"))
 	}
 	if n := count("kind=auth.login_failed"); n != 3 {
 		t.Fatalf("kind filter: %d", n)

@@ -127,7 +127,7 @@ func TestAvatarIsCroppedToTheCentre(t *testing.T) {
 	e := newEnv(t)
 	ada := e.register("ada")
 	updated := ada.putAvatarOK(encodePNG(t, img))
-	_, body := ada.fetch(updated["avatar_url"].(string))
+	_, body := ada.fetch(strOf(t, updated, "avatar_url"))
 	stored, _ := png.Decode(bytes.NewReader(body))
 	for _, point := range []image.Point{{2, 2}, {128, 128}, {253, 253}} {
 		if r, g, b, _ := stored.At(point.X, point.Y).RGBA(); r != 0 || g != 0 || b == 0 {
@@ -146,7 +146,7 @@ func TestAvatarReencodingDropsEXIF(t *testing.T) {
 		t.Fatal("the test file carries no EXIF")
 	}
 	updated := ada.putAvatarOK(upload)
-	_, body := ada.fetch(updated["avatar_url"].(string))
+	_, body := ada.fetch(strOf(t, updated, "avatar_url"))
 	if bytes.Contains(body, []byte(secret)) || bytes.Contains(body, []byte("Exif")) {
 		t.Error("the stored avatar still carries the EXIF data")
 	}
@@ -210,7 +210,7 @@ func TestAvatarServingHeadersAndVisibility(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
-	avatarURL := ada.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"].(string)
+	avatarURL := strOf(t, ada.putAvatarOK(encodePNG(t, solid(10, 10))), "avatar_url")
 
 	resp, _ := bob.fetch(avatarURL)
 	wantHeaders := map[string]string{
@@ -257,7 +257,7 @@ func TestVisitorsSeeTheAvatarsOfEverySourceOfARole(t *testing.T) {
 	people := []*client{owner, member, teamPerson, memberTeamPerson, stranger}
 	avatarURLs := map[*client]string{}
 	for _, person := range people {
-		avatarURLs[person] = person.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"].(string)
+		avatarURLs[person] = strOf(t, person.putAvatarOK(encodePNG(t, solid(10, 10))), "avatar_url")
 	}
 	owningTeam := id(owner.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Owners"}))
 	owner.expect(http.StatusCreated, "POST", "/api/teams/"+owningTeam+"/members", obj{"user_id": teamPerson.id, "role": "member"})
@@ -283,7 +283,7 @@ func TestAnonymousAvatarReadsShareThePublicReadLimit(t *testing.T) {
 	lim.AnonymousReadsPerAddressPerMinute = 2
 	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}), withLimits(lim))
 	ada := e.register("ada")
-	avatarURL := ada.putAvatarOK(encodePNG(t, solid(10, 10)))["avatar_url"].(string)
+	avatarURL := strOf(t, ada.putAvatarOK(encodePNG(t, solid(10, 10))), "avatar_url")
 
 	visitor := e.newClient()
 	for range 2 {
@@ -312,15 +312,15 @@ func TestAvatarURLAppearsWhereverUsersDo(t *testing.T) {
 		t.Errorf("me: %v", me["avatar_url"])
 	}
 	card := f.bob.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID, nil)
-	if got := card["members"].([]any)[0].(obj)["avatar_url"]; got != avatarURL {
+	if got := objsOf(t, card, "members")[0]["avatar_url"]; got != avatarURL {
 		t.Errorf("card member: %v", got)
 	}
-	if got := card["comments"].([]any)[0].(obj)["avatar_url"]; got != avatarURL {
+	if got := objsOf(t, card, "comments")[0]["avatar_url"]; got != avatarURL {
 		t.Errorf("comment: %v", got)
 	}
 	view := f.bob.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	for _, m := range view["members"].([]any) {
-		member := m.(obj)
+	for _, m := range objsOf(t, view, "members") {
+		member := m
 		if (member["avatar_url"] == avatarURL) != (member["user_id"] == f.owner.id) {
 			t.Errorf("board member %v: avatar_url %v", member["name"], member["avatar_url"])
 		}
@@ -441,7 +441,7 @@ func TestDisabledAccountsAndRevokedTokensCannotSetAnAvatar(t *testing.T) {
 	e := newEnv(t)
 	admin, bob := e.register("ada"), e.register("bob")
 	created := bob.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": "t"})
-	bearer := "Bearer " + created["token"].(string)
+	bearer := "Bearer " + strOf(t, created, "token")
 	small := encodePNG(t, solid(4, 4))
 
 	anonymous := e.newClient()

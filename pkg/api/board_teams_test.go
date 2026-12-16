@@ -29,7 +29,7 @@ func newTeamBoardFixture(t *testing.T) teamBoardFixture {
 
 func (f teamBoardFixture) roleOf(c *client) string {
 	view := c.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)
-	return view["my_role"].(string)
+	return strOf(c.t, view, "my_role")
 }
 
 func TestMemberTeamsGiveTheirPeopleARole(t *testing.T) {
@@ -62,13 +62,13 @@ func TestBoardViewListsTeamsAndTheirPeople(t *testing.T) {
 	f.ada.expect(http.StatusCreated, "POST", f.teamsPath, obj{"team_id": f.teamID, "role": "viewer"})
 
 	view := f.ada.expect(http.StatusOK, "GET", "/api/boards/"+f.boardID, nil)
-	teams := view["teams"].([]any)
+	teams := listOf(t, view, "teams")
 	if len(teams) != 1 || teams[0].(obj)["name"] != "Guests" || teams[0].(obj)["source"] != "board" {
 		t.Fatalf("teams: %v", teams)
 	}
 	sources := map[string]string{}
-	for _, m := range view["members"].([]any) {
-		sources[m.(obj)["name"].(string)] = m.(obj)["source"].(string)
+	for _, m := range objsOf(t, view, "members") {
+		sources[strOf(t, m, "name")] = strOf(t, m, "source")
 	}
 	// Ada is in the team as well, but owns the board: the owner wins.
 	want := map[string]string{"ada": "owner", "bob": "team", "cy": "team"}
