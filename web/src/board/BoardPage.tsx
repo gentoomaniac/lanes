@@ -3,12 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, ApiError, errorMessage } from "../api";
 import { backgroundStyle } from "../backgrounds";
+import { parseViewKind, rememberedViewKind, rememberViewKind, type BoardViewKind } from "../cardviews/viewKind";
 import { Composer } from "../components/Composer";
 import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
 import { useSession } from "../session";
 import type { BoardView, CardSummary, List, MoveResult } from "../types";
 import { BoardContext, type BoardContextValue } from "./BoardContext";
+import { BoardCardViews } from "./BoardCardViews";
 import { BoardHeader } from "./BoardHeader";
 import { ArchiveLane } from "./ArchiveLane";
 import { ActivityPanel } from "./ActivityPanel";
@@ -41,7 +43,33 @@ export function BoardPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   isLoaded.current = view !== null;
   const filter = useMemo(() => parseFilter(searchParams), [searchParams]);
-  const setFilter = useCallback((next: CardFilter) => setSearchParams(filterToParams(next), { replace: true }), [setSearchParams]);
+  const viewParam = searchParams.get("view");
+  // Without ?view= the board opens in the view the user used last on it.
+  const viewKind = useMemo(() => parseViewKind(viewParam) ?? rememberedViewKind(user?.id, boardId ?? ""), [viewParam, user?.id, boardId]);
+  useEffect(() => {
+    const kind = parseViewKind(viewParam);
+    if (kind) rememberViewKind(user?.id, boardId ?? "", kind);
+  }, [viewParam, user?.id, boardId]);
+  const setViewKind = useCallback(
+    (kind: BoardViewKind) =>
+      setSearchParams(
+        (current) => {
+          const params = new URLSearchParams(current);
+          params.set("view", kind);
+          return params;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
+  const setFilter = useCallback(
+    (next: CardFilter) => {
+      const params = filterToParams(next);
+      if (viewParam) params.set("view", viewParam);
+      setSearchParams(params, { replace: true });
+    },
+    [setSearchParams, viewParam],
+  );
 
   // The initial load, reloads and event refetches share one guard: an older answer, or one for
   // the board we left, must not replace newer state.
@@ -145,12 +173,14 @@ export function BoardPage() {
       },
       archiveVersion,
       archiveChanged,
+      viewKind,
+      setViewKind,
       filter,
       setFilter,
       isFiltering,
       isCardShown: (card: CardSummary) => !isFiltering || matchesFilter(card, filter, filterContext),
     };
-  }, [view, reload, subscribe, settings, archiveOrigin, isActivityOpen, archiveVersion, archiveChanged, filter, setFilter, user?.id, isOffline]);
+  }, [view, reload, subscribe, settings, archiveOrigin, isActivityOpen, archiveVersion, archiveChanged, viewKind, setViewKind, filter, setFilter, user?.id, isOffline]);
 
   if (loadError) {
     const needsLogin = loadError.status === 401;
@@ -209,26 +239,30 @@ export function BoardPage() {
             {user ? "Ask a member to add you if you need to edit." : <Link to="/login" state={{ from: location.pathname }}>Log in</Link>}
           </p>
         )}
-        <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
-          <Droppable droppableId="board" type="LIST" direction="horizontal">
-            {(provided) => (
-              <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
-                {sortedLists(view.lists).map((list, index) => (
-                  <ListColumn key={list.id} list={list} index={index} />
-                ))}
-                {provided.placeholder}
-                {canEdit && (
-                  <div className="list-slot">
-                    <div className="add-list">
-                      <Composer openLabel={view.lists.length ? "Add another list" : "Add a list"} placeholder="Enter list title…" submitLabel="Add list" onSubmit={addList} />
+        {viewKind === "board" ? (
+          <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
+            <Droppable droppableId="board" type="LIST" direction="horizontal">
+              {(provided) => (
+                <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
+                  {sortedLists(view.lists).map((list, index) => (
+                    <ListColumn key={list.id} list={list} index={index} />
+                  ))}
+                  {provided.placeholder}
+                  {canEdit && (
+                    <div className="list-slot">
+                      <div className="add-list">
+                        <Composer openLabel={view.lists.length ? "Add another list" : "Add a list"} placeholder="Enter list title…" submitLabel="Add list" onSubmit={addList} />
+                      </div>
                     </div>
-                  </div>
-                )}
-                {view.board.show_archive_lane && <ArchiveLane />}
-              </div>
-            )}
-          </Droppable>
-        </DragDropContext>
+                  )}
+                  {view.board.show_archive_lane && <ArchiveLane />}
+                </div>
+              )}
+            </Droppable>
+          </DragDropContext>
+        ) : (
+          <BoardCardViews kind={viewKind} />
+        )}
         {archiveOrigin && <ArchivePanel />}
         {isActivityOpen && view.can_see_activity && <ActivityPanel />}
         {!isLive && !isOffline && <div className="live-status">Reconnecting…</div>}
