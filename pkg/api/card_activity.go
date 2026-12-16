@@ -57,7 +57,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	limit, err := pageLimit(r, commentPageSize, commentPageSize)
+	limit, err := pageLimit(r, activityPageSize, activityPageSize)
 	if err != nil {
 		return err
 	}
