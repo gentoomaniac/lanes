@@ -57,10 +57,13 @@ type loginAttempt struct {
 	isNewThrottle bool
 }
 
-// takeLoginAttempt counts a login against its client address and its account, and refuses it
-// when either has used up its failed logins. The attempt is counted before the password is
-// checked, so concurrent guesses cannot all slip under the limit; refundLoginAttempt gives it
-// back when the password was right.
+// reserveLoginAddress and reserveLoginAccount count a login against its client address and its
+// account, and refuse it when either has used up its failed logins. The attempt is counted
+// before the password is checked, so concurrent guesses cannot all slip under the limit;
+// refundLoginAttempt gives it back when the password was right.
+//
+// The address is reserved before the request body is read: a client that sends its JSON
+// slowly, or not at all, has used its attempt already and cannot hold handlers for free.
 //
 // The account is counted after the user lookup and before bcrypt, in one of two limiters: a
 // real account in loginByAccount, whose keys only real accounts can create, so no flood of
@@ -69,29 +72,38 @@ type loginAttempt struct {
 // guess for them. Both limiters have the same limit, window and answer, so the 429 does not tell
 // the two apart.
 //
-// The address is reserved first, and a throttled address stops there, before the lookup: a
-// client that is over its limit cannot churn made-up emails through the account limiters.
-func (s *Server) takeLoginAttempt(account, ip string, accountExists func() (bool, error)) (loginAttempt, error) {
+// A throttled address stops at the first step, before the lookup: a client that is over its
+// limit cannot churn made-up emails through the account limiters.
+func (s *Server) reserveLoginAddress(ip string) (loginAttempt, error) {
 	var attempt loginAttempt
 	var isAllowed bool
 	var retryAfter time.Duration
 	attempt.address, isAllowed, retryAfter = s.loginByAddress.reserve(addressBucket(ip))
 	if !isAllowed {
-		return attempt, s.throttleLogin(&attempt, "address", addressBucket(ip), account, ip, retryAfter)
+		return attempt, s.throttleLogin(&attempt, "address", addressBucket(ip), "", ip, retryAfter)
 	}
+	return attempt, nil
+}
+
+// reserveLoginAccount is the second half of the attempt, once the email is known; see
+// reserveLoginAddress for the first. When the account is throttled the address reservation is
+// given back, like it was never taken.
+func (s *Server) reserveLoginAccount(attempt *loginAttempt, account, ip string, accountExists func() (bool, error)) error {
 	exists, err := accountExists()
 	if err != nil {
 		s.loginByAddress.refund(attempt.address)
-		return attempt, err
+		return err
 	}
 	attempt.accountLimiter = s.loginByUnknownEmail
 	if exists {
 		attempt.accountLimiter = s.loginByAccount
 	}
+	var isAllowed bool
+	var retryAfter time.Duration
 	attempt.account, isAllowed, retryAfter = attempt.accountLimiter.reserve(account)
 	if !isAllowed {
 		s.loginByAddress.refund(attempt.address)
-		return attempt, s.throttleLogin(&attempt, "account", account, account, ip, retryAfter)
+		return s.throttleLogin(attempt, "account", account, account, ip, retryAfter)
 	}
 	if !attempt.address.isTracked() {
 		s.throttleLog.warnLimiterFull("login address")
@@ -99,12 +111,14 @@ func (s *Server) takeLoginAttempt(account, ip string, accountExists func() (bool
 	if !attempt.account.isTracked() {
 		s.throttleLog.warnLimiterFull("login unknown email")
 	}
-	return attempt, nil
+	return nil
 }
 
 func (s *Server) refundLoginAttempt(attempt loginAttempt) {
 	s.loginByAddress.refund(attempt.address)
-	attempt.accountLimiter.refund(attempt.account)
+	if attempt.accountLimiter != nil { // the attempt may end before the account was counted
+		attempt.accountLimiter.refund(attempt.account)
+	}
 }
 
 // throttleLogin logs the event and builds the 429. limitKey is the key of the limit that was hit.
@@ -188,6 +202,10 @@ func (t *throttleLogger) log(limit, limitKey, account, ip string) bool {
 		}
 		return false
 	}
-	t.logger.Warn().Str("limit", limit).Str("ip", ip).Str("email_hash", account[:emailHashLogLength]).Msg("login throttled")
+	event := t.logger.Warn().Str("limit", limit).Str("ip", ip)
+	if account != "" { // an address is throttled before the email is read
+		event = event.Str("email_hash", account[:emailHashLogLength])
+	}
+	event.Msg("login throttled")
 	return true
 }

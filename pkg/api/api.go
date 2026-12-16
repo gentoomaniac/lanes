@@ -93,6 +93,9 @@ type Server struct {
 	// hashSlots holds a token while a bcrypt hash or compare runs, see hash_slots.go.
 	hashSlots    chan struct{}
 	hashSlotWait time.Duration
+	// bodyReadTimeout and uploadReadTimeout are the absolute deadlines for reading request
+	// bodies, see wrap.
+	bodyReadTimeout, uploadReadTimeout time.Duration
 	// fileImports, fileImportStarts and fileImportDeadline limit the Trello export files that are
 	// imported or previewed within a request, see file_import_gate.go.
 	fileImports        *fileImportGate
@@ -218,6 +221,8 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		registrationsByAddress: newKeepingRateLimiter(lim.RegistrationsPerAddress, rateWindow),
 		hashSlots:              make(chan struct{}, lim.HashSlots),
 		hashSlotWait:           lim.HashSlotWait,
+		bodyReadTimeout:        lim.BodyReadTimeout,
+		uploadReadTimeout:      lim.UploadReadTimeout,
 		fileImports:            newFileImportGate(lim),
 		fileImportStarts:       newRateLimiter(lim.FileImportsPerUserPerHour, rateWindow),
 		fileImportDeadline:     lim.FileImportDeadline,
@@ -308,7 +313,7 @@ type handler func(w http.ResponseWriter, r *http.Request, me *user) error
 
 // routeOpen registers an endpoint that also serves logged-out visitors.
 func (s *Server) routeOpen(pattern string, h handler) {
-	s.handle(pattern, true, s.wrap(h, false, fixedLimit(maxBodyBytes)))
+	s.handle(pattern, true, s.wrap(h, false, fixedLimit(maxBodyBytes), s.bodyReadTimeout))
 }
 
 // routePublicRead registers a read-only endpoint of board content, which logged-out visitors may
@@ -324,12 +329,12 @@ func (s *Server) routePublicRead(pattern string, h handler) {
 		}
 		return h(w, r, me)
 	}
-	s.handle(pattern, true, s.wrap(limited, false, fixedLimit(maxBodyBytes)))
+	s.handle(pattern, true, s.wrap(limited, false, fixedLimit(maxBodyBytes), s.bodyReadTimeout))
 }
 
 // routeAuthed registers an endpoint that needs a logged-in user.
 func (s *Server) routeAuthed(pattern string, h handler) {
-	s.handle(pattern, false, s.wrap(h, true, fixedLimit(maxBodyBytes)))
+	s.handle(pattern, false, s.wrap(h, true, fixedLimit(maxBodyBytes), s.bodyReadTimeout))
 }
 
 // routeUpload registers a logged-in endpoint that takes a file upload, so its body may be as
@@ -339,13 +344,13 @@ func (s *Server) routeUpload(pattern string, h handler) {
 	s.handle(pattern, false, s.wrap(h, true, func(r *http.Request) (int64, error) {
 		maxFileBytes, err := s.maxUploadBytes(r.Context(), s.db)
 		return maxFileBytes + maxBodyBytes, err
-	}))
+	}, s.uploadReadTimeout))
 }
 
 // routeUploadUpTo is routeUpload for a file with its own fixed size limit; the body may exceed it
 // by maxBodyBytes for the rest of the form.
 func (s *Server) routeUploadUpTo(pattern string, h handler, maxFileBytes int64) {
-	s.handle(pattern, false, s.wrap(h, true, fixedLimit(maxFileBytes+maxBodyBytes)))
+	s.handle(pattern, false, s.wrap(h, true, fixedLimit(maxFileBytes+maxBodyBytes), s.uploadReadTimeout))
 }
 
 // handle registers the route and records it for the OpenAPI description. Every route goes
@@ -362,11 +367,15 @@ func fixedLimit(bytes int64) bodyLimit {
 	return func(*http.Request) (int64, error) { return bytes, nil }
 }
 
-func (s *Server) wrap(h handler, loginRequired bool, limit bodyLimit) http.HandlerFunc {
+// wrap serves h with a limit on the size of the request body and an absolute deadline for
+// receiving it: a client that sends its body slowly, or stops, is cut off after readTimeout
+// instead of holding the handler (the server itself has no read timeout, because event streams
+// live long). Requests without a body, such as the event stream, have no deadline.
+func (s *Server) wrap(h handler, loginRequired bool, limit bodyLimit, readTimeout time.Duration) http.HandlerFunc {
 	return withRequestLog(&log.Logger, s.metrics, func(w http.ResponseWriter, r *http.Request) {
 		maxBody, err := limit(r)
 		if err == nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+			r.Body = limitedBody(w, r, maxBody, readTimeout)
 			err = s.serve(w, r, h, loginRequired)
 		}
 		if err != nil {
