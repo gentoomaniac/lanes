@@ -27,6 +27,8 @@ type bot struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	AvatarColor string `json:"avatar_color"`
+	// AvatarURL is the uploaded icon; without one the UI draws a default from the colour.
+	AvatarURL *string `json:"avatar_url"`
 	// Disabled bots have no working tokens. DisabledByAdmin says an instance admin did it, so
 	// the owner cannot enable the bot again.
 	Disabled        bool      `json:"disabled"`
@@ -36,11 +38,12 @@ type bot struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-const botColumns = `id, name, avatar_color, deactivated, bot_admin_disabled, bot_owner_user_id, bot_owner_team_id, created_at`
+// botColumns is a var because the avatar URL is built by SQL; see avatarURLColumn.
+var botColumns = `id, name, avatar_color, ` + avatarURLColumn("") + `, deactivated, bot_admin_disabled, bot_owner_user_id, bot_owner_team_id, created_at`
 
 func scanBot(row pgx.Row) (bot, error) {
 	var b bot
-	err := row.Scan(&b.ID, &b.Name, &b.AvatarColor, &b.Disabled, &b.DisabledByAdmin, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedAt)
+	err := row.Scan(&b.ID, &b.Name, &b.AvatarColor, &b.AvatarURL, &b.Disabled, &b.DisabledByAdmin, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedAt)
 	return b, err
 }
 
@@ -49,6 +52,8 @@ func (s *Server) registerBotRoutes() {
 	s.routeAuthed("POST /api/bots", s.createBot)
 	s.routeAuthed("PATCH /api/bots/{id}", s.patchBot)
 	s.routeAuthed("DELETE /api/bots/{id}", s.deleteBot)
+	s.routeUploadUpTo("PUT /api/bots/{id}/avatar", s.uploadBotAvatar, maxAvatarUploadBytes)
+	s.routeAuthed("DELETE /api/bots/{id}/avatar", s.deleteBotAvatar)
 	s.routeAuthed("GET /api/bots/{id}/tokens", s.listBotTokens)
 	s.routeAuthed("POST /api/bots/{id}/tokens", s.createBotToken)
 	s.routeAuthed("DELETE /api/bots/{id}/tokens/{tokenId}", s.revokeBotToken)
@@ -442,6 +447,60 @@ func (s *Server) patchBot(w http.ResponseWriter, r *http.Request, me *user) erro
 	})
 	if err != nil {
 		return err
+	}
+	writeJSON(w, http.StatusOK, updated)
+	return nil
+}
+
+func (s *Server) uploadBotAvatar(w http.ResponseWriter, r *http.Request, me *user) error {
+	botID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	// Strangers must not spend a decoding slot or write a file; replaceBotAvatar checks again,
+	// since the rights may change while the body is read.
+	if err := s.manageBot(r, me, botID, func(pgx.Tx, bot) error { return nil }); err != nil {
+		return err
+	}
+	key, err := s.storeUploadedAvatar(w, r, me)
+	if err != nil {
+		return err
+	}
+	return s.replaceBotAvatar(w, r, me, botID, &key)
+}
+
+func (s *Server) deleteBotAvatar(w http.ResponseWriter, r *http.Request, me *user) error {
+	botID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	return s.replaceBotAvatar(w, r, me, botID, nil)
+}
+
+// replaceBotAvatar makes newKey (or none) the icon of the bot, for whoever manages it, and
+// answers with the bot. Like replaceAvatar it deletes the previous file once the change is
+// committed, and a new file whose change failed.
+func (s *Server) replaceBotAvatar(w http.ResponseWriter, r *http.Request, me *user, botID string, newKey *string) error {
+	var oldKey *string
+	var updated bot
+	err := s.manageBot(r, me, botID, func(tx pgx.Tx, b bot) error {
+		err := tx.QueryRow(r.Context(), `SELECT avatar_key FROM users WHERE id = $1`, b.ID).Scan(&oldKey)
+		if err != nil {
+			return err
+		}
+		updated, err = scanBot(tx.QueryRow(r.Context(),
+			`UPDATE users SET avatar_key = $2::text, avatar_updated_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
+			 WHERE id = $1 RETURNING `+botColumns, b.ID, newKey))
+		return err
+	})
+	if err != nil {
+		if newKey != nil {
+			s.removeFiles(r.Context(), []string{*newKey})
+		}
+		return err
+	}
+	if oldKey != nil {
+		s.removeFiles(r.Context(), []string{*oldKey})
 	}
 	writeJSON(w, http.StatusOK, updated)
 	return nil

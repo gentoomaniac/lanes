@@ -171,6 +171,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{id}` | bot accounts, see "Bot accounts": list my bots (`?team_id=` the team's, for its owners and admins) / create `{name, team_id?}` / rename or `{disabled}` / delete; login session only |
 | `GET/POST /api/bots/{id}/tokens`, `DELETE /api/bots/{id}/tokens/{tokenId}` | the bot's API tokens, same shape as `/api/me/tokens`; creating needs the password confirmed; login session only |
 | `PUT /api/me/avatar` / `DELETE /api/me/avatar` | upload (multipart `file`) or remove my avatar → user; see "Avatars" |
+| `PUT/DELETE /api/bots/{id}/avatar` | upload or remove a bot's icon → bot; same file rules as an avatar, for whoever manages the bot (the bot's person, a team bot's owners and admins); login session only |
 | `GET /api/users/{id}/avatar?v=` | the avatar PNG; 404 without one |
 | `GET /api/users?q=` | search users by name/email (for invites); bots are found too, with `is_bot` |
 | `GET /api/teams` / `POST /api/teams` | my teams / create `{name, description}` |
@@ -1893,6 +1894,15 @@ Built. Members upload a picture; everywhere a person is shown, the picture repla
   `Cache-Control: private, no-cache` and an `ETag` (the version), so the browser asks again on
   every use and gets a `304` after the access check: a viewer who lost access stops seeing the
   picture at once. `v` only makes a replaced picture a new URL. `404` without an avatar.
+- **Bot icons.** A bot is a `users` row, so its icon is its `avatar_key`, served at the same
+  `/api/users/{id}/avatar` with the same access rules. `PUT /api/bots/{id}/avatar` (multipart
+  `file`) and `DELETE /api/bots/{id}/avatar` answer the bot (which has `avatar_url` too) and run
+  through `manageBot`, so a team bot's icon is set by the team's owners and admins and anybody
+  else gets `404`. The upload is `storeUploadedAvatar`, the one the person's avatar uses: same
+  formats, size and decoding limits, and the same upload rate limit, counted for the person who
+  uploads. Instance admins can still remove it with `DELETE /api/admin/users/{id}/avatar`. A bot
+  without an icon gets a default drawn by the UI from the bot's `avatar_color` (see "Bot
+  avatars in the UI" below).
 - **JSON.** Every user shape has `avatar_url` next to `avatar_color`: the versioned path, or
   `null` without an avatar. It is built in SQL (`avatarURLColumn`).
 - **Frontend.** One `Avatar` component (`size`: sm 24 px, md 32 px, lg 48 px) shows the image
