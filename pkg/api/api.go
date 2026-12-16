@@ -93,6 +93,11 @@ type Server struct {
 	// hashSlots holds a token while a bcrypt hash or compare runs, see hash_slots.go.
 	hashSlots    chan struct{}
 	hashSlotWait time.Duration
+	// fileImports, fileImportStarts and fileImportDeadline limit the Trello export files that are
+	// imported or previewed within a request, see file_import_gate.go.
+	fileImports        *fileImportGate
+	fileImportStarts   *rateLimiter
+	fileImportDeadline time.Duration
 	// avatarSlots limits the pictures decoded at once, avatarLimit how often one user uploads.
 	avatarSlots    chan struct{}
 	avatarSlotWait time.Duration
@@ -213,6 +218,9 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		registrationsByAddress: newKeepingRateLimiter(lim.RegistrationsPerAddress, rateWindow),
 		hashSlots:              make(chan struct{}, lim.HashSlots),
 		hashSlotWait:           lim.HashSlotWait,
+		fileImports:            newFileImportGate(lim),
+		fileImportStarts:       newRateLimiter(lim.FileImportsPerUserPerHour, rateWindow),
+		fileImportDeadline:     lim.FileImportDeadline,
 		avatarSlots:            make(chan struct{}, maxConcurrentAvatarUploads),
 		avatarSlotWait:         avatarSlotWait,
 		avatarLimit:            newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),
