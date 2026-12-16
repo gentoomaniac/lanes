@@ -2751,6 +2751,9 @@ are the normal ones.
   context only closes the client's connection while Postgres runs on and holds the share lock. The answer is
   read with the request's own context, so a copy that committed just before the deadline still answers. A
   card copy is one card; a user may make 200 per hour (`429`, `limits.CardCopiesPerUserPerHour`).
+- **MCP.** `create_board` takes `template` (a board id or title) and `keep_due_dates`, `create_card` takes
+  `template_card`, `update_board` and `update_card` take `is_template`, and `list_boards` marks templates
+  (`template`), which the client reads from the `templates` group of the listing.
 - **Activity.** The new board records `board_created_from_template` with no data. Neither the
   title nor the id of the template is recorded, on purpose: the entry is read by whoever may see the new
   board's activity, who may not read the template, the data is returned as stored, and the id of a `world`
