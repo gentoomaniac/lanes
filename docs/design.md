@@ -1160,7 +1160,7 @@ Decisions:
   because the check at the top of the handler ran before the body was read.
 - `REGISTRATION_OPEN=false` stays as an alias of `REGISTRATION_MODE=admin`.
 - Frontend: "Server settings" (`/admin`, avatar menu, instance admins) opens on the Overview
-  tab (user, 2026-12-16: "Overview should be the first tab"), then General (registration mode,
+  page (user, 2026-12-16: "Overview should be the first tab"), then General (registration mode,
   upload limit and the other server settings), Email, Single sign-on, Users, Boards, Link types
   and Audit log. Invite links sit in the Users tab next to "Create a user", since they are the
   other way to make an account (user, 2026-12-16). A link is for the whole server or one of the
@@ -3559,19 +3559,27 @@ Asked for by the user on 2026-12-15 (a screenshot of a settings sidebar with "Pe
 and "Workspace" sections): `/settings/...` pages replace the profile dialog and the team page.
 Built; sections of features that do not exist are not offered.
 
-- **Layout** (`web/src/pages/settings/`). `SettingsLayout` is a left sidebar (`<nav aria-label=
-  "Settings">`, one `<section>` per group, the current page marked with `aria-current="page"`)
-  beside the page. Up to 640 px the sidebar is hidden behind a button that names the current page
-  ("Personal settings: Profile") and closes again when a page is picked. The groups come from
-  `settingsSections` (`sections.ts`, unit-tested): "Personal settings", one group per team the user
-  is in (named like the team), and for instance admins "Administration" with a link to the server
-  settings (`/admin`, which keeps its own tabs). Every page has its own address, so back and
-  forward work. A close button (top right, "Close settings") leads back to the last page outside
-  `/settings` (user, 2026-12-16: "a close button to get back to where you were"), however many
+- **Layout** (`web/src/pages/settings/`). `SettingsShell` is the one frame of every settings page
+  (personal, team and server settings; user, 2026-12-16: "styled like the server settings
+  or the user settings"): a left sidebar (`<nav aria-label="Settings">`, one `<section>` per
+  group, the current page marked with `aria-current="page"`) beside the page, and a close button
+  top right. Up to 640 px the sidebar is hidden behind a button that names the current page
+  ("Personal settings: Profile") and closes again when a page is picked; Escape closes the open
+  menu. The shell takes the groups, the close target and its label; `SettingsLayout` (the
+  `/settings` pages) and `AdminPage` (`/admin`) fill it. The personal groups come from `settingsSections` (`sections.ts`, unit-tested):
+  "Personal settings", one group per team the user is in (named like the team), and for instance
+  admins "Administration" with a link to the server settings. Every page has its own address, so
+  back and forward work. The close button of `/settings` and `/admin` ("Close settings", "Close
+  server settings"; user, 2026-12-16: "a close button to get back to where you were", and "server
+  settings are missing the close button") leads back to the last page outside them, however many
   settings pages were opened in between. `returnPath.ts` remembers only the path of pages worth
-  reopening (home, a board or card, admin, the Trello import), never a query or hash: the Trello
+  reopening (home, a board or card, the Trello import), never a query or hash: the Trello
   connect page carries its token in the hash, and `/t/<id>` only redirects back into settings. It
   lives in sessionStorage, so a reload keeps it; without one it is the board list.
+- **Server settings** (`/admin`, instance admins). One sidebar group "Server settings" with a
+  page per route: `/admin/overview` (`/admin` redirects here), `general`, `email`, `sso`, `users`,
+  `boards`, `link-types` and `audit-log` (`adminSections`). They were segmented tabs on one
+  page before; the page's name is the h1 of each.
 - **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password, storage;
   the OIDC link returns here), `/settings/activity` (the changes I made, `GET /api/me/activity`,
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),

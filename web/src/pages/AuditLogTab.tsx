@@ -63,7 +63,6 @@ export function AuditLogTab() {
 
   return (
     <section className="admin-section admin-boards-section stack">
-      <h2>Audit log</h2>
       <p className="hint">Security events, admin actions and every setting change, with the old and the new value. Secrets are never recorded.</p>
       <div className="invite-form board-filters">
         <label>

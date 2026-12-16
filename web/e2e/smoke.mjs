@@ -2340,14 +2340,14 @@ try {
   // The viewport change reloads the page; the locator waits for the button and clicks again if it is gone.
   await page.locator(".topbar .avatar-button").click();
   await clickText(".popover .menu-item", "Server settings");
-  await page.waitForSelector(".admin-tabs");
-  await clickText(".admin-tabs button", "Link types");
+  await page.waitForSelector(".settings-nav");
+  await goToSettingsPage("/admin/link-types");
   await page.waitForSelector(".link-type-row");
   if ((await page.$$(".link-type-row")).length !== 3) problems.push("link types: the seeded types are not listed");
   await shot("05i-link-types-light");
 
   step("single sign-on tab: the setup guides");
-  await clickText(".admin-tabs button", "Single sign-on");
+  await goToSettingsPage("/admin/sso");
   await page.waitForSelector(".setup-guide");
   const guideCount = (await page.$$(".setup-guide")).length;
   if (guideCount !== 3) problems.push(`single sign-on tab: ${guideCount} setup guides, want 3`);
@@ -2396,7 +2396,7 @@ try {
   await clickText(".popover .menu-item", "Server settings");
   // The server settings open on the Overview.
   await page.waitForSelector(".overview-list");
-  await clickText(".admin-tabs button", "General");
+  await goToSettingsPage("/admin/general");
   await page.waitForSelector(".mode-option");
   await shot("05g-admin-general-light");
   await page.setViewport({ width: 1280, height: 1400 });
@@ -2409,10 +2409,10 @@ try {
   await page.select('select[aria-label="Preset theme"]', "ocean");
   await waitForTopbar("rgb(15, 61, 76)");
   if ((await api("/admin/settings")).default_color_theme !== "ocean") problems.push("admin: the default colour theme was not saved");
-  await clickText(".admin-tabs button", "Overview");
+  await goToSettingsPage("/admin/overview");
   await page.waitForSelector(".overview-list");
   if (!(await page.$eval(".overview-list", (el) => el.textContent)).includes("deactivated")) problems.push("admin: the overview does not show the users");
-  await clickText(".admin-tabs button", "Users");
+  await goToSettingsPage("/admin/users");
   await page.waitForSelector(".invite-form select");
   await page.select(".invite-form select", (await api("/teams"))[0].id);
   await clickText(".invite-form button", "Create link");
@@ -2443,14 +2443,14 @@ try {
   if (!invitedTeams.some((team) => team.name === "Platform")) problems.push("the invited user did not join the team");
   await apiSend("POST", "/boards", { title: "Ines private plans" }, invitedPage);
   await invited.close();
-  await clickText(".admin-tabs button", "General");
+  await goToSettingsPage("/admin/general");
   await page.waitForSelector('select[aria-label="Preset theme"]');
   await page.select('select[aria-label="Preset theme"]', "");
   await sleep(500);
   if ((await api("/admin/settings")).default_color_theme !== "") problems.push("admin: the default colour theme was not reset");
 
   step("admin creates a user who must change the password");
-  await clickText(".admin-tabs button", "Users");
+  await goToSettingsPage("/admin/users");
   await page.waitForSelector(".user-row");
   await page.type('.invite-form input:not([type])', "Carl Created");
   await page.type('.invite-form input[type="email"]', `created-${unique}@example.com`);
@@ -2475,7 +2475,7 @@ try {
   await created.close();
 
   step("admin email settings and the password reset pages");
-  await clickText(".admin-tabs button", "Email");
+  await goToSettingsPage("/admin/email");
   await page.waitForSelector('input[placeholder="smtp.example.com"]');
   await shot("05m-admin-email-light");
   const forgotPage = await browser.newPage();
@@ -2494,7 +2494,7 @@ try {
   step("admin single sign-on settings: providers fixed by the environment, the secret is write-only");
   // The stack sets the providers in the environment (see run.sh), so their fields are fixed; only
   // the generic provider's secret is stored here.
-  await clickText(".admin-tabs button", "Single sign-on");
+  await goToSettingsPage("/admin/sso");
   await page.waitForSelector(".admin-section");
   if ((await page.$$(".admin-section")).length !== 3) problems.push("single sign-on tab: want a form for each of the three providers");
   if (!(await page.$eval('input[placeholder="https://id.example.com/realms/main"]', (el) => el.disabled))) problems.push("single sign-on tab: the issuer from the environment can be edited");
@@ -2509,18 +2509,24 @@ try {
 
   step("admin audit log tab lists the setting changes, without secrets");
   await page.goto(`${baseUrl}/admin`);
-  await page.waitForSelector(".admin-tabs");
-  await clickText(".admin-tabs button", "Audit log");
+  await page.waitForSelector(".settings-nav");
+  await goToSettingsPage("/admin/audit-log");
   await page.waitForSelector(".admin-audit tbody tr");
   const auditText = await page.$eval(".admin-audit tbody", (el) => el.textContent);
   if (!auditText.includes("setting.changed") || !auditText.includes("oidc_client_secret")) problems.push("audit log: the tab does not list the recent setting changes");
   if (auditText.includes("e2e-secret")) problems.push("audit log: a secret is shown");
   await shot("05t-admin-audit-light");
 
+  step("server settings: /admin opens the overview, the close button leaves them");
+  await page.goto(`${baseUrl}/admin`);
+  await page.waitForFunction(() => location.pathname === "/admin/overview");
+  await page.click(".settings-close");
+  await page.waitForFunction(() => !location.pathname.startsWith("/admin"));
+
   step("admin boards tab: find a board, archive and restore it, join it");
   await page.goto(`${baseUrl}/admin`);
-  await page.waitForSelector(".admin-tabs");
-  await clickText(".admin-tabs button", "Boards");
+  await page.waitForSelector(".settings-nav");
+  await goToSettingsPage("/admin/boards");
   await page.waitForSelector(".admin-boards tbody tr");
   await filterBoardsByUser("Ines", "05r-admin-boards-picker-light");
   await shot("05p-admin-boards-light");
@@ -2655,8 +2661,8 @@ try {
     });
   }, email);
   await adminPage.goto(`${baseUrl}/admin`);
-  await adminPage.waitForSelector(".admin-tabs");
-  await clickText(".admin-tabs button", "Email", adminPage);
+  await adminPage.waitForSelector(".settings-nav");
+  await goToSettingsPage("/admin/email", adminPage);
   await adminPage.waitForSelector('input[placeholder="smtp.example.com"]');
   await adminPage.type('input[placeholder="smtp.example.com"]', "smtp.example.com");
   await clickText("form .button.primary", "Save", adminPage);
@@ -2876,12 +2882,12 @@ try {
   previewSite.close();
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".overview-list");
-  await clickText(".admin-tabs button", "General");
+  await goToSettingsPage("/admin/general");
   await page.waitForSelector(".mode-option");
-  await clickText(".admin-tabs button", "Users");
+  await goToSettingsPage("/admin/users");
   await page.waitForSelector(".user-row");
   await shot("11-admin-users-phone");
-  await clickText(".admin-tabs button", "Boards");
+  await goToSettingsPage("/admin/boards");
   await page.waitForSelector(".admin-boards tbody tr");
   await filterBoardsByUser("Ines", "11c-admin-boards-picker-phone");
   await shot("11b-admin-boards-phone");
@@ -2890,23 +2896,23 @@ try {
   step("server settings in dark");
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".overview-list");
-  await clickText(".admin-tabs button", "General");
+  await goToSettingsPage("/admin/general");
   await page.waitForSelector(".mode-option");
   await shot("08c-admin-general-dark");
   await page.setViewport({ width: 1280, height: 1400 });
   await page.screenshot({ path: `${shotsDir}/08c-admin-general-build-dark.png` });
   await page.setViewport({ width: 1280, height: 800 });
-  await clickText(".admin-tabs button", "Users");
+  await goToSettingsPage("/admin/users");
   await page.waitForSelector(".user-row");
   await shot("08d-admin-users-dark");
-  await clickText(".admin-tabs button", "Boards");
+  await goToSettingsPage("/admin/boards");
   await page.waitForSelector(".admin-boards tbody tr");
   await filterBoardsByUser("Ines", "08h-admin-boards-picker-dark");
   await shot("08g-admin-boards-dark");
-  await clickText(".admin-tabs button", "Users");
+  await goToSettingsPage("/admin/users");
   await page.waitForSelector(".member-row");
   await shot("08e-admin-invites-dark");
-  await clickText(".admin-tabs button", "Link types");
+  await goToSettingsPage("/admin/link-types");
   await page.waitForSelector(".link-type-row");
   await shot("08f-admin-link-types-dark");
 
