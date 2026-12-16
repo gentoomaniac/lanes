@@ -7,10 +7,10 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    channel/thread history loader, member rows with the bot badge everywhere, a shared user
    search with stale-answer guard, one activity feed, one chat ref resolver, one copy button
    that works over HTTP, one admin cursor listing.
-2. **History follow-ups** (Sol history review): card and team PATCH answers built inside the
-   checked transaction; async UI guards (CardModal answer for another card, chat event fetch
-   order, loadError reset); UUID case via one ParseID (self-removal with an upper-case id gets
-   403); legacy comment paging with a deleted anchor; archived cards' `watching`.
+2. **Parse the last raw request ids** (Opus review, 2026-12-16): the board create
+   `owner_team_id`, the Trello import's mapped user ids and team id, and mentioned user ids from
+   comment text still reach the code unparsed (tx_plan lower-cases them for the lock order).
+   Parse them with parseID where they enter, then drop `lowerAll` in tx_plan.
 
 ## Later
 
