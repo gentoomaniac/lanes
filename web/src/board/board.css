@@ -311,6 +311,7 @@
 
 /* Card fronts */
 .card-front {
+  position: relative;
   background: var(--card-bg);
   border-radius: 8px;
   box-shadow: var(--shadow);

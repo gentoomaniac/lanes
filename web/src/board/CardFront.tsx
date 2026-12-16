@@ -2,20 +2,43 @@ import { Draggable } from "@hello-pangea/dnd";
 import { useLocation, useNavigate } from "react-router";
 import { AvatarStack } from "../components/Avatar";
 import { Icon } from "../components/Icon";
-import type { CardSummary } from "../types";
+import { ReactionBar } from "../reactions/ReactionBar";
+import type { CardSummary, Reaction } from "../types";
 import { useBoard } from "./BoardContext";
 import { colorValue } from "./colors";
 import { dueState, formatDate } from "./dates";
 import { LinkPreview } from "./LinkPreview";
+import { toReactionCounts } from "./model";
 
 export function CardFront({ card, index }: { card: CardSummary; index: number }) {
-  const { view, canEdit, isFiltering } = useBoard();
+  const { view, setView, canEdit, isFiltering, showError } = useBoard();
   const navigate = useNavigate();
   const { search } = useLocation();
   // The URL query holds the filter, which has to survive opening a card.
   const openCard = () => navigate({ pathname: `/b/${view.board.id}/c/${card.id}`, search });
   const labels = view.labels.filter((label) => card.label_ids.includes(label.id));
   const members = view.members.filter((member) => card.member_ids.includes(member.user_id));
+  // The board knows how many people reacted, not who; the bar shows what it has.
+  const reactions: Reaction[] = (card.reactions ?? []).map((reaction) => ({ ...reaction, users: [] }));
+  const setReactions = (changed: Reaction[]) =>
+    setView((current) => ({
+      ...current,
+      cards: current.cards.map((existing) => (existing.id === card.id ? { ...existing, reactions: toReactionCounts(changed) } : existing)),
+    }));
+  // Without reactions the "+" is the last item of the meta row (a row of its own when there is
+  // none), so that it does not make every card taller on a touch screen.
+  const isInFooter = reactions.length === 0;
+  // What happens in the bar must neither open the card nor start a drag.
+  const reactionBar = (reactions.length > 0 || canEdit) && (
+    <div
+      className="card-front-reactions"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <ReactionBar path={`/cards/${card.id}`} reactions={reactions} canReact={canEdit} onChange={setReactions} onError={showError} isOnCardFront />
+    </div>
+  );
   const isChecklistDone = card.checklist_total > 0 && card.checklist_done === card.checklist_total;
 
   return (
@@ -95,7 +118,9 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
                   <AvatarStack people={members} size="sm" max={3} />
                 </span>
               )}
+              {isInFooter && reactionBar}
             </div>
+            {!isInFooter && reactionBar}
           </div>
         </div>
       )}

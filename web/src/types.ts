@@ -177,6 +177,8 @@ export interface CardSummary {
   link_count: number;
   /** The first preview of the addresses in the title and description, once fetched. */
   link_preview: LinkPreview | null;
+  /** The emoji on the card; the card detail names the people too. Missing on boards that an earlier build saved for offline reading. */
+  reactions?: ReactionCount[];
   /** The user watches this card itself. */
   watching: boolean;
   updated_at: string;
@@ -210,11 +212,15 @@ export interface Checklist {
   items: ChecklistItem[];
 }
 
-/** The people who reacted to an item with one emoji; `mine` says whether the user is one of them. */
-export interface Reaction {
+/** How many people reacted to an item with one emoji; `mine` says whether the user is one of them. */
+export interface ReactionCount {
   emoji: string;
   count: number;
   mine: boolean;
+}
+
+/** A reaction with the first few people behind it. */
+export interface Reaction extends ReactionCount {
   users: { id: string; name: string }[];
 }
 

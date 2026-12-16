@@ -1666,6 +1666,47 @@ try {
   await otherPage.keyboard.press("Escape");
   await otherPage.waitForSelector(".card-dialog", { hidden: true });
 
+  // The board's card shows the card's chips and adds a reaction from its "+", without opening the card.
+  const onTile = ".card-front .reaction-bar";
+  const reactTile = () => page.evaluateHandle(() => [...document.querySelectorAll(".card-front")].find((el) => el.textContent.includes("React to me")));
+  await chip(page, onTile, "❤️ 1");
+  await chip(otherPage, onTile, "❤️ 1");
+  const tile = (await reactTile()).asElement();
+  await tile.hover();
+  await (await tile.$('[aria-label="Add reaction"]')).click();
+  await page.waitForSelector(".emoji-picker .emoji-list section");
+  await page.click('.emoji-curated [aria-label="thumbs up"]');
+  await page.waitForSelector(".emoji-picker", { hidden: true });
+  await chip(page, onTile, "👍 1");
+  await chip(otherPage, onTile, "👍 1");
+  if ((await page.$(".card-dialog")) || page.url().includes("/c/")) problems.push("board reactions: adding a reaction from the card on the board opened the card");
+  const label = await tile.$eval(".reaction-chip.mine", (el) => el.getAttribute("aria-label"));
+  if (!label.startsWith("React with ") || !label.endsWith("1 person, including you")) problems.push(`board reactions: unexpected chip label "${label}"`);
+  await tile.hover();
+  await shot("21-board-reactions-light");
+  // On a phone (hover: none) the "+" is always there and must not cover the title, cover or labels.
+  const richCard = await apiSend("POST", `/lists/${lists[0].id}/cards`, { title: "A rather long title that wraps onto a second and a third line on a phone screen" });
+  await apiSend("PATCH", `/cards/${richCard.id}`, { cover_color: "green" });
+  const [firstLabel] = (await api(`/boards/${boardId}`)).labels;
+  if (firstLabel) await apiSend("PUT", `/cards/${richCard.id}/labels/${firstLabel.id}`, {});
+  await closeChat(page);
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.reload();
+  await page.waitForSelector(".card-front .reaction-add");
+  await chip(page, onTile, "❤️ 1");
+  await page.screenshot({ path: `${shotsDir}/21b-board-reactions-phone.png` });
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.reload();
+  await page.waitForSelector(".card-front");
+  await openChat(page);
+  for (const emojiName of ["👍 1", "❤️ 1"]) {
+    const toggled = await page.evaluateHandle((text) => [...document.querySelectorAll(".card-front .reaction-chip")].find((el) => el.textContent.replace(/\s+/g, " ").trim() === text), emojiName);
+    await toggled.asElement().click();
+  }
+  await noChip(page, onTile);
+  await noChip(otherPage, onTile);
+  if ((await page.$(".card-dialog")) || page.url().includes("/c/")) problems.push("board reactions: a chip on the card on the board opened the card");
+
   // A chat message: the first user reacts to the first message, the second sees and removes it.
   const onMessage = ".chat-message .reaction-bar";
   await openChat(page);

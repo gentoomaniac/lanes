@@ -1831,7 +1831,12 @@ Emoji reactions to cards, card comments and chat messages (user, 2026-12-16).
   names**, so a board of many cards stays small; the names stay in the card detail, which keeps
   its own `reactions` with users. `queryCards` builds them in the summary's own query (a grouped
   subselect per card, no extra round trip), so they have the summaries' read rule: the callers
-  have checked the board. `mine` is false for logged-out readers.
+  have checked the board. `mine` is false for logged-out readers. The board tile (`CardFront`)
+  shows them as small chips under the card's meta data, with a "+" that opens the emoji picker
+  anchored on the tile, so editors react without opening the card (details under "Frontend").
+  A change made in this tab applies the `PUT`/`DELETE` answer to the board's card at once (the
+  stream does not echo a tab's own events); other tabs refetch the board on the `card.detail`
+  event like for any card change.
 - **Live.** A card or comment reaction sends `card.detail` with the card id on the board's
   stream (so only streams with access to the board get it, rechecked per event as for any board
   event); a chat reaction sends `message.updated` for the message, which the chat streams
@@ -1856,7 +1861,20 @@ Emoji reactions to cards, card comments and chat messages (user, 2026-12-16).
   (`aria-disabled`); offline the board context turns `canEdit` off, so the same holds there. In
   comments and chat the button shows on hover or focus (always on touch screens) until the
   item has a reaction. The chat thread view replaces the message in place instead of
-  refetching, so the optimistic chip is not overwritten by an older answer.
+  refetching, so the optimistic chip is not overwritten by an older answer. On a board's card
+  `ReactionBar` runs with `isOnCardFront`: smaller chips without reactor names (the tooltip says
+  "3 people reacted with 👍", the accessible name "React with 👍, 3 people, including you"),
+  errors as the board's toast, and the "+" shown while the tile is hovered or has focus (always
+  on touch screens, `hover: none`) and hidden once the card holds 20 emoji. A card without
+  reactions has no row of chips: its "+" sits at the right end of the tile's meta row (eye,
+  counts, due date, members; a row of its own when the tile has none), so it neither covers the
+  title, cover or labels nor makes the tile taller on a touch screen; on pointer devices it
+  floats in the tile's corner while the tile is hovered or focused. The "+" of a card without reactions stays in the tab order (it becomes
+  visible when it gets focus, like the tile's own focus ring) so keyboard users can reach it; the
+  card dialog is the other way. Viewers, readers and logged-out
+  visitors see the chips read-only. The wrapper around the bar stops click, key and pointer-down
+  events (also those of the picker, which bubble through the React tree), so the card dialog does
+  not open; the drag library ignores buttons and inputs, so no drag starts there either.
 - **MCP.** The `react` tool adds or removes a reaction on a card, comment or chat message (the
   caller's token decides, as everywhere); `get_card` lists the reactions of the card and its
   comments (docs/mcp.md).
