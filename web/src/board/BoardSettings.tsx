@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { BotBadge } from "../components/BotBadge";
+import { MemberIdentity } from "../components/MemberIdentity";
 import { Link, useNavigate } from "react-router";
 import { api } from "../api";
-import { Avatar } from "../components/Avatar";
 import { BackgroundPicker } from "../components/BackgroundPicker";
 import { useConfirm } from "../components/Confirm";
 import { ConfirmVisibilityDialog } from "../components/ConfirmVisibilityDialog";
@@ -262,14 +261,10 @@ export function BoardSettings({ section, onClose }: { section?: "people"; onClos
           <ul className="member-list">
             {view.members.map((member) => (
               <li key={member.user_id} className="member-row">
-                <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" bot={member.bot} />
-                <span className="member-name">
-                  {member.name}
-                  {member.user_id === user?.id && " (you)"}
-                  {member.is_bot && <BotBadge owner={member.bot_owner} kind={member.bot_owner_kind} />}
+                <MemberIdentity person={member} avatarSize="sm" isSelf={member.user_id === user?.id} nameClassName="member-name">
                   {member.source === "team" && <span className="hint"> via team</span>}
                   {member.source === "board" && member.explicit_role !== member.role && <span className="hint"> {member.role} via team</span>}
-                </span>
+                </MemberIdentity>
                 {canEdit && member.source === "board" ? (
                   <select aria-label={`Role of ${member.name}`} value={member.explicit_role ?? member.role} onChange={(e) => void changeRole(member.user_id, e.target.value)}>
                     {ROLES.map((role) => (

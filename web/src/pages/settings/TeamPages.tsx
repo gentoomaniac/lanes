@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, Outlet, useNavigate, useOutletContext, useParams } from "react-router";
 import { api, errorMessage } from "../../api";
-import { Avatar } from "../../components/Avatar";
 import { BoardTiles } from "../../components/BoardTiles";
-import { BotBadge } from "../../components/BotBadge";
+import { MemberIdentity } from "../../components/MemberIdentity";
 import { BotsSection } from "../../components/BotsSection";
 import { useConfirm } from "../../components/Confirm";
 import { CreateBoardDialog } from "../../components/CreateBoardDialog";
@@ -147,12 +146,7 @@ export function TeamMembersPage() {
       <ul className="member-list">
         {members.map((member) => (
           <li key={member.user_id} className="member-row">
-            <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} bot={member.bot} />
-            <span className="member-name">
-              {member.name}
-              {member.user_id === user.id && " (you)"}
-              {member.is_bot ? <BotBadge owner={member.bot_owner} kind={member.bot_owner_kind} /> : <span className="hint"> {member.email}</span>}
-            </span>
+            <MemberIdentity person={member} isSelf={member.user_id === user.id} showEmail nameClassName="member-name" />
             {canManageMember(team.my_role, member) && !member.is_bot ? (
               <select
                 aria-label={`Role of ${member.name}`}

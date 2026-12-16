@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Avatar } from "../components/Avatar";
+import { MemberIdentity } from "../components/MemberIdentity";
 import { Icon } from "../components/Icon";
 import { Popover } from "../components/Popover";
 import { useShortcut } from "../components/useShortcut";
@@ -71,7 +71,7 @@ export function BoardFilter() {
                 .map((member) => (
                   <label key={member.user_id} className="picker-row">
                     <input type="checkbox" checked={filter.members.includes(member.user_id)} onChange={() => setFilter({ ...filter, members: toggled(filter.members, member.user_id) })} />
-                    <Avatar name={member.name} color={member.avatar_color} url={member.avatar_url} size="sm" bot={member.bot} /> {member.name}
+                    <MemberIdentity person={member} avatarSize="sm" />
                   </label>
                 ))}
             </fieldset>
