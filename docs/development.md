@@ -35,7 +35,10 @@ whose id is, or else contains, one of the comma separated words. A step builds o
 a selected one needs run first and are marked "(needed by a selected step)" in the output.
 `node web/e2e/smoke.mjs --list` prints the ids with their needs. A new step goes into
 `steps/index.mjs` at the place where it runs, with the ids of the steps it relies on; the first
-failing step ends the run.
+failing step ends the run, and its problems start with its id. Steps wait for what they expect
+(`waitForText`, `waitForApi`, `waitUntil`, `settle` before a screenshot, see `lib.mjs`) and do not
+sleep; the few `sleep`s left say in a comment why nothing can be waited for. Console errors a
+step provokes on purpose are declared with its `expects` option or `expectErrorsDuring`.
 CI runs a shorter script, `web/e2e/ci-smoke.mjs` (register, log in, board, list, card), in the `smoke` job
 of `tests.yaml`; against any running Lanes: `BASE_URL=... CHROME=... node web/e2e/ci-smoke.mjs`.
 `make readme-shots` reuses that stack (`web/e2e/run.sh` with `E2E_SCRIPT=readme-shots.mjs`): the
