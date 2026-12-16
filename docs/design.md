@@ -3285,9 +3285,16 @@ without a connection. Offline, nothing can be changed, and nothing is queued for
   until the connection is back and the request works. The mark is in `localStorage`, told to the
   other tabs (BroadcastChannel and the `storage` event: they log out at once) and kept by the
   worker with its identity. Meanwhile the app acts as logged out (no `/me`, the login page),
-  `api.ts` sends nothing but the logout request, and the worker answers every same-origin request
-  with a 401 except the files of the app shell, the health probe and the logout request (a
-  navigation gets the shell, which shows the login page). That also holds for a request that
+  `api.ts` sends nothing but the logout request and the public `GET /api/auth/registration`, and
+  the worker answers every same-origin request with a 401 except the files of the app shell, the
+  health probe, the registration info and the logout request (a navigation gets the shell, which
+  shows the login page). The registration info is sent without the session cookie (`credentials:
+  "omit"`), and the worker does not forward the page's request but fetches the canonical address
+  itself, without credentials, query or other headers, so that no request of the page (typed or
+  from the console) brings the session to the server, which would count it as activity of the user
+  who is logging out. It is let through because the login page reads it
+  once when it shows, which is right after the logout: without it the page lost its provider
+  buttons and the "Forgot password?" link until the next reload. That also holds for a request that
   bypasses the app, like a typed API address, however `/api` is spelled: the worker matches on
   the path as the server sees it (escapes decoded, `//` and dot segments folded), also for the
   allowlist of what is saved.

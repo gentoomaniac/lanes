@@ -44,6 +44,12 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
 
 const OFFLINE_MESSAGE = "You're offline. Changes are off until you're back online.";
 const LOGGING_OUT_MESSAGE = "Finishing the logout. Try again in a moment.";
+/**
+ * The one read that carries nothing of a user and that the login page needs right after a logout:
+ * it stays allowed while a logout is pending. It is sent without the session cookie, so that the
+ * server cannot count it as activity of a user who is logging out.
+ */
+const PUBLIC_PATH = "/auth/registration";
 
 /**
  * A 401 may be a request that left with the old cookie while another tab confirmed the password
@@ -71,10 +77,12 @@ async function send<T>(method: Method, path: string, body?: unknown): Promise<T>
   // The UI is read-only offline; this catches a write that raced the switch.
   if (method !== "GET" && isOffline()) throw new ApiError(0, OFFLINE_MESSAGE);
   // Nothing authenticated goes out between a logout that did not reach the server and its end.
-  if (isLogoutPending() && path !== "/auth/logout") throw new ApiError(0, LOGGING_OUT_MESSAGE);
+  const isPublicRead = method === "GET" && path === PUBLIC_PATH;
+  if (isLogoutPending() && path !== "/auth/logout" && !isPublicRead) throw new ApiError(0, LOGGING_OUT_MESSAGE);
   const result = await fromFetch<T>(() =>
     fetch("/api" + path, {
       method,
+      credentials: isPublicRead ? "omit" : "same-origin",
       headers: {
         "X-Requested-With": "lanes",
         "X-Client-Id": clientId,
