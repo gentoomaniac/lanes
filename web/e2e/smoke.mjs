@@ -1467,7 +1467,12 @@ try {
   if (!new URL(page.url()).pathname.startsWith(`/b/${boardId}/c/`)) problems.push("workspace: a row did not open its card");
   await page.goto(`${baseUrl}/cards?view=calendar`);
   await page.waitForSelector(".cards-page .calendar-grid");
-  if (!(await page.$(`.calendar-day[data-day="${localKey(dueOn(11))}"] .calendar-card`))) problems.push("workspace: the calendar lacks the card on its due day");
+  // The workspace calendar fetches its cards after the grid is drawn, so wait for the chip.
+  try {
+    await page.waitForSelector(`.calendar-day[data-day="${localKey(dueOn(11))}"] .calendar-card`, { timeout: 5000 });
+  } catch {
+    problems.push("workspace: the calendar lacks the card on its due day");
+  }
   await shot("05i-workspace-calendar");
   await dropChipOnDay(page, plannedCard.title, localKey(dueOn(12)));
   await waitForDue(dueOn(12), "dragging a card in the workspace calendar");
