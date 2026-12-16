@@ -293,3 +293,9 @@
    user is a member of, by scope (all, personal, a team) and "only assigned to me", backed by
    `GET /api/me/cards`; the MCP server gains `list_due_cards`. Reviewed by Sonnet (two rounds)
    and GPT 6.1 Sol.
+62. **Personal notifications** (2026-12-16, the user's card: "They list all the things that concern
+   me ... everything that could be browser notifications or push notifications"). A notifications
+   page (Settings, Notifications; "View all" in the bell) lists everything by day with filters and
+   read marks. Chat messages now become notifications for readers who opted in (one switch with
+   the desktop popup, off by default), so every desktop notification is in the list; reading a
+   channel marks its entries read. Reviewed by Sonnet (three rounds) and GPT 6.1 Sol.
