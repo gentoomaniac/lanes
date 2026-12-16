@@ -340,6 +340,8 @@ export interface Attachment {
   size_bytes: number;
   uploaded_by: string | null;
   created_at: string;
+  /** The uploader deleted the file: only the name and type are left, shown as a placeholder. */
+  is_deleted: boolean;
 }
 
 export interface CardDetail extends CardSummary {

@@ -12,6 +12,7 @@ const file = (filename: string, content_type: string): Attachment => ({
   size_bytes: 1,
   uploaded_by: null,
   created_at: "2026-12-16T00:00:00Z",
+  is_deleted: false,
 });
 
 test("an image is shown inline, any other file is a link", () => {

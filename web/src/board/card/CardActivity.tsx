@@ -85,9 +85,10 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
       afterDelete();
     });
 
-  const withoutFile = (item: ActivityItem, attachment: Attachment) => {
-    const without = (files: Attachment[]) => files.filter((file) => file.id !== attachment.id);
-    setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, attachments: without(existing.attachments) } : existing)));
+  /** A deleted file stays in the comment as a placeholder. */
+  const withDeletedFile = (item: ActivityItem, attachment: Attachment) => {
+    const deleted = (files: Attachment[]) => files.map((file) => (file.id === attachment.id ? { ...file, is_deleted: true, size_bytes: 0 } : file));
+    setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, attachments: deleted(existing.attachments) } : existing)));
   };
 
   const addAfterUploads = newDrafts.uploads.afterUploads(() => {
@@ -162,7 +163,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
                   }}
                   onCancel={() => setEditingId(null)}
                   removeFile={(file, afterDelete) => void removeFile(file, afterDelete)}
-                  onFileRemoved={(file) => withoutFile(item, file)}
+                  onFileRemoved={(file) => withDeletedFile(item, file)}
                 />
               ) : (
                 <>
@@ -171,7 +172,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
                   </div>
                   <CommentFiles
                     attachments={(item.attachments ?? []).filter((file) => !isShownInText(item.body ?? "", file))}
-                    onDelete={user?.id === item.user_id && canEdit ? (file) => void removeFile(file, () => withoutFile(item, file)) : undefined}
+                    onDelete={user?.id === item.user_id && canEdit ? (file) => void removeFile(file, () => withDeletedFile(item, file)) : undefined}
                   />
                   <ReactionBar
                     path={`/comments/${item.id}`}

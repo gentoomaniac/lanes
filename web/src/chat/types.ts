@@ -36,6 +36,8 @@ export interface ChatFile {
   content_type: string;
   size_bytes: number;
   created_at: string;
+  /** The uploader deleted the file: only the name and type are left, shown as a placeholder. */
+  is_deleted: boolean;
 }
 
 export interface ChatMessage {
