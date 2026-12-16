@@ -122,3 +122,20 @@ export const linkPreviewsPhoneDark = defineStep("link-previews-phone-dark", "lin
   await shot("11b-admin-boards-phone");
   await page.setViewport({ width: 1280, height: 800 });
 });
+
+export const linkPreviewCache = defineStep("link-preview-cache", "server settings: the link preview cache shows its size and the pictures can be deleted", ["link-previews-phone-dark"], async (ctx) => {
+  const { answerConfirm, api, apiSend, clickText, page, problems } = ctx;
+  await apiSend("POST", "/me/sudo", { password: "correct horse battery" }); // the password window may be over
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.goto(`${baseUrl}/admin/general`);
+  await page.waitForSelector(".link-preview-cache-size");
+  await page.waitForFunction(() => /\d+ saved previews, [1-9]\d* pictures and icons/.test(document.querySelector(".link-preview-cache-size")?.textContent ?? ""));
+  await clickText(".admin-section button", "Delete all preview pictures");
+  await answerConfirm("Delete all preview pictures");
+  await page.waitForFunction(() => /, 0 pictures and icons, 0 B/.test(document.querySelector(".link-preview-cache-size")?.textContent ?? ""));
+  const cache = await api("/admin/link-previews/cache");
+  if (cache.image_files !== 0 || cache.entries < 2) problems.push(`link preview cache: ${JSON.stringify(cache)}`);
+  await clickText(".admin-section button", "Clear the whole preview cache");
+  await answerConfirm("Clear the whole preview cache");
+  await page.waitForFunction(() => /^0 saved previews/.test(document.querySelector(".link-preview-cache-size")?.textContent ?? ""));
+});

@@ -98,6 +98,7 @@ export const steps = [
   trelloImport.importTrelloBoard,
   appearance.phoneWidth,
   linkPreviews.linkPreviewsPhoneDark,
+  linkPreviews.linkPreviewCache,
   admin.serverSettingsDark,
   offline.reconnect,
   offline.logoutOffline,
