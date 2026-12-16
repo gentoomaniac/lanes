@@ -231,6 +231,11 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 
 The contract the frontend relies on. All field names are snake_case, ids are UUID strings.
 
+**Request log.** Every API route is registered through `wrap`, which logs each answered request at
+Info level (`withRequestLog`, `pkg/api/request_log.go`): `route` (the pattern, such as
+`GET /api/cards/{id}`, not the path), `status` and `duration`. The default level is error, so it is
+off unless the server runs with `-vv`.
+
 **Status codes.** `201` for creates, `200` with the object for PATCH/move, `204` without body for
 DELETE and PUT. `400` bad input, `401` not logged in (also for logged-out visitors of boards that
 are not public), `403` role too low or CSRF header missing, `404` unknown id *or* no access (ids

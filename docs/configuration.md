@@ -83,7 +83,9 @@ import limits (two imports at a time, five starts per user and hour, 2 GiB of do
 import and 20 GiB per day) are
 constants and assume one server process; the queue and the rate limit are kept in memory.
 
-`-v` / `-vv` give more log output (the pod runs the server with `-vv`). `lanes migrate` only
+`-v` / `-vv` give more log output (the pod runs the server with `-vv`). The default level is
+error; from `-vv` (info) on, every API request is logged once it is answered with its route
+pattern (`GET /api/cards/{id}`, never the path with its ids), status and duration. `lanes migrate` only
 applies the database migrations. `lanes mcp` is a client of the API and needs no database. The server
 also serves MCP over HTTP at `/mcp` (bearer token); see [mcp.md](mcp.md).
 
