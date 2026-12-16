@@ -585,6 +585,24 @@ try {
   if (!notes.disposition?.startsWith("attachment") || notes.body !== "plain notes\n") problems.push(`text attachment download: ${JSON.stringify(notes)}`);
   await shot("04a-card-attachments");
 
+  step("pasting an image into the description attaches it and writes the reference");
+  await page.click(".description-view");
+  await page.waitForSelector('.card-dialog textarea[aria-label="Description"]');
+  await page.evaluate((base64) => {
+    const textarea = document.querySelector('.card-dialog textarea[aria-label="Description"]');
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], "pasted.png", { type: "image/png" }));
+    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, photoBase64);
+  await page.waitForFunction(() => document.querySelector('.card-dialog textarea[aria-label="Description"]').value.includes("![pasted.png](/api/attachments/"));
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Enter");
+  await page.keyboard.up("Control");
+  await page.waitForSelector(".card-dialog .description-view img");
+  await page.waitForFunction(() => document.querySelectorAll("a.attachment-name").length === 3);
+
   step("close the dialog and check the card front");
   await page.keyboard.press("Escape");
   await page.waitForSelector(".card-dialog", { hidden: true });

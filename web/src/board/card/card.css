@@ -534,3 +534,9 @@ a.link-title:hover {
 .add-link {
   width: 280px;
 }
+
+.upload-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
