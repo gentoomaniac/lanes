@@ -56,3 +56,9 @@ curl -H "Authorization: Bearer lanes_..." -H "Content-Type: application/json" \
 A token acts as its user. It cannot manage tokens, change the profile or password, log out or use
 the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `Retry-After`).
 Agents use the same tokens through MCP: [mcp.md](mcp.md); the code is `pkg/mcp`.
+
+## Go tests
+
+Integration tests get their database from `pkg/dbtest`: it migrates once per test binary into a
+template database and each test clones it (`CREATE DATABASE ... TEMPLATE`). A package that uses
+`dbtest.New` needs `func TestMain(m *testing.M) { dbtest.Run(m) }`, which drops the template.
