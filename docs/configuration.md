@@ -88,13 +88,33 @@ Local email and password accounts keep working.
 - Accounts made this way have no password; they can choose one in the profile (after confirming
   by signing in at the provider again), and can unlink the provider only once they have.
 
+The Single sign-on tab has the same short "How to set up" guide for each provider, with the
+exact redirect address and a copy button. For the generic provider:
+
+1. In your provider (Keycloak, Authentik, Zitadel, ...) create a confidential client for the
+   authorization code flow.
+2. Allow the redirect URI `PUBLIC_URL/api/auth/oidc/callback`.
+3. Enter the issuer address, client id and client secret; the scopes must include `openid`
+   (`email` and `profile` give the email and the name).
+
 ### Google
 
 Google is an OIDC provider with a fixed issuer, so only the client id and secret are set, in the
 environment (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) or in Server settings, tab Single
 sign-on; the same rules as above apply (the environment wins per field, the secret is never
 shown again, changing it needs your password, `PUBLIC_URL` is required). The authorized redirect
-URI to register at Google is the same address as for the generic provider. People who sign in
+URI to register at Google is the same address as for the generic provider. To set it up:
+
+1. Open the [Google Cloud Console, Credentials](https://console.cloud.google.com/apis/credentials)
+   (APIs & Services, pick or create a project; newer consoles call this Google Auth Platform,
+   Clients).
+2. Set up the [OAuth consent screen](https://console.cloud.google.com/apis/credentials/consent):
+   app name and your email; the scopes are `openid`, `email` and `profile`.
+3. Create credentials, OAuth client ID, application type Web application.
+4. Add `PUBLIC_URL/api/auth/oidc/callback` as an authorized redirect URI.
+5. Copy the client ID and client secret into Lanes.
+
+People who sign in
 with Google get the same treatment as above: verified email only, an account with a password
 needs the link in the profile.
 
@@ -103,8 +123,16 @@ needs the link in the profile.
 GitHub is OAuth2, not OIDC; Lanes uses the authorization code flow with PKCE and reads the user's
 numeric id and primary verified email. Set the client id and secret of an OAuth app in the
 environment (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`) or in Server settings, tab Single
-sign-on, with the same rules as Google. Only a verified primary email creates or matches an
-account. GitHub cannot show that you are at the keyboard right now, so a GitHub sign-in never opens
+sign-on, with the same rules as Google. To set up the OAuth app:
+
+1. Open [GitHub, Settings, Developer settings, OAuth Apps](https://github.com/settings/developers)
+   and choose New OAuth App (a GitHub App is not needed).
+2. Homepage URL: your `PUBLIC_URL`; authorization callback URL:
+   `PUBLIC_URL/api/auth/oidc/callback`.
+3. Register the application and generate a new client secret.
+4. Copy the client ID and client secret into Lanes.
+
+Only a verified primary email creates or matches an account. GitHub cannot show that you are at the keyboard right now, so a GitHub sign-in never opens
 "sudo mode" (the password prompt for sensitive changes) and cannot confirm your identity: such
 actions ask for your password. An account made by a GitHub sign-in has no password, so choose
 one with "Forgot password" (needs mail) or ask an admin to set one.

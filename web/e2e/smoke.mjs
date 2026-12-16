@@ -1738,6 +1738,16 @@ try {
   if ((await page.$$(".link-type-row")).length !== 3) problems.push("link types: the seeded types are not listed");
   await shot("05i-link-types-light");
 
+  step("single sign-on tab: the setup guides");
+  await clickText(".admin-tabs button", "Single sign-on");
+  await page.waitForSelector(".setup-guide");
+  const guideCount = (await page.$$(".setup-guide")).length;
+  if (guideCount !== 3) problems.push(`single sign-on tab: ${guideCount} setup guides, want 3`);
+  await page.$$eval(".setup-guide", (guides) => guides.forEach((guide) => (guide.open = true)));
+  const redirectShown = await page.$$eval(".setup-guide code", (codes) => codes.some((code) => code.textContent?.endsWith("/api/auth/oidc/callback")));
+  if (!redirectShown) problems.push("single sign-on tab: the guides do not show the redirect address");
+  await shot("05j-sso-guides-light");
+
   step("home page");
   await page.goto(`${baseUrl}/`);
   await page.waitForSelector(".tile");
@@ -1848,6 +1858,7 @@ try {
   // the generic provider's secret is stored here.
   await clickText(".admin-tabs button", "Single sign-on");
   await page.waitForSelector(".admin-section");
+  if ((await page.$$(".admin-section")).length !== 3) problems.push("single sign-on tab: want a form for each of the three providers");
   if (!(await page.$eval('input[placeholder="https://id.example.com/realms/main"]', (el) => el.disabled))) problems.push("single sign-on tab: the issuer from the environment can be edited");
   await page.type('.admin-section input[type="password"]', "e2e-secret");
   await clickText(".admin-section button", "Save");

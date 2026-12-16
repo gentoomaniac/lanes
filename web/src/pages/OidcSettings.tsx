@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "../api";
+import { ProviderIcon } from "../components/ProviderIcon";
 import type { ServerSettings } from "../types";
 
 /** Login with an OIDC provider; the secret is write-only, and fields from the environment are fixed. */
@@ -11,7 +12,172 @@ export function OidcSettings() {
   }, []);
 
   if (!settings) return error ? <p className="form-error">{error}</p> : <p className="page-message">Loading…</p>;
-  return <OidcForm settings={settings} onSaved={setSettings} />;
+  return (
+    <>
+      <OidcForm settings={settings} onSaved={setSettings} />
+      <ClientForm
+        provider="google"
+        title="Google"
+        settings={settings}
+        onSaved={setSettings}
+        guide={
+          <ol>
+            <li>
+              Open the <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud Console, APIs &amp; Services, Credentials</a> (pick or create a
+              project). Newer consoles call this area Google Auth Platform, Clients.
+            </li>
+            <li>
+              Set up the OAuth consent screen (<a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noreferrer">consent screen</a>): app name and your email; the
+              scopes are <code>openid</code>, <code>email</code> and <code>profile</code>.
+            </li>
+            <li>Create credentials, OAuth client ID, application type Web application.</li>
+            <li>
+              Add this as an authorized redirect URI: <RedirectAddress url={settings.oidc_redirect_url} />
+            </li>
+            <li>Copy the client ID and the client secret into the fields above and save.</li>
+          </ol>
+        }
+      />
+      <ClientForm
+        provider="github"
+        title="GitHub"
+        settings={settings}
+        onSaved={setSettings}
+        guide={
+          <ol>
+            <li>
+              Open <a href="https://github.com/settings/developers" target="_blank" rel="noreferrer">GitHub, Settings, Developer settings, OAuth Apps</a> and choose New OAuth App. A GitHub App is
+              not needed.
+            </li>
+            <li>Application name: anything; homepage URL: the public address of Lanes (the public address of the Email tab).</li>
+            <li>
+              Authorization callback URL: <RedirectAddress url={settings.oidc_redirect_url} />
+            </li>
+            <li>Register the application, then Generate a new client secret.</li>
+            <li>Copy the client ID and the client secret into the fields above and save.</li>
+          </ol>
+        }
+        note="GitHub cannot show that you are at the keyboard right now, so a GitHub sign-in never opens the password confirmation window and cannot replace the password for sensitive changes."
+      />
+    </>
+  );
+}
+
+/** The redirect address with a button that copies it, shown inside the setup guides. */
+function RedirectAddress({ url }: { url: string }) {
+  const [isCopied, setIsCopied] = useState(false);
+  if (!url) return <em>set the public address in the Email tab first</em>;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setIsCopied(true);
+    } catch {
+      setIsCopied(false);
+    }
+  };
+  return (
+    <>
+      <code>{url}</code>{" "}
+      <button type="button" className="button" onClick={() => void copy()}>
+        {isCopied ? "Copied" : "Copy"}
+      </button>
+    </>
+  );
+}
+
+/** A provider whose endpoints are fixed (Google, GitHub): only the client id and secret are set. */
+function ClientForm({
+  provider,
+  title,
+  settings,
+  onSaved,
+  guide,
+  note,
+}: {
+  provider: "google" | "github";
+  title: string;
+  settings: ServerSettings;
+  onSaved: (settings: ServerSettings) => void;
+  guide: ReactNode;
+  note?: string;
+}) {
+  const isSecretSet = settings[`${provider}_client_secret_set`];
+  const envFields = settings[`${provider}_env_fields`];
+  const isEnabled = settings[`${provider}_enabled`];
+  const [clientId, setClientId] = useState(settings[`${provider}_client_id`]);
+  const [secret, setSecret] = useState("");
+  const [clearSecret, setClearSecret] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const isFixed = (field: string) => envFields.includes(field);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setStatus("");
+    try {
+      const saved = await api.patch<ServerSettings>("/admin/settings", {
+        // A field from the environment cannot be stored, so it is left out.
+        ...(isFixed("client_id") ? {} : { [`${provider}_client_id`]: clientId }),
+        // The stored secret is never sent to the browser, so an empty field leaves it alone.
+        ...(isFixed("client_secret") ? {} : clearSecret ? { [`${provider}_client_secret`]: "" } : secret ? { [`${provider}_client_secret`]: secret } : {}),
+      });
+      setSecret("");
+      setClearSecret(false);
+      onSaved(saved);
+      setStatus("Saved.");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  const fixedHint = (field: string) => isFixed(field) && <span className="hint">Set by the server's environment; change it there.</span>;
+
+  return (
+    <form className="admin-section stack" onSubmit={save}>
+      <h2 className="row">
+        <ProviderIcon id={provider} /> {title}
+      </h2>
+      <p className="hint">
+        The {title} button is {isEnabled ? "on" : "off"}; it needs the client id, the client secret and the public address.
+      </p>
+      {note && <p className="hint">{note}</p>}
+      <details className="setup-guide">
+        <summary>How to set up {title}</summary>
+        {guide}
+      </details>
+      <div className="invite-form">
+        <label>
+          Client id
+          <input value={clientId} disabled={isFixed("client_id")} autoComplete="off" onChange={(e) => setClientId(e.target.value)} />
+          {fixedHint("client_id")}
+        </label>
+        <label>
+          Client secret
+          <input
+            type="password"
+            value={secret}
+            autoComplete="new-password"
+            disabled={clearSecret || isFixed("client_secret")}
+            onChange={(e) => setSecret(e.target.value)}
+            placeholder={isSecretSet ? "set, leave empty to keep it" : "not set"}
+          />
+          {fixedHint("client_secret")}
+        </label>
+        {isSecretSet && !isFixed("client_secret") && (
+          <label>
+            <input type="checkbox" checked={clearSecret} onChange={(e) => setClearSecret(e.target.checked)} />
+            Remove the stored secret
+          </label>
+        )}
+      </div>
+      <div className="row">
+        <button className="button primary">Save</button>
+      </div>
+      {error && <p className="form-error">{error}</p>}
+      {status && <p className="form-ok">{status}</p>}
+    </form>
+  );
 }
 
 function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (settings: ServerSettings) => void }) {
@@ -52,7 +218,7 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
 
   return (
     <form className="admin-section stack" onSubmit={save}>
-      <h2>Single sign-on</h2>
+      <h2>Single sign-on with OIDC</h2>
       <p className="hint">
         Login with an OIDC provider is {settings.oidc_enabled ? "on" : "off"}. Email and password accounts keep working. An account is linked to a provider account by the
         provider's user id; an existing account with the same email is linked once, and only when the provider says the email is verified, so use a provider you trust.
@@ -64,6 +230,19 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
       ) : (
         <p className="form-error">Single sign-on needs the public address of Lanes (Email tab) to know its redirect address; the button stays hidden until it is set.</p>
       )}
+      <details className="setup-guide">
+        <summary>How to set up an OIDC provider</summary>
+        <ol>
+          <li>In your provider (Keycloak, Authentik, Zitadel, ...) create a confidential client for the authorization code flow.</li>
+          <li>
+            Allow this redirect URI: <RedirectAddress url={settings.oidc_redirect_url} />
+          </li>
+          <li>
+            Enter the issuer address (the one whose <code>/.well-known/openid-configuration</code> the provider serves), the client id and the client secret below. The scopes must include{" "}
+            <code>openid</code>; <code>email</code> and <code>profile</code> are needed for the email and the name.
+          </li>
+        </ol>
+      </details>
       <label>
         Issuer address
         <input type="url" value={issuer} disabled={isFixed("issuer")} onChange={(e) => setIssuer(e.target.value)} placeholder="https://id.example.com/realms/main" />

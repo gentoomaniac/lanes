@@ -164,6 +164,9 @@ export function ProfilePage() {
             </div>
           ))}
           {identities.identities.length > 0 && !identities.has_password && <p className="hint">Choose a password below before you unlink, or you could not log in any more.</p>}
+          {!identities.has_password && identities.identities.length > 0 && !identities.identities.some((identity) => identity.is_current && identity.can_confirm_identity) && (
+            <p className="hint">GitHub cannot confirm your identity for sensitive changes. Use "Forgot password" on the login page to choose a first password, or ask an admin.</p>
+          )}
         </fieldset>
       )}
 

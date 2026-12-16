@@ -451,6 +451,10 @@ export interface ServerSettings {
   /** The fields of the Google client the environment fixes (client_id, client_secret). */
   google_env_fields: string[];
   google_enabled: boolean;
+  github_client_id: string;
+  github_client_secret_set: boolean;
+  github_env_fields: string[];
+  github_enabled: boolean;
 }
 
 export interface AdminUser extends User {
