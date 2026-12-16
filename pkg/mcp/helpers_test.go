@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -87,7 +89,10 @@ func (p *person) session(method, path string, body any) obj {
 	}
 	defer resp.Body.Close()
 	var out obj
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	// An empty body (204) is fine; a body that is not JSON is not.
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil && !errors.Is(err, io.EOF) {
+		p.stack.t.Fatalf("%s %s: %d, decode response: %v", method, path, resp.StatusCode, err)
+	}
 	if resp.StatusCode >= 300 {
 		p.stack.t.Fatalf("%s %s: %d %v", method, path, resp.StatusCode, out)
 	}
