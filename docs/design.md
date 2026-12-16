@@ -58,7 +58,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 | Backend | Go, layout from `~/git/go-template` (kong CLI, zerolog, `pkg/cli`, `pkg/logging`) | User's template |
 | HTTP | stdlib `net/http` ServeMux (Go 1.22+ patterns) | No framework needed |
 | DB access | `pgx/v5` + `pgxpool`, hand-written SQL | Simple, fast, explicit |
-| Migrations | `pressly/goose/v3`, SQL files embedded with `embed`, run on server start and by `lanes migrate` | Well known, no extra binary |
+| Migrations | `pressly/goose/v3`, SQL files embedded with `embed`, run on server start and by `lanes migrate`. There is no migration 00012 (the numbering skips from 00011 to 00013; released files are never renumbered). `TestMigrationsRollBackAndForward` rolls every migration down and up again and compares the schema, so a Down must restore what its Up changed (data an Up deleted or cut is lost, and the Down says so in a comment) | Well known, no extra binary |
 | Auth | email + password (bcrypt), random session token in an HttpOnly, SameSite=Lax cookie; only its SHA-256 hash is stored | No external IdP needed to start; generic OIDC login is an addition next to the password, see "Login with OIDC" |
 | CSRF | SameSite=Lax cookie plus a required `X-Requested-With: lanes` header on mutating requests | Cheap and sufficient for a same-origin SPA |
 | Frontend | React 18 + TypeScript + Vite, `react-router`, `@hello-pangea/dnd` for drag and drop | Mature drag and drop with the exact list/card feel, touch support |
