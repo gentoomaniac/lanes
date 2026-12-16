@@ -181,7 +181,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members` |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
-| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
+| `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility, activity_visibility}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
@@ -202,7 +202,8 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/checklists/{id}/items`, `PATCH/DELETE /api/checklist-items/{id}` | items `{text, done}` |
 | `POST /api/cards/{id}/comments`, `PATCH/DELETE /api/comments/{id}` | comments (own only) |
 | `GET /api/cards/{id}/comments?before=&limit=` | older comments: `{comments, has_more}`, at most 50, oldest first, those before the comment `before`; the card dialog's "Show older comments" |
-| `GET /api/cards/{id}/activity?before=&before_at=&limit=&only=comments` | the card's activity, newest first: `{items, has_more, changes_included}` (`changes_included` is false when the changes were left out, so a client that loaded some drops them), at most 50, those before the item `before`, whose `created_at` goes in `before_at` (both required together; the time keeps paging working when that item was deleted meanwhile, and a missing or malformed pair is `400`). An item is a comment (`kind` `comment`, with `body` and `edited_at`) or a recorded change (`kind` = the activity kind, `data` its details, e.g. `card_moved` has `from_list_id` and `to_list_id`); `comment_added` rows are left out because the comment is in the feed. `user_*` fields are null once the actor's account is gone. Comments are read like the comments endpoint (anyone who can read the card). The changes are only returned to editors and above, until the planned owner-set "activity visibility" exists (its default is editors only); viewers, readers and logged-out visitors get the comments alone. `only=comments` drops the changes for editors too |
+| `GET /api/boards/{id}/activity?before=&before_at=&limit=&card=` | the board's recorded changes, newest first: `{items, has_more}`, at most 50, paged with the same `before`/`before_at` cursor as the card feed (the id is the activity row's number, a non-number is `400`); `card` keeps one card's changes. An item has `id`, `kind` (the activity kind, `data` its details), the actor (`user_id`, `user_name`, `avatar_color`, `avatar_url`, null once the account is gone) and `card_id`/`card_title` (null for board-level changes and once the card is deleted). Chat mentions are not board activity and are left out; `comment_added` rows are in (the board feed has no comments of its own). Readable by those the board's activity setting lets see it, see "Board activity view"; any other reader of the board gets `403`, and who may not read the board gets what `GET /api/boards/{id}` answers (`401` logged out on a private board, `404`) |
+| `GET /api/cards/{id}/activity?before=&before_at=&limit=&only=comments` | the card's activity, newest first: `{items, has_more, changes_included}` (`changes_included` is false when the changes were left out, so a client that loaded some drops them), at most 50, those before the item `before`, whose `created_at` goes in `before_at` (both required together; the time keeps paging working when that item was deleted meanwhile, and a missing or malformed pair is `400`). An item is a comment (`kind` `comment`, with `body` and `edited_at`) or a recorded change (`kind` = the activity kind, `data` its details, e.g. `card_moved` has `from_list_id` and `to_list_id`); `comment_added` rows are left out because the comment is in the feed. `user_*` fields are null once the actor's account is gone. Comments are read like the comments endpoint (anyone who can read the card). The changes are only returned to those the board's activity setting lets see them (by default editors and the owner); everyone else, readers and logged-out visitors included, gets the comments alone. `only=comments` drops the changes for everybody |
 | `POST /api/cards/{id}/attachments` | multipart upload, field `file` → attachment; see "Attachments" |
 | `GET/DELETE /api/attachments/{id}` | download (reader) / delete (editor) |
 | `GET /api/cards/{id}/link-preview-image?url=&kind=image\|favicon` | the stored picture or icon of a link preview of the card (reader of its board); see "Link previews" |
@@ -280,7 +281,7 @@ member endpoints) include `members: [{user_id, name, email, avatar_color, avatar
 deletes its boards. Member add/change returns the whole team.
 
 **Boards**: `{id, title, owner_user_id|null, owner_team_id|null, created_by, visibility, background,
-archived, show_archive_lane, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
+archived, show_archive_lane, activity_visibility: {editors, viewers, readers}, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
 `members`, `instance` or `world`. `GET /api/boards` returns `{personal, teams: [{team, boards}],
 shared, starred}`: `personal` are the boards I own, `teams` has every team I am in (also with no
 boards) with the boards that team owns, `shared` are the other boards I am a member of (added
@@ -297,6 +298,7 @@ blue` labels with empty names.
 
 ```
 { board, my_role: "owner"|"editor"|"viewer"|"reader",
+  can_see_activity: bool,                                  // may this viewer read the board's recorded changes (see "Board activity view")
   members: [{user_id, name, email, avatar_color, avatar_url, role, source, explicit_role}], // everybody with a role: the owner, explicit members and
                                                            // the people of the owning and member teams; role is the
                                                            // effective one ("owner"|"editor"|"viewer"); source is "owner"
@@ -1125,10 +1127,38 @@ Asked by the user on 2026-12-15.
   Admin "Audit log" tab with filters (actor, kind, target, time) and paging; kept 365 days by
   default (a server setting).
 - **Board activity view.** A board shows its activity (the `activity` table from
-  notifications): who did what, newest first, paged, filterable by card. The board owner sets
-  who sees it: editors, viewers, world (each on or off; default editors only, as in the user's
-  example "members can see the activity, viewers and world can not"). Card activity in the
-  card view follows the same setting.
+  notifications): who did what, newest first, paged, filterable by card
+  (`GET /api/boards/{id}/activity`, see the API table). Built in two steps: the setting and the
+  endpoint, then the panel.
+  - **Setting** (user, 2026-12-15: "the board owner can set what is shown to whom"): three
+    switches on the board, `activity_visibility: {editors, viewers, readers}`, stored as the
+    columns `boards.activity_editors` (default on), `activity_viewers` and `activity_readers`
+    (default off, as in the user's example "members can see the activity, viewers and world can
+    not"). `readers` covers everybody who reads an instance or world board without being a member,
+    logged in or not. The owner always sees the activity, so the setting cannot lock the owner
+    out; team admins are owners of their team's boards. Only the owner changes it
+    (`PATCH /api/boards/{id}` with `activity_visibility`, partial: the switches given change,
+    `403` for editors), like the visibility. It decides the recorded changes only: comments stay
+    readable like the card.
+  - **Who gets what.** `GET /api/boards/{id}/activity` answers `403` to a reader of the board the
+    setting excludes (the board itself is readable, so `404` would lie) and the usual board-read
+    errors otherwise. `GET /api/boards/{id}` carries `can_see_activity` for the viewer, so the
+    client shows the panel only to those who get an answer. The card feed follows the same
+    setting: when it excludes the caller, `changes_included` is false and the comments come alone
+    (the client's reset logic drops loaded changes, also after the owner switched the setting
+    meanwhile: the change sends `board.updated`, which refetches the open feed).
+  - **Notifications and the archive follow the setting.** What watching sends is change activity
+    (`card_created`, `list_created`, `card_moved`, `card_due_changed`, `card_description_changed`,
+    `checklist_item_done`, `attachment_added`, `card_archived`, `card_restored`, the
+    `watcherKinds` without comments): `canReadSQL` requires the setting to let the recipient see
+    the changes, so they are not created for excluded roles and are hidden at read and delivery
+    (list, unread count, the live `notification` frame) when the role or the setting changed since.
+    Kept whatever the setting says, because they are comments or addressed to the person:
+    `comment_added` (comments are not affected), mentions, `card_member_added`,
+    `board_member_added`, `team_member_added`, `card_due_soon`. The archive (`GET
+    /api/boards/{id}/archived`) keeps its cards for every reader but gives `archived_by` null
+    to those the setting excludes, and `archived_at` then falls back to the card's last change
+    instead of the archive activity (the paging cursor stays valid).ives `archived_by` null
 
 ## Email
 

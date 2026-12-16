@@ -26,9 +26,11 @@ type board struct {
 	Background  string  `json:"background" doc:"A colour or gradient key, or an image reference."`
 	Archived    bool    `json:"archived"`
 	// ShowArchiveLane makes the board show its archived cards and lists as a last lane, for everybody.
-	ShowArchiveLane bool      `json:"show_archive_lane"`
-	CreatedAt       time.Time `json:"created_at"`
-	Starred         bool      `json:"starred"`
+	ShowArchiveLane bool `json:"show_archive_lane"`
+	// ActivityVisibility is who sees the board's recorded changes besides the owner, who always does.
+	ActivityVisibility activityVisibility `json:"activity_visibility"`
+	CreatedAt          time.Time          `json:"created_at"`
+	Starred            bool               `json:"starred"`
 }
 
 type boardMember struct {
@@ -79,10 +81,12 @@ type list struct {
 
 // boardView is everything the board page needs in one response.
 type boardView struct {
-	Board   board         `json:"board"`
-	MyRole  string        `json:"my_role" enum:"owner,editor,viewer,reader" doc:"reader: reads an instance or world board without being a member."`
-	Members []boardMember `json:"members"`
-	Teams   []boardTeam   `json:"teams"`
+	Board  board  `json:"board"`
+	MyRole string `json:"my_role" enum:"owner,editor,viewer,reader" doc:"reader: reads an instance or world board without being a member."`
+	// CanSeeActivity says whether the viewer may read the board's recorded changes (the activity panel).
+	CanSeeActivity bool          `json:"can_see_activity"`
+	Members        []boardMember `json:"members"`
+	Teams          []boardTeam   `json:"teams"`
 	// Watching tells whether the viewer watches the board.
 	Watching bool          `json:"watching"`
 	Labels   []label       `json:"labels"`
@@ -104,13 +108,14 @@ type teamBoards struct {
 }
 
 const boardColumns = `b.id, b.title, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background,
-	b.archived, b.show_archive_lane, b.created_at,
+	b.archived, b.show_archive_lane, b.activity_editors, b.activity_viewers, b.activity_readers, b.created_at,
 	EXISTS (SELECT 1 FROM board_stars bs WHERE bs.board_id = b.id AND bs.user_id = $1::uuid)`
 
 func scanBoard(row pgx.Row) (board, error) {
 	var b board
 	err := row.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
-		&b.Archived, &b.ShowArchiveLane, &b.CreatedAt, &b.Starred)
+		&b.Archived, &b.ShowArchiveLane,
+		&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred)
 	return b, err
 }
 
@@ -215,7 +220,8 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 		var b archivedBoard
 		var role boardRole
 		err := rows.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background,
-			&b.Archived, &b.ShowArchiveLane, &b.CreatedAt, &b.Starred, &role)
+			&b.Archived, &b.ShowArchiveLane,
+			&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred, &role)
 		if err != nil {
 			return err
 		}
@@ -351,6 +357,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if view.Board, err = s.loadBoard(r.Context(), viewerID, boardID); err != nil {
 		return err
 	}
+	view.CanSeeActivity = view.Board.ActivityVisibility.shownTo(role)
 	if view.Members, err = s.boardMembers(r.Context(), boardID, nil); err != nil {
 		return err
 	}
@@ -425,6 +432,8 @@ type patchBoardRequest struct {
 	Archived   *bool   `json:"archived"`
 	// ShowArchiveLane shows or hides the board's archive lane.
 	ShowArchiveLane *bool `json:"show_archive_lane"`
+	// ActivityVisibility switches who sees the recorded changes; the owner's to change, like the visibility.
+	ActivityVisibility *activityVisibilityPatch `json:"activity_visibility"`
 }
 
 // patchBoard renames the board, changes its background and closes or restores it, which every
@@ -439,7 +448,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	minRole := roleEditor
-	if body.Visibility != nil {
+	if body.Visibility != nil || body.ActivityVisibility != nil {
 		minRole = roleOwner
 	}
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, minRole); err != nil {
@@ -452,6 +461,10 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := checkVisibility(*body.Visibility); err != nil {
 			return err
 		}
+	}
+	var activity activityVisibilityPatch
+	if body.ActivityVisibility != nil {
+		activity = *body.ActivityVisibility
 	}
 	isPublishing := body.Visibility != nil && *body.Visibility == visibilityWorld
 	// A photo background must be one of the photos of the board's owner, which is checked under the lock.
@@ -493,9 +506,12 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		_, err := tx.Exec(r.Context(),
 			`UPDATE boards SET title = coalesce($2, title), visibility = coalesce($3, visibility),
 			        background = coalesce($4, background), archived = coalesce($5, archived),
-			        show_archive_lane = coalesce($6, show_archive_lane)
+			        show_archive_lane = coalesce($6, show_archive_lane),
+			        activity_editors = coalesce($7, activity_editors), activity_viewers = coalesce($8, activity_viewers),
+			        activity_readers = coalesce($9, activity_readers)
 			 WHERE id = $1`,
-			boardID, body.Title, body.Visibility, background, body.Archived, body.ShowArchiveLane)
+			boardID, body.Title, body.Visibility, background, body.Archived, body.ShowArchiveLane,
+			activity.Editors, activity.Viewers, activity.Readers)
 		if err != nil {
 			return err
 		}

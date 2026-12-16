@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -32,10 +34,35 @@ var watcherKinds = map[string]bool{
 	"attachment_added": true, "card_archived": true, "card_restored": true,
 }
 
+// changeKindsSQL lists the kinds that are only a change someone made (a SQL list of literals):
+// what the board's activity setting hides from those it excludes. Comments are not among them,
+// and neither are the kinds addressed to a person (mentions, added to a card, board or team,
+// due reminders), which reach them whatever the setting says.
+var changeKindsSQL = func() string {
+	var quoted []string
+	for kind := range watcherKinds {
+		if kind != "comment_added" {
+			quoted = append(quoted, "'"+kind+"'")
+		}
+	}
+	slices.Sort(quoted)
+	return strings.Join(quoted, ", ")
+}()
+
+// activityShownSQL is true when the board's activity setting lets the user see its recorded
+// changes; board and user are SQL expressions.
+func activityShownSQL(board, user string) string {
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM boards ab WHERE ab.id = %[1]s AND CASE board_access_level(ab.id, %[2]s)
+	    WHEN %[3]d THEN true WHEN %[4]d THEN ab.activity_editors
+	    WHEN %[5]d THEN ab.activity_viewers WHEN %[6]d THEN ab.activity_readers ELSE false END)`,
+		board, user, roleOwner, roleEditor, roleViewer, roleReader)
+}
+
 // canReadSQL is true when the user in `user` can still read what the activity row `a` is
 // about: its chat message's channel, else its board, else its team. It decides at fan-out time
 // and again when notifications are listed, so a user who lost access neither gets nor sees
-// them. Deactivated users read nothing.
+// them. Deactivated users read nothing. The recorded changes of a board also need its activity
+// setting to let the user see them (changeKindsSQL).
 func canReadSQL(user string) string {
 	return `(EXISTS (SELECT 1 FROM users u WHERE u.id = ` + user + ` AND NOT u.deactivated) AND CASE
 	  WHEN a.chat_message_id IS NOT NULL THEN EXISTS (
@@ -44,6 +71,7 @@ func canReadSQL(user string) string {
 	      EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ` + user + ` AND tm.team_id = ch.team_id)
 	      OR (ch.board_id IS NOT NULL AND ` + boardRoleAtLeastSQL("ch.board_id", user, roleViewer) + `)))
 	  WHEN a.board_id IS NOT NULL THEN ` + boardRoleAtLeastSQL("a.board_id", user, roleReader) + `
+	    AND (a.kind NOT IN (` + changeKindsSQL + `) OR ` + activityShownSQL("a.board_id", user) + `)
 	  ELSE EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = a.team_id AND tm.user_id = ` + user + `)
 	END)`
 }
@@ -69,7 +97,7 @@ func recordActivity(ctx context.Context, tx pgx.Tx, e activityEntry) error {
 	_, err = tx.Exec(ctx,
 		`WITH a AS (
 		   INSERT INTO activity (board_id, team_id, card_id, chat_message_id, user_id, kind, data)
-		   VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, board_id, team_id, card_id, chat_message_id, user_id
+		   VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, board_id, team_id, card_id, chat_message_id, user_id, kind
 		 ), recipients AS (
 		   SELECT d.user_id FROM unnest($8::uuid[]) AS d(user_id)
 		   UNION
