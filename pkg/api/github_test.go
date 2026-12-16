@@ -14,7 +14,6 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
@@ -158,7 +157,7 @@ func newGitHubEnv(t *testing.T, cfg config.Config) *oidcEnv {
 	gh := newFakeGitHub(t)
 	cfg.RegistrationMode, cfg.PublicURL = config.RegistrationOpen, "http://lanes.test"
 	cfg.GitHubClientID, cfg.GitHubClientSecret = fakeClientID, fakeClientSecret
-	e := newEnvWithOptions(t, cfg, api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true, GitHubEndpoints: gh.endpoints()})
+	e := newEnv(t, withConfig(cfg), withOptions(func(o *api.Options) { o.GitHubEndpoints = gh.endpoints() }))
 	return &oidcEnv{env: e, github: gh, provider: "github"}
 }
 
@@ -284,7 +283,7 @@ func TestGitHubLinkFromTheProfileAndUnlink(t *testing.T) {
 
 func TestGitHubSettingsNeverShowTheSecretAndEnvironmentWins(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test"}))
 	admin := e.register("admin")
 
 	secret := "stored-github-secret"

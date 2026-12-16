@@ -206,10 +206,10 @@ func TestForgotPasswordIsRateLimited(t *testing.T) {
 // last X-Forwarded-For entry is the client.
 func TestForgotPasswordLimitIsPerClientBehindAProxy(t *testing.T) {
 	t.Parallel()
-	m := newMailEnvWithConfig(t, config.Config{
+	m := newMailEnv(t, withConfig(config.Config{
 		RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1,
 		TrustedProxies: config.TrustedProxies{netip.MustParsePrefix("127.0.0.1/32")},
-	})
+	}))
 	first, second := m.newClient(), m.newClient()
 	first.forwardedFor, second.forwardedFor = "203.0.113.1", "203.0.113.2"
 

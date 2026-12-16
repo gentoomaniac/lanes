@@ -25,7 +25,7 @@ func TestServerSettingsAreAdminOnly(t *testing.T) {
 }
 
 func TestServerSettingsShowTheBuildToAdminsOnly(t *testing.T) {
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, BuildVersion: "1.2.3", BuildCommit: "abc1234"})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, BuildVersion: "1.2.3", BuildCommit: "abc1234"}))
 	admin := e.register("ada")
 	bob := e.register("bob")
 
@@ -41,7 +41,7 @@ func TestServerSettingsShowTheBuildToAdminsOnly(t *testing.T) {
 
 func TestServerSettingsPatchOverridesConfig(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationInvite})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationInvite}))
 	admin := e.register("ada")
 
 	if mode := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)["registration_mode"]; mode != "invite" {
@@ -91,7 +91,7 @@ func TestUploadLimitSettingApplies(t *testing.T) {
 
 func TestTrelloAPIKeySettingOverridesConfig(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{TrelloAPIKey: "env-key"})
+	e := newEnv(t, withConfig(config.Config{TrelloAPIKey: "env-key"}))
 	admin := e.register("ada")
 
 	if key := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)["trello_api_key"]; key != "env-key" {

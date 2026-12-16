@@ -20,19 +20,10 @@ type mailEnv struct {
 	smtp  *mailtest.Server
 }
 
-func newMailEnv(t *testing.T) mailEnv {
+// newMailEnv starts a server with mail: its first account becomes the admin who sets SMTP up.
+func newMailEnv(t *testing.T, options ...envOption) mailEnv {
 	t.Helper()
-	return newMailEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1})
-}
-
-func newMailEnvWithConfig(t *testing.T, cfg config.Config) mailEnv {
-	t.Helper()
-	return newMailEnvOn(t, newEnvWithConfig(t, cfg))
-}
-
-// newMailEnvOn turns the env into one with mail: its first account becomes the admin who sets SMTP up.
-func newMailEnvOn(t *testing.T, e *env) mailEnv {
-	t.Helper()
+	e := newEnv(t, options...)
 	m := mailEnv{env: e, admin: e.register("ada"), smtp: mailtest.New(t, mail.TLSNone)}
 	m.admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{
 		"smtp_host": "127.0.0.1", "smtp_port": m.smtp.Port, "smtp_tls": "none",
@@ -66,10 +57,10 @@ func TestMailIsOffUntilConfigured(t *testing.T) {
 
 func TestMailSettingsStartFromTheConfig(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{
+	e := newEnv(t, withConfig(config.Config{
 		SMTPHost: "mail.example.com", SMTPFromAddress: "lanes@example.com", PublicURL: "https://lanes.example.com",
 		SMTPPassword: "from-env", SMTPPort: 465, SMTPTLS: mail.TLSImplicit,
-	})
+	}))
 	admin := e.register("ada")
 	settings := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)
 	if settings["mail_enabled"] != true || settings["smtp_port"] != float64(465) || settings["smtp_tls"] != "tls" || settings["smtp_password_set"] != true {

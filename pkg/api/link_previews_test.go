@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
-	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/linkpreview"
 )
 
@@ -61,9 +60,9 @@ type previewFixture struct {
 	site *previewSite
 }
 
-func newPreviewFixture(t *testing.T, tweaks ...func(*api.Options)) previewFixture {
+func newPreviewFixture(t *testing.T, options ...envOption) previewFixture {
 	t.Helper()
-	e := newEnvWithWorkers(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, localFetcher(), tweaks...)
+	e := newEnv(t, append([]envOption{withWorkers(localFetcher())}, options...)...)
 	f := attachmentFixture{boardFixture: newBoardFixture(e), e: e}
 	f.bob, f.cleo, f.eve = e.register("bob"), e.register("cleo"), e.register("eve")
 	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "bob@example.com", "role": "editor"})
@@ -293,7 +292,7 @@ func TestLinkPreviewsCanBeTurnedOff(t *testing.T) {
 
 func TestLinkPreviewsNeverReachTheLocalNetwork(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithWorkers(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, nil) // the server's own fetcher: the guard is as in production
+	e := newEnv(t, withWorkers(nil)) // the server's own fetcher: the guard is as in production
 	site := newPreviewSite(t, http.StatusOK)
 	f := newBoardFixture(e)
 	f.addCard(f.todo, site.URL+"/local")
@@ -384,7 +383,7 @@ func TestFailedRefreshClearsTheOldContent(t *testing.T) {
 
 func TestBoardsHaveAFetchQuota(t *testing.T) {
 	t.Parallel()
-	f := newPreviewFixture(t, func(o *api.Options) { o.PreviewFetchesPerBoardHour = 2 })
+	f := newPreviewFixture(t, withOptions(func(o *api.Options) { o.PreviewFetchesPerBoardHour = 2 }))
 	for _, name := range []string{"/q1", "/q2", "/q3"} {
 		f.addCard(f.todo, f.site.URL+name)
 	}

@@ -12,7 +12,7 @@ import (
 func TestConnectStoresTheTokenEncryptedAndNeverReturnsIt(t *testing.T) {
 	t.Parallel()
 	fake := newFakeTrello(t)
-	e := newEnvWithConfig(t, fake.config())
+	e := newEnv(t, withConfig(fake.config()))
 	ada := e.register("ada")
 
 	status := ada.expect(http.StatusOK, "GET", "/api/import/trello/account", nil)
@@ -55,7 +55,7 @@ func TestConnectStoresTheTokenEncryptedAndNeverReturnsIt(t *testing.T) {
 func TestConnectionIsPrivateAndExpires(t *testing.T) {
 	t.Parallel()
 	fake := newFakeTrello(t)
-	e := newEnvWithConfig(t, fake.config())
+	e := newEnv(t, withConfig(fake.config()))
 	ada, bob := e.register("ada"), e.register("bob")
 	ada.connectTrello()
 
@@ -75,7 +75,7 @@ func TestConnectionIsPrivateAndExpires(t *testing.T) {
 func TestConnectNeedsTheStateOfTheSameUserOnce(t *testing.T) {
 	t.Parallel()
 	fake := newFakeTrello(t)
-	e := newEnvWithConfig(t, fake.config())
+	e := newEnv(t, withConfig(fake.config()))
 	ada, bob := e.register("ada"), e.register("bob")
 	connect := func(c *client, state string) int {
 		return c.do("PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken, "state": state}, nil)
@@ -112,7 +112,7 @@ func TestConnectWithoutInstanceKeyNeedsOwnKey(t *testing.T) {
 	fake := newFakeTrello(t)
 	cfg := fake.config()
 	cfg.TrelloAPIKey = ""
-	e := newEnvWithConfig(t, cfg)
+	e := newEnv(t, withConfig(cfg))
 	ada := e.register("ada")
 
 	if key := ada.expect(http.StatusOK, "GET", "/api/import/trello/account", nil)["api_key"]; key != "" {
@@ -124,7 +124,7 @@ func TestConnectWithoutInstanceKeyNeedsOwnKey(t *testing.T) {
 
 func TestConnectReportsUnreachableTrello(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{TrelloAPIKey: fakeTrelloKey, TrelloBaseURL: "http://127.0.0.1:1"})
+	e := newEnv(t, withConfig(config.Config{TrelloAPIKey: fakeTrelloKey, TrelloBaseURL: "http://127.0.0.1:1"}))
 	ada := e.register("ada")
 	ada.expect(http.StatusBadGateway, "PUT", "/api/import/trello/connection", obj{"token": fakeTrelloToken, "state": ada.newTrelloState()})
 }

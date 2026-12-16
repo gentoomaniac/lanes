@@ -36,7 +36,7 @@ func TestSlowRequestBodiesAreCutOffAndLoginCountsBeforeReadingThem(t *testing.T)
 	lim := api.DefaultLimits()
 	lim.BodyReadTimeout = 300 * time.Millisecond
 	lim.LoginFailuresPerAddress = 1
-	e := newEnvWithLimits(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, lim)
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}), withLimits(lim))
 	slow := slowLogin(t, e)
 
 	// The unfinished login has used the address's only attempt already, so another login from

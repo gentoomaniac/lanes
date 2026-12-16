@@ -5,11 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/budgets"
-	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 func TestTextsAreLimitedOnEveryWritePath(t *testing.T) {
@@ -103,10 +100,9 @@ func TestEmailAddressesAreLimited(t *testing.T) {
 
 func TestBoardsAndCardsHaveBudgets(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, api.Options{
-		PasswordCost: bcrypt.MinCost, NoWorkers: true,
-		Budgets: budgets.Counts{OpenCardsPerBoard: 2, ListsPerBoard: 3, LabelsPerBoard: 7, LabelsPerCard: 1, MembersPerCard: 1, ChecklistsPerCard: 1, ChecklistItemsPerCard: 2, AttachmentsPerCard: 1},
-	})
+	e := newEnv(t, withOptions(func(o *api.Options) {
+		o.Budgets = budgets.Counts{OpenCardsPerBoard: 2, ListsPerBoard: 3, LabelsPerBoard: 7, LabelsPerCard: 1, MembersPerCard: 1, ChecklistsPerCard: 1, ChecklistItemsPerCard: 2, AttachmentsPerCard: 1}
+	}))
 	f := newBoardFixture(e) // two lists, six default labels
 	archived := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "Old"}))
 	f.owner.expect(http.StatusBadRequest, "POST", "/api/boards/"+f.boardID+"/lists", obj{"title": "one too many"})

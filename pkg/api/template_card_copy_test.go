@@ -5,11 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/budgets"
-	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 // templateCardOf makes a card that has everything a copy may or may not take over.
@@ -100,10 +97,9 @@ func TestCardFromTemplateNeedsAnEditorAndATemplateOfTheSameBoard(t *testing.T) {
 
 func TestCardFromTemplateRespectsTheOpenCardBudget(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, api.Options{
-		PasswordCost: bcrypt.MinCost, NoWorkers: true,
-		Budgets: budgets.Counts{OpenCardsPerBoard: 2, ListsPerBoard: 5, LabelsPerBoard: 9, LabelsPerCard: 2, MembersPerCard: 2, ChecklistsPerCard: 2, ChecklistItemsPerCard: 2, AttachmentsPerCard: 1},
-	})
+	e := newEnv(t, withOptions(func(o *api.Options) {
+		o.Budgets = budgets.Counts{OpenCardsPerBoard: 2, ListsPerBoard: 5, LabelsPerBoard: 9, LabelsPerCard: 2, MembersPerCard: 2, ChecklistsPerCard: 2, ChecklistItemsPerCard: 2, AttachmentsPerCard: 1}
+	}))
 	f := newBoardFixture(e)
 	template := f.addCard(f.todo, "Template")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+template, obj{"is_template": true})
@@ -135,7 +131,7 @@ func TestCardsFromTemplatesAreLimitedPerHour(t *testing.T) {
 	t.Parallel()
 	lim := api.DefaultLimits()
 	lim.CardCopiesPerUserPerHour = 2
-	e := newEnvWithLimits(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, lim)
+	e := newEnv(t, withLimits(lim))
 	f := newBoardFixture(e)
 	template := f.addCard(f.todo, "Template")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+template, obj{"is_template": true})

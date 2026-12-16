@@ -6,7 +6,6 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
@@ -45,7 +44,7 @@ func TestRegisterLoginLogout(t *testing.T) {
 
 func TestSessionCookieAttributes(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, CookieSecure: true})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationOpen, CookieSecure: true}))
 	c := e.newClient()
 
 	var user obj
@@ -66,7 +65,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 
 func TestRegistrationClosedStillAllowsFirstUser(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationAdmin})
+	e := newEnv(t, withConfig(config.Config{RegistrationMode: config.RegistrationAdmin}))
 
 	e.newClient().expect(http.StatusCreated, "POST", "/api/auth/register",
 		obj{"email": "ada@example.com", "name": "Ada", "password": "correct horse"})
@@ -135,7 +134,7 @@ func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
 // The other tests hash with bcrypt.MinCost to stay fast; this one keeps the production cost covered.
 func TestPasswordsAreHashedWithTheProductionCost(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithOptions(t, config.Config{RegistrationMode: config.RegistrationOpen}, api.Options{})
+	e := newEnv(t, withProductionPasswordCost())
 	c := e.newClient()
 	c.expect(http.StatusCreated, "POST", "/api/auth/register",
 		obj{"email": "ada@example.com", "name": "Ada", "password": "correct horse"})

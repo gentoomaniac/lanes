@@ -21,7 +21,7 @@ func tryLogin(c *client, email, password string) (status int, message, retryAfte
 
 func TestLoginIsThrottledPerAccount(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) { l.LoginFailuresPerAccount = 3 }))
+	e := newEnv(t, withLimits(limitsOf(func(l *api.Limits) { l.LoginFailuresPerAccount = 3 })))
 	e.register("ada")
 	e.register("bob")
 	browser := e.newClient()
@@ -49,7 +49,7 @@ func TestLoginIsThrottledPerAccount(t *testing.T) {
 
 func TestLoginIsThrottledPerClientAddress(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) { l.LoginFailuresPerAddress = 3 }))
+	e := newEnv(t, withLimits(limitsOf(func(l *api.Limits) { l.LoginFailuresPerAddress = 3 })))
 	e.register("ada")
 	browser := e.newClient()
 
@@ -67,10 +67,10 @@ func TestLoginIsThrottledPerClientAddress(t *testing.T) {
 
 func TestSuccessfulLoginsDoNotCountNorResetTheAddressCount(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) {
+	e := newEnv(t, withLimits(limitsOf(func(l *api.Limits) {
 		l.LoginFailuresPerAddress = 3
 		l.LoginFailuresPerAccount = 3
-	}))
+	})))
 	e.register("ada")
 	browser := e.newClient()
 
@@ -92,7 +92,7 @@ func TestSuccessfulLoginsDoNotCountNorResetTheAddressCount(t *testing.T) {
 
 func TestLoginDoesNotRevealWhetherAnAccountExists(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) { l.LoginFailuresPerAccount = 1 }))
+	e := newEnv(t, withLimits(limitsOf(func(l *api.Limits) { l.LoginFailuresPerAccount = 1 })))
 	e.register("ada")
 	browser := e.newClient()
 
@@ -118,11 +118,11 @@ func TestLoginDoesNotRevealWhetherAnAccountExists(t *testing.T) {
 // and the 429 for it is the same as for a made-up email that is at its limit.
 func TestFloodOfMadeUpEmailsDoesNotUnthrottleARealAccount(t *testing.T) {
 	t.Parallel()
-	e := newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) {
+	e := newEnv(t, withLimits(limitsOf(func(l *api.Limits) {
 		l.LoginFailuresPerAccount = 3
 		l.LoginFailuresPerAddress = 100
 		l.LoginUnknownEmailKeys = 2
-	}))
+	})))
 	e.register("ada")
 	browser := e.newClient()
 
@@ -151,7 +151,7 @@ func TestLoginLimitsAreCountedPerClientBehindAProxy(t *testing.T) {
 	t.Parallel()
 	cfg := openRegistration
 	cfg.TrustedProxies = config.TrustedProxies{netip.MustParsePrefix("127.0.0.1/32")}
-	e := newEnvWithLimits(t, cfg, limitsOf(func(l *api.Limits) { l.LoginFailuresPerAddress = 2 }))
+	e := newEnv(t, withConfig(cfg), withLimits(limitsOf(func(l *api.Limits) { l.LoginFailuresPerAddress = 2 })))
 	first, second, sameNetwork := e.newClient(), e.newClient(), e.newClient()
 	first.forwardedFor, second.forwardedFor, sameNetwork.forwardedFor = "203.0.113.1", "203.0.113.2", "2001:db8:1:2::1"
 
@@ -182,7 +182,7 @@ func TestLoginLimitsAreCountedPerClientBehindAProxy(t *testing.T) {
 // A password reset proves the owner's access, so it ends a lockout from failed logins.
 func TestPasswordResetClearsTheLoginLockout(t *testing.T) {
 	t.Parallel()
-	m := newMailEnvOn(t, newEnvWithLimits(t, openRegistration, limitsOf(func(l *api.Limits) { l.LoginFailuresPerAccount = 2 })))
+	m := newMailEnv(t, withLimits(limitsOf(func(l *api.Limits) { l.LoginFailuresPerAccount = 2 })))
 	m.register("bob")
 	token := m.requestResetToken("bob@example.com")
 

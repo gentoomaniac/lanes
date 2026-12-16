@@ -32,52 +32,77 @@ type env struct {
 	accounts int
 }
 
-func newEnv(t *testing.T) *env {
-	t.Helper()
-	return newEnvWithConfig(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1})
+// openRegistration is the configuration newEnv starts with.
+var openRegistration = config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}
+
+// envSetup is what newEnv starts the server with.
+type envSetup struct {
+	cfg  config.Config
+	opts api.Options
 }
 
-func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
-	t.Helper()
-	return newEnvWithOptions(t, cfg, api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true})
-}
+// envOption changes how newEnv sets the server up.
+type envOption func(*envSetup)
 
-// newEnvWithWorkers is newEnvWithConfig with the background workers running, which the tests of
-// link previews and Trello imports need, and the link preview fetcher given (nil: the server's own).
-// tweaks change the options last.
-func newEnvWithWorkers(t *testing.T, cfg config.Config, fetcher *linkpreview.Fetcher, tweaks ...func(*api.Options)) *env {
+// newEnv starts a server on a fresh database. By default registration is open, uploads may be 1 MB,
+// the background workers are off and passwords are hashed at the lowest cost, which keeps the
+// fixtures fast; the options change that.
+func newEnv(t *testing.T, options ...envOption) *env {
 	t.Helper()
-	opts := api.Options{Fetcher: fetcher, PasswordCost: bcrypt.MinCost}
-	for _, tweak := range tweaks {
-		tweak(&opts)
+	setup := envSetup{
+		cfg:  openRegistration,
+		opts: api.Options{PasswordCost: bcrypt.MinCost, NoWorkers: true},
 	}
-	return newEnvWithOptions(t, cfg, opts)
-}
-
-// trelloDownloadLimits sets the download budgets of Trello imports.
-func trelloDownloadLimits(perImport, perDay int64) func(*api.Options) {
-	return func(o *api.Options) { o.DownloadBytesPerImport, o.DownloadBytesPerDay = perImport, perDay }
-}
-
-// newEnvWithLimits is newEnvWithConfig with the abuse limits given.
-func newEnvWithLimits(t *testing.T, cfg config.Config, lim api.Limits) *env {
-	t.Helper()
-	return newEnvWithOptions(t, cfg, api.Options{Limits: lim, PasswordCost: bcrypt.MinCost})
-}
-
-// newEnvWithOptions is newEnvWithConfig with exactly the options given: a zero PasswordCost is
-// the production cost, unlike in the other helpers, which make the fixtures cheap.
-func newEnvWithOptions(t *testing.T, cfg config.Config, opts api.Options) *env {
-	t.Helper()
+	for _, option := range options {
+		option(&setup)
+	}
 	pool := dbtest.New(t)
 	filesDir := t.TempDir()
 	store, err := storage.NewFilesystem(filesDir, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(api.NewWithOptions(t.Context(), pool, cfg, store, opts))
+	server := httptest.NewServer(api.NewWithOptions(t.Context(), pool, setup.cfg, store, setup.opts))
 	t.Cleanup(server.Close)
 	return &env{t: t, url: server.URL, pool: pool, filesDir: filesDir}
+}
+
+// withConfig replaces the whole server configuration, the default included.
+func withConfig(cfg config.Config) envOption {
+	return func(s *envSetup) { s.cfg = cfg }
+}
+
+// withLimits replaces the abuse limits; limitsOf builds them from the defaults.
+func withLimits(lim api.Limits) envOption {
+	return func(s *envSetup) { s.opts.Limits = lim }
+}
+
+// withOptions changes the server options not covered by the other options.
+func withOptions(change func(*api.Options)) envOption {
+	return func(s *envSetup) { change(&s.opts) }
+}
+
+// withWorkers runs the background workers, which the tests of link previews and Trello imports
+// need, with the link preview fetcher given (nil: the server's own).
+func withWorkers(fetcher *linkpreview.Fetcher) envOption {
+	return func(s *envSetup) { s.opts.NoWorkers, s.opts.Fetcher = false, fetcher }
+}
+
+// withProductionPasswordCost hashes passwords as a real server does, for the tests of the hashing itself.
+func withProductionPasswordCost() envOption {
+	return func(s *envSetup) { s.opts.PasswordCost = bcrypt.DefaultCost }
+}
+
+// trelloDownloadLimits sets the download budgets of Trello imports.
+func trelloDownloadLimits(perImport, perDay int64) envOption {
+	return withOptions(func(o *api.Options) { o.DownloadBytesPerImport, o.DownloadBytesPerDay = perImport, perDay })
+}
+
+// limitsOf is the default limits with the given changes, so that a test names only what it shrinks.
+func limitsOf(change func(*api.Limits)) api.Limits {
+	lim := api.DefaultLimits()
+	change(&lim)
+	return lim
 }
 
 // client is one browser: it keeps its own cookies.
