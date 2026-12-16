@@ -38,7 +38,7 @@ func TestConcurrentBoardPhotosLeaveAConsistentSetOfPhotos(t *testing.T) {
 	wg.Wait()
 
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	photoID := strings.TrimPrefix(view["board"].(obj)["background"].(string), "image:")
+	photoID := strings.TrimPrefix(strOf(t, objOf(t, view, "board"), "background"), "image:")
 	if resp, _ := f.owner.fetch("/api/background-photos/" + photoID); resp.StatusCode != http.StatusOK {
 		t.Errorf("the background photo is gone: %d", resp.StatusCode)
 	}
@@ -241,7 +241,7 @@ func TestContentTypeIsSniffedAndOnlyRasterImagesAreInline(t *testing.T) {
 		if disposition := resp.Header.Get("Content-Disposition"); !strings.HasPrefix(disposition, "attachment") {
 			t.Errorf("%s: Content-Disposition %q, want attachment", filename, disposition)
 		}
-		if strings.Contains(uploaded["content_type"].(string), "png") {
+		if strings.Contains(strOf(t, uploaded, "content_type"), "png") {
 			t.Errorf("%s: client's content type was trusted: %v", filename, uploaded["content_type"])
 		}
 		if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox" {
@@ -287,10 +287,10 @@ func TestCardCover(t *testing.T) {
 	if card["cover_attachment_id"] != id(picture) || card["attachment_count"] != float64(2) {
 		t.Fatalf("card after setting the cover: %v", card)
 	}
-	if len(card["attachments"].([]any)) != 2 {
-		t.Errorf("card detail lists %d attachments, want 2", len(card["attachments"].([]any)))
+	if len(listOf(t, card, "attachments")) != 2 {
+		t.Errorf("card detail lists %d attachments, want 2", len(listOf(t, card, "attachments")))
 	}
-	for _, summary := range f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any) {
+	for _, summary := range listOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "cards") {
 		if summary.(obj)["id"] == f.cardID && summary.(obj)["cover_attachment_id"] != id(picture) {
 			t.Errorf("board view lacks the cover: %v", summary)
 		}

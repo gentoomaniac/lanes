@@ -30,7 +30,7 @@ func TestBoardChatFollowsTheBoardRoles(t *testing.T) {
 	members := f.bob.expectList(http.StatusOK, "GET", "/api/chat/channels/"+channel+"/members", nil)
 	names := map[string]bool{}
 	for _, m := range members {
-		names[m["name"].(string)] = true
+		names[strOf(t, m, "name")] = true
 	}
 	if len(names) != 3 || !names["ada"] || !names["bob"] || !names["cy"] {
 		t.Errorf("channel members: %v", names)
@@ -78,7 +78,7 @@ func TestCardLinksToInstanceBoardsAreNotHidden(t *testing.T) {
 	f := newSecretFixture(t)
 	other := func() obj {
 		links := f.bob.expectList(http.StatusOK, "GET", "/api/cards/"+f.visible+"/links", nil)
-		return links[0]["other"].(obj)
+		return objOf(t, links[0], "other")
 	}
 	if got := other(); got["hidden"] != true {
 		t.Fatalf("a members board hides its card: %v", got)

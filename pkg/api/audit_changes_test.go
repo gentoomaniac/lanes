@@ -100,10 +100,10 @@ func TestAuditLogRecordsAdminChangesOfUsers(t *testing.T) {
 		t.Fatalf("%d user.updated rows", len(rows))
 	}
 	first, second := rows[0].Details, rows[1].Details
-	if first["is_admin"].(obj)["new"] != true || first["storage_limit_mb"].(obj)["new"] != float64(7) || first["storage_limit_mb"].(obj)["old"] != nil {
+	if objOf(t, first, "is_admin")["new"] != true || objOf(t, first, "storage_limit_mb")["new"] != float64(7) || objOf(t, first, "storage_limit_mb")["old"] != nil {
 		t.Fatalf("first change: %v", first)
 	}
-	if second["is_admin"].(obj)["old"] != true || second["deactivated"].(obj)["new"] != true || second["password_set"] != true || second["sessions_revoked"] != true {
+	if objOf(t, second, "is_admin")["old"] != true || objOf(t, second, "deactivated")["new"] != true || second["password_set"] != true || second["sessions_revoked"] != true {
 		t.Fatalf("second change: %v", second)
 	}
 	if rows[1].TargetID != bob.id {
@@ -132,7 +132,7 @@ func TestAuditLogRecordsAdminBoardChanges(t *testing.T) {
 	e.onlyAuditRow("board.archived")
 	admin.expect(http.StatusOK, "PATCH", "/api/admin/boards/"+id(board), obj{"archived": false, "owner_user_id": admin.id})
 	e.onlyAuditRow("board.restored")
-	if row := e.onlyAuditRow("board.transferred"); row.Details["as_admin"] != true || row.Details["to"].(obj)["user_id"] != admin.id || row.Details["from"].(obj)["user_id"] != bob.id {
+	if row := e.onlyAuditRow("board.transferred"); row.Details["as_admin"] != true || objOf(t, row.Details, "to")["user_id"] != admin.id || objOf(t, row.Details, "from")["user_id"] != bob.id {
 		t.Fatalf("transfer row: %+v", row)
 	}
 	if rows := e.auditRows("board.admin_joined"); len(rows) != 2 {
@@ -159,7 +159,7 @@ func TestAuditLogRecordsBoardTeamAndMembershipChanges(t *testing.T) {
 		t.Fatalf("visibility rows: %+v", rows)
 	}
 	activity := e.onlyAuditRow("board.activity_visibility_changed")
-	if activity.Details["old"].(obj)["viewers"] != false || activity.Details["new"].(obj)["viewers"] != true {
+	if objOf(t, activity.Details, "old")["viewers"] != false || objOf(t, activity.Details, "new")["viewers"] != true {
 		t.Fatalf("activity row: %+v", activity)
 	}
 	e.onlyAuditRow("board.archived")
@@ -169,7 +169,7 @@ func TestAuditLogRecordsBoardTeamAndMembershipChanges(t *testing.T) {
 
 	ada.expect(http.StatusCreated, "POST", boardPath+"/members", obj{"user_id": bob.id, "role": "viewer"})
 	ada.expect(http.StatusOK, "PATCH", boardPath+"/members/"+bob.id, obj{"role": "editor"})
-	if row := e.onlyAuditRow("board.member_role_changed"); row.Details["role"].(obj)["old"] != "viewer" || row.Details["role"].(obj)["new"] != "editor" {
+	if row := e.onlyAuditRow("board.member_role_changed"); objOf(t, row.Details, "role")["old"] != "viewer" || objOf(t, row.Details, "role")["new"] != "editor" {
 		t.Fatalf("member role row: %+v", row)
 	}
 	ada.expectStatus(http.StatusNoContent, "DELETE", boardPath+"/members/"+bob.id, nil)
@@ -180,12 +180,12 @@ func TestAuditLogRecordsBoardTeamAndMembershipChanges(t *testing.T) {
 	teamPath := "/api/teams/" + id(team)
 	e.onlyAuditRow("team.created")
 	ada.expect(http.StatusOK, "PATCH", teamPath, obj{"name": "Crew 2"})
-	if row := e.onlyAuditRow("team.updated"); row.Details["name"].(obj)["old"] != "Crew" || row.Details["name"].(obj)["new"] != "Crew 2" {
+	if row := e.onlyAuditRow("team.updated"); objOf(t, row.Details, "name")["old"] != "Crew" || objOf(t, row.Details, "name")["new"] != "Crew 2" {
 		t.Fatalf("team row: %+v", row)
 	}
 	ada.expect(http.StatusCreated, "POST", teamPath+"/members", obj{"user_id": bob.id, "role": "member"})
 	ada.expect(http.StatusOK, "PATCH", teamPath+"/members/"+bob.id, obj{"role": "admin"})
-	if row := e.onlyAuditRow("team.member_role_changed"); row.Details["role"].(obj)["old"] != "member" || row.Details["role"].(obj)["new"] != "admin" {
+	if row := e.onlyAuditRow("team.member_role_changed"); objOf(t, row.Details, "role")["old"] != "member" || objOf(t, row.Details, "role")["new"] != "admin" {
 		t.Fatalf("team member row: %+v", row)
 	}
 	ada.expectStatus(http.StatusNoContent, "DELETE", teamPath+"/members/"+bob.id, nil)

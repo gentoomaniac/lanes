@@ -14,8 +14,8 @@ import (
 // createToken makes a token for the client's user and returns its secret.
 func createToken(t *testing.T, c *client, name string, expiresInDays any) string {
 	t.Helper()
-	return c.expect(http.StatusCreated, "POST", "/api/me/tokens",
-		obj{"name": name, "expires_in_days": expiresInDays})["token"].(string)
+	return strOf(t, c.expect(http.StatusCreated, "POST", "/api/me/tokens",
+		obj{"name": name, "expires_in_days": expiresInDays}), "token")
 }
 
 // withToken sends a request that authenticates with the bearer token only: no cookies, no CSRF
@@ -267,7 +267,7 @@ func TestTokenSecretIsShownOnceAndStoredHashed(t *testing.T) {
 	e := newEnv(t)
 	ada := e.register("ada")
 	created := ada.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": " ci ", "expires_in_days": 30})
-	secret := created["token"].(string)
+	secret := strOf(t, created, "token")
 	if created["name"] != "ci" || created["prefix"] != secret[:10] || created["expires_at"] == nil {
 		t.Fatalf("created token: %v", created)
 	}

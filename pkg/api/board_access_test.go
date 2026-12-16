@@ -28,7 +28,7 @@ func TestBoardAccessListsOnlyTheBoardsTheUserCanStillOpen(t *testing.T) {
 	got := bob.expect(http.StatusOK, "GET", "/api/me/board-access?boards="+ids, nil)
 
 	var boards []string
-	for _, id := range got["boards"].([]any) {
+	for _, id := range listOf(t, got, "boards") {
 		boards = append(boards, id.(string))
 	}
 	slices.Sort(boards)

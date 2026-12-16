@@ -57,7 +57,7 @@ func TestOwnerTransfersTheBoardToAnAccountOrATeam(t *testing.T) {
 		t.Errorf("previous owner's role: %v", got)
 	}
 	view := ada.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)
-	teams := view["teams"].([]any)
+	teams := listOf(t, view, "teams")
 	if len(teams) != 1 || teams[0].(obj)["team_id"] != crew || teams[0].(obj)["source"] != "owner" {
 		t.Errorf("teams of the board: %v", teams)
 	}

@@ -45,9 +45,9 @@ func TestBoardMembersSayWhetherTheyComeFromTheBoardOrTheTeam(t *testing.T) {
 	}
 
 	sources := map[string]string{}
-	for _, m := range ada.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)["members"].([]any) {
-		member := m.(obj)
-		sources[member["name"].(string)] = member["source"].(string)
+	for _, m := range objsOf(t, ada.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil), "members") {
+		member := m
+		sources[strOf(t, member, "name")] = strOf(t, member, "source")
 	}
 	want := map[string]string{"ada": "team", "bob": "team", "cy": "board", "dee": "board"}
 	if len(sources) != len(want) || sources["ada"] != want["ada"] || sources["bob"] != want["bob"] || sources["cy"] != want["cy"] || sources["dee"] != want["dee"] {
