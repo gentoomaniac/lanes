@@ -77,8 +77,13 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 		return
 	}
 
-	imageKey, imageSize := s.storePreviewImage(ctx, preview.Image)
-	faviconKey, faviconSize := s.storePreviewImage(ctx, preview.Favicon)
+	maxImageKB, err := readSetting[int](ctx, s, s.db, settingLinkPreviewImageMaxKB)
+	if err != nil {
+		log.Error().Err(err).Msg("read the link preview picture size")
+		return
+	}
+	imageKey, imageSize := s.storePreviewImage(ctx, preview.Image, int64(maxImageKB)<<10)
+	faviconKey, faviconSize := s.storePreviewImage(ctx, preview.Favicon, int64(maxImageKB)<<10)
 	var oldImageKey, oldFaviconKey *string
 	// The row and the event are one transaction: the viewers hear of the preview exactly when it
 	// is stored. The old files go after the commit, the new ones if it fails.
@@ -152,9 +157,11 @@ func (s *Server) recordFailedLinkPreview(ctx context.Context, job previewJob, fe
 	s.removeFiles(ctx, nonEmpty([]string{imageKey, faviconKey}))
 }
 
-// storePreviewImage puts a downloaded picture in the file store and returns its key and size, or nil.
-func (s *Server) storePreviewImage(ctx context.Context, image *linkpreview.Image) (*string, int64) {
-	if image == nil {
+// storePreviewImage puts a downloaded picture in the file store and returns its key and size, or
+// nil. A picture over maxBytes is left out, not shrunk: the fetcher already re-encodes it to
+// the size it wants, and a smaller one would need a second encoding pass for little gain.
+func (s *Server) storePreviewImage(ctx context.Context, image *linkpreview.Image, maxBytes int64) (*string, int64) {
+	if image == nil || int64(len(image.Data)) > maxBytes {
 		return nil, 0
 	}
 	stored, err := s.store.Put(ctx, bytes.NewReader(image.Data), maxStoredPreviewImage, image.ContentType)

@@ -12,6 +12,7 @@
     "google_enabled": true,
     "google_env_fields": [],
     "link_preview_cache_mb": 64,
+    "link_preview_image_max_kb": 256,
     "link_previews_enabled": false,
     "mail_enabled": true,
     "max_upload_mb": 7,
@@ -92,6 +93,13 @@
         "old": null
       },
       "target": "link_preview_cache_mb"
+    },
+    {
+      "details": {
+        "new": 256,
+        "old": null
+      },
+      "target": "link_preview_image_max_kb"
     },
     {
       "details": {
@@ -249,6 +257,7 @@
     "google_enabled": true,
     "google_env_fields": [],
     "link_preview_cache_mb": 64,
+    "link_preview_image_max_kb": 256,
     "link_previews_enabled": false,
     "mail_enabled": false,
     "max_upload_mb": 7,
@@ -286,6 +295,7 @@
     "google_enabled": false,
     "google_env_fields": [],
     "link_preview_cache_mb": 1024,
+    "link_preview_image_max_kb": 5120,
     "link_previews_enabled": true,
     "mail_enabled": false,
     "max_upload_mb": 3,
@@ -323,6 +333,7 @@
     "google_enabled": true,
     "google_env_fields": [],
     "link_preview_cache_mb": 64,
+    "link_preview_image_max_kb": 256,
     "link_previews_enabled": false,
     "mail_enabled": true,
     "max_upload_mb": 7,
@@ -362,6 +373,9 @@
     },
     "link_preview_cache": {
       "error": "link_preview_cache_mb must be between 1 and 1048576"
+    },
+    "link_preview_image": {
+      "error": "link_preview_image_max_kb must be between 16 and 5120"
     },
     "max_upload_mb": {
       "error": "max_upload_mb must be between 1 and 1024"
@@ -413,6 +427,7 @@
     "google_enabled": true,
     "google_env_fields": [],
     "link_preview_cache_mb": 64,
+    "link_preview_image_max_kb": 256,
     "link_previews_enabled": false,
     "mail_enabled": true,
     "max_upload_mb": 7,

@@ -462,6 +462,8 @@ export interface ServerSettings {
   link_previews_enabled: boolean;
   /** Size the cache of preview pictures may reach, in megabytes. */
   link_preview_cache_mb: number;
+  /** Largest picture or icon of a preview that is stored, in KiB. */
+  link_preview_image_max_kb: number;
   /** Trello API key for the account import; empty while not set. */
   trello_api_key: string;
   /** The colour theme of everybody who picked none; empty is the built-in one. */

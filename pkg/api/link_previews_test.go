@@ -22,6 +22,8 @@ type previewSite struct {
 	status atomic.Int32
 	// gate, when set before the first request, holds every page request until it is closed.
 	gate chan struct{}
+	// photo, when set before the first request, is the picture instead of the small default.
+	photo []byte
 }
 
 func newPreviewSite(t *testing.T, status int) *previewSite {
@@ -32,6 +34,10 @@ func newPreviewSite(t *testing.T, status int) *previewSite {
 		switch r.URL.Path {
 		case "/photo.png":
 			w.Header().Set("Content-Type", "image/png")
+			if site.photo != nil {
+				w.Write(site.photo)
+				return
+			}
 			w.Write(pngBytes(t))
 		case "/favicon.ico":
 			http.NotFound(w, r)
