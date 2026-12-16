@@ -145,6 +145,16 @@ func (s *Server) providerEndpoint(ctx context.Context, settings providerSettings
 
 // providerClaims exchanges the code of a login and returns the verified claims of the person.
 func (s *Server) providerClaims(ctx context.Context, settings providerSettings, pending pendingOIDCLogin, code string) (oidcClaims, error) {
+	claims, err := s.fetchProviderClaims(ctx, settings, pending, code)
+	// An address that no mail system accepts is left out, not refused: without an email nothing
+	// is matched or created, but a linked account can still sign in.
+	if len(claims.Email) > maxEmailBytes {
+		claims.Email, claims.EmailVerified = "", false
+	}
+	return claims, err
+}
+
+func (s *Server) fetchProviderClaims(ctx context.Context, settings providerSettings, pending pendingOIDCLogin, code string) (oidcClaims, error) {
 	if !settings.isOIDC() {
 		return s.githubClaims(ctx, settings, pending, code)
 	}

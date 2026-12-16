@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/gentoomaniac/lanes/pkg/budgets"
 )
 
 func commentAction(cardID, text string) Action {
@@ -167,6 +169,46 @@ func TestParseRejectsOneHugeString(t *testing.T) {
 	input := `{"name": "x", "desc": "` + strings.Repeat("a", 2*maxStringBytes) + `"}`
 	if _, err := Parse(strings.NewReader(input)); err == nil || !strings.Contains(err.Error(), "longer than") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestPlanKeepsToTheBoardAndCardBudgets(t *testing.T) {
+	budget := budgets.Default()
+	export := &Export{Lists: []List{{ID: "open"}, {ID: "closed", Closed: true}}}
+	for i := range budget.OpenCardsPerBoard + 2 {
+		export.Cards = append(export.Cards, Card{ID: fmt.Sprint("o", i), IDList: "open"})
+	}
+	// Archived cards and cards in archived lists are not part of the budget.
+	export.Cards = append(export.Cards, Card{ID: "a", IDList: "open", Closed: true}, Card{ID: "b", IDList: "closed"})
+	kept := "o0"
+	for i := range budget.LabelsPerCard + 1 {
+		label := fmt.Sprint("lb", i)
+		export.Labels = append(export.Labels, Label{ID: label})
+		export.Cards[0].IDLabels = append(export.Cards[0].IDLabels, label)
+	}
+	for i := range budget.ChecklistsPerCard + 1 {
+		export.Checklists = append(export.Checklists, Checklist{ID: fmt.Sprint("cl", i), IDCard: kept})
+	}
+	export.Checklists[0].CheckItems = make([]ChecklistItem, budget.ChecklistItemsPerCard+1)
+
+	plan := BuildPlan(export, nil, importerID)
+
+	open := plan.Lists[0].Cards
+	if len(open) != budget.OpenCardsPerBoard+1 { // the open ones up to the budget, and the archived card
+		t.Fatalf("%d cards in the open list", len(open))
+	}
+	if len(plan.Lists[1].Cards) != 1 {
+		t.Fatal("the card of the archived list is kept")
+	}
+	checklists := open[0].Checklists
+	if len(checklists) != budget.ChecklistsPerCard || len(checklists[0].Items) != budget.ChecklistItemsPerCard {
+		t.Fatalf("%d checklists, %d items in the first", len(checklists), len(checklists[0].Items))
+	}
+	if len(open[0].LabelIDs) != budget.LabelsPerCard {
+		t.Fatalf("%d labels on the first card", len(open[0].LabelIDs))
+	}
+	if len(plan.Warnings) != 3 {
+		t.Fatalf("warnings: %v", plan.Warnings)
 	}
 }
 

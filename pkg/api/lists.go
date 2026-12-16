@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -43,8 +44,15 @@ func (s *Server) createList(w http.ResponseWriter, r *http.Request, me *user) er
 	if title == "" {
 		return badRequest("title is required")
 	}
+	if err := checkTitle("title", title); err != nil {
+		return err
+	}
 	var created list
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		err := requireRoom(r.Context(), tx, "lists", s.budgets.ListsPerBoard, `SELECT count(*) FROM lists WHERE board_id = $1`, boardID)
+		if err != nil {
+			return err
+		}
 		position, err := nextPosition(r.Context(), tx, "lists", "board_id", boardID)
 		if err != nil {
 			return err
@@ -93,8 +101,25 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 	if body.Title != nil && strings.TrimSpace(*body.Title) == "" {
 		return badRequest("title must not be empty")
 	}
+	if err := checkOptionalTitle("title", body.Title); err != nil {
+		return err
+	}
 	var updated list
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+		if body.Archived != nil && !*body.Archived {
+			// Unarchiving shows the list's cards again, on top of those shown now.
+			var openAfter int
+			err := tx.QueryRow(r.Context(),
+				`SELECT count(*) FROM cards c JOIN lists l ON l.id = c.list_id
+				  WHERE c.board_id = $1 AND NOT c.archived AND (NOT l.archived OR l.id = $2)`,
+				boardID, listID).Scan(&openAfter)
+			if err != nil {
+				return err
+			}
+			if openAfter > s.budgets.OpenCardsPerBoard {
+				return badRequest(fmt.Sprintf("the board would show more than %d open cards", s.budgets.OpenCardsPerBoard))
+			}
+		}
 		err := tx.QueryRow(r.Context(),
 			`UPDATE lists SET title = coalesce($2, title), archived = coalesce($3, archived), is_done = coalesce($4, is_done) WHERE id = $1
 			 RETURNING id, title, position, archived, is_done`, listID, body.Title, body.Archived, body.IsDone).

@@ -141,6 +141,12 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if name == "" {
 		return badRequest("name is required")
 	}
+	if err := checkTitle("name", name); err != nil {
+		return err
+	}
+	if err := checkText("description", body.Description); err != nil {
+		return err
+	}
 
 	var created team
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
@@ -235,6 +241,12 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 	if body.Name != nil && strings.TrimSpace(*body.Name) == "" {
 		return badRequest("name must not be empty")
+	}
+	if err := checkOptionalTitle("name", body.Name); err != nil {
+		return err
+	}
+	if err := checkOptionalText("description", body.Description); err != nil {
+		return err
 	}
 	var role string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {

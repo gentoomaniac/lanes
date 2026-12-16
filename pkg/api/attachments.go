@@ -152,7 +152,21 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 		if err := requireStorageFor(r.Context(), tx, me.ID, upload.Size); err != nil {
 			return err
 		}
-		err := tx.QueryRow(r.Context(),
+		var err error
+		// The files of the card, which is what a board read lists, are limited per card; drafts
+		// and the files of comments are not on it, so they must not use its places. Drafts are
+		// limited per uploader instead, to what one comment may take.
+		if isDraft {
+			err = requireRoom(r.Context(), tx, "unsent attachments", maxCommentAttachmentsPerSave,
+				`SELECT count(*) FROM attachments WHERE card_id = $1 AND is_draft AND uploaded_by = $2`, cardID, me.ID)
+		} else {
+			err = requireRoom(r.Context(), tx, "attachments", s.budgets.AttachmentsPerCard,
+				`SELECT count(*) FROM attachments WHERE card_id = $1 AND comment_id IS NULL AND NOT is_draft`, cardID)
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(r.Context(),
 			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by, is_draft)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+attachmentColumns,
 			boardID, cardID, upload.Filename, upload.ContentType, upload.Size, upload.Key, me.ID, isDraft).

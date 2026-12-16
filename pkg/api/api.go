@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/gentoomaniac/lanes/pkg/budgets"
 	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/linkpreview"
 	"github.com/gentoomaniac/lanes/pkg/mcp"
@@ -42,6 +43,8 @@ const (
 type Server struct {
 	db  *pgxpool.Pool
 	cfg config.Config
+	// budgets are how many parts boards and cards may have.
+	budgets budgets.Counts
 	// store keeps the contents of attachments.
 	store storage.Store
 	mux   *http.ServeMux
@@ -133,6 +136,8 @@ type Options struct {
 	Fetcher *linkpreview.Fetcher
 	// Limits are the abuse limits, which tests shrink for one server.
 	Limits limits
+	// Budgets are how many parts boards and cards may have, which tests shrink for one server.
+	Budgets budgets.Counts
 	// PasswordCost is the bcrypt cost of new password hashes; tests lower it, because bcrypt under
 	// the race detector dominated the run time of the suite.
 	PasswordCost int
@@ -163,6 +168,9 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	if opts.Limits == (limits{}) {
 		opts.Limits = defaultLimits()
 	}
+	if opts.Budgets == (budgets.Counts{}) {
+		opts.Budgets = budgets.Default()
+	}
 	if opts.PasswordCost == 0 {
 		opts.PasswordCost = bcrypt.DefaultCost
 	}
@@ -186,7 +194,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		opts.PreviewFetchesPerBoardHour = defaultLinkPreviewFetchesPerBoardHour
 	}
 	s := &Server{
-		db: pool, cfg: cfg, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(), metrics: newMetrics(cfg), startedAt: time.Now(),
+		db: pool, cfg: cfg, budgets: opts.Budgets, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(), metrics: newMetrics(cfg), startedAt: time.Now(),
 		mailLimit:              newRateLimiter(mailsPerUserPerHour, rateWindow),
 		tokenLimit:             newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:            newRateLimiter(resetMailsPerUserPerHour, rateWindow),

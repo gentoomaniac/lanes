@@ -32,6 +32,10 @@ func (s *Server) addCardLabel(w http.ResponseWriter, r *http.Request, me *user) 
 		if !labelOnBoard {
 			return errNotFound
 		}
+		err = requireRoom(r.Context(), tx, "labels on a card", s.budgets.LabelsPerCard, `SELECT count(*) FROM card_labels WHERE card_id = $1 AND label_id <> $2`, cardID, labelID)
+		if err != nil {
+			return err
+		}
 		_, err = tx.Exec(r.Context(),
 			`INSERT INTO card_labels (card_id, label_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, cardID, labelID)
 		if err != nil {
@@ -87,6 +91,10 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	err = s.inBoardTxWithLocks(r.Context(), boardID, userLocks{me.ID: lockKeyShare, userID: lockShare}, func(tx pgx.Tx) error {
 		if err := refuseRetiredBot(r.Context(), tx, userID); err != nil {
+			return err
+		}
+		err := requireRoom(r.Context(), tx, "members of a card", s.budgets.MembersPerCard, `SELECT count(*) FROM card_members WHERE card_id = $1 AND user_id <> $2`, cardID, userID)
+		if err != nil {
 			return err
 		}
 		tag, err := tx.Exec(r.Context(),

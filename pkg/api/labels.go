@@ -21,8 +21,15 @@ func (s *Server) createLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	if body.Color == "" {
 		return badRequest("color is required")
 	}
+	if err := checkTitle("name", body.Name); err != nil {
+		return err
+	}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(r.Context(), `INSERT INTO labels (board_id, name, color) VALUES ($1, $2, $3) RETURNING id`,
+		err := requireRoom(r.Context(), tx, "labels", s.budgets.LabelsPerBoard, `SELECT count(*) FROM labels WHERE board_id = $1`, boardID)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(r.Context(), `INSERT INTO labels (board_id, name, color) VALUES ($1, $2, $3) RETURNING id`,
 			boardID, body.Name, body.Color).Scan(&body.ID)
 		if err != nil {
 			return err
@@ -56,6 +63,9 @@ func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) er
 	}
 	if body.Color != nil && *body.Color == "" {
 		return badRequest("color must not be empty")
+	}
+	if err := checkOptionalTitle("name", body.Name); err != nil {
+		return err
 	}
 	var updated label
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {

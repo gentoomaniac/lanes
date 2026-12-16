@@ -94,9 +94,15 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if title == "" {
 		return badRequest("title is required")
 	}
+	if err := checkTitle("title", title); err != nil {
+		return err
+	}
 	created := checklist{Title: title, Items: []checklistItem{}}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		var err error
+		err := requireRoom(r.Context(), tx, "checklists", s.budgets.ChecklistsPerCard, `SELECT count(*) FROM checklists WHERE card_id = $1`, cardID)
+		if err != nil {
+			return err
+		}
 		if created.Position, err = nextPosition(r.Context(), tx, "checklists", "card_id", cardID); err != nil {
 			return err
 		}
@@ -134,6 +140,9 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	title := strings.TrimSpace(body.Title)
 	if title == "" {
 		return badRequest("title is required")
+	}
+	if err := checkTitle("title", title); err != nil {
+		return err
 	}
 	var cardID string
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
@@ -205,9 +214,16 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if text == "" {
 		return badRequest("text is required")
 	}
+	if err := checkTitle("text", text); err != nil {
+		return err
+	}
 	created := checklistItem{Text: text, Done: body.Done}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		var err error
+		err := requireRoom(r.Context(), tx, "checklist items", s.budgets.ChecklistItemsPerCard, `SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
+			 WHERE cl.card_id = (SELECT card_id FROM checklists WHERE id = $1)`, checklistID)
+		if err != nil {
+			return err
+		}
 		if created.Position, err = nextPosition(r.Context(), tx, "checklist_items", "checklist_id", checklistID); err != nil {
 			return err
 		}
@@ -246,6 +262,9 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 	}
 	if body.Text != nil && strings.TrimSpace(*body.Text) == "" {
 		return badRequest("text must not be empty")
+	}
+	if err := checkOptionalTitle("text", body.Text); err != nil {
+		return err
 	}
 	var updated checklistItem
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {

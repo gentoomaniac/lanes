@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/gentoomaniac/lanes/pkg/budgets"
 )
 
 // positionStep is the spacing Lanes uses between siblings (pkg/api/position.go).
@@ -152,6 +154,7 @@ const BackgroundFileKey = "background"
 // attachment id to the stored file, and BackgroundFileKey to the board's photo. Files of
 // attachments become attachments of their card instead of lines in its description.
 func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importerID string, files map[string]StoredFile) *Plan {
+	budget := budgets.Default()
 	plan := &Plan{BoardID: newUUID(), TrelloID: export.ID, Title: clip(strings.TrimSpace(export.Name), maxNameBytes)}
 	warn := func(format string, args ...any) { plan.Warnings = append(plan.Warnings, fmt.Sprintf(format, args...)) }
 
@@ -191,11 +194,21 @@ func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importe
 	}
 
 	// Card ids come first because descriptions link to other cards.
+	// Cards over the budget of open cards are left out; Trello itself allows no more per board.
 	cardIDs := make(map[string]string, len(export.Cards))
 	linkTargets := make(map[string]linkTarget)
+	openCards, skippedCards, droppedAssignments := 0, 0, 0
 	for _, card := range export.Cards {
-		if _, ok := listsByTrelloID[card.IDList]; !ok {
+		list, ok := listsByTrelloID[card.IDList]
+		if !ok {
 			continue
+		}
+		if !card.Closed && !list.Archived {
+			if openCards == budget.OpenCardsPerBoard {
+				skippedCards++
+				continue
+			}
+			openCards++
 		}
 		cardIDs[card.ID] = newUUID()
 		if card.ShortLink != "" {
@@ -210,7 +223,10 @@ func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importe
 			warn("Card %q is in a list that is not in the export and is skipped.", clip(card.Name, maxLinkLabelBytes))
 			continue
 		}
-		cardID := cardIDs[card.ID]
+		cardID, isKept := cardIDs[card.ID]
+		if !isKept {
+			continue
+		}
 		planned := &PlannedCard{
 			TrelloID:    card.ID,
 			ID:          cardID,
@@ -230,11 +246,19 @@ func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importe
 		}
 		for _, trelloLabelID := range card.IDLabels {
 			if id, ok := labelIDs[trelloLabelID]; ok {
+				if len(planned.LabelIDs) == budget.LabelsPerCard {
+					droppedAssignments++
+					continue
+				}
 				planned.LabelIDs = append(planned.LabelIDs, id)
 			}
 		}
 		for _, trelloMemberID := range card.IDMembers {
 			if userID := lanesUserOf(trelloMemberID); userID != "" && !slices.Contains(planned.MemberIDs, userID) {
+				if len(planned.MemberIDs) == budget.MembersPerCard {
+					droppedAssignments++
+					continue
+				}
 				planned.MemberIDs = append(planned.MemberIDs, userID)
 			}
 		}
@@ -246,22 +270,45 @@ func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importe
 		}
 		cardsByTrelloID[card.ID] = planned
 	}
+	if droppedAssignments > 0 {
+		warn("%d label and member assignments are skipped: a card has at most %d labels and %d members.",
+			droppedAssignments, budget.LabelsPerCard, budget.MembersPerCard)
+	}
+	if skippedCards > 0 {
+		warn("%d cards are skipped: a board shows at most %d open cards.", skippedCards, budget.OpenCardsPerBoard)
+	}
 	if fileCount > 0 {
 		warn("%d file attachments are listed in the card descriptions but not downloaded.", fileCount)
 	}
 
+	itemsOfCard := make(map[*PlannedCard]int)
+	droppedChecklists, droppedItems := 0, 0
 	for _, checklist := range sortedByPosition(export.Checklists, func(c Checklist) float64 { return c.Pos }) {
 		card, ok := cardsByTrelloID[checklist.IDCard]
 		if !ok {
 			continue
 		}
+		if len(card.Checklists) == budget.ChecklistsPerCard {
+			droppedChecklists++
+			continue
+		}
 		planned := PlannedChecklist{TrelloID: checklist.ID, Title: clip(strings.TrimSpace(checklist.Name), maxNameBytes), Position: float64(len(card.Checklists)+1) * positionStep}
 		for _, item := range sortedByPosition(checklist.CheckItems, func(i ChecklistItem) float64 { return i.Pos }) {
+			if itemsOfCard[card] == budget.ChecklistItemsPerCard {
+				droppedItems++
+				continue
+			}
+			itemsOfCard[card]++
 			planned.Items = append(planned.Items, PlannedItem{
 				Text: clip(strings.TrimSpace(item.Name), maxNameBytes), Done: item.State == "complete", Position: float64(len(planned.Items)+1) * positionStep,
 			})
 		}
 		card.Checklists = append(card.Checklists, planned)
+	}
+
+	if droppedChecklists > 0 || droppedItems > 0 {
+		warn("%d checklists and %d checklist items are skipped: a card has at most %d checklists and %d items.",
+			droppedChecklists, droppedItems, budget.ChecklistsPerCard, budget.ChecklistItemsPerCard)
 	}
 
 	for _, action := range sortedByDate(export.Actions) {
