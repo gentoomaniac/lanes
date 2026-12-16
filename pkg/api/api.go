@@ -87,6 +87,10 @@ type Server struct {
 	// hashSlots holds a token while a bcrypt hash or compare runs, see hash_slots.go.
 	hashSlots    chan struct{}
 	hashSlotWait time.Duration
+	// anonymousBoardReads holds a token while a logged-out visitor's board view runs, see
+	// gateAnonymousBoardRead.
+	anonymousBoardReads    chan struct{}
+	anonymousBoardReadWait time.Duration
 	// bodyReadTimeout and uploadReadTimeout are the absolute deadlines for reading request
 	// bodies, see wrap.
 	bodyReadTimeout, uploadReadTimeout time.Duration
@@ -215,6 +219,8 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		registrationsByAddress: newKeepingRateLimiter(lim.RegistrationsPerAddress, rateWindow),
 		hashSlots:              make(chan struct{}, lim.HashSlots),
 		hashSlotWait:           lim.HashSlotWait,
+		anonymousBoardReads:    make(chan struct{}, lim.AnonymousBoardReadSlots),
+		anonymousBoardReadWait: lim.AnonymousBoardReadWait,
 		bodyReadTimeout:        lim.BodyReadTimeout,
 		uploadReadTimeout:      lim.UploadReadTimeout,
 		fileImports:            newFileImportGate(lim),

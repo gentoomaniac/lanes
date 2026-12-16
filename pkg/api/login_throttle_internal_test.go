@@ -174,7 +174,7 @@ func TestEmailLocksSerialiseOneEmailOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := locks.acquire(t.Context(), first, 10*time.Millisecond); !errors.Is(err, errHashingBusy) {
+	if _, err := locks.acquire(t.Context(), first, 10*time.Millisecond); !errors.Is(err, errBusy) {
 		t.Errorf("second login of the same email: %v, want busy", err)
 	}
 	releaseOther, err := locks.acquire(t.Context(), other, time.Second)
