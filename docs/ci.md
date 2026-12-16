@@ -51,7 +51,10 @@ architecture) and pushes
 - `ghcr.io/gentoomaniac/lanes-server:{version}` and `:latest`
 - `ghcr.io/gentoomaniac/lanes-web:{version}` and `:latest`
 
-`{version}` is the tag without the `v` (`v0.1.0` gives `0.1.0`). The images use
+`{version}` is the tag without the `v` (`v0.1.0` gives `0.1.0`). The server image gets it as
+the build arg `VERSION` (and the commit SHA as `COMMIT`), which the Containerfile turns into
+`-X main.version` and `-X main.commit`; instance admins see both at the bottom of the General
+tab of the server settings. A build without the args says "development build". The images use
 `build-push-action` instead of goreleaser's `dockers` because the Containerfiles build from
 source, while goreleaser's dockers expect a prebuilt binary in the build context.
 

@@ -64,6 +64,7 @@ func main() {
 		"date":    date,
 	})
 	logging.Setup(&args.LoggingConfig)
+	args.BuildVersion, args.BuildCommit = version, commit
 
 	runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

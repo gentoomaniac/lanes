@@ -26,6 +26,9 @@ services:
     build:
       context: .
       dockerfile: deploy/Containerfile.server
+      args:
+        VERSION: ${LANES_VERSION:-dev}
+        COMMIT: ${LANES_COMMIT:-unknown}
     command: ["-vv", "serve"]
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-lanes}:${POSTGRES_PASSWORD:-lanes}@postgres:5432/${POSTGRES_DB:-lanes}?sslmode=disable

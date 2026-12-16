@@ -1550,6 +1550,9 @@ try {
   await clickText(".popover .menu-item", "Server settings");
   await page.waitForSelector(".mode-option");
   await shot("05g-admin-general-light");
+  await page.setViewport({ width: 1280, height: 1400 });
+  await page.screenshot({ path: `${shotsDir}/05g-admin-general-build-light.png` });
+  await page.setViewport({ width: 1280, height: 800 });
   await clickText(".mode-option", "Invite only");
   await sleep(400);
   if ((await api("/admin/settings")).registration_mode !== "invite") problems.push("admin: the registration mode was not saved");
@@ -1921,6 +1924,9 @@ try {
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".mode-option");
   await shot("08c-admin-general-dark");
+  await page.setViewport({ width: 1280, height: 1400 });
+  await page.screenshot({ path: `${shotsDir}/08c-admin-general-build-dark.png` });
+  await page.setViewport({ width: 1280, height: 800 });
   await clickText(".admin-tabs button", "Users");
   await page.waitForSelector(".user-row");
   await shot("08d-admin-users-dark");

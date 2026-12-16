@@ -49,6 +49,11 @@ type serverSettings struct {
 	LinkPreviewCacheMB int `json:"link_preview_cache_mb"`
 	// DefaultColorTheme is the colour theme of everybody who picked none; empty is Lanes.
 	DefaultColorTheme string `json:"default_color_theme"`
+	// Version and Commit identify the running build and are read only; PATCH ignores them. Only
+	// instance admins see them, so that the exact version stays hidden from anyone probing for
+	// known bugs.
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
 	mailSettings
 	// SMTPPasswordSet tells whether a password is stored; the password itself is never sent.
 	SMTPPasswordSet bool `json:"smtp_password_set"`
@@ -97,6 +102,8 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 	}
 	mailConfig, err := s.loadMailSettings(ctx, q)
 	return serverSettings{
+		Version:             s.cfg.BuildVersion,
+		Commit:              s.cfg.BuildCommit,
 		DefaultColorTheme:   defaultColorTheme,
 		LinkPreviewsEnabled: linkPreviews,
 		LinkPreviewCacheMB:  cacheMB,
