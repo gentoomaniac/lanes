@@ -64,7 +64,14 @@ CREATE INDEX due_reminders_due_idx ON due_reminders (due_at);
 CREATE INDEX cards_due_idx ON cards (due_at) WHERE due_at IS NOT NULL AND NOT due_complete AND NOT archived;
 
 -- +goose Down
+DROP INDEX cards_due_idx, activity_card_idx;
 DROP TABLE due_reminders, notifications, watches;
+DROP TRIGGER cards_delete_watches ON cards;
+DROP TRIGGER lists_delete_watches ON lists;
+DROP TRIGGER boards_delete_watches ON boards;
 DROP FUNCTION delete_watches_of_object;
 ALTER TABLE users DROP COLUMN watch_created_boards, DROP COLUMN watch_created_cards, DROP COLUMN watch_cards_added_to;
+-- Lossy: the activity rows of teams and chat have no board and are deleted.
+DELETE FROM activity WHERE board_id IS NULL;
 ALTER TABLE activity DROP COLUMN chat_message_id, DROP COLUMN team_id;
+ALTER TABLE activity ALTER COLUMN board_id SET NOT NULL;
