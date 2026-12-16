@@ -18,6 +18,7 @@ import (
 const (
 	settingRegistrationMode = "registration_mode"
 	settingMaxUploadMB      = "max_upload_mb"
+	settingStorageLimitMB   = "storage_limit_mb"
 	settingTrelloAPIKey     = "trello_api_key"
 	settingLinkPreviews     = "link_previews_enabled"
 	settingColorTheme       = "default_color_theme"
@@ -39,6 +40,9 @@ const (
 type serverSettings struct {
 	RegistrationMode string `json:"registration_mode"`
 	MaxUploadMB      int    `json:"max_upload_mb"`
+	// StorageLimitMB is what each user may keep uploaded, in MiB, unless their own limit says
+	// otherwise; 0 is unlimited.
+	StorageLimitMB int `json:"storage_limit_mb"`
 	// TrelloAPIKey lets people import their Trello account. It is not a secret (it is part of
 	// the address of Trello's authorize page), so it is sent back as it is.
 	TrelloAPIKey string `json:"trello_api_key"`
@@ -84,6 +88,10 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 	if err != nil {
 		return serverSettings{}, err
 	}
+	storageLimit, err := getSetting(ctx, q, settingStorageLimitMB, 0)
+	if err != nil {
+		return serverSettings{}, err
+	}
 	trelloAPIKey, err := s.trelloAPIKey(ctx, q)
 	if err != nil {
 		return serverSettings{}, err
@@ -110,6 +118,7 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 		TrelloAPIKey:        trelloAPIKey,
 		RegistrationMode:    mode,
 		MaxUploadMB:         maxUploadMB,
+		StorageLimitMB:      storageLimit,
 		mailSettings:        mailConfig,
 		SMTPPasswordSet:     mailConfig.Password != "",
 		MailEnabled:         mailConfig.isEnabled(),
@@ -144,6 +153,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	var body struct {
 		RegistrationMode  *string `json:"registration_mode"`
 		MaxUploadMB       *int    `json:"max_upload_mb"`
+		StorageLimitMB    *int    `json:"storage_limit_mb"`
 		TrelloAPIKey      *string `json:"trello_api_key"`
 		LinkPreviews      *bool   `json:"link_previews_enabled"`
 		LinkPreviewCache  *int    `json:"link_preview_cache_mb"`
@@ -158,6 +168,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	if mb := body.MaxUploadMB; mb != nil && (*mb < minUploadMB || *mb > maxUploadMB) {
 		return badRequest(fmt.Sprintf("max_upload_mb must be between %d and %d", minUploadMB, maxUploadMB))
+	}
+	if mb := body.StorageLimitMB; mb != nil && (*mb < 0 || *mb > maxStorageLimitMB) {
+		return badRequest(fmt.Sprintf("storage_limit_mb must be between 0 and %d", maxStorageLimitMB))
 	}
 	if mb := body.LinkPreviewCache; mb != nil && (*mb < minLinkPreviewCacheMB || *mb > maxLinkPreviewCacheMB) {
 		return badRequest(fmt.Sprintf("link_preview_cache_mb must be between %d and %d", minLinkPreviewCacheMB, maxLinkPreviewCacheMB))
@@ -198,6 +211,11 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if body.MaxUploadMB != nil {
 			if err := setSetting(r.Context(), tx, settingMaxUploadMB, *body.MaxUploadMB, me.ID); err != nil {
+				return err
+			}
+		}
+		if body.StorageLimitMB != nil {
+			if err := setSetting(r.Context(), tx, settingStorageLimitMB, *body.StorageLimitMB, me.ID); err != nil {
 				return err
 			}
 		}

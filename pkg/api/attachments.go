@@ -134,7 +134,8 @@ func (s *Server) storeUpload(r *http.Request, imageOnly bool) (uploadedFile, err
 
 // receiveAttachment stores the upload and records it as a file of the card.
 //
-// Recording happens under the board's row lock, like every deletion of attachments, so an
+// The quota is checked in the same transaction, with the uploader's row locked so that their
+// parallel uploads take turns. Recording happens under the board's row lock, like every deletion of attachments, so an
 // upload cannot slip in between a deleter collecting the file keys and deleting the parent
 // (which would orphan the file).
 func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID string) (attachment, error) {
@@ -143,7 +144,10 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 		return attachment{}, err
 	}
 	var created attachment
-	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+	err = s.inBoardTxWithLocks(r.Context(), boardID, userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+		if err := requireStorageFor(r.Context(), tx, me.ID, upload.Size); err != nil {
+			return err
+		}
 		err := tx.QueryRow(r.Context(),
 			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+attachmentColumns,

@@ -21,14 +21,17 @@ type adminUser struct {
 	LastActiveAt *time.Time `json:"last_active_at"`
 	// BotOwner names the person or team that owns a bot, empty for people.
 	BotOwner string `json:"bot_owner"`
+	// StorageLimitMB is the user's own quota in MiB: null follows the server setting, 0 is none.
+	StorageLimitMB   *int  `json:"storage_limit_mb"`
+	StorageUsedBytes int64 `json:"storage_used_bytes"`
 }
 
-var adminUserColumns = userColumns + `, deactivated, last_login_at, last_active_at, ` + botOwnerNameForAdmins("users.")
+var adminUserColumns = userColumns + `, deactivated, last_login_at, last_active_at, ` + botOwnerNameForAdmins("users.") + `, storage_limit_mb, ` + uploadedBytesSQL("users.")
 
 func scanAdminUser(row pgx.Row) (adminUser, error) {
 	var u adminUser
 	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt,
-		&u.MustChangePassword, &u.ColorTheme, &u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner)
+		&u.MustChangePassword, &u.ColorTheme, &u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner, &u.StorageLimitMB, &u.StorageUsedBytes)
 	return u, err
 }
 
@@ -142,8 +145,13 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		IsAdmin     *bool   `json:"is_admin"`
 		Deactivated *bool   `json:"deactivated"`
 		Password    *string `json:"password"`
+		// StorageLimitMB: null goes back to the server setting, 0 is unlimited.
+		StorageLimitMB optionalLimit `json:"storage_limit_mb"`
 	}
 	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if err := body.StorageLimitMB.validate(); err != nil {
 		return err
 	}
 	var newHash *string
@@ -242,8 +250,10 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		updated, err = scanAdminUser(tx.QueryRow(r.Context(),
 			`UPDATE users SET is_admin = $2, deactivated = $3, password_hash = coalesce($4, password_hash),
 			        must_change_password = must_change_password OR $4::text IS NOT NULL,
-			        bot_admin_disabled = CASE WHEN $5::boolean IS NULL THEN bot_admin_disabled ELSE is_bot AND $5 END
-			 WHERE id = $1 RETURNING `+adminUserColumns, targetID, isAdmin, isDeactivated, newHash, body.Deactivated))
+			        bot_admin_disabled = CASE WHEN $5::boolean IS NULL THEN bot_admin_disabled ELSE is_bot AND $5 END,
+			        storage_limit_mb = CASE WHEN $6 THEN $7 ELSE storage_limit_mb END
+			 WHERE id = $1 RETURNING `+adminUserColumns, targetID, isAdmin, isDeactivated, newHash, body.Deactivated,
+			body.StorageLimitMB.isSet, body.StorageLimitMB.value))
 		if err != nil {
 			return err
 		}

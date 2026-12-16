@@ -62,6 +62,9 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 		return err
 	}
 	err = s.inBoardLibraryTx(r.Context(), me, boardID, func(tx pgx.Tx, owner boardOwner) error {
+		if err := requireStorageFor(r.Context(), tx, me.ID, upload.Size); err != nil {
+			return err
+		}
 		var photos int
 		err := tx.QueryRow(r.Context(),
 			`SELECT count(*) FROM background_photos WHERE owner_user_id IS NOT DISTINCT FROM $1 AND owner_team_id IS NOT DISTINCT FROM $2`,
@@ -106,11 +109,13 @@ func (s *Server) inBoardLibraryTx(ctx context.Context, me *user, boardID string,
 	if err != nil {
 		return err
 	}
-	lockedUserIDs := []string{me.ID}
+	// The uploader is locked FOR NO KEY UPDATE for the quota check, see requireStorageFor.
+	locks := userLocks{}
 	if owner.UserID != nil {
-		lockedUserIDs = append(lockedUserIDs, *owner.UserID)
+		locks[*owner.UserID] = lockKeyShare
 	}
-	return s.inTxLockingUsers(ctx, lockedUserIDs, func(tx pgx.Tx) error {
+	locks[me.ID] = lockNoKeyUpdate
+	return s.inTxWithLocks(ctx, locks, func(tx pgx.Tx) error {
 		if owner.TeamID != nil {
 			if err := lockTeam(ctx, tx, *owner.TeamID); err != nil {
 				return err
