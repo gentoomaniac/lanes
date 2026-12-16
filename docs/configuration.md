@@ -110,6 +110,12 @@ URI to register at Google is the same address as for the generic provider. To se
    Clients).
 2. Set up the [OAuth consent screen](https://console.cloud.google.com/apis/credentials/consent):
    app name and your email; the scopes are `openid`, `email` and `profile`.
+   Under Audience, Internal lets only your Google Workspace organization's accounts in and
+   External any Google account. An External app starts in Testing (only listed test users can
+   sign in, up to 100); publish it (Publish app, In production) to open it to everyone. With only
+   these three scopes publishing needs no app verification; Google shows the app name and logo to
+   everyone only after brand verification (Branding page), until then the consent screen names
+   your domain. Who may then create an account in Lanes still follows the registration mode.
 3. Create credentials, OAuth client ID, application type Web application.
 4. Add `PUBLIC_URL/api/auth/oidc/callback` as an authorized redirect URI.
 5. Copy the client ID and client secret into Lanes.
