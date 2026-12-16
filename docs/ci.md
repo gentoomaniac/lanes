@@ -51,8 +51,10 @@ compose pull` on `main` asks for images that do not exist yet.
 The `release` job runs goreleaser (`.goreleaser.yaml`): static `lanes` binaries for linux
 amd64 and arm64 (plain binary and `tar.gz`), `sha256sums.txt` and a changelog, attached to a
 GitHub release. The `images` job builds `deploy/Containerfile.server` and
-`deploy/Containerfile.web` for linux/amd64 and linux/arm64 with buildx (QEMU for the foreign
-architecture) and pushes
+`deploy/Containerfile.web` for linux/amd64 and linux/arm64 with buildx, without QEMU: the build
+stages run on the runner's platform (`FROM --platform=$BUILDPLATFORM`; Go cross-compiles with
+`GOOS`/`GOARCH` from `TARGETOS`/`TARGETARCH`, the web build is the same files everywhere) and the
+final stages only copy, so arm64 needs no emulation. It pushes
 
 - `ghcr.io/gentoomaniac/lanes-server:{version}` and `:latest`
 - `ghcr.io/gentoomaniac/lanes-web:{version}` and `:latest`
