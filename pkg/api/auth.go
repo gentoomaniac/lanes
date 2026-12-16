@@ -267,7 +267,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		if err != nil {
 			return err
 		}
-		if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.Password)) != nil {
+		if !passwordMatches(passwordHash, body.Password) {
 			failure, failedUserID = "wrong_password", u.ID
 			return invalid
 		}
