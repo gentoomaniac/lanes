@@ -334,8 +334,7 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if _, err := s.requireTeamRole(r.Context(), me, teamID, teamRoleOwner); err != nil {
 		return err
 	}
-	var boardIDs, keys []string
-	var retired retiredBots
+	var deleted teamDeletion
 	// The team's bots are locked in user order and before the team, like manageBot locks its bot
 	// before the team. Nothing adds a bot or a board once the team is locked, so the sets read
 	// here are the ones to lock, if they are still the same under the locks. The team's boards,
@@ -368,68 +367,20 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := requireSameIDs(r.Context(), tx, lockedBoardIDs, teamBoardsQuery, teamID); err != nil {
 			return err
 		}
-		keys, err = deleteAttachmentRows(r.Context(), tx, `board_id IN (SELECT id FROM boards WHERE owner_team_id = $1)`, teamID)
-		if err != nil {
+		if deleted, err = deleteTeamRows(r.Context(), tx, teamID); err != nil {
 			return err
 		}
-		// The team's channel and those of its boards go with them.
-		chatKeys, err := deleteChatFileRows(r.Context(), tx,
-			`channel_id IN (SELECT id FROM chat_channels WHERE team_id = $1 OR board_id IN (SELECT id FROM boards WHERE owner_team_id = $1))`, teamID)
-		if err != nil {
-			return err
-		}
-		keys = append(keys, chatKeys...)
-		photoKeys, err := deletePhotoRows(r.Context(), tx, `owner_team_id = $1`, teamID)
-		if err != nil {
-			return err
-		}
-		keys = append(keys, photoKeys...)
-		rows, err := tx.Query(r.Context(), `DELETE FROM boards WHERE owner_team_id = $1 RETURNING id`, teamID)
-		if err != nil {
-			return err
-		}
-		boardIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		// The boards the team was only a member of lose its people.
-		memberBoardIDs, err := teamMemberBoardIDs(r.Context(), tx, teamID)
-		if err != nil {
-			return err
-		}
-		// Its bots stay as deleted rows: the comments and messages they wrote, and the replies of
-		// people under them, must not go with the team.
-		if retired, err = retireBots(r.Context(), tx, `bot_owner_team_id = $1`, teamID); err != nil {
-			return err
-		}
-		var teamName string
-		if err = tx.QueryRow(r.Context(), `SELECT name FROM teams WHERE id = $1`, teamID).Scan(&teamName); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(r.Context(), `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
-			return err
-		}
-		err = recordAudit(r.Context(), tx, auditEntry{
-			Kind: auditTeamDeleted, TargetType: auditTargetTeam, TargetID: teamID,
-			Details: map[string]any{"name": teamName, "boards_deleted": len(boardIDs)},
-		})
-		if err != nil {
-			return err
-		}
-		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = ANY($1::uuid[])`, memberBoardIDs); err != nil {
-			return err
-		}
-		for _, boardID := range boardIDs {
+		for _, boardID := range deleted.boardIDs {
 			if err := notify(r, tx, event{BoardID: boardID, Type: eventBoardDeleted}); err != nil {
 				return err
 			}
 		}
-		for _, boardID := range memberBoardIDs {
+		for _, boardID := range deleted.memberBoardIDs {
 			if err := notify(r, tx, event{BoardID: boardID, Type: eventMembersChanged}); err != nil {
 				return err
 			}
 		}
-		if err := notifyRetired(r, tx, retired); err != nil {
+		if err := notifyRetired(r, tx, deleted.retired); err != nil {
 			return err
 		}
 		return notifyChannelsChanged(r, tx, "")
@@ -437,9 +388,79 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	s.removeFiles(r.Context(), keys)
+	s.removeFiles(r.Context(), deleted.fileKeys)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// teamDeletion is what deleteTeamRows removed or changed, for what deleteTeam does after it.
+type teamDeletion struct {
+	// fileKeys are the stored files of the rows that are gone, to remove after the commit.
+	fileKeys []string
+	// boardIDs are the team's own boards, deleted with it.
+	boardIDs []string
+	// memberBoardIDs are the boards the team was only a member of.
+	memberBoardIDs []string
+	retired        retiredBots
+}
+
+// deleteTeamRows deletes the team with its boards and the files of both, writes the audit entry
+// and retires the team's bots. The caller holds the locks of its plan.
+func deleteTeamRows(ctx context.Context, tx pgx.Tx, teamID string) (teamDeletion, error) {
+	var deleted teamDeletion
+	var err error
+	deleted.fileKeys, err = deleteAttachmentRows(ctx, tx, `board_id IN (SELECT id FROM boards WHERE owner_team_id = $1)`, teamID)
+	if err != nil {
+		return teamDeletion{}, err
+	}
+	// The team's channel and those of its boards go with them.
+	chatKeys, err := deleteChatFileRows(ctx, tx,
+		`channel_id IN (SELECT id FROM chat_channels WHERE team_id = $1 OR board_id IN (SELECT id FROM boards WHERE owner_team_id = $1))`, teamID)
+	if err != nil {
+		return teamDeletion{}, err
+	}
+	deleted.fileKeys = append(deleted.fileKeys, chatKeys...)
+	photoKeys, err := deletePhotoRows(ctx, tx, `owner_team_id = $1`, teamID)
+	if err != nil {
+		return teamDeletion{}, err
+	}
+	deleted.fileKeys = append(deleted.fileKeys, photoKeys...)
+	rows, err := tx.Query(ctx, `DELETE FROM boards WHERE owner_team_id = $1 RETURNING id`, teamID)
+	if err != nil {
+		return teamDeletion{}, err
+	}
+	deleted.boardIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return teamDeletion{}, err
+	}
+	// The boards the team was only a member of lose its people.
+	deleted.memberBoardIDs, err = teamMemberBoardIDs(ctx, tx, teamID)
+	if err != nil {
+		return teamDeletion{}, err
+	}
+	// Its bots stay as deleted rows: the comments and messages they wrote, and the replies of
+	// people under them, must not go with the team.
+	if deleted.retired, err = retireBots(ctx, tx, `bot_owner_team_id = $1`, teamID); err != nil {
+		return teamDeletion{}, err
+	}
+	var teamName string
+	if err = tx.QueryRow(ctx, `SELECT name FROM teams WHERE id = $1`, teamID).Scan(&teamName); err != nil {
+		return teamDeletion{}, err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM teams WHERE id = $1`, teamID); err != nil {
+		return teamDeletion{}, err
+	}
+	err = recordAudit(ctx, tx, auditEntry{
+		Kind: auditTeamDeleted, TargetType: auditTargetTeam, TargetID: teamID,
+		Details: map[string]any{"name": teamName, "boards_deleted": len(deleted.boardIDs)},
+	})
+	if err != nil {
+		return teamDeletion{}, err
+	}
+	if err := dropWatchesWithoutMembership(ctx, tx, `b.id = ANY($1::uuid[])`, deleted.memberBoardIDs); err != nil {
+		return teamDeletion{}, err
+	}
+	return deleted, nil
 }
 
 func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user) error {
