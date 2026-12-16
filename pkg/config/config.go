@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"net/url"
 	"strings"
 )
 
@@ -21,7 +22,7 @@ type Config struct {
 
 	DatabaseURL      string `help:"PostgreSQL connection URL." env:"DATABASE_URL"`
 	ListenAddr       string `help:"Address the HTTP server listens on." env:"LISTEN_ADDR" default:":8000"`
-	CookieSecure     bool   `help:"Mark the session cookie Secure (needs HTTPS)." env:"COOKIE_SECURE" default:"false" negatable:""`
+	CookieSecure     bool   `help:"Always mark the session cookie Secure. It is Secure anyway when --public-url is https or Lanes serves TLS." env:"COOKIE_SECURE" default:"false" negatable:""`
 	AttachmentsDir   string `help:"Directory where uploaded files are stored." env:"ATTACHMENTS_DIR" default:"/var/lib/lanes/files"`
 	MinFreeDiskMB    int    `help:"Free disk space in megabytes that uploads must leave on the filesystem of the attachments directory; 0 turns the check off." env:"MIN_FREE_DISK_MB" default:"512"`
 	MaxUploadMB      int    `help:"Largest accepted upload in megabytes." env:"MAX_UPLOAD_MB" default:"25"`
@@ -38,7 +39,7 @@ type Config struct {
 	TrustedProxies  TrustedProxies `help:"Addresses or CIDR ranges of the reverse proxies in front of Lanes, comma separated. Their X-Forwarded-For header is believed; nothing is trusted by default." env:"TRUSTED_PROXIES"`
 	// TrelloAPIKey is an initial value too; the stored setting wins.
 	TrelloAPIKey string `help:"Trello API key (a Power-Up key) for importing whole accounts from Trello." env:"TRELLO_API_KEY"`
-	PublicURL    string `help:"Address people reach Lanes at, used in links in emails, e.g. https://lanes.example.com." env:"PUBLIC_URL"`
+	PublicURL    string `help:"Address people reach Lanes at, e.g. https://lanes.example.com. Used in links in emails; an https address also makes the session cookie Secure." env:"PUBLIC_URL"`
 	// TrelloBaseURL replaces Trello's API address in tests (a fake server); it has no flag.
 	TrelloBaseURL string `kong:"-"`
 	// RegistrationOpen is the old switch: false means mode "admin". REGISTRATION_MODE wins.
@@ -55,6 +56,16 @@ func (c Config) InitialRegistrationMode() string {
 	default:
 		return RegistrationOpen
 	}
+}
+
+// SecureCookies reports whether the session cookie is marked Secure: when asked for, when people
+// reach Lanes at an https address (a reverse proxy terminates TLS), or when Lanes serves TLS itself.
+func (c Config) SecureCookies() bool {
+	if c.CookieSecure {
+		return true
+	}
+	u, err := url.Parse(c.PublicURL)
+	return err == nil && u.Scheme == "https"
 }
 
 // TrustedProxies are proxy addresses and CIDR ranges, stored unmapped: an IPv4-mapped IPv6 address

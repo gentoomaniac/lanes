@@ -23,3 +23,24 @@ func TestInitialRegistrationMode(t *testing.T) {
 		}
 	}
 }
+
+func TestSecureCookies(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  config.Config
+		want bool
+	}{
+		{"nothing set", config.Config{}, false},
+		{"plain http public url", config.Config{PublicURL: "http://lanes.example.com"}, false},
+		{"https public url", config.Config{PublicURL: "https://lanes.example.com"}, true},
+		{"https public url with path and slash", config.Config{PublicURL: "https://example.com/lanes/"}, true},
+		{"public url without scheme", config.Config{PublicURL: "lanes.example.com"}, false},
+		{"explicit switch", config.Config{CookieSecure: true}, true},
+		{"explicit switch beats http url", config.Config{CookieSecure: true, PublicURL: "http://lanes.local"}, true},
+	}
+	for _, test := range tests {
+		if got := test.cfg.SecureCookies(); got != test.want {
+			t.Errorf("%s: got %v, want %v", test.name, got, test.want)
+		}
+	}
+}
