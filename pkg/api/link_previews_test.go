@@ -61,9 +61,9 @@ type previewFixture struct {
 	site *previewSite
 }
 
-func newPreviewFixture(t *testing.T) previewFixture {
+func newPreviewFixture(t *testing.T, tweaks ...func(*api.Options)) previewFixture {
 	t.Helper()
-	e := newEnvWithWorkers(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, localFetcher())
+	e := newEnvWithWorkers(t, config.Config{RegistrationMode: config.RegistrationOpen, MaxUploadMB: 1}, localFetcher(), tweaks...)
 	f := attachmentFixture{boardFixture: newBoardFixture(e), e: e}
 	f.bob, f.cleo, f.eve = e.register("bob"), e.register("cleo"), e.register("eve")
 	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"email": "bob@example.com", "role": "editor"})
@@ -374,8 +374,7 @@ func TestFailedRefreshClearsTheOldContent(t *testing.T) {
 }
 
 func TestBoardsHaveAFetchQuota(t *testing.T) {
-	api.LimitLinkPreviewsPerBoard(t, 2)
-	f := newPreviewFixture(t)
+	f := newPreviewFixture(t, func(o *api.Options) { o.PreviewFetchesPerBoardHour = 2 })
 	for _, name := range []string{"/q1", "/q2", "/q3"} {
 		f.addCard(f.todo, f.site.URL+name)
 	}

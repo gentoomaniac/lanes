@@ -44,9 +44,19 @@ func newEnvWithConfig(t *testing.T, cfg config.Config) *env {
 
 // newEnvWithWorkers is newEnvWithConfig with the background workers running, which the tests of
 // link previews and Trello imports need, and the link preview fetcher given (nil: the server's own).
-func newEnvWithWorkers(t *testing.T, cfg config.Config, fetcher *linkpreview.Fetcher) *env {
+// tweaks change the options last.
+func newEnvWithWorkers(t *testing.T, cfg config.Config, fetcher *linkpreview.Fetcher, tweaks ...func(*api.Options)) *env {
 	t.Helper()
-	return newEnvWithOptions(t, cfg, api.Options{Fetcher: fetcher, PasswordCost: bcrypt.MinCost})
+	opts := api.Options{Fetcher: fetcher, PasswordCost: bcrypt.MinCost}
+	for _, tweak := range tweaks {
+		tweak(&opts)
+	}
+	return newEnvWithOptions(t, cfg, opts)
+}
+
+// trelloDownloadLimits sets the download budgets of Trello imports.
+func trelloDownloadLimits(perImport, perDay int64) func(*api.Options) {
+	return func(o *api.Options) { o.DownloadBytesPerImport, o.DownloadBytesPerDay = perImport, perDay }
 }
 
 // newEnvWithLimits is newEnvWithConfig with the abuse limits given.

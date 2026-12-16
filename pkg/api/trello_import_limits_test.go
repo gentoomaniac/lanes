@@ -139,8 +139,7 @@ func TestImportStopsWhenTheConnectionEnds(t *testing.T) {
 }
 
 func TestDownloadsStopAtTheImportBudget(t *testing.T) {
-	e, fake, ada := connectedFixture(t)
-	api.LimitTrelloDownloads(t, 12, 1<<30)
+	e, fake, ada := connectedFixture(t, trelloDownloadLimits(12, 1<<30))
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
 
 	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})
@@ -187,14 +186,14 @@ func dayUsed(t *testing.T, e *env) int64 {
 
 func TestConcurrentReservationsNeverExceedTheDailyBudget(t *testing.T) {
 	e := newEnv(t)
-	api.LimitTrelloDownloads(t, 1<<30, 100)
+	const dailyBudget = 100
 	const attempts, size = 60, 7
 
 	var wg sync.WaitGroup
 	var succeeded atomic.Int32
 	for range attempts {
 		wg.Go(func() {
-			isReserved, err := api.ReserveTrelloDailyBytes(context.Background(), e.pool, size)
+			isReserved, err := api.ReserveTrelloDailyBytes(context.Background(), e.pool, dailyBudget, size)
 			if err != nil {
 				t.Error(err)
 			}
@@ -210,8 +209,7 @@ func TestConcurrentReservationsNeverExceedTheDailyBudget(t *testing.T) {
 }
 
 func TestTheDailyBudgetIsSharedByTheBoardsOfAnImport(t *testing.T) {
-	e, fake, ada := connectedFixture(t)
-	api.LimitTrelloDownloads(t, 1<<30, 8)
+	e, fake, ada := connectedFixture(t, trelloDownloadLimits(1<<30, 8))
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "One"), "http://127.0.0.1:1")
 	serveBoard(t, fake, fakeBoard(fakeBoardTwo, "Two"), "http://127.0.0.1:1")
 
@@ -248,8 +246,11 @@ func TestQueuedImportFailsWhenItsConnectionExpiredWhileWaiting(t *testing.T) {
 }
 
 func TestDownloadsStopAtTheDailyBudgetOfTheInstance(t *testing.T) {
-	e, fake, ada := connectedFixture(t)
-	api.LimitTrelloDownloads(t, 1<<30, 0)
+	const dailyBudget = 1
+	if len(smallFileContent) <= dailyBudget {
+		t.Fatal("the fake attachment must not fit the budget, or the test passes without it")
+	}
+	e, fake, ada := connectedFixture(t, trelloDownloadLimits(1<<30, dailyBudget))
 	serveBoard(t, fake, fakeBoard(fakeBoardOne, "Board"), "http://127.0.0.1:1")
 
 	ada.expect(http.StatusAccepted, "POST", "/api/import/trello/imports", obj{"boards": []obj{{"trello_id": fakeBoardOne}}})

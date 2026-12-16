@@ -64,9 +64,13 @@ template database and each test clones it (`CREATE DATABASE ... TEMPLATE`). A pa
 `dbtest.New` needs `func TestMain(m *testing.M) { dbtest.Run(m) }`, which drops the template.
 
 Test environments (`newEnv` in `pkg/api/helpers_test.go`) hash passwords with `bcrypt.MinCost`
-through `api.Options` (see `export_test.go`): at the production cost bcrypt under the race
+through `api.Options`: at the production cost bcrypt under the race
 detector took most of the 15 minutes the `pkg/api` suite needed. One test keeps the production
 cost covered. `go test -race ./pkg/api` now takes about 1.5 minutes.
 
 `newEnv` also leaves out the background workers (notification jobs, Trello imports, link
 previews) with `api.Options.NoWorkers`; tests that need them use `newEnvWithWorkers`.
+
+Tests never change package-level variables: settings that tests vary (bcrypt cost, download
+budgets of Trello imports, the link preview quota) are fields of `api.Options`, so that each test
+server carries its own and tests can run side by side.
