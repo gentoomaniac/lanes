@@ -199,3 +199,8 @@
    never sent a request (a real server bug behind the shutdown test flake); the Trello import
    tests cancel only once the first board is under way; the smoke test waits for the state
    each step needs (dialog open, tab in front, mutation polling in background tabs).
+48. **Server metrics** (2026-12-16, the user's request). `GET /metrics` in Prometheus format
+   behind `METRICS_TOKEN` (404 without one): requests by route pattern, durations, in-flight,
+   event streams, database pool, job runs, build info, instance counts and the Go runtime. The
+   server settings get an Overview tab with users, boards, cards, storage, database size,
+   uptime and version.
