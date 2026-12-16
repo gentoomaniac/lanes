@@ -1,21 +1,29 @@
 import { useState } from "react";
+import { extractLinkUrls } from "../linkPreviewUrls";
+import { LinkPreviewPlaceholder, useShowsLinkPreviews } from "../LinkPreview";
+import type { CardDetail } from "../../types";
 import { Markdown } from "../../components/Markdown";
 import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
 import { useFileUploads } from "../../components/useFileUploads";
 import type { UploadFile } from "../../components/useFileUploads";
 
 interface CardDescriptionProps {
-  description: string;
+  card: CardDetail;
   canEdit: boolean;
   /** Stores a pasted or dropped file as an attachment of the card. */
   uploadFile: UploadFile;
-  onSave: (description: string) => Promise<void>;
+  /** Saves the description and the addresses whose previews were removed in the editor. */
+  onSave: (description: string, dismissedLinks: string[]) => Promise<void>;
 }
 
-/** Rendered Markdown that opens an editor with Write and Preview tabs. */
-export function CardDescription({ description, canEdit, uploadFile, onSave }: CardDescriptionProps) {
+/** Rendered Markdown that opens an editor with Write and Preview tabs and a placeholder for each link preview to come. */
+export function CardDescription({ card, canEdit, uploadFile, onSave }: CardDescriptionProps) {
+  const { description } = card;
+  const showsLinkPreviews = useShowsLinkPreviews();
   const [draft, setDraft] = useState<string | null>(null);
   const [isPreview, setIsPreview] = useState(false);
+  // Addresses whose placeholder was crossed out; the card does not get a preview for them once saved.
+  const [removedLinks, setRemovedLinks] = useState<string[]>([]);
   // An upload that ends after the editor was closed has no text to put its reference into.
   const uploads = useFileUploads((update) => setDraft((current) => (current === null ? null : typeof update === "function" ? update(current) : update)), uploadFile);
 
@@ -36,11 +44,17 @@ export function CardDescription({ description, canEdit, uploadFile, onSave }: Ca
     );
   }
 
-  const save = async () => {
-    await onSave(draft);
+  const closeEditor = () => {
     setDraft(null);
     setIsPreview(false);
+    setRemovedLinks([]);
   };
+
+  const save = async () => {
+    await onSave(draft, removedLinks);
+    closeEditor();
+  };
+  const linkPlaceholders = showsLinkPreviews ? extractLinkUrls(card.title, draft, [...card.dismissed_link_previews, ...removedLinks]) : [];
 
   const saveAfterUploads = uploads.afterUploads(() => void save());
   const submitOnShortcut = onSubmitShortcut(saveAfterUploads);
@@ -69,23 +83,33 @@ export function CardDescription({ description, canEdit, uploadFile, onSave }: Ca
             submitOnShortcut(event);
             if (event.key === "Escape") {
               event.stopPropagation();
-              setDraft(null);
+              closeEditor();
             }
           }}
         />
+      )}
+      {linkPlaceholders.length > 0 && (
+        <div className="link-previews">
+          {linkPlaceholders.map((url) => {
+            const existing = card.link_previews.find((preview) => preview.url === url);
+            return (
+              <LinkPreviewPlaceholder
+                key={url}
+                url={url}
+                title={existing?.title}
+                status={existing ? existing.site_name : "Preview loads after saving"}
+                onRemove={() => setRemovedLinks((current) => [...current, url])}
+              />
+            );
+          })}
+        </div>
       )}
       {uploads.status}
       <div className="row">
         <button className="button primary" title={withSubmitShortcut("Save")} onClick={saveAfterUploads}>
           Save
         </button>
-        <button
-          className="button"
-          onClick={() => {
-            setDraft(null);
-            setIsPreview(false);
-          }}
-        >
+        <button className="button" onClick={closeEditor}>
           Cancel
         </button>
       </div>
