@@ -172,6 +172,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
+| `GET /api/me/files` | the caller's own uploads that count against the quota, see "Storage page and my files" |
 | `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
@@ -2407,6 +2408,32 @@ Built. Files of cards and photos for board backgrounds.
   React value, so a pasted or finished upload resets the field's native undo history (a Ctrl+Z
   does not go back across it). A placeholder the user deleted is not replaced; a failed upload
   removes its placeholder line (`useFileUploads`, shared with the comment boxes).
+
+### Storage page and my files
+
+Asked for by the user on 2026-12-16 ("how can a user clean up their files?"): the settings page
+"Storage" lists what counts against the quota and lets the user clean it up.
+
+- **List.** `GET /api/me/files?sort=size|date&limit=&cursor=` (own uploads only, `uploaded_by` is
+  the caller) lists the files of the three tables the quota sums (`attachments` with comment
+  files and unclaimed drafts, `chat_files`, `background_photos`), largest first (default) or
+  newest first, paged with an opaque `next_cursor` (sort value and id). The answer carries the
+  quota numbers of `GET /api/me`. An item has `source` and `id` (which name the file), `kind`
+  (`card`, `comment`, `chat`, `board_photo`, `draft`), name, type, size, date, `can_delete` and,
+  where the user may read the place, its board and card or its channel or the team of the photo
+  library, with titles.
+- **Places the user cannot read** (they left the board, team or channel, or lost the access to
+  it; user default of 2026-12-16). The file is still listed with its name, size, kind and date, so
+  that the user can free their quota, but `is_readable` is false and every id and title of the
+  place (`board_id`, `board_title`, `card_id`, `card_title`, `channel_*`, `team_*`) is null: the
+  page never shows what the user cannot read, and an id of such a place is not handed out
+  either. Readable is the same test the file's own endpoints use (board role reader or more, the
+  channel list of `channelsSQL`, the photo access of `readPhotoAccess`). `can_delete` is where
+  the two rules meet: for a readable place it follows the rules of the file's own delete
+  endpoint (editor of the board, only the author for a comment's file, the channel's write
+  access, the library's managers for a photo), so the page never offers more than the card, chat
+  or photo picker does; for a place the user cannot read, the uploader may delete the file, which
+  is the one right this page adds.
 
 ## Avatars
 

@@ -313,6 +313,7 @@ func (s *Server) registerRoutes() {
 	s.registerCardActivityRoutes()
 	s.registerBoardActivityRoutes()
 	s.registerMyFeedRoutes()
+	s.registerMyFileRoutes()
 	s.registerAttachmentRoutes()
 	s.registerAvatarRoutes()
 	s.registerLinkPreviewRoutes()
