@@ -1841,7 +1841,7 @@ Backend decisions taken while building:
   returns `deleted: true`. Replies are one level deep and must belong to a top-level message of
   the same channel.
 - **References are resolved per reader.** Every returned message has
-  `refs: {cards: {<id>: {title, board_id} | null}, users: {<id>: {name, avatar_color, avatar_url}}}`
+  `refs: {cards: {<id>: {number, ref, title, board_id} | null}, users: {<id>: {name, avatar_color, avatar_url}}}`
   for the `#card:<id>` / `@user:<id>` found in its body. A card the reader cannot read
   (or that does not exist) is present with `null`, so the title never leaves the server. Users
   are resolved by id for everyone (names are searchable by every logged-in user anyway);
@@ -3567,6 +3567,10 @@ the issue title. Needs a token with the `project` scope and care for GraphQL rat
 - Search treats `LT-42` and `#LT-42` as an extra match (members only) next to the usual title and
   description match, and such a reference-shaped query is limited to boards with a role as a
   whole, also its text match under `include_public`; `42` does the same on `board_id`.
+- Card descriptions and comments carry `refs` like chat messages (`{<id>: {number, ref, title,
+  board_id} | null}`, null for a card the reader may not read or that is gone, one rule
+  `readableCardRefs` for chat, descriptions and comments: reader role or more, so also logged-out
+  readers of a world board). Notifications carry `card.ref`. Notification mails never name cards.
 - The Trello import keeps `idShort` and numbers the rest above the largest one in export order;
   a board copy rewrites `#card:<id>` that point into the copied set (`pointCopiedRefsToCopies`).
 

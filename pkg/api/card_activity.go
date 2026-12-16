@@ -28,6 +28,9 @@ type activityItem struct {
 	Attachments []attachment `json:"attachments" db:"-"`
 	// Reactions are those of a comment; recorded changes have none.
 	Reactions []reactionGroup `json:"reactions" db:"-"`
+	// Refs is what the reader may know of the #card:<id> tokens of a comment, like the refs of
+	// the comment itself; null for recorded changes.
+	Refs map[string]*cardTokenRef `json:"refs" db:"-"`
 }
 
 // activityPage is a page of a card's activity, newest first. HasMore tells whether there are
@@ -116,11 +119,34 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 		}
 	}
 	items, hasMore := trimPage(items, limit)
+	if err := fillActivityRefs(r.Context(), s.db, userIDOf(me), items); err != nil {
+		return err
+	}
 	page := activityPage{Items: items, HasMore: hasMore, ChangesIncluded: !onlyComments}
 	if err := s.fillActivityReactions(r.Context(), userIDOf(me), page.Items); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+// fillActivityRefs resolves the card tokens of the comments of the page for the reader.
+func fillActivityRefs(ctx context.Context, db querier, readerID string, items []activityItem) error {
+	bodies := make([]string, len(items))
+	for i, item := range items {
+		if item.Kind == "comment" {
+			bodies[i] = deref(item.Body)
+		}
+	}
+	refs, err := cardTokenRefsOf(ctx, db, viewerOrNil(readerID), bodies...)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if items[i].Kind == "comment" {
+			items[i].Refs = refs[i]
+		}
+	}
 	return nil
 }
 

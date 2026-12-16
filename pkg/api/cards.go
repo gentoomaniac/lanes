@@ -140,16 +140,18 @@ func markTitleLinks(cards []cardSummary) {
 // cardDetail is a card as shown in the card dialog: the summary plus everything on the card.
 type cardDetail struct {
 	cardSummary
-	BoardID     string          `json:"board_id"`
-	Description string          `json:"description" doc:"Markdown."`
-	CreatedBy   *string         `json:"created_by"`
-	CreatedAt   time.Time       `json:"created_at"`
-	Labels      []label         `json:"labels"`
-	Members     []cardMember    `json:"members"`
-	Checklists  []checklist     `json:"checklists"`
-	Comments    []comment       `json:"comments"`
-	Reactions   []reactionGroup `json:"reactions"`
-	Attachments []attachment    `json:"attachments"`
+	BoardID     string       `json:"board_id"`
+	Description string       `json:"description" doc:"Markdown."`
+	CreatedBy   *string      `json:"created_by"`
+	CreatedAt   time.Time    `json:"created_at"`
+	Labels      []label      `json:"labels"`
+	Members     []cardMember `json:"members"`
+	Checklists  []checklist  `json:"checklists"`
+	// Refs says what the reader may know of the #card:<id> tokens in the description.
+	Refs        map[string]*cardTokenRef `json:"refs"`
+	Comments    []comment                `json:"comments"`
+	Reactions   []reactionGroup          `json:"reactions"`
+	Attachments []attachment             `json:"attachments"`
 	// LinkPreviews are the previews of up to three addresses in the title and description.
 	LinkPreviews []linkPreview `json:"link_previews"`
 	// PendingLinkPreviews are the addresses whose preview is still to be fetched.
@@ -344,6 +346,11 @@ func loadCardDetail(ctx context.Context, db querier, me *user, cardID string) (c
 		return cardDetail{}, err
 	}
 	card.Comments = commentPage.Comments
+	refs, err := cardTokenRefsOf(ctx, db, viewerIDOf(me), card.Description)
+	if err != nil {
+		return cardDetail{}, err
+	}
+	card.Refs = refs[0]
 	if card.Reactions, err = reactionsOfOne(ctx, db, onCard, cardID, userIDOf(me)); err != nil {
 		return cardDetail{}, err
 	}
