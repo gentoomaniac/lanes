@@ -493,8 +493,13 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   tab has at most one of each. A change of either (another board, a login) reopens the stream
   with the new URL, once after React's effects settled. Every follower gets `{type: "resync"}`
   on each open after its first one, so it refetches what it may have missed, and also when the
-  server refuses the stream. A refused board (`404`, deleted, access lost) is dropped from the
-  URL and the stream is reopened without it, so the chat keeps working.
+  server refuses the stream. A stream that ends with an error status (the board is gone, the
+  login ended, or the server is down: nginx answers `502` while it restarts) is not retried by
+  the browser, so `liveEvents.ts` does it: the board is dropped from the URL and the stream is
+  reopened without it at once, so the chat keeps working, and every 2s, 4s, 8s, ... up to 30s
+  the stream is tried again with the board, until it opens (a board that is really gone ends
+  its page on the resync, which stops the retries). While the board is missing from the stream
+  the page shows "Reconnecting…" (`onLiveChange(false)`). `liveEvents.test.ts` covers the retries.
 - **Hidden pages.** On `pagehide` the stream is closed, so that a page in the back/forward cache
   holds no connection; `pageshow` reopens it and the followers resync. A tab that stays hidden
   (`visibilitychange`) for 5 minutes closes its stream too and resyncs when it is shown again.

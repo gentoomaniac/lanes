@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build --logLevel warn",
     "typecheck": "tsc --noEmit",
-    "test": "node --test 'src/**/*.test.ts'",
+    "test": "node --experimental-test-module-mocks --test 'src/**/*.test.ts'",
     "lint": "oxlint"
   },
   "devDependencies": {

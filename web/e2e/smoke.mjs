@@ -1605,6 +1605,44 @@ try {
     problems.push(`live updates: the second user did not see the change (${error.message})`);
   }
 
+  step("live updates: a stream the server refused once (a restart answers 502) comes back with the board");
+  // The tab leaves and returns like a page in the back/forward cache, so that it opens its stream again; that one is refused.
+  let refusals = 0;
+  await otherPage.setRequestInterception(true);
+  otherPage.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/me/events" && refusals++ === 0) void request.respond({ status: 502, contentType: "text/html", body: "<html>502 Bad Gateway</html>" });
+    else void request.continue();
+  });
+  await otherPage.evaluate((path) => {
+    const realFetch = window.fetch;
+    window.boardReads = 0;
+    window.fetch = (input, init) => {
+      if (new URL(typeof input === "string" ? input : input.url, location.href).pathname === path) window.boardReads++;
+      return realFetch(input, init);
+    };
+  }, `/api/boards/${boardId}`);
+  await otherPage.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new Event("pageshow"));
+  });
+  try {
+    await otherPage.waitForSelector(".live-status");
+  } catch (error) {
+    problems.push(`live updates: the page did not say the stream is down after a refusal (${error.message})`);
+  }
+  // Once the resync has refetched, only the board stream can bring the next change.
+  await otherPage.waitForFunction(() => window.boardReads > 0);
+  await apiSend("POST", `/lists/${lists[0].id}/cards`, { title: "After the refusal" });
+  try {
+    await otherPage.waitForFunction(cardInList, { timeout: 15000 }, 0, "After the refusal");
+    await otherPage.waitForSelector(".live-status", { hidden: true });
+  } catch (error) {
+    problems.push(`live updates: the board stream did not come back after a refusal (${error.message})`);
+  }
+  if (refusals < 1) problems.push("live updates: the test did not refuse the stream");
+  otherPage.removeAllListeners("request");
+  await otherPage.setRequestInterception(false);
+
   step("chat: two users talk in the board channel");
   const members = (await api(`/boards/${boardId}`)).members;
   const observer = members.find((member) => member.name === "Olive Observer");
