@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -61,6 +62,8 @@ var errBadCursor = badRequest("cursor is not one this list gave")
 func (s *Server) registerMyFileRoutes() {
 	s.routeAuthed("GET /api/me/files", s.listMyFiles)
 	s.routeAuthed("DELETE /api/me/files/{source}/{id}", s.deleteMyFile)
+	s.routeAuthed("GET /api/me/files/cleanup", s.previewCleanup)
+	s.routeAuthed("POST /api/me/files/cleanup", s.cleanUpOldFiles)
 }
 
 // myFilesColumns names the columns of myFilesSQL.
@@ -243,22 +246,133 @@ func (s *Server) deleteMyFile(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	var keys []string
-	switch r.PathValue("source") {
-	case "attachment":
-		keys, err = s.deleteMyAttachment(r, me, fileID)
-	case "chat_file":
-		keys, err = s.deleteMyChatFile(r, me, fileID)
-	case "background_photo":
-		keys, err = s.deleteMyPhoto(r, me, fileID)
-	default:
-		return errNotFound
-	}
+	keys, err := s.deleteMyFileOf(r, me, r.PathValue("source"), fileID)
 	if err != nil {
 		return err
 	}
 	s.removeFiles(r.Context(), keys)
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// deleteMyFileOf deletes the file and returns the stored files to remove after the commit.
+func (s *Server) deleteMyFileOf(r *http.Request, me *user, source, fileID string) ([]string, error) {
+	switch source {
+	case "attachment":
+		return s.deleteMyAttachment(r, me, fileID)
+	case "chat_file":
+		return s.deleteMyChatFile(r, me, fileID)
+	case "background_photo":
+		return s.deleteMyPhoto(r, me, fileID)
+	}
+	return nil, errNotFound
+}
+
+// cleanupSummary is what a cleanup of old files would delete, or has deleted.
+type cleanupSummary struct {
+	Count int   `json:"count"`
+	Bytes int64 `json:"bytes"`
+}
+
+// cleanupResult is the answer of one run of the cleanup, which stops after maxCleanupFilesPerRun
+// files: the client asks again while Remaining is above 0 and the run deleted something.
+type cleanupResult struct {
+	cleanupSummary
+	Remaining int `json:"remaining" doc:"How many files the cleanup would still delete."`
+}
+
+// maxCleanupFilesPerRun bounds one request of the cleanup, so that a user with very many files
+// does not hold a request open for minutes. Every file is its own transaction, so a client that
+// goes away in between leaves a consistent state.
+const maxCleanupFilesPerRun = 200
+
+// cleanupCandidatesSQL selects, from the user's files ($1) uploaded before $2, the ones a cleanup
+// deletes: those the user may delete, except photos that a board uses. A time-based cleanup must
+// not quietly give other people's boards the default background; such a photo goes one by one
+// from the list.
+const cleanupCandidatesSQL = `FROM (` + `%s` + `) AS f` + myFilesColumns + `
+	WHERE f.can_delete AND f.created_at < $2
+	  AND NOT (f.source = 'background_photo' AND EXISTS (SELECT 1 FROM boards u WHERE u.background = '` + photoPrefix + `' || f.id::text))`
+
+// countCleanupCandidates counts the files, and their bytes, that a cleanup before the time would delete.
+func (s *Server) countCleanupCandidates(ctx context.Context, userID string, before time.Time) (cleanupSummary, error) {
+	var summary cleanupSummary
+	err := s.db.QueryRow(ctx,
+		`SELECT count(*), coalesce(sum(f.size_bytes), 0) `+fmt.Sprintf(cleanupCandidatesSQL, myFilesSQL), userID, before).
+		Scan(&summary.Count, &summary.Bytes)
+	return summary, err
+}
+
+func cleanupBefore(r *http.Request) (time.Time, error) {
+	before, err := time.Parse(time.RFC3339, r.URL.Query().Get("before"))
+	if err != nil {
+		return before, badRequest("before must be an RFC 3339 time")
+	}
+	return before, nil
+}
+
+// previewCleanup says how many files and bytes a cleanup before the time would delete, for the
+// confirmation the page asks first.
+func (s *Server) previewCleanup(w http.ResponseWriter, r *http.Request, me *user) error {
+	before, err := cleanupBefore(r)
+	if err != nil {
+		return err
+	}
+	summary, err := s.countCleanupCandidates(r.Context(), me.ID, before)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, summary)
+	return nil
+}
+
+// cleanUpOldFiles deletes up to maxCleanupFilesPerRun of the files that a cleanup before the time
+// covers, oldest first, one by one with the rules of deleteMyFile. A file that cannot be deleted
+// any more (a role changed since the list was read) is skipped; the answer counts what went and
+// what is left.
+func (s *Server) cleanUpOldFiles(w http.ResponseWriter, r *http.Request, me *user) error {
+	before, err := cleanupBefore(r)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(),
+		`SELECT f.source, f.id::text, f.size_bytes `+fmt.Sprintf(cleanupCandidatesSQL, myFilesSQL)+`
+		 ORDER BY f.created_at, f.id LIMIT $3`, me.ID, before, maxCleanupFilesPerRun)
+	if err != nil {
+		return err
+	}
+	type candidate struct {
+		source, id string
+		sizeBytes  int64
+	}
+	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
+		var c candidate
+		err := row.Scan(&c.source, &c.id, &c.sizeBytes)
+		return c, err
+	})
+	if err != nil {
+		return err
+	}
+	var result cleanupResult
+	for _, file := range candidates {
+		keys, err := s.deleteMyFileOf(r, me, file.source, file.id)
+		var apiErr *apiError
+		if errors.As(err, &apiErr) && slices.Contains([]int{http.StatusNotFound, http.StatusForbidden, http.StatusConflict}, apiErr.status) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		s.removeFiles(r.Context(), keys)
+		result.Count++
+		result.Bytes += file.sizeBytes
+	}
+	left, err := s.countCleanupCandidates(r.Context(), me.ID, before)
+	if err != nil {
+		return err
+	}
+	result.Remaining = left.Count
+	writeJSON(w, http.StatusOK, result)
 	return nil
 }
 
