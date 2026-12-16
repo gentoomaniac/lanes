@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Avatar, botLabel } from "../components/Avatar";
 import { SidePanel } from "../components/SidePanel";
 import { useOnline } from "../online";
@@ -8,14 +8,12 @@ import { useBoard } from "./BoardContext";
 import { useActivityFeed } from "./card/useActivityFeed";
 import { describeChange } from "./card/describeChange";
 import { formatDateTime } from "./dates";
+import { useRefreshOnEvent } from "./useRefreshOnEvent";
 import "./archive.css";
-
-/** Events often come in bursts (a move sends several); one refetch covers them. */
-const REFRESH_DEBOUNCE_MS = 200;
 
 /** The board's recorded changes, newest first, as a side panel that follows the live events. */
 export function ActivityPanel() {
-  const { view, subscribe, setActivityOpen } = useBoard();
+  const { view, setActivityOpen } = useBoard();
   const { isOffline } = useOnline();
   const openCard = useOpenCard();
   const [cardId, setCardId] = useState("");
@@ -24,17 +22,7 @@ export function ActivityPanel() {
 
   const cards = useMemo(() => [...view.cards].sort((a, b) => a.title.localeCompare(b.title)), [view.cards]);
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = subscribe(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
-    });
-    return () => {
-      unsubscribe();
-      clearTimeout(timer);
-    };
-  }, [subscribe, refresh]);
+  useRefreshOnEvent(refresh);
 
   return (
     <SidePanel title="Activity" onClose={() => setActivityOpen(false)}>

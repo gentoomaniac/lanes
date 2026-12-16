@@ -5,11 +5,10 @@ import { useConfirm } from "../components/Confirm";
 import type { ArchiveKind, ArchivedCard, ArchivedList, ArchivedPage, CardDetail } from "../types";
 import { useAttempt, useBoard } from "./BoardContext";
 import { toSummary, upsertCard } from "./model";
+import { useRefreshOnEvent } from "./useRefreshOnEvent";
 
 const PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
-/** Events often come in bursts (a move sends several); one refetch covers them. */
-const REFRESH_DEBOUNCE_MS = 200;
 
 interface ArchiveItems {
   cards: ArchivedCard;
@@ -22,7 +21,7 @@ interface ArchiveItems {
  * changes (the stream does not echo them).
  */
 export function useArchived<K extends ArchiveKind>(kind: K, query: string) {
-  const { view, subscribe, showError, archiveVersion } = useBoard();
+  const { view, showError, archiveVersion } = useBoard();
   const boardId = view.board.id;
   const [items, setItems] = useState<ArchiveItems[K][]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -69,17 +68,7 @@ export function useArchived<K extends ArchiveKind>(kind: K, query: string) {
     void refresh();
   }, [archiveVersion, refresh]);
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = subscribe(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
-    });
-    return () => {
-      unsubscribe();
-      clearTimeout(timer);
-    };
-  }, [subscribe, refresh]);
+  useRefreshOnEvent(refresh);
 
   const loadMore = async () => {
     if (!next) return;
