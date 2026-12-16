@@ -4,13 +4,16 @@ import { Avatar, botLabel } from "../../components/Avatar";
 import { Markdown } from "../../components/Markdown";
 import { newestRequestGuard } from "../../newestRequest";
 import { useSession } from "../../session";
-import type { ActivityItem, ActivityPage, CardDetail, Comment } from "../../types";
+import type { ActivityItem, ActivityPage, Attachment, CardDetail, Comment } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
 import { useConfirm } from "../../components/Confirm";
 import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
 import { olderFeed, refreshedFeed } from "./activityFeed";
 import { describeChange } from "./describeChange";
+import { AttachFilesButton, CommentFiles, isShownInText } from "./CommentFiles";
+import { CommentEditor } from "./CommentEditor";
+import { useCommentDrafts } from "./useCommentDrafts";
 
 interface CardActivityProps {
   card: CardDetail;
@@ -25,7 +28,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
   const confirm = useConfirm();
   const [newBody, setNewBody] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editBody, setEditBody] = useState("");
+  const newDrafts = useCommentDrafts(card.id, setNewBody);
 
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [hasOlder, setHasOlder] = useState(false);
@@ -89,17 +92,11 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
 
   const add = () =>
     attempt(async () => {
-      await api.post<Comment>(`/cards/${card.id}/comments`, { body: newBody.trim() });
+      await api.post<Comment>(`/cards/${card.id}/comments`, { body: newBody.trim(), attachment_ids: newDrafts.draftIds });
       setCard((current) => ({ ...current, comment_count: current.comment_count + 1 }));
       setNewBody("");
+      newDrafts.clear();
       await refresh();
-    });
-
-  const saveEdit = (item: ActivityItem) =>
-    attempt(async () => {
-      const updated = await api.patch<Comment>(`/comments/${item.id}`, { body: editBody.trim() });
-      setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, body: updated.body, edited_at: updated.edited_at } : existing)));
-      setEditingId(null);
     });
 
   const remove = (item: ActivityItem) =>
@@ -116,6 +113,29 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
       setCard((current) => ({ ...current, comment_count: current.comment_count - 1 }));
     });
 
+  /** Asks, deletes a file of a comment or an upload a comment box still holds, then calls afterDelete. */
+  const removeFile = (attachment: Attachment, afterDelete: () => void) =>
+    attempt(async () => {
+      const confirmed = await confirm({
+        title: "Delete file?",
+        message: `"${attachment.filename}" is deleted for good.`,
+        confirmLabel: "Delete file",
+        danger: true,
+      });
+      if (!confirmed) return;
+      await api.delete(`/attachments/${attachment.id}`);
+      afterDelete();
+    });
+
+  const withoutFile = (item: ActivityItem, attachment: Attachment) => {
+    const without = (files: Attachment[]) => files.filter((file) => file.id !== attachment.id);
+    setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, attachments: without(existing.attachments) } : existing)));
+  };
+
+  const addAfterUploads = newDrafts.uploads.afterUploads(() => {
+    if (newBody.trim()) void add();
+  });
+
   return (
     <div className="stack">
       {canEdit && user && (
@@ -128,17 +148,19 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
               rows={2}
               value={newBody}
               onChange={(e) => setNewBody(e.target.value)}
-              onKeyDown={onSubmitShortcut(() => {
-                if (newBody.trim()) void add();
-              })}
+              {...newDrafts.uploads.fieldProps}
+              onKeyDown={onSubmitShortcut(addAfterUploads)}
             />
-            {newBody.trim() && (
-              <div>
-                <button className="button primary" title={withSubmitShortcut("Save")} onClick={() => void add()}>
+            {newDrafts.uploads.status}
+            <CommentFiles attachments={newDrafts.drafts} onDelete={(draft) => void removeFile(draft, () => newDrafts.forget(draft.id))} />
+            <div className="row">
+              {newBody.trim() && (
+                <button className="button primary" title={withSubmitShortcut("Save")} onClick={addAfterUploads}>
                   Save
                 </button>
-              </div>
-            )}
+              )}
+              <AttachFilesButton label="Attach files to the comment" onFiles={(files) => newDrafts.uploads.insertFiles(files)} />
+            </div>
           </div>
         </div>
       )}
@@ -171,39 +193,33 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
                 {item.edited_at && <span className="hint"> (edited)</span>}
               </div>
               {editingId === item.id ? (
-                <div className="stack">
-                  <textarea
-                    aria-label="Edit comment"
-                    rows={3}
-                    value={editBody}
-                    autoFocus
-                    onChange={(e) => setEditBody(e.target.value)}
-                    onKeyDown={onSubmitShortcut(() => {
-                      if (editBody.trim()) void saveEdit(item);
-                    })}
-                  />
-                  <div className="row">
-                    <button className="button primary" title={withSubmitShortcut("Save")} disabled={!editBody.trim()} onClick={() => void saveEdit(item)}>
-                      Save
-                    </button>
-                    <button className="button" onClick={() => setEditingId(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
+                <CommentEditor
+                  item={item}
+                  cardId={card.id}
+                  onSaved={(updated) => {
+                    setItems((current) =>
+                      current.map((existing) => (existing.id === item.id ? { ...existing, body: updated.body, edited_at: updated.edited_at, attachments: updated.attachments } : existing)),
+                    );
+                    setEditingId(null);
+                  }}
+                  onCancel={() => setEditingId(null)}
+                  removeFile={(file, afterDelete) => void removeFile(file, afterDelete)}
+                  onFileRemoved={(file) => withoutFile(item, file)}
+                />
               ) : (
                 <>
                   <div className="comment-body">
                     <Markdown source={item.body ?? ""} />
                   </div>
+                  <CommentFiles
+                    attachments={(item.attachments ?? []).filter((file) => !isShownInText(item.body ?? "", file))}
+                    onDelete={user?.id === item.user_id && canEdit ? (file) => void removeFile(file, () => withoutFile(item, file)) : undefined}
+                  />
                   {user?.id === item.user_id && canEdit && (
                     <div className="comment-actions">
                       <button
                         className="link-button"
-                        onClick={() => {
-                          setEditingId(item.id);
-                          setEditBody(item.body ?? "");
-                        }}
+                        onClick={() => setEditingId(item.id)}
                       >
                         Edit
                       </button>

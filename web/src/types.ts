@@ -221,6 +221,7 @@ export interface Comment {
   body: string;
   created_at: string;
   edited_at: string | null;
+  attachments: Attachment[];
 }
 
 /** A comment (`kind` "comment", with `body`) or a recorded change (`kind` is the activity kind, `data` its details). The actor fields are null once the account is gone. */
@@ -237,6 +238,8 @@ export interface ActivityItem {
   body: string | null;
   edited_at: string | null;
   data: Record<string, unknown> | null;
+  /** The files of a comment; empty for changes. */
+  attachments: Attachment[];
 }
 
 /** A page of a card's activity, newest first; `has_more` says that older items exist, `changes_included` that recorded changes may be among them (not for comments only, and not for people who may not see them). */
@@ -287,6 +290,8 @@ export interface MyActivityPage {
 export interface Attachment {
   id: string;
   card_id: string | null;
+  /** Set for a file added through a comment box. */
+  comment_id: string | null;
   filename: string;
   content_type: string;
   size_bytes: number;

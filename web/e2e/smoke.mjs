@@ -585,6 +585,23 @@ try {
   if (!notes.disposition?.startsWith("attachment") || notes.body !== "plain notes\n") problems.push(`text attachment download: ${JSON.stringify(notes)}`);
   await shot("04a-card-attachments");
 
+  /** Drops a small text file on the textarea like the browser does (dragover on the dialog, dragover and drop on the field) and says whether the dialog's drop outline stayed. */
+  const dropTextFile = (textareaSelector, filename) =>
+    page.evaluate(
+      (textareaSelector, filename) => {
+        const textarea = document.querySelector(textareaSelector);
+        const data = new DataTransfer();
+        data.items.add(new File(["dropped\n"], filename, { type: "text/plain" }));
+        const send = (target, type) => target.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+        send(document.querySelector(".card-dialog-body"), "dragover");
+        send(textarea, "dragover");
+        send(textarea, "drop");
+        return document.querySelector(".card-dialog-body").classList.contains("dragging-files");
+      },
+      textareaSelector,
+      filename,
+    );
+
   step("pasting an image into the description attaches it and writes the reference");
   await page.click(".description-view");
   await page.waitForSelector('.card-dialog textarea[aria-label="Description"]');
@@ -597,11 +614,41 @@ try {
     textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   }, photoBase64);
   await page.waitForFunction(() => document.querySelector('.card-dialog textarea[aria-label="Description"]').value.includes("![pasted.png](/api/attachments/"));
+  step("dropping a file on the description attaches it once and clears the drop outline");
+  if (await dropTextFile('.card-dialog textarea[aria-label="Description"]', "dropped-description.txt")) problems.push("the drop outline stays after dropping on the description");
+  await page.waitForFunction(() => document.querySelector('.card-dialog textarea[aria-label="Description"]').value.includes("[dropped-description.txt](/api/attachments/"));
   await page.keyboard.down("Control");
   await page.keyboard.press("Enter");
   await page.keyboard.up("Control");
   await page.waitForSelector(".card-dialog .description-view img");
-  await page.waitForFunction(() => document.querySelectorAll("a.attachment-name").length === 3);
+  await page.waitForFunction(() => document.querySelectorAll("a.attachment-name").length === 4);
+
+  step("a file attached to a comment is shown in the comment, not in the card's attachments, and goes with the comment");
+  if (await dropTextFile('.card-dialog textarea[aria-label="Write a comment"]', "dropped-comment.txt")) problems.push("the drop outline stays after dropping on a comment box");
+  await page.waitForFunction(() => document.querySelector('.card-dialog textarea[aria-label="Write a comment"]').value.includes("[dropped-comment.txt](/api/attachments/"));
+  await (await page.$('input[aria-label="Attach files to the comment"]')).uploadFile(photoPath);
+  await page.waitForFunction(() => document.querySelector('.card-dialog textarea[aria-label="Write a comment"]').value.includes("![e2e-photo.png](/api/attachments/"));
+  // Without the reference in the text, the comment shows the file under its body.
+  await page.focus('.card-dialog textarea[aria-label="Write a comment"]');
+  await page.keyboard.down("Control");
+  await page.keyboard.press("a");
+  await page.keyboard.up("Control");
+  await page.keyboard.type("Photo of the plan");
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Enter");
+  await page.keyboard.up("Control");
+  await page.waitForSelector(".card-dialog .comment .comment-file img");
+  const commentFileUrl = await page.$eval(".card-dialog .comment .comment-file img", (img) => img.src);
+  if ((await page.$$("a.attachment-name")).length !== 4) problems.push("a comment's file is listed with the card's attachments");
+  await shot("04b-comment-attachment");
+  await clickText(".card-dialog .comment-actions button", "Delete");
+  await answerConfirm("Delete comment");
+  await page.waitForFunction(() => !document.querySelector(".card-dialog .comment .comment-file"));
+  expectedStatus.push("404");
+  const fileStatus = await page.evaluate(async (url) => (await fetch(url)).status, commentFileUrl);
+  await sleep(300);
+  expectedStatus.pop();
+  if (fileStatus !== 404) problems.push(`the file of a deleted comment is still served: ${fileStatus}`);
 
   step("close the dialog and check the card front");
   await page.keyboard.press("Escape");

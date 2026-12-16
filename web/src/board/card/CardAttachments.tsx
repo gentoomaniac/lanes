@@ -14,7 +14,7 @@ interface Upload {
   progress: number;
 }
 
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
