@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -23,6 +24,9 @@ type Config struct {
 	DatabaseURL      string `help:"PostgreSQL connection URL." env:"DATABASE_URL"`
 	ListenAddr       string `help:"Address the HTTP server listens on." env:"LISTEN_ADDR" default:":8000"`
 	CookieSecure     bool   `help:"Always mark the session cookie Secure. It is Secure anyway when --public-url is https or Lanes serves TLS." env:"COOKIE_SECURE" default:"false" negatable:""`
+	TLSSelfSigned    bool   `help:"Serve HTTPS with a self-signed certificate for the --public-url host, localhost and 127.0.0.1, kept in a tls folder in --attachments-dir. Browsers warn about it once; for a certificate they trust, use --tls-cert and --tls-key or a reverse proxy." env:"TLS_SELF_SIGNED" default:"false" negatable:""`
+	TLSCert          string `help:"Serve HTTPS with this certificate chain (PEM file). Read at start; restart to renew. Needs --tls-key." env:"TLS_CERT"`
+	TLSKey           string `help:"Private key (PEM file) of --tls-cert." env:"TLS_KEY"`
 	AttachmentsDir   string `help:"Directory where uploaded files are stored." env:"ATTACHMENTS_DIR" default:"/var/lib/lanes/files"`
 	MinFreeDiskMB    int    `help:"Free disk space in megabytes that uploads must leave on the filesystem of the attachments directory; 0 turns the check off." env:"MIN_FREE_DISK_MB" default:"512"`
 	MaxUploadMB      int    `help:"Largest accepted upload in megabytes." env:"MAX_UPLOAD_MB" default:"25"`
@@ -61,11 +65,25 @@ func (c Config) InitialRegistrationMode() string {
 // SecureCookies reports whether the session cookie is marked Secure: when asked for, when people
 // reach Lanes at an https address (a reverse proxy terminates TLS), or when Lanes serves TLS itself.
 func (c Config) SecureCookies() bool {
-	if c.CookieSecure {
+	if c.CookieSecure || c.ServesTLS() {
 		return true
 	}
 	u, err := url.Parse(c.PublicURL)
 	return err == nil && u.Scheme == "https"
+}
+
+// ServesTLS reports whether Lanes answers HTTPS itself.
+func (c Config) ServesTLS() bool { return c.TLSSelfSigned || c.TLSCert != "" }
+
+// CheckTLS rejects a certificate setup that cannot work: both ways at once, or half a pair.
+func (c Config) CheckTLS() error {
+	switch {
+	case c.TLSSelfSigned && c.TLSCert != "":
+		return errors.New("--tls-self-signed and --tls-cert are alternatives, use one")
+	case (c.TLSCert == "") != (c.TLSKey == ""):
+		return errors.New("--tls-cert and --tls-key go together")
+	}
+	return nil
 }
 
 // TrustedProxies are proxy addresses and CIDR ranges, stored unmapped: an IPv4-mapped IPv6 address

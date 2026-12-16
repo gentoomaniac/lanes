@@ -23,6 +23,10 @@ A backup is a directory `lanes-YYYYMMDD-HHMMSS` with
   sub-uid of the image's user 65532),
 - `manifest.txt` (date, Postgres version, migration version, file count) and `SHA256SUMS`.
 
+If `--tls-self-signed` is on, the file store also holds `tls/` with the server's private key, so
+a backup contains it. The scripts create the backup directory with mode 0700 (`umask 077`); keep
+it that way when you copy backups elsewhere. `lanes files` never reports or deletes `tls/`.
+
 The scripts are `deploy/backup.sh` and `deploy/restore.sh`; `make` only passes the file store
 path. They read these environment variables:
 

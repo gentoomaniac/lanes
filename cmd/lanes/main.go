@@ -88,6 +88,7 @@ func main() {
 	if args.DatabaseURL == "" {
 		ctx.Fatalf("--database-url is required")
 	}
+	ctx.FatalIfErrorf(args.CheckTLS())
 	pool, err := db.Connect(runCtx, args.DatabaseURL)
 	ctx.FatalIfErrorf(err)
 	defer pool.Close()
@@ -107,7 +108,9 @@ func main() {
 	default:
 		store, err := storage.NewFilesystem(args.AttachmentsDir, uint64(args.MinFreeDiskMB)<<20)
 		ctx.FatalIfErrorf(err)
-		err = serve(runCtx, pool, store)
+		listener, err := listen(args.Config, time.Now())
+		ctx.FatalIfErrorf(err)
+		err = serve(runCtx, pool, store, listener)
 		if errors.Is(err, errShutdownDeadline) {
 			os.Exit(1) // already logged
 		}
@@ -116,18 +119,14 @@ func main() {
 }
 
 // serve runs the HTTP server until the process is asked to stop, then shuts down (lifecycle.go).
-func serve(stopped context.Context, pool *pgxpool.Pool, store storage.Store) error {
+func serve(stopped context.Context, pool *pgxpool.Pool, store storage.Store, listener net.Listener) error {
 	// The jobs get a context of their own so that the shutdown, not the signal, decides when they
 	// are cancelled.
 	jobsCtx, cancelJobs := context.WithCancel(context.WithoutCancel(stopped))
 	defer cancelJobs()
 	app := api.New(jobsCtx, pool, args.Config, store)
-	listener, err := net.Listen("tcp", args.ListenAddr)
-	if err != nil {
-		return err
-	}
 
-	log.Info().Str("addr", args.ListenAddr).Msg("listening")
+	log.Info().Str("addr", args.ListenAddr).Bool("tls", args.ServesTLS()).Msg("listening")
 	return lifecycle{
 		server:      &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second},
 		stopped:     stopped,

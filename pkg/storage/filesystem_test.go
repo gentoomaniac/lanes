@@ -86,3 +86,24 @@ func TestKeysCannotEscapeTheRoot(t *testing.T) {
 		t.Errorf("file outside the root was touched: %v", err)
 	}
 }
+
+func TestListLeavesTheTLSDirectoryAlone(t *testing.T) {
+	t.Parallel()
+	store, dir := newStore(t)
+	key := filepath.Join(dir, storage.TLSDir, "self-signed.key")
+	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range listed {
+		if strings.HasPrefix(file.Path, filepath.Join(dir, storage.TLSDir)) {
+			t.Errorf("List returns %s, so lanes files --delete would remove it", file.Path)
+		}
+	}
+}
