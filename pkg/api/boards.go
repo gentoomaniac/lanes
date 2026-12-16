@@ -261,43 +261,9 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	title := strings.TrimSpace(body.Title)
-	if title == "" && body.TemplateID == "" {
-		return badRequest("title is required")
-	}
-	if err := checkTitle("title", title); err != nil {
+	title, ownerUserID, err := s.checkCreateBoard(r.Context(), me, &body)
+	if err != nil {
 		return err
-	}
-	if body.Visibility == "" {
-		body.Visibility = visibilityMembers
-	}
-	if strings.HasPrefix(body.Background, photoPrefix) {
-		return badRequest("a photo background is set by uploading the photo")
-	}
-	// An empty background takes the template's or the default one further down.
-	if body.Background != "" {
-		if err := checkBackground(body.Background); err != nil {
-			return err
-		}
-	}
-	if err := checkVisibility(body.Visibility); err != nil {
-		return err
-	}
-	// Without a team the board is owned by its creator, which a bot can never be.
-	if me.IsBot && body.OwnerTeamID == nil {
-		return errBotsCannot
-	}
-	ownerUserID := &me.ID
-	if body.OwnerTeamID != nil {
-		teamID, err := parseID(*body.OwnerTeamID)
-		if err != nil {
-			return err
-		}
-		body.OwnerTeamID = &teamID
-		ownerUserID = nil
-		if _, err := s.requireTeamRole(r.Context(), me, *body.OwnerTeamID, teamRoleMember); err != nil {
-			return err
-		}
 	}
 
 	// A template the caller cannot read is a 404; the board is share-locked, and the access checked again, in the transaction.
@@ -318,66 +284,20 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 		defer func() { finish(result) }()
 		plan.SharedBoards = []string{templateID}
 	}
-	var boardID string
 	var created board
 	plan.Teams = rowLocks{}
 	if body.OwnerTeamID != nil {
 		plan.Teams.raise(*body.OwnerTeamID, lockShare)
 	}
-	err := s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
+	err = s.inTxPlanned(r.Context(), plan, func(tx pgx.Tx) error {
 		if body.OwnerTeamID != nil {
 			if _, err := requireTeamRoleIn(r.Context(), tx, me, *body.OwnerTeamID, teamRoleMember); err != nil {
 				return err
 			}
 		}
-		background := body.Background
-		var template templateBoard
-		if templateID != "" {
-			var err error
-			if template, err = readTemplateBoard(r.Context(), tx, templateID); err != nil {
-				return err
-			}
-			if !template.isTemplate {
-				return badRequest("template_id must be a board that is marked as a template")
-			}
-			if title == "" {
-				title = template.title
-			}
-			if background == "" {
-				background, err = ownedPhotoOrDefault(r.Context(), tx, template.background, ownerUserID, body.OwnerTeamID)
-				if err != nil {
-					return err
-				}
-			}
-		}
-		if background == "" {
-			background = defaultBackground
-		}
-		err := tx.QueryRow(r.Context(),
-			`INSERT INTO boards (title, owner_user_id, owner_team_id, created_by, visibility, background)
-			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			title, ownerUserID, body.OwnerTeamID, me.ID, body.Visibility, background).Scan(&boardID)
+		boardID, err := s.insertBoard(r.Context(), tx, me, body, title, ownerUserID, templateID)
 		if err != nil {
 			return err
-		}
-		if templateID != "" {
-			if err := s.copyTemplateBoard(r.Context(), tx, templateID, boardID, me.ID, body.KeepDueDates); err != nil {
-				return err
-			}
-			// Neither the title nor the id of the template is recorded: whoever reads the new board's
-			// activity may not read the template, and the id of a world board is a link to it.
-			err = recordActivity(r.Context(), tx, activityEntry{
-				BoardID: &boardID, ActorID: me.ID, Kind: activityBoardCreatedFromTemplate, Data: map[string]any{},
-			})
-			if err != nil {
-				return err
-			}
-		} else {
-			for _, color := range defaultLabelColors {
-				if _, err := tx.Exec(r.Context(), `INSERT INTO labels (board_id, color) VALUES ($1, $2)`, boardID, color); err != nil {
-					return err
-				}
-			}
 		}
 		if err := autoWatch(r.Context(), tx, settingWatchCreatedBoards, me.ID, "board", boardID, boardID); err != nil {
 			return err
@@ -395,6 +315,105 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 	}
 	writeJSON(w, http.StatusCreated, created)
 	return nil
+}
+
+// checkCreateBoard validates the request without touching the database but for the team role,
+// fills in the defaults and the normalised team id, and returns the title (empty when a
+// template supplies it) and who owns the board: the creator unless a team does.
+func (s *Server) checkCreateBoard(ctx context.Context, me *user, body *createBoardRequest) (title string, ownerUserID *string, err error) {
+	title = strings.TrimSpace(body.Title)
+	if title == "" && body.TemplateID == "" {
+		return "", nil, badRequest("title is required")
+	}
+	if err := checkTitle("title", title); err != nil {
+		return "", nil, err
+	}
+	if body.Visibility == "" {
+		body.Visibility = visibilityMembers
+	}
+	if strings.HasPrefix(body.Background, photoPrefix) {
+		return "", nil, badRequest("a photo background is set by uploading the photo")
+	}
+	// An empty background takes the template's or the default one further down.
+	if body.Background != "" {
+		if err := checkBackground(body.Background); err != nil {
+			return "", nil, err
+		}
+	}
+	if err := checkVisibility(body.Visibility); err != nil {
+		return "", nil, err
+	}
+	// Without a team the board is owned by its creator, which a bot can never be.
+	if me.IsBot && body.OwnerTeamID == nil {
+		return "", nil, errBotsCannot
+	}
+	ownerUserID = &me.ID
+	if body.OwnerTeamID != nil {
+		teamID, err := parseID(*body.OwnerTeamID)
+		if err != nil {
+			return "", nil, err
+		}
+		body.OwnerTeamID = &teamID
+		ownerUserID = nil
+		if _, err := s.requireTeamRole(ctx, me, *body.OwnerTeamID, teamRoleMember); err != nil {
+			return "", nil, err
+		}
+	}
+	return title, ownerUserID, nil
+}
+
+// insertBoard inserts the board row and fills it: a copy of the template when there is one,
+// the default labels otherwise.
+func (s *Server) insertBoard(ctx context.Context, tx pgx.Tx, me *user, body createBoardRequest, title string, ownerUserID *string, templateID string) (boardID string, err error) {
+	background := body.Background
+	if templateID != "" {
+		template, err := readTemplateBoard(ctx, tx, templateID)
+		if err != nil {
+			return "", err
+		}
+		if !template.isTemplate {
+			return "", badRequest("template_id must be a board that is marked as a template")
+		}
+		if title == "" {
+			title = template.title
+		}
+		if background == "" {
+			background, err = ownedPhotoOrDefault(ctx, tx, template.background, ownerUserID, body.OwnerTeamID)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	if background == "" {
+		background = defaultBackground
+	}
+	err = tx.QueryRow(ctx,
+		`INSERT INTO boards (title, owner_user_id, owner_team_id, created_by, visibility, background)
+		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+		title, ownerUserID, body.OwnerTeamID, me.ID, body.Visibility, background).Scan(&boardID)
+	if err != nil {
+		return "", err
+	}
+	if templateID == "" {
+		for _, color := range defaultLabelColors {
+			if _, err := tx.Exec(ctx, `INSERT INTO labels (board_id, color) VALUES ($1, $2)`, boardID, color); err != nil {
+				return "", err
+			}
+		}
+		return boardID, nil
+	}
+	if err := s.copyTemplateBoard(ctx, tx, templateID, boardID, me.ID, body.KeepDueDates); err != nil {
+		return "", err
+	}
+	// Neither the title nor the id of the template is recorded: whoever reads the new board's
+	// activity may not read the template, and the id of a world board is a link to it.
+	err = recordActivity(ctx, tx, activityEntry{
+		BoardID: &boardID, ActorID: me.ID, Kind: activityBoardCreatedFromTemplate, Data: map[string]any{},
+	})
+	if err != nil {
+		return "", err
+	}
+	return boardID, nil
 }
 
 // The visibility of a board says who besides its members may read it.
