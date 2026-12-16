@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { api } from "../api";
 import type { AdminUser } from "../types";
+import { useLoad } from "../useLoad";
 
 const MAX_SUGGESTIONS = 8;
 
@@ -11,15 +11,11 @@ interface UserFilterProps {
 
 /** Picks one user out of all accounts, deactivated ones included (marked), by name or email. */
 export function UserFilter({ value, onChange }: UserFilterProps) {
-  const [users, setUsers] = useState<AdminUser[]>([]);
+  const { data: users } = useLoad<AdminUser[]>("/admin/users", []);
   const [query, setQuery] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    api.get<AdminUser[]>("/admin/users").then(setUsers, () => setUsers([]));
-  }, []);
 
   useEffect(() => {
     if (!isOpen) return;

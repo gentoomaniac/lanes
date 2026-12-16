@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage, setPasswordPrompt } from "../api";
 import type { Identities } from "../types";
+import { useLoad } from "../useLoad";
 import { Dialog } from "./Dialog";
 import { FormError } from "./FormError";
 import { useCancelOnEscape } from "./useCancelOnEscape";
@@ -43,10 +44,7 @@ function PasswordDialog({ onConfirmed, onCancel }: { onConfirmed: () => void; on
   const [error, setError] = useState("");
   const [isSending, setIsSending] = useState(false);
   // Accounts linked to a provider can confirm by signing in there again; those without a password must.
-  const [identities, setIdentities] = useState<Identities | null>(null);
-  useEffect(() => {
-    api.get<Identities>("/me/identities").then(setIdentities, () => {});
-  }, []);
+  const { data: identities } = useLoad<Identities>("/me/identities");
   const provider = identities?.identities.find((identity) => identity.is_current && identity.can_confirm_identity);
   const confirmWithProvider = async () => {
     try {

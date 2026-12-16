@@ -1,14 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
-import { api } from "../../api";
 import { Icon } from "../../components/Icon";
 import { useSession } from "../../session";
 import type { Team } from "../../types";
+import { useLoad } from "../../useLoad";
 import { settingsReturnPath } from "./returnPath";
 import { currentSettingsItem, settingsSections } from "./sections";
 import "./settings.css";
 
-const TeamsContext = createContext<{ teams: Team[]; reloadTeams: () => void }>({ teams: [], reloadTeams: () => {} });
+const TeamsContext = createContext<{ teams: Team[]; reloadTeams: () => Promise<void> }>({ teams: [], reloadTeams: async () => {} });
 
 /** The teams of the sidebar, and a way for a page that changes them (rename, leave, delete) to refresh it. */
 export function useSettingsTeams() {
@@ -22,13 +22,8 @@ export function useSettingsTeams() {
 export function SettingsLayout() {
   const { user } = useSession();
   const { pathname } = useLocation();
-  const [teams, setTeams] = useState<Team[]>([]);
+  const { data: teams, reload: reloadTeams } = useLoad<Team[]>("/teams", []);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-
-  const reloadTeams = useCallback(() => {
-    api.get<Team[]>("/teams").then(setTeams, () => {});
-  }, []);
-  useEffect(reloadTeams, [reloadTeams]);
   const teamsContext = useMemo(() => ({ teams, reloadTeams }), [teams, reloadTeams]);
 
   // Picking a page closes the menu of a phone.

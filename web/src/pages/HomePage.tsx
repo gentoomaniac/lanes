@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import { api, errorMessage } from "../api";
 import { ArchivedBoards } from "../components/ArchivedBoards";
 import { BoardTiles } from "../components/BoardTiles";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
 import type { BoardGroups } from "../types";
+import { useLoad } from "../useLoad";
 import { teamPath } from "./settings/sections";
 import "./home.css";
 
@@ -20,16 +20,10 @@ function Section({ title, children }: { title: ReactNode; children: ReactNode })
 export function HomePage() {
   /** Why the user was sent here, e.g. the board they were on was deleted. */
   const notice = (useLocation().state as { notice?: string } | null)?.notice;
-  const [groups, setGroups] = useState<BoardGroups | null>(null);
-  const [error, setError] = useState("");
+  const { data: groups, error, reload: load } = useLoad<BoardGroups>("/boards");
   const [isArchiveShown, setIsArchiveShown] = useState(false);
   /** Set while the create dialog is open: the preselected team, null for personal. */
   const [createForTeam, setCreateForTeam] = useState<{ id: string | null } | null>(null);
-
-  const load = useCallback(() => {
-    api.get<BoardGroups>("/boards").then(setGroups, (e) => setError(errorMessage(e)));
-  }, []);
-  useEffect(load, [load]);
 
   if (error) return <p className="page-message form-error">{error}</p>;
   if (!groups) return <p className="page-message">Loading…</p>;

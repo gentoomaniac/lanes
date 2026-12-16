@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, errorMessage } from "../api";
+import { useState, type FormEvent } from "react";
+import { api } from "../api";
 import { formatDateTime } from "../board/dates";
+import { useAction } from "../useAction";
+import { useLoad } from "../useLoad";
 import { CopyField } from "./CopyField";
 import { useConfirm } from "./Confirm";
 import { FormError } from "./FormError";
@@ -28,29 +30,21 @@ const EXPIRY_CHOICES: { days: number | null; label: string }[] = [
  */
 export function ApiTokensSection({ basePath = "/me/tokens", bot = false }: { basePath?: string; bot?: boolean }) {
   const confirm = useConfirm();
-  const [tokens, setTokens] = useState<ApiToken[]>([]);
+  const { data: tokens, error: loadError, reload } = useLoad<ApiToken[]>(basePath, []);
+  const { run, error: actionError } = useAction(reload);
+  const error = actionError || loadError;
   const [name, setName] = useState("");
   const [days, setDays] = useState<number | null>(90);
   const [scope, setScope] = useState<ApiToken["scope"]>("write");
   const [newSecret, setNewSecret] = useState("");
-  const [error, setError] = useState("");
 
-  const load = useCallback(() => {
-    api.get<ApiToken[]>(basePath).then(setTokens, (e) => setError(errorMessage(e)));
-  }, [basePath]);
-  useEffect(load, [load]);
-
-  const create = async (event: FormEvent) => {
+  const create = (event: FormEvent) => {
     event.preventDefault();
-    setError("");
-    try {
+    return run(async () => {
       const created = await api.post<ApiToken & { token: string }>(basePath, { name: name.trim(), expires_in_days: days, scope });
       setNewSecret(created.token);
       setName("");
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    });
   };
 
   const revoke = async (token: ApiToken) => {
@@ -61,13 +55,7 @@ export function ApiTokensSection({ basePath = "/me/tokens", bot = false }: { bas
       danger: true,
     });
     if (!confirmed) return;
-    setError("");
-    try {
-      await api.delete(`${basePath}/${token.id}`);
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    await run(() => api.delete(`${basePath}/${token.id}`));
   };
 
   return (

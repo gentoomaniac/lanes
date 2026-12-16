@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { api, errorMessage } from "../api";
+import { api } from "../api";
 import { BrowserNotificationSettings } from "../browserNotifications/BrowserNotificationSettings";
 import { SETTINGS_CHANNEL } from "../browserNotifications/support";
 import { FormError } from "../components/FormError";
 import { useAction } from "../useAction";
+import { useLoad } from "../useLoad";
 import type { NotificationSettings } from "./types";
 
 const WATCH_OPTIONS: { key: keyof NotificationSettings; label: string }[] = [
@@ -14,12 +14,9 @@ const WATCH_OPTIONS: { key: keyof NotificationSettings; label: string }[] = [
 
 /** The notification switches of the profile dialog; each change is saved at once. */
 export function NotificationSettingsSection() {
-  const [settings, setSettings] = useState<NotificationSettings | null>(null);
-  const { run, error, setError } = useAction();
-
-  useEffect(() => {
-    api.get<NotificationSettings>("/me/notification-settings").then(setSettings, (e) => setError(errorMessage(e)));
-  }, [setError]);
+  const { data: settings, setData: setSettings, error: loadError } = useLoad<NotificationSettings>("/me/notification-settings");
+  const { run, error: saveError } = useAction();
+  const error = saveError || loadError;
 
   const change = (key: keyof NotificationSettings, value: boolean) =>
     run(async () => {

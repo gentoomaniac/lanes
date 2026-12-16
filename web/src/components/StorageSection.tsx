@@ -1,14 +1,10 @@
-import { useEffect, useState } from "react";
-import { api } from "../api";
 import { formatBytes } from "../formatBytes";
 import type { Me } from "../types";
+import { useLoad } from "../useLoad";
 
 /** The "Storage" part of the profile dialog: the files this user uploaded and their limit. */
 export function StorageSection() {
-  const [me, setMe] = useState<Me | null>(null);
-  useEffect(() => {
-    api.get<Me>("/me").then(setMe, () => setMe(null));
-  }, []);
+  const { data: me } = useLoad<Me>("/me");
   if (!me) return null;
   return (
     <fieldset>

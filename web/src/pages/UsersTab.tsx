@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, errorMessage } from "../api";
+import { useMemo, useState, type FormEvent } from "react";
+import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { FormError } from "../components/FormError";
 import { InviteLinks } from "../components/InviteLinks";
@@ -7,6 +7,8 @@ import { formatBytes } from "../formatBytes";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
 import type { AdminUser, Team } from "../types";
+import { useAction } from "../useAction";
+import { useLoad } from "../useLoad";
 import { inactiveFor, sortUsers, type UserSortKey } from "../userList";
 
 /** The storage a user uses and their own limit; an empty field follows the server setting. */
@@ -42,13 +44,11 @@ function StorageLimitForm({ target, onSave }: { target: AdminUser; onSave: (limi
 
 export function UsersTab() {
   const { user: me } = useSession();
-  const [users, setUsers] = useState<AdminUser[]>([]);
+  const { data: users, error: loadError, reload } = useLoad<AdminUser[]>("/admin/users", []);
   // The invite links offer the whole server or one of the admin's own teams.
-  const [teams, setTeams] = useState<Team[]>([]);
-  useEffect(() => {
-    api.get<Team[]>("/teams").then(setTeams, () => setTeams([]));
-  }, []);
-  const [error, setError] = useState("");
+  const { data: teams } = useLoad<Team[]>("/teams", []);
+  const { run, error: actionError } = useAction(reload);
+  const error = actionError || loadError;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -60,23 +60,6 @@ export function UsersTab() {
   const [inactiveDays, setInactiveDays] = useState("");
   // With email on, a reset sends the user a link instead of an admin-chosen password.
   const canMail = useRegistrationInfo()?.mail_enabled ?? false;
-
-  const load = useCallback(() => {
-    api.get<AdminUser[]>("/admin/users").then(setUsers, (e) => setError(errorMessage(e)));
-  }, []);
-  useEffect(load, [load]);
-
-  const run = async (action: () => Promise<unknown>) => {
-    setError("");
-    try {
-      await action();
-      load();
-      return true;
-    } catch (e) {
-      setError(errorMessage(e));
-      return false;
-    }
-  };
 
   const shownUsers = useMemo(
     () => inactiveFor(sortUsers(users, sortKey, descending), Number(inactiveDays), Date.now()),

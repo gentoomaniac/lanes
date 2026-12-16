@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, errorMessage } from "../api";
+import { useState, type FormEvent } from "react";
+import { api } from "../api";
 import { useRegistrationInfo } from "../registration";
 import type { Invite, Team } from "../types";
+import { useAction } from "../useAction";
+import { useLoad } from "../useLoad";
 import { CopyField } from "./CopyField";
 import { FormError } from "./FormError";
 import { onSubmitShortcut } from "./submitShortcut";
@@ -23,7 +25,9 @@ interface InviteLinksProps {
 
 /** Creates, lists and revokes invite links. A new link is only visible right after creating it. */
 export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
-  const [invites, setInvites] = useState<Invite[]>([]);
+  const { data: invites, error: loadError, reload } = useLoad<Invite[]>(teamId ? `/invites?team_id=${teamId}` : "/invites", []);
+  const { run, error: actionError } = useAction(reload);
+  const error = actionError || loadError;
   const [chosenTeamId, setChosenTeamId] = useState("");
   const [hours, setHours] = useState(7 * 24);
   const [maxUses, setMaxUses] = useState(1);
@@ -31,17 +35,10 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
   const [emails, setEmails] = useState("");
   const [mailResult, setMailResult] = useState("");
   const canMail = useRegistrationInfo()?.mail_enabled ?? false;
-  const [error, setError] = useState("");
 
-  const load = useCallback(() => {
-    api.get<Invite[]>(teamId ? `/invites?team_id=${teamId}` : "/invites").then(setInvites, (e) => setError(errorMessage(e)));
-  }, [teamId]);
-  useEffect(load, [load]);
-
-  const create = async (event: FormEvent) => {
+  const create = (event: FormEvent) => {
     event.preventDefault();
-    setError("");
-    try {
+    return run(async () => {
       const team = teamId ?? (chosenTeamId || undefined);
       const addresses = emails.split(/[\s,;]+/).filter(Boolean);
       const created = await api.post<CreatedInvite>("/invites", { team_id: team, expires_in_hours: hours, max_uses: maxUses, emails: addresses });
@@ -55,20 +52,10 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
           .filter(Boolean)
           .join(" "),
       );
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+    });
   };
 
-  const revoke = async (invite: Invite) => {
-    try {
-      await api.delete(`/invites/${invite.id}`);
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
+  const revoke = (invite: Invite) => run(() => api.delete(`/invites/${invite.id}`));
 
   return (
     <div className="invite-links stack">
