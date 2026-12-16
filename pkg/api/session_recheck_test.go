@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
@@ -65,15 +64,6 @@ func TestWritesCheckTheSessionAgainInTheirTransaction(t *testing.T) {
 			t.Errorf("%s: error %v, status %d (want %d), write ran: %v", c.name, err, gotStatus, c.wantStatus, ran)
 		}
 	}
-}
-
-func insertReturningID(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) string {
-	t.Helper()
-	var id string
-	if err := pool.QueryRow(t.Context(), sql, args...).Scan(&id); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
-	return id
 }
 
 // TestResetBetweenAuthenticationAndBodyStopsTheWrite: patching a comment authorizes first and

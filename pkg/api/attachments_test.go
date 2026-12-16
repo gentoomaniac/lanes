@@ -3,8 +3,6 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
-	"image"
-	"image/png"
 	"io"
 	"io/fs"
 	"math"
@@ -120,15 +118,6 @@ func storedFiles(e *env) int {
 		return nil
 	})
 	return count
-}
-
-func pngBytes(t *testing.T) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
 }
 
 // attachmentFixture is a board with one card; Ada owns it, Bob is a member, Cleo an observer.

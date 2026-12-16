@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
@@ -95,20 +94,6 @@ func TestReadAccessToTheLinkTargetIsCheckedAgainUnderItsLock(t *testing.T) {
 	err := s.inBoardTx(requestCtx, boardID, func(pgx.Tx) error { return nil })
 	if !errors.Is(err, errNotFound) {
 		t.Fatalf("locking the board after the access was revoked: %v, want 404", err)
-	}
-}
-
-func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
-	t.Helper()
-	if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
-}
-
-func mustScan(t *testing.T, pool *pgxpool.Pool, sql string, into ...any) {
-	t.Helper()
-	if err := pool.QueryRow(t.Context(), sql).Scan(into...); err != nil {
-		t.Fatalf("%s: %v", sql, err)
 	}
 }
 

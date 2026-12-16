@@ -48,11 +48,6 @@ func (e *env) watchDirectly(user *client, kind, objectID string) {
 	}
 }
 
-// addBoardMember makes the user a board member with the given role.
-func (f boardFixture) addBoardMember(user *client, role string) {
-	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": user.id, "role": role})
-}
-
 func TestFanOutReachesWatchersThroughCardListAndBoard(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
