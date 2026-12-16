@@ -465,14 +465,14 @@ try {
   if (!(await page.$(".description-preview strong"))) problems.push("description preview did not render Markdown");
   await clickText(".card-dialog button", "Save");
   await sleep(300);
-  await clickText(".sidebar-button", "Labels");
+  await clickText(".quick-action", "Labels");
   await page.click(".popover .label-row:nth-child(1) input");
   await page.click(".popover .label-row:nth-child(4) input");
   await page.keyboard.press("Escape");
-  await clickText(".sidebar-button", "Members");
+  await clickText(".quick-action", "Members");
   await page.click(".popover .picker-row input");
   await page.keyboard.press("Escape");
-  await clickText(".sidebar-button", "Dates");
+  await clickText(".quick-action", "Dates");
   await page.$eval('.popover label:nth-child(2) input', (input) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     setter.call(input, new Date(Date.now() + 3600_000 * 5).toISOString().slice(0, 16));
@@ -480,12 +480,12 @@ try {
   });
   await sleep(400);
   await page.keyboard.press("Escape");
-  await clickText(".sidebar-button", "Cover");
+  await clickText(".quick-action", "Cover");
   await page.click('.popover [aria-label="Cover blue"]');
   await sleep(300);
 
   step("checklist and comment");
-  await clickText(".sidebar-button", "Checklist");
+  await clickText(".quick-action", "Checklist");
   await page.click(".popover button.primary");
   await page.waitForSelector(".checklist");
   for (const item of ["Draft", "Review"]) {
@@ -501,6 +501,13 @@ try {
   await page.waitForSelector(".comment");
   await sleep(300);
   await shot("04-card-light");
+
+  step("card activity: the feed lists the changes next to the comment, and can show only comments");
+  await page.waitForSelector(".card-dialog .activity-entry");
+  await page.click(".activity-filter input");
+  await page.waitForFunction(() => !document.querySelector(".card-dialog .activity-entry") && document.querySelector(".card-dialog .comment"));
+  await page.click(".activity-filter input");
+  await page.waitForSelector(".card-dialog .activity-entry");
 
   step("attachments: upload an image, make it cover, upload and download a text file");
   const photoPath = `${shotsDir}/e2e-photo.png`;
@@ -936,7 +943,7 @@ try {
     await apiSend("POST", `/lists/${firstListId}/cards`, { title });
     await (await page.waitForFunction((title) => [...document.querySelectorAll(".card-front")].find((card) => card.textContent.includes(title)), {}, title)).asElement().click();
     await page.waitForSelector(".card-dialog");
-    await clickText(".card-sidebar button", "Archive");
+    await clickText(".card-quick-actions button", "Archive");
     await page.waitForSelector(".card-dialog .archived-banner");
     if (await page.$(".card-dialog .composer-open")) problems.push("archived card dialog: still editable");
     if (title === "Archive me") await shot("05c2-archived-card");
@@ -954,17 +961,17 @@ try {
     await apiSend("POST", `/lists/${firstListId}/cards`, { title });
     await (await page.waitForFunction((title) => [...document.querySelectorAll(".card-front")].find((card) => card.textContent.includes(title)), {}, title)).asElement().click();
     await page.waitForSelector(".card-dialog");
-    await clickText(".card-sidebar button", "Archive");
+    await clickText(".card-quick-actions button", "Archive");
     await page.waitForSelector(".card-dialog .archived-banner");
     await page.keyboard.press("Escape");
     await page.waitForSelector(".card-dialog", { hidden: true });
     await clickText(".archive-lane .archive-item-title", title);
     await page.waitForSelector(".card-dialog .archived-banner");
     if (title === "Dialog restore") {
-      await clickText(".card-sidebar button", "Restore");
+      await clickText(".card-quick-actions button", "Restore");
       await page.waitForFunction(() => !document.querySelector(".card-dialog .archived-banner"));
     } else {
-      await clickText(".card-sidebar button", "Delete for good");
+      await clickText(".card-quick-actions button", "Delete for good");
       await answerConfirm("Delete card");
       await page.waitForSelector(".card-dialog", { hidden: true });
     }
@@ -1225,8 +1232,8 @@ try {
   const openedFront = await otherPage.waitForFunction(() => [...document.querySelectorAll(".card-front")].find((el) => el.textContent.includes("Ship it")));
   await openedFront.asElement().click();
   await otherPage.waitForSelector(".card-dialog");
-  await otherPage.evaluate(() => [...document.querySelectorAll(".card-dialog-title .button")].find((el) => el.textContent.includes("Watch"))?.click());
-  await otherPage.waitForFunction(() => document.querySelector(".card-dialog-title .button")?.textContent.includes("Watching"), { timeout: 5000 });
+  await otherPage.evaluate(() => [...document.querySelectorAll(".card-quick-actions .button")].find((el) => el.textContent.includes("Watch"))?.click());
+  await otherPage.waitForFunction(() => [...document.querySelectorAll(".card-quick-actions .button")].some((el) => el.textContent.includes("Watching")), { timeout: 5000 });
   await otherPage.keyboard.press("Escape");
   await otherPage.waitForSelector(".card-dialog", { hidden: true });
   if (!(await otherPage.$('.card-front [title="You are watching this card"]'))) problems.push("notifications: no eye badge on the watched card");

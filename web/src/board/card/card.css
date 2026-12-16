@@ -109,17 +109,17 @@
   background: var(--surface-hover);
 }
 
-.card-dialog-title .button {
-  margin-top: 8px;
-}
-
-.card-dialog-title .button.active {
-  background: var(--primary);
-  color: var(--primary-text);
-}
-
-.card-dialog-title .hint {
+.card-location {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   margin-top: 4px;
+}
+
+.card-location .button {
+  padding: 2px 8px;
+  font-size: 12px;
 }
 
 .archived-banner {
@@ -130,26 +130,32 @@
   color: var(--text-muted);
 }
 
-.card-columns {
-  display: flex;
-  gap: 20px;
-  align-items: flex-start;
-}
-
 .card-main {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 20px;
 }
 
-.card-sidebar {
-  flex: none;
-  width: 168px;
-  display: flex;
-  flex-direction: column;
+/* One row of actions that open the editor of the part of the card they name. */
+.card-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   gap: 6px;
+  margin-bottom: 20px;
+}
+
+.card-quick-actions:empty {
+  display: none;
+}
+
+.quick-action {
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.quick-action.active {
+  background: var(--primary);
+  color: var(--primary-text);
 }
 
 h4 {
@@ -159,19 +165,14 @@ h4 {
   font-weight: 600;
 }
 
-.card-sidebar h4:not(:first-child) {
-  margin-top: 12px;
-}
-
-.sidebar-button {
-  justify-content: flex-start;
-  width: 100%;
-}
-
 .card-meta {
   display: flex;
-  flex-wrap: wrap;
-  gap: 16px 24px;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card-meta .row > input {
+  flex: none;
 }
 
 .label-chips.big .label-chip {
@@ -447,24 +448,12 @@ h4 {
     border-radius: 0;
   }
 
-  .card-columns {
-    flex-direction: column;
+  .card-dialog-body {
+    padding: 16px 16px 24px;
   }
 
-  .card-sidebar {
-    width: 100%;
-    flex-direction: row;
-    flex-wrap: wrap;
-    order: -1;
-  }
-
-  .card-sidebar h4 {
-    width: 100%;
-    margin: 0;
-  }
-
-  .sidebar-button {
-    width: auto;
+  .card-quick-actions {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 

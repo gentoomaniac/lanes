@@ -51,16 +51,16 @@ interface CardAttachmentsProps {
   card: CardDetail;
   setCard: SetCard;
   uploads: Upload[];
-  onUpload: (files: File[]) => void;
+  /** Opens the dialog's file chooser. */
+  onChooseFiles: () => void;
   /** Makes the attachment the cover, or removes the cover when null. */
   onSetCover: (attachmentId: string | null) => void;
 }
 
-export function CardAttachments({ card, setCard, uploads, onUpload, onSetCover }: CardAttachmentsProps) {
+export function CardAttachments({ card, setCard, uploads, onChooseFiles, onSetCover }: CardAttachmentsProps) {
   const { canEdit } = useBoard();
   const attempt = useAttempt();
   const confirm = useConfirm();
-  const fileInput = useRef<HTMLInputElement>(null);
 
   const remove = (attachment: Attachment) =>
     attempt(async () => {
@@ -83,21 +83,10 @@ export function CardAttachments({ card, setCard, uploads, onUpload, onSetCover }
     <>
       {canEdit && (
         <div className="row attachment-actions">
-          <button className="button" onClick={() => fileInput.current?.click()}>
+          <button className="button" onClick={onChooseFiles}>
             Upload files
           </button>
           <span className="hint">or drop them anywhere on this card</span>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            hidden
-            aria-label="Upload attachments"
-            onChange={(event) => {
-              onUpload(Array.from(event.target.files ?? []));
-              event.target.value = "";
-            }}
-          />
         </div>
       )}
       <ul className="attachment-list">

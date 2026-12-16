@@ -41,9 +41,9 @@ function DueBadge({ dueAt, isComplete }: { dueAt: string; isComplete: boolean })
   return state === "later" ? null : <span className={`badge due-${state}`}>{DUE_LABELS[state]}</span>;
 }
 
-function SidebarPopover({ icon, label, children }: { icon: IconName; label: string; children: (close: () => void) => ReactNode }) {
+function QuickActionPopover({ icon, label, children }: { icon: IconName; label: string; children: (close: () => void) => ReactNode }) {
   return (
-    <Popover button={<><Icon name={icon} size={16} /> {label}</>} buttonClassName="button sidebar-button" title={label}>
+    <Popover button={<><Icon name={icon} size={16} /> {label}</>} buttonClassName="button quick-action" title={label}>
       {children}
     </Popover>
   );
@@ -61,6 +61,7 @@ export function CardModal() {
   // The first load and every event refetch share one guard, like the board's in BoardPage.
   const beginCardRequest = useMemo(newestRequestGuard, []);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const { uploads, uploadFiles } = useAttachmentUploads(card, (update) => setCard((current) => current && update(current)));
 
   const { search } = useLocation();
@@ -216,98 +217,40 @@ export function CardModal() {
             <h2>
               <InlineEdit label="card title" isMultiline value={card.title} isReadOnly={!canEdit} onSave={(title) => void patchCard({ title })} />
             </h2>
-            <p className="hint">
-              in list <strong>{list?.title}</strong>
-            </p>
-            {canWatch && (
-              <button className={`button ${card.watching ? "active" : ""}`} aria-pressed={card.watching} title="Get notified about changes to this card" onClick={() => void toggleWatch()}>
-                <Icon name="eye" size={16} /> {card.watching ? "Watching" : "Watch"}
-              </button>
-            )}
-            {canWatch && !card.watching && <p className="hint">Watching its list or the board still notifies you about this card.</p>}
+            <div className="card-location">
+              <span className="hint">
+                {view.board.title} · <strong>{list?.title}</strong>
+              </span>
+              {canEdit && (
+                <Popover button={<><Icon name="move" size={14} /> Move</>} buttonClassName="button" title="Move to list">
+                  {(closePopover) => (
+                    <div className="menu">
+                      {sortedLists(view.lists).map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          className="menu-item"
+                          disabled={candidate.id === card.list_id}
+                          onClick={() => {
+                            closePopover();
+                            void moveToList(candidate.id);
+                          }}
+                        >
+                          {candidate.title}
+                          {candidate.id === card.list_id && " (current)"}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </Popover>
+              )}
+            </div>
             {card.archived && <p className="archived-banner">This card is archived.</p>}
           </div>
 
-          <div className="card-columns">
-            <div className="card-main">
-              {(card.members.length > 0 || labels.length > 0 || card.due_at || card.start_at) && (
-                <div className="card-meta">
-                  {card.members.length > 0 && (
-                    <div>
-                      <h4>Members</h4>
-                      <AvatarStack people={card.members} max={8} />
-                    </div>
-                  )}
-                  {labels.length > 0 && (
-                    <div>
-                      <h4>Labels</h4>
-                      <div className="label-chips big">
-                        {labels.map((label) => (
-                          <span key={label.id} className="label-chip" style={{ background: colorValue(label.color) }}>
-                            {label.name}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {(card.due_at || card.start_at) && (
-                    <div>
-                      <h4>Dates</h4>
-                      <div className="row">
-                        {card.due_at && (
-                          <input type="checkbox" aria-label="Due date complete" checked={card.due_complete} disabled={!canEdit} onChange={(e) => void patchCard({ due_complete: e.target.checked })} />
-                        )}
-                        <span>
-                          {card.start_at && formatDateTime(card.start_at)}
-                          {card.start_at && card.due_at && " – "}
-                          {card.due_at && formatDateTime(card.due_at)}
-                        </span>
-                        {card.due_at && <DueBadge dueAt={card.due_at} isComplete={card.due_complete} />}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <Section icon="description" title="Description">
-                <CardDescription description={card.description} canEdit={canEdit} onSave={(description) => patchCard({ description })} />
-              </Section>
-
-              {card.link_previews.length > 0 && (
-                <Section icon="link" title="Links">
-                  <div className="link-previews">
-                    {card.link_previews.map((preview) => (
-                      <LinkPreview key={preview.url} cardId={card.id} preview={preview} variant="large" />
-                    ))}
-                  </div>
-                </Section>
-              )}
-
-              {(canEdit || card.attachments.length > 0) && (
-                <Section icon="attachment" title="Attachments">
-                  <CardAttachments
-                    card={card}
-                    setCard={setLoadedCard}
-                    uploads={uploads}
-                    onUpload={uploadFiles}
-                    onSetCover={(attachmentId) => void patchCard({ cover_attachment_id: attachmentId })}
-                  />
-                </Section>
-              )}
-
-              <CardChecklists card={card} setCard={setLoadedCard} />
-
-              <CardLinks card={card} />
-
-              <Section icon="comment" title="Activity">
-                <CardActivity card={card} setCard={setLoadedCard} />
-              </Section>
-            </div>
-
+          <div className="card-quick-actions">
             {canEdit && (
-              <aside className="card-sidebar">
-                <h4>Add to card</h4>
-                <SidebarPopover icon="user" label="Members">
+              <>
+                <QuickActionPopover icon="user" label="Members">
                   {() => (
                     <ul className="picker-list">
                       {view.members.map((member) => (
@@ -320,11 +263,25 @@ export function CardModal() {
                       ))}
                     </ul>
                   )}
-                </SidebarPopover>
-                <SidebarPopover icon="tag" label="Labels">
+                </QuickActionPopover>
+                <QuickActionPopover icon="tag" label="Labels">
                   {() => <LabelList selectedIds={card.labels.map((label) => label.id)} onToggle={(label, shouldSelect) => void toggleLabel(label, shouldSelect)} />}
-                </SidebarPopover>
-                <SidebarPopover icon="checklist" label="Checklist">
+                </QuickActionPopover>
+                <QuickActionPopover icon="clock" label="Dates">
+                  {() => (
+                    <div className="stack">
+                      <label>
+                        Start date
+                        <input type="datetime-local" value={toInputValue(card.start_at)} onChange={(e) => void patchCard({ start_at: fromInputValue(e.target.value) })} />
+                      </label>
+                      <label>
+                        Due date
+                        <input type="datetime-local" value={toInputValue(card.due_at)} onChange={(e) => void patchCard({ due_at: fromInputValue(e.target.value) })} />
+                      </label>
+                    </div>
+                  )}
+                </QuickActionPopover>
+                <QuickActionPopover icon="checklist" label="Checklist">
                   {(closePopover) => (
                     <form
                       className="stack"
@@ -339,22 +296,22 @@ export function CardModal() {
                       <button className="button primary">Add</button>
                     </form>
                   )}
-                </SidebarPopover>
-                <SidebarPopover icon="clock" label="Dates">
-                  {() => (
-                    <div className="stack">
-                      <label>
-                        Start date
-                        <input type="datetime-local" value={toInputValue(card.start_at)} onChange={(e) => void patchCard({ start_at: fromInputValue(e.target.value) })} />
-                      </label>
-                      <label>
-                        Due date
-                        <input type="datetime-local" value={toInputValue(card.due_at)} onChange={(e) => void patchCard({ due_at: fromInputValue(e.target.value) })} />
-                      </label>
-                    </div>
-                  )}
-                </SidebarPopover>
-                <SidebarPopover icon="image" label="Cover">
+                </QuickActionPopover>
+                <button className="button quick-action" onClick={() => fileInput.current?.click()}>
+                  <Icon name="attachment" size={16} /> Attachment
+                </button>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  hidden
+                  aria-label="Upload attachments"
+                  onChange={(event) => {
+                    uploadFiles(Array.from(event.target.files ?? []));
+                    event.target.value = "";
+                  }}
+                />
+                <QuickActionPopover icon="image" label="Cover">
                   {(closePopover) => (
                     <div className="stack">
                       <div className="swatches">
@@ -384,45 +341,109 @@ export function CardModal() {
                       )}
                     </div>
                   )}
-                </SidebarPopover>
-
-                <h4>Actions</h4>
-                <SidebarPopover icon="move" label="Move">
-                  {(closePopover) => (
-                    <div className="menu">
-                      {sortedLists(view.lists).map((candidate) => (
-                        <button
-                          key={candidate.id}
-                          className="menu-item"
-                          disabled={candidate.id === card.list_id}
-                          onClick={() => {
-                            closePopover();
-                            void moveToList(candidate.id);
-                          }}
-                        >
-                          {candidate.title}
-                          {candidate.id === card.list_id && " (current)"}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </SidebarPopover>
-                <button className="button sidebar-button" onClick={() => void patchCard({ archived: true })}>
-                  <Icon name="archive" size={16} /> Archive
-                </button>
-              </aside>
+                </QuickActionPopover>
+              </>
+            )}
+            {canWatch && (
+              <button
+                className={`button quick-action ${card.watching ? "active" : ""}`}
+                aria-pressed={card.watching}
+                title={card.watching ? "You are notified about changes to this card" : "Get notified about changes to this card; watching its list or the board notifies you too"}
+                onClick={() => void toggleWatch()}
+              >
+                <Icon name="eye" size={16} /> {card.watching ? "Watching" : "Watch"}
+              </button>
+            )}
+            {canEdit && (
+              <button className="button quick-action" onClick={() => void patchCard({ archived: true })}>
+                <Icon name="archive" size={16} /> Archive
+              </button>
             )}
             {canEditBoard && card.archived && (
-              <aside className="card-sidebar">
-                <h4>Archived</h4>
-                <button className="button sidebar-button" onClick={() => void patchCard({ archived: false })}>
+              <>
+                <button className="button quick-action" onClick={() => void patchCard({ archived: false })}>
                   <Icon name="archive" size={16} /> Restore
                 </button>
-                <button className="button sidebar-button danger" onClick={() => void deleteCard()}>
+                <button className="button quick-action danger" onClick={() => void deleteCard()}>
                   <Icon name="trash" size={16} /> Delete for good
                 </button>
-              </aside>
+              </>
             )}
+          </div>
+
+          <div className="card-main">
+            {(card.members.length > 0 || labels.length > 0 || card.due_at || card.start_at) && (
+              <div className="card-meta">
+                {card.members.length > 0 && (
+                  <div>
+                    <h4>Members</h4>
+                    <AvatarStack people={card.members} max={8} />
+                  </div>
+                )}
+                {labels.length > 0 && (
+                  <div>
+                    <h4>Labels</h4>
+                    <div className="label-chips big">
+                      {labels.map((label) => (
+                        <span key={label.id} className="label-chip" style={{ background: colorValue(label.color) }}>
+                          {label.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {(card.due_at || card.start_at) && (
+                  <div>
+                    <h4>Dates</h4>
+                    <div className="row">
+                      {card.due_at && (
+                        <input type="checkbox" aria-label="Due date complete" checked={card.due_complete} disabled={!canEdit} onChange={(e) => void patchCard({ due_complete: e.target.checked })} />
+                      )}
+                      <span>
+                        {card.start_at && formatDateTime(card.start_at)}
+                        {card.start_at && card.due_at && " – "}
+                        {card.due_at && formatDateTime(card.due_at)}
+                      </span>
+                      {card.due_at && <DueBadge dueAt={card.due_at} isComplete={card.due_complete} />}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <Section icon="description" title="Description">
+              <CardDescription description={card.description} canEdit={canEdit} onSave={(description) => patchCard({ description })} />
+            </Section>
+
+            {card.link_previews.length > 0 && (
+              <Section icon="link" title="Links">
+                <div className="link-previews">
+                  {card.link_previews.map((preview) => (
+                    <LinkPreview key={preview.url} cardId={card.id} preview={preview} variant="large" />
+                  ))}
+                </div>
+              </Section>
+            )}
+
+            {(canEdit || card.attachments.length > 0) && (
+              <Section icon="attachment" title="Attachments">
+                <CardAttachments
+                  card={card}
+                  setCard={setLoadedCard}
+                  uploads={uploads}
+                  onChooseFiles={() => fileInput.current?.click()}
+                  onSetCover={(attachmentId) => void patchCard({ cover_attachment_id: attachmentId })}
+                />
+              </Section>
+            )}
+
+            <CardChecklists card={card} setCard={setLoadedCard} />
+
+            <CardLinks card={card} />
+
+            <Section icon="comment" title="Activity">
+              <CardActivity card={card} setCard={setLoadedCard} />
+            </Section>
           </div>
         </div>
       </Dialog>
