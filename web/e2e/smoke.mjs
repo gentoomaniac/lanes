@@ -1801,6 +1801,31 @@ try {
   await forgotPage.screenshot({ path: `${shotsDir}/05o-reset-password-invalid.png` });
   await forgotPage.close();
 
+  step("admin single sign-on settings show the login button");
+  // The button needs a public address; it is stored through the API and reset below.
+  await apiSend("PATCH", "/admin/settings", { public_url: "http://lanes.example.test" });
+  await clickText(".admin-tabs button", "Single sign-on");
+  await typeInto('input[placeholder="https://id.example.com/realms/main"]', "https://id.example.test");
+  const oidcFields = await page.$$(".admin-section input:not([type=password]):not([type=url]):not([type=checkbox])");
+  await oidcFields[0].type("lanes-e2e");
+  await oidcFields[1].evaluate((el) => el.select());
+  await oidcFields[1].type("Test ID");
+  await page.type('.admin-section input[type="password"]', "e2e-secret");
+  await clickText(".admin-section button", "Save");
+  await page.waitForSelector(".form-ok");
+  const oidcSettings = await api("/admin/settings");
+  if (!oidcSettings.oidc_enabled || !oidcSettings.oidc_client_secret_set || JSON.stringify(oidcSettings).includes("e2e-secret")) problems.push("admin: the single sign-on settings were not saved, or the secret is shown");
+  await shot("05s-admin-sso-light");
+  const visitor = await browser.createBrowserContext();
+  const visitorPage = await visitor.newPage();
+  await visitorPage.goto(`${baseUrl}/login`);
+  const oidcButton = await visitorPage.waitForSelector("a.button.wide");
+  if ((await oidcButton.evaluate((el) => el.textContent)) !== "Sign in with Test ID" || !(await oidcButton.evaluate((el) => el.getAttribute("href"))).startsWith("/api/auth/oidc/start?provider=oidc")) {
+    problems.push(`login page: the single sign-on button is wrong: ${await oidcButton.evaluate((el) => el.outerHTML)}`);
+  }
+  await visitor.close();
+  await apiSend("PATCH", "/admin/settings", { public_url: "", oidc_issuer: "", oidc_client_id: "", oidc_client_secret: "", oidc_name: "" });
+
   step("admin boards tab: find a board, archive and restore it, join it");
   await page.goto(`${baseUrl}/admin`);
   await page.waitForSelector(".admin-tabs");

@@ -7,11 +7,12 @@ import { useSession } from "../session";
 import type { RegistrationMode, ServerSettings, Team } from "../types";
 import { BoardsTab } from "./BoardsTab";
 import { MailSettings } from "./MailSettings";
+import { OidcSettings } from "./OidcSettings";
 import { OverviewTab } from "./OverviewTab";
 import { UsersTab } from "./UsersTab";
 import "./admin.css";
 
-const TABS = ["General", "Overview", "Email", "Users", "Boards", "Invites", "Link types"] as const;
+const TABS = ["General", "Overview", "Email", "Single sign-on", "Users", "Boards", "Invites", "Link types"] as const;
 type Tab = (typeof TABS)[number];
 
 const MODES: { value: RegistrationMode; label: string; help: string }[] = [
@@ -39,6 +40,7 @@ export function AdminPage() {
       {tab === "General" && <GeneralTab />}
       {tab === "Overview" && <OverviewTab />}
       {tab === "Email" && <MailSettings />}
+      {tab === "Single sign-on" && <OidcSettings />}
       {tab === "Users" && <UsersTab />}
       {tab === "Boards" && <BoardsTab />}
       {tab === "Invites" && <InvitesTab />}
