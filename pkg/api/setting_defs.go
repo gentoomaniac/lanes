@@ -115,7 +115,7 @@ type scalarSetting[T any] struct {
 func (d scalarSetting[T]) settingKey() string { return d.key }
 
 func (d scalarSetting[T]) load(ctx context.Context, s *Server, q querier, into *serverSettings) error {
-	value, err := getSetting(ctx, q, d.key, d.fallback(s))
+	value, err := readSetting[T](ctx, s, q, d.key)
 	*d.shown(into) = value
 	return err
 }
@@ -136,6 +136,18 @@ func (d scalarSetting[T]) store(ctx context.Context, tx pgx.Tx, patch *settingsP
 		return setSetting(ctx, tx, d.key, *value, userID)
 	}
 	return nil
+}
+
+// readSetting reads a single-valued setting with the default of its row in scalarSettings, so
+// that the settings page and the code that uses the setting cannot disagree about it. T is the
+// type of the setting; asking for a key that has no such row is a programming error.
+func readSetting[T any](ctx context.Context, s *Server, q querier, key string) (T, error) {
+	for _, field := range scalarSettings {
+		if def, ok := field.(scalarSetting[T]); ok && def.key == key {
+			return getSetting(ctx, q, key, def.fallback(s))
+		}
+	}
+	panic("no scalar setting " + key + " of this type")
 }
 
 // intBetween refuses a number outside lowest and highest, for the setting named by key.
@@ -172,7 +184,7 @@ var scalarSettings = []settingField{
 	},
 	scalarSetting[int]{
 		key:      settingStorageLimitMB,
-		fallback: func(*Server) int { return 0 },
+		fallback: func(*Server) int { return defaultStorageLimitMB },
 		check:    intBetween(settingStorageLimitMB, 0, maxStorageLimitMB),
 		shown:    func(r *serverSettings) *int { return &r.StorageLimitMB },
 		patched:  func(p *settingsPatch) **int { return &p.StorageLimitMB },
@@ -192,7 +204,7 @@ var scalarSettings = []settingField{
 	},
 	scalarSetting[bool]{
 		key:      settingLinkPreviews,
-		fallback: func(*Server) bool { return true },
+		fallback: func(*Server) bool { return defaultLinkPreviewsEnabled },
 		shown:    func(r *serverSettings) *bool { return &r.LinkPreviewsEnabled },
 		patched:  func(p *settingsPatch) **bool { return &p.LinkPreviewsEnabled },
 	},

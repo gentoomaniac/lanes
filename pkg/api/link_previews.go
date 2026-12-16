@@ -117,9 +117,13 @@ const (
 		WHERE ` + linkPreviewMatch + ` ORDER BY array_position(c.link_urls, p.url) LIMIT 1) q)`
 )
 
-// linkPreviewsEnabled is the server setting; it defaults to on.
+// defaultLinkPreviewsEnabled is the value of the setting until one is stored.
+const defaultLinkPreviewsEnabled = true
+
+// linkPreviewsEnabled is the server setting; it defaults to on. It has no Server, so it reads
+// the setting with the default of its row in scalarSettings by name.
 func linkPreviewsEnabled(ctx context.Context, db querier) (bool, error) {
-	return getSetting(ctx, db, settingLinkPreviews, true)
+	return getSetting(ctx, db, settingLinkPreviews, defaultLinkPreviewsEnabled)
 }
 
 // cardLinkPreviews returns the previews of the card's addresses, in the order of the addresses.
@@ -440,7 +444,7 @@ func (s *Server) storePreviewImage(ctx context.Context, image *linkpreview.Image
 // evictLinkPreviews deletes the least recently used entries with pictures while the cache holds
 // more than the size setting allows.
 func (s *Server) evictLinkPreviews(ctx context.Context) {
-	limitMB, err := getSetting(ctx, s.db, settingLinkPreviewCacheMB, defaultLinkPreviewCacheMB)
+	limitMB, err := readSetting[int](ctx, s, s.db, settingLinkPreviewCacheMB)
 	if err != nil {
 		log.Error().Err(err).Msg("read the link preview cache size")
 		return
