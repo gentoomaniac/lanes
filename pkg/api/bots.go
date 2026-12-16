@@ -330,7 +330,13 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request, me *user) err
 			`INSERT INTO users (id, email, name, password_hash, is_bot, bot_owner_user_id, bot_owner_team_id)
 			 SELECT id, 'bot-' || id || '@bots.invalid', $1, '!', true, $2, $3 FROM gen_random_uuid() id
 			 RETURNING `+botColumns, name, ownerUserID, ownerTeamID))
-		return err
+		if err != nil {
+			return err
+		}
+		return recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBotCreated, TargetType: auditTargetUser, TargetID: created.ID,
+			Details: map[string]any{"name": created.Name, "owner_user_id": ownerUserID, "owner_team_id": ownerTeamID},
+		})
 	})
 	if err != nil {
 		return err
@@ -408,8 +414,24 @@ func (s *Server) patchBot(w http.ResponseWriter, r *http.Request, me *user) erro
 		updated, err = scanBot(tx.QueryRow(r.Context(),
 			`UPDATE users SET name = coalesce($2, name), deactivated = coalesce($3, deactivated) WHERE id = $1
 			 RETURNING `+botColumns, b.ID, body.Name, body.Disabled))
-		if err != nil || !isDisabling {
+		if err != nil {
 			return err
+		}
+		changes := map[string]any{}
+		if body.Name != nil && *body.Name != b.Name {
+			changes["name"] = auditChange(b.Name, *body.Name)
+		}
+		if isDisabling || isEnabling {
+			changes["disabled"] = auditChange(b.Disabled, !b.Disabled)
+		}
+		if len(changes) > 0 {
+			err = recordAudit(r.Context(), tx, auditEntry{Kind: auditBotUpdated, TargetType: auditTargetUser, TargetID: b.ID, Details: changes})
+			if err != nil {
+				return err
+			}
+		}
+		if !isDisabling {
+			return nil
 		}
 		// Disabling ends the tokens for good, like deactivating a person: enabling the bot
 		// again does not bring them back.
@@ -434,6 +456,13 @@ func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 	err = s.manageBot(r, me, botID, func(tx pgx.Tx, b bot) error {
 		retired, err := retireBots(r.Context(), tx, `id = $1`, b.ID)
+		if err != nil {
+			return err
+		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditBotDeleted, TargetType: auditTargetUser, TargetID: b.ID,
+			Details: map[string]any{"name": b.Name},
+		})
 		if err != nil {
 			return err
 		}

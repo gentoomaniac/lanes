@@ -75,8 +75,17 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 			return errWrongPassword
 		}
 		newSecret, until, expires, err = openSudoWindow(r.Context(), tx, me.ID, cookie.Value)
-		return err
+		if err != nil {
+			return err
+		}
+		return recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditSudo, TargetType: auditTargetUser, TargetID: me.ID,
+			Details: map[string]any{"method": "password"},
+		})
 	})
+	if errors.Is(err, errWrongPassword) {
+		s.auditRefusal(r.Context(), auditEntry{Kind: auditSudoFailed, TargetType: auditTargetUser, TargetID: me.ID})
+	}
 	if err != nil {
 		return err
 	}

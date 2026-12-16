@@ -251,9 +251,18 @@ func insertAPIToken(ctx context.Context, tx pgx.Tx, userID string, t newAPIToken
 	if active >= maxActiveAPITokens {
 		return apiToken{}, newError(http.StatusConflict, "too many API tokens, revoke one first")
 	}
-	return scanAPIToken(tx.QueryRow(ctx,
+	created, err := scanAPIToken(tx.QueryRow(ctx,
 		`INSERT INTO api_tokens (user_id, name, token_hash, prefix, expires_at, scope) VALUES ($1, $2, $3, $4, $5, $6)
 		 RETURNING `+apiTokenColumns, userID, t.name, hashToken(t.secret), t.secret[:displayPrefixLength], t.expiresAt, t.scope))
+	if err != nil {
+		return apiToken{}, err
+	}
+	// The id and the prefix that the token list shows identify it; the secret is never kept.
+	err = recordAudit(ctx, tx, auditEntry{
+		Kind: auditTokenCreated, TargetType: auditTargetToken, TargetID: created.ID,
+		Details: map[string]any{"owner_id": userID, "name": created.Name, "scope": created.Scope, "expires_at": created.ExpiresAt},
+	})
+	return created, err
 }
 
 func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -327,6 +336,12 @@ func revokeAPITokenOf(ctx context.Context, tx pgx.Tx, userID, tokenID string) er
 		tokenID, userID).Scan(&revokedID)
 	if err != nil {
 		return err // no row is a 404
+	}
+	if err := recordAudit(ctx, tx, auditEntry{
+		Kind: auditTokenRevoked, TargetType: auditTargetToken, TargetID: revokedID,
+		Details: map[string]any{"owner_id": userID},
+	}); err != nil {
+		return err
 	}
 	// So that streams opened with the token end at once instead of at their next ping.
 	return notifyUser(ctx, tx, userEvent{Type: "token.revoked", UserID: userID, TokenID: revokedID})

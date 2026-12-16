@@ -1116,17 +1116,7 @@ Asked by the user on 2026-12-15.
   stored (attachments, background photos, link preview cache), database size, uptime and the
   version. It reads the database on each call, not the 30 second cache of `/metrics`. Active
   users over 7 and 30 days and the mail status wait for their metrics.
-- **Instance audit log.** An `audit_log` table, written in the same transaction as the action:
-  - security events: logins and failed logins, password changes and resets, sessions revoked,
-    tokens and bots created, disabled or revoked, registrations and invites;
-  - admin actions, including admin joins and other admin board changes;
-  - every setting change (user: "audit log should also contain setting changes, not only
-    board activity"): server settings (registration, mail, uploads, metrics), board settings
-    (visibility, activity visibility, owner, archive, delete), team settings and membership,
-    account settings (email, admin flag, deactivation), each with old and new value; secrets
-    such as the SMTP password are recorded only as "changed".
-  Admin "Audit log" tab with filters (actor, kind, target, time) and paging; kept 365 days by
-  default (a server setting).
+- **Instance audit log.** Built, see "Instance audit log" below.
 - **Board activity view.** A board shows its activity (the `activity` table from
   notifications): who did what, newest first, paged, filterable by card
   (`GET /api/boards/{id}/activity`, see the API table).
@@ -1174,6 +1164,71 @@ Asked by the user on 2026-12-15.
     same reason). The service worker's allowlist does not name it, and the panel says "The
     activity is not available offline." The card feed's saved first page follows the existing
     rule (what the user could read stays readable offline).
+
+## Instance audit log
+
+Asked by the user on 2026-12-15: "an audit log so that you can see recent activity" and "audit
+log should also contain setting changes, not only board activity".
+
+- **Table.** `audit_log`: `id` (identity), `at`, `actor_id` (null for a visitor who is not logged
+  in, and once the account is gone), `actor_kind` (`person`, `bot`, `token`: a person acting
+  with an API token, `anonymous`), `address` (the client address as the request log and the
+  rate limits see it, `clientIP`; kept on the request context by `serve`), `kind`, `target_type`
+  and `target_id` (text: users, tokens, invites, boards, teams, settings by key), `details`
+  (JSON). Indexes on `(at, id)`, actor, kind and target, all newest first.
+- **Writer.** `recordAudit(ctx, tx, auditEntry)` in `audit.go` takes the transaction of the
+  action, so the row and the action stand or fall together: a failing audit write fails the
+  action. Actor kind and address come from the request context; a login, sign-up or reset runs
+  without a session and names its person in `ActorID`. A refused attempt (failed login, failed
+  sudo, failed or refused single sign-on) has no transaction to share, because the action was
+  rolled back or never started: `auditRefusal` writes it after the refusal and only logs a
+  failing write, so the refusal stays what it was. That write does not follow the request's
+  cancellation (a client that hangs up must not drop the row), it has 5 seconds.
+- **Secrets are never stored.** Passwords, API token and invite secrets, reset links, the SMTP
+  password and the OIDC client secret appear in no row; a secret setting records only
+  `{"changed": true}`. Details of a change are `{"old": ..., "new": ...}`.
+- **Kinds** (the prefix before the dot is the family the tab filters by):
+  - `auth.login` (`method` password or oidc), `auth.login_failed`, `auth.login_throttled`,
+    `auth.logout`, `auth.sudo` (`method`), `auth.sudo_failed`, `auth.oidc_failed` (`purpose`,
+    `reason`);
+  - `account.registered` (`method`, `first_account`, `invite_id`);
+  - `password.changed` (the user's own change; their other sessions end), `password.reset_requested`
+    (a reset link was issued: anonymous when the person asked, the admin when an admin sent it;
+    asking for an unknown or deactivated address records nothing, as nothing happens), `password.reset`
+    (the link was used; sessions and tokens end);
+  - `token.created` (`owner_id`, `name`, `scope`, `expires_at`; a bot's token too), `token.revoked`;
+  - `bot.created`, `bot.updated` (`name` and `disabled` as old and new), `bot.deleted`;
+  - `oidc.linked` (`issuer`, `by`: link, or verified_email when a login linked an account
+    without a password), `oidc.unlinked`;
+  - `invite.created` (`team_id`, `expires_in_hours`, `max_uses`, `emails` the count), `invite.claimed`
+    (anonymous: the sign-up that follows is its own `account.registered` row, which names the
+    invite), `invite.revoked`.
+  Sessions revoked are not a row of their own: no action ends a single session, so the
+  rows that end all of them (`password.changed`, `password.reset`, the admin's user changes) say so.
+- **Personal data.** Nothing derived from what somebody types into the login form is stored,
+  not even a hash: people type passwords into the email field, and anything that looks like an
+  address may be one, while a keyed fingerprint could be guessed offline by whoever has the
+  database or a backup. A failed login for an existing account names the account (target type
+  user, its id) and records the reason `wrong_password` or `deactivated`; for an address without
+  an account (or a bot's) it records `unknown_email` and the client address, nothing else. Both
+  are written by the same call, so the unknown address costs no more time than a wrong
+  password; the account lookup is the one login already does. A successful login names the
+  account by id and the row shows the account's current name and email. A throttled login keeps
+  only which limit (`address` or `account`) refused it. The client address is kept in every row.
+  Everything is deleted with the retention below; there is no per-person erasure.
+- **Throttled logins** get one row per limit key and window, at the rhythm of the throttle log
+  line (`throttleLogger.log` says when it logged): a flood of refused attempts is one row, not
+  thousands. Refusals of the single sign-on rate limit are not recorded for the same reason.
+- **Retention.** Server setting `audit_retention_days` (default 365, 0 keeps everything, at most
+  3650), changed under sudo like the other settings a thief would use to cover their traces. The
+  worker "audit log cleanup" deletes older rows hourly (and at start), 10000 at a time.
+- **Read.** `GET /api/admin/audit-log` (instance admins only: 403 for others, 401 logged out;
+  not in the OpenAPI like the other admin routes; the check runs again in the transaction,
+  `requireActiveAdminTx`). Newest first, `limit` (default 50, at most 200), filters `actor`
+  (user id), `kind` (exact, or a family with its dot, `auth.`), `target_type`, `target_id`,
+  `from` (included) and `to` (not included) as RFC 3339, and `cursor` (`<micros>.<id>`, from
+  `next_cursor`, ordered by `(at, id)`). An entry holds the actor with the current name and
+  email, `actor_kind`, `address`, `kind`, the target and `details`.
 
 ## Email
 

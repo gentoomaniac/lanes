@@ -208,6 +208,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		s.startTrelloImportWorkers(ctx)
 		s.startLinkPreviewWorkers(ctx)
 		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })
+		s.workers.start("audit log cleanup", func() { s.cleanUpAuditLog(ctx) })
 	}
 	s.registerRoutes()
 	s.registerServerMetrics()
@@ -233,6 +234,7 @@ func (s *Server) registerRoutes() {
 	s.registerAdminRoutes()
 	s.registerAdminOverviewRoutes()
 	s.registerAdminUserRoutes()
+	s.registerAdminAuditRoutes()
 	s.registerAdminBoardRoutes()
 	s.registerInviteRoutes()
 	s.registerTeamRoutes()
@@ -344,7 +346,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginR
 	// keep what a user may lose access to. Attachments of world boards are the one exception.
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Vary", "Cookie, Authorization")
-	r = r.WithContext(withAccessLog(r.Context()))
+	r = r.WithContext(withClientAddress(withAccessLog(r.Context()), s.clientIP(r)))
 	auth, err := s.authenticate(r)
 	if err != nil {
 		return err

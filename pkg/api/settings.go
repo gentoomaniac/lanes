@@ -53,6 +53,8 @@ type serverSettings struct {
 	LinkPreviewCacheMB int `json:"link_preview_cache_mb"`
 	// DefaultColorTheme is the colour theme of everybody who picked none; empty is Lanes.
 	DefaultColorTheme string `json:"default_color_theme"`
+	// AuditRetentionDays is how long the audit log keeps its rows; 0 keeps them for ever.
+	AuditRetentionDays int `json:"audit_retention_days"`
 	// Version and Commit identify the running build and are read only; PATCH ignores them. Only
 	// instance admins see them, so that the exact version stays hidden from anyone probing for
 	// known bugs.
@@ -116,6 +118,10 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 	if err != nil {
 		return serverSettings{}, err
 	}
+	auditRetentionDays, err := getSetting(ctx, q, settingAuditRetentionDays, defaultAuditRetentionDays)
+	if err != nil {
+		return serverSettings{}, err
+	}
 	mailConfig, err := s.loadMailSettings(ctx, q)
 	if err != nil {
 		return serverSettings{}, err
@@ -125,6 +131,7 @@ func (s *Server) loadSettings(ctx context.Context, q rowQuerier) (serverSettings
 		Version:             s.cfg.BuildVersion,
 		Commit:              s.cfg.BuildCommit,
 		DefaultColorTheme:   defaultColorTheme,
+		AuditRetentionDays:  auditRetentionDays,
 		LinkPreviewsEnabled: linkPreviews,
 		LinkPreviewCacheMB:  cacheMB,
 		TrelloAPIKey:        trelloAPIKey,
@@ -174,6 +181,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		LinkPreviews      *bool   `json:"link_previews_enabled"`
 		LinkPreviewCache  *int    `json:"link_preview_cache_mb"`
 		DefaultColorTheme *string `json:"default_color_theme"`
+		AuditRetention    *int    `json:"audit_retention_days"`
 		mailPatch
 		oidcPatch
 	}
@@ -191,6 +199,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	if mb := body.LinkPreviewCache; mb != nil && (*mb < minLinkPreviewCacheMB || *mb > maxLinkPreviewCacheMB) {
 		return badRequest(fmt.Sprintf("link_preview_cache_mb must be between %d and %d", minLinkPreviewCacheMB, maxLinkPreviewCacheMB))
+	}
+	if days := body.AuditRetention; days != nil && (*days < 0 || *days > maxAuditRetentionDays) {
+		return badRequest(fmt.Sprintf("audit_retention_days must be between 0 and %d", maxAuditRetentionDays))
 	}
 	if body.DefaultColorTheme != nil {
 		colorTheme, err := normalizeColorTheme(*body.DefaultColorTheme)
@@ -219,8 +230,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		// Mail settings and the public URL decide where reset mails go, the registration mode who
 		// may join: a stolen admin cookie must not change them without the password.
-		// The OIDC provider decides who gets in, so it needs the password as well.
-		if body.RegistrationMode != nil || body.mailPatch.isChanging() || body.oidcPatch.isChanging() {
+		// The OIDC provider decides who gets in, so it needs the password as well, and so does
+		// the retention of the audit log, which a thief would shorten to erase their traces.
+		if body.RegistrationMode != nil || body.AuditRetention != nil || body.mailPatch.isChanging() || body.oidcPatch.isChanging() {
 			if err := requireSudoTx(r, tx, me); err != nil {
 				return err
 			}
@@ -252,6 +264,11 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if body.DefaultColorTheme != nil {
 			if err := setSetting(r.Context(), tx, settingColorTheme, *body.DefaultColorTheme, me.ID); err != nil {
+				return err
+			}
+		}
+		if body.AuditRetention != nil {
+			if err := setSetting(r.Context(), tx, settingAuditRetentionDays, *body.AuditRetention, me.ID); err != nil {
 				return err
 			}
 		}
