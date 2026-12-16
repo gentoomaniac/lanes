@@ -41,9 +41,19 @@ type cardSummary struct {
 	// LinkPreview is the first preview of the addresses in the title and description, if one was fetched.
 	LinkPreview *linkPreview `json:"link_preview"`
 	UpdatedAt   time.Time    `json:"updated_at"`
+	// Reactions are the card's emoji with how many people chose each, in the order of the first
+	// reaction. They name nobody (the card detail does), so a board stays small.
+	Reactions []cardReaction `json:"reactions"`
 	// Watching tells whether the viewer (the logged-in user of the request) watches the card
 	// itself; false for a visitor.
 	Watching bool `json:"watching"`
+}
+
+// cardReaction is one emoji on a card as the board shows it.
+type cardReaction struct {
+	Emoji string `json:"emoji"`
+	Count int    `json:"count"`
+	Mine  bool   `json:"mine" doc:"Whether the caller reacted with it; false for logged-out visitors."`
 }
 
 // requireRoomForOpenCard answers 400 when the board shows as many cards as it may.
@@ -83,6 +93,11 @@ func queryCards(ctx context.Context, db querier, where string, args ...any) ([]c
 		        (SELECT count(*) FROM card_links k WHERE k.from_card_id = c.id)
 		          + (SELECT count(*) FROM card_links k WHERE k.to_card_id = c.id),
 		        `+firstLinkPreviewSQL+`, c.updated_at,
+		        coalesce((SELECT jsonb_agg(jsonb_build_object('emoji', emoji, 'count', total, 'mine', mine)
+		                                   ORDER BY first_at, emoji)
+		                  FROM (SELECT emoji, count(*) AS total, min(created_at) AS first_at,
+		                               coalesce(bool_or(user_id = `+viewerPlaceholder+`::uuid), false) AS mine
+		                        FROM reactions WHERE card_id = c.id GROUP BY emoji) groups), '[]'),
 		        EXISTS (SELECT 1 FROM watches w WHERE w.user_id = `+viewerPlaceholder+`::uuid
 		                AND w.object_kind = 'card' AND w.object_id = c.id)
 		 FROM cards c JOIN lists l ON l.id = c.list_id

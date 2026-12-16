@@ -184,7 +184,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/boards` | boards I am a member of: `{personal, teams: [{team, boards}], shared, starred}` |
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members` |
-| `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts |
+| `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts, reactions (`[{emoji, count, mine}]`, no names) |
 | `PATCH/DELETE /api/boards/{id}` | `{title, background, archived, show_archive_lane}` (editor), `{visibility, activity_visibility}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
@@ -286,7 +286,7 @@ the card detail's members.
 changes. These are registered with `routePublicRead`, which accepts GET patterns only
 (it panics on anything else when the server starts) and limits each address to 600 requests per
 minute (`429`, `limits.AnonymousReadsPerAddressPerMinute`). The board view of a visitor (a
-worst-case world board is tens of MB of JSON) also takes one of `limits.AnonymousBoardReadSlots`
+worst-case world board is tens of MB of JSON, plus about 4.5 MB of card reactions) also takes one of `limits.AnonymousBoardReadSlots`
 (4) global slots, waiting `AnonymousBoardReadWait` (2 s) before a `503` "busy, try again". The slot
 covers loading and encoding the view, not sending it: the answer is buffered and written after the
 slot is released, so a slow client cannot hold a slot. Logged-in readers are not gated, and the
@@ -1822,9 +1822,16 @@ Emoji reactions to cards, card comments and chat messages (user, 2026-12-16).
   locks the item's row, so a member who was removed, or an item deleted meanwhile, cannot get a
   reaction in. A person's reactions stay when they lose access, like their comments.
 - **Who sees them.** Only the endpoints that return the item return its reactions, with the item's
-  own read check; there is no endpoint that lists reactions across items, they are not in search
+  own read check; there is no endpoint that lists who reacted across items (the board only carries counts), they are not in search
   results, the board's activity, the notification feed or the audit log, so nothing needs a
   second filter. Reactor names are shown to whoever can read the item, like comment authors.
+- **On the board (user, 2026-12-16: "make the emoticons for a card show in the board").** Every
+  card summary (board load, the answers that return one, the saved offline board) has
+  `reactions: [{emoji, count, mine}]`, the same groups and order as the card's but **without
+  names**, so a board of many cards stays small; the names stay in the card detail, which keeps
+  its own `reactions` with users. `queryCards` builds them in the summary's own query (a grouped
+  subselect per card, no extra round trip), so they have the summaries' read rule: the callers
+  have checked the board. `mine` is false for logged-out readers.
 - **Live.** A card or comment reaction sends `card.detail` with the card id on the board's
   stream (so only streams with access to the board get it, rechecked per event as for any board
   event); a chat reaction sends `message.updated` for the message, which the chat streams
@@ -3346,7 +3353,7 @@ kill). The values live in pkg/budgets; they are not settings. A request over a l
   and 100 members on a card, 50 checklists, 1,000 checklist items (all checklists together) and
   100 attachments per card (the files listed on the card; unsent drafts and the files of comments
   are not counted, drafts are limited to 20 per uploader and card). With these and the text limits the worst board view is about 45 MB
-  of JSON (Go escapes `<`, `>` and `&` as six bytes) and 60-80 MB of heap (5,000 cards with maximal titles and id lists); the other
+  of JSON (plus 4.5 MB of card reactions: 20 name-less groups of about 45 bytes on each of the 5,000 cards) (Go escapes `<`, `>` and `&` as six bytes) and 60-80 MB of heap (5,000 cards with maximal titles and id lists); the other
   collections it reads (members, labels, lists) are bounded by the counts or by the number of
   accounts.
 - **Email addresses** are limited to 254 bytes: sign-up and admin-created accounts get `400`; an
