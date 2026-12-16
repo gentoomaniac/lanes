@@ -374,10 +374,10 @@ func lockCardLinks(ctx context.Context, tx pgx.Tx) error {
 // or every board for a global type, as badges and link lists show the names everywhere.
 func notifyLinkTypeChange(r *http.Request, tx pgx.Tx, boardID *string) error {
 	if boardID != nil {
-		return notify(r, tx, event{BoardID: *boardID, Type: "board.updated"})
+		return notify(r, tx, event{BoardID: *boardID, Type: eventBoardUpdated})
 	}
 	_, err := tx.Exec(r.Context(),
-		`SELECT pg_notify($1, json_build_object('board_id', id, 'type', 'board.updated', 'client_id', $2::text)::text)
-		 FROM boards`, notifyChannel, clientID(r))
+		`SELECT pg_notify($1, json_build_object('board_id', id, 'type', $2::text, 'client_id', $3::text)::text)
+		 FROM boards`, notifyChannel, string(eventBoardUpdated), clientID(r))
 	return err
 }

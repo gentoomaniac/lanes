@@ -175,7 +175,7 @@ func (s *Server) deleteChatFile(w http.ResponseWriter, r *http.Request, me *user
 		if messageID == nil {
 			return nil
 		}
-		return notifyChat(r, tx, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: *messageID, ParentID: deref(parentID)})
+		return notifyChat(r, tx, chatEvent{Type: eventMessageUpdated, ChannelID: row.channelID, MessageID: *messageID, ParentID: deref(parentID)})
 	})
 	if err != nil {
 		return err

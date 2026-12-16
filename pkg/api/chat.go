@@ -622,7 +622,7 @@ func (s *Server) createChatMessage(w http.ResponseWriter, r *http.Request, me *u
 				return err
 			}
 		}
-		if err := notifyChat(r, tx, chatEvent{Type: "message.created", ChannelID: channelID, MessageID: messageID, ParentID: parentID}); err != nil {
+		if err := notifyChat(r, tx, chatEvent{Type: eventMessageCreated, ChannelID: channelID, MessageID: messageID, ParentID: parentID}); err != nil {
 			return err
 		}
 		saved, err = s.loadChatMessage(r.Context(), tx, me.ID, messageID)
@@ -841,7 +841,7 @@ func (s *Server) patchChatMessage(w http.ResponseWriter, r *http.Request, me *us
 		if req.Body == "" && !hasFiles {
 			return badRequest("body is required")
 		}
-		if err := notifyChat(r, tx, chatEvent{Type: "message.updated", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)}); err != nil {
+		if err := notifyChat(r, tx, chatEvent{Type: eventMessageUpdated, ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)}); err != nil {
 			return err
 		}
 		saved, err = s.loadChatMessage(r.Context(), tx, me.ID, messageID)
@@ -880,7 +880,7 @@ func (s *Server) deleteChatMessage(w http.ResponseWriter, r *http.Request, me *u
 		if err != nil {
 			return err
 		}
-		return notifyChat(r, tx, chatEvent{Type: "message.deleted", ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
+		return notifyChat(r, tx, chatEvent{Type: eventMessageDeleted, ChannelID: row.channelID, MessageID: messageID, ParentID: deref(row.parentID)})
 	})
 	if err != nil {
 		return err

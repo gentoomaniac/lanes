@@ -43,12 +43,10 @@ const (
 // event tells the viewers of a board that something changed. It carries ids only: clients
 // refetch what they show. It is the payload of pg_notify, which is limited to 8000 bytes.
 type event struct {
-	BoardID string `json:"board_id"`
-	// Type is access.revoked (only to the subscriber who lost access), board.updated, board.deleted, members.changed, list.created|updated|moved|deleted,
-	// card.created|updated|moved|deleted or card.detail (labels, members, checklists, comments).
-	Type   string `json:"type"`
-	CardID string `json:"card_id,omitempty"`
-	ListID string `json:"list_id,omitempty"`
+	BoardID string    `json:"board_id"`
+	Type    eventType `json:"type"`
+	CardID  string    `json:"card_id,omitempty"`
+	ListID  string    `json:"list_id,omitempty"`
 	// ClientID is the X-Client-Id of the request that caused the change, so that this tab can
 	// ignore its own events.
 	ClientID string `json:"client_id,omitempty"`
@@ -85,11 +83,11 @@ func clientID(r *http.Request) string {
 }
 
 // notifyTeamBoards sends an event of the given type for every board of the team.
-func notifyTeamBoards(r *http.Request, tx pgx.Tx, teamID, eventType string) error {
+func notifyTeamBoards(r *http.Request, tx pgx.Tx, teamID string, typ eventType) error {
 	_, err := tx.Exec(r.Context(),
 		`SELECT pg_notify($2, json_build_object('board_id', b.id, 'type', $3::text, 'client_id', $4::text)::text)
 		 FROM boards b WHERE `+boardsOfTeamSQL,
-		teamID, notifyChannel, eventType, clientID(r))
+		teamID, notifyChannel, string(typ), clientID(r))
 	return err
 }
 
@@ -123,11 +121,9 @@ func (sub *subscriber) isDropped() bool {
 
 // userEvent is the payload on userNotifyChannel.
 type userEvent struct {
-	// Type is user.revoked (all streams of the user end) or token.revoked (the streams that were
-	// opened with TokenID end).
-	Type    string `json:"type"`
-	UserID  string `json:"user_id"`
-	TokenID string `json:"token_id,omitempty"`
+	Type    eventType `json:"type"`
+	UserID  string    `json:"user_id"`
+	TokenID string    `json:"token_id,omitempty"`
 }
 
 // subscriberSets groups streams by a key, such as a board id.
@@ -351,7 +347,7 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 				log.Error().Err(err).Msg("decode user event")
 				continue
 			}
-			if e.Type == "token.revoked" {
+			if e.Type == eventTokenRevoked {
 				h.revokeToken(e.UserID, e.TokenID)
 			} else {
 				h.revokeUser(e.UserID)
@@ -497,10 +493,10 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 					return nil
 				}
 				if role == roleNone {
-					writeEvent("access", event{BoardID: boardID, Type: "access.revoked"})
+					writeEvent("access", event{BoardID: boardID, Type: eventAccessRevoked})
 					return nil
 				}
-				if !writeEvent("board", e) || e.Type == "board.deleted" {
+				if !writeEvent("board", e) || e.Type == eventBoardDeleted {
 					return nil
 				}
 			case notificationEvent:
@@ -514,7 +510,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 					return nil
 				}
 			case chatEvent:
-				if e.Type == "channels.changed" {
+				if e.Type == eventChannelsChanged {
 					var err error
 					if readableChannels, err = s.readableChannelIDs(r, me.ID); err != nil {
 						return nil

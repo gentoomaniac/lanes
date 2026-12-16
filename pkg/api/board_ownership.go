@@ -217,10 +217,10 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 // notifyBoardAccessChanged tells everybody who has the board open, and the chat streams, that
 // who may do what on the board has changed.
 func notifyBoardAccessChanged(r *http.Request, tx pgx.Tx, boardID string) error {
-	if err := notify(r, tx, event{BoardID: boardID, Type: "board.updated"}); err != nil {
+	if err := notify(r, tx, event{BoardID: boardID, Type: eventBoardUpdated}); err != nil {
 		return err
 	}
-	if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+	if err := notify(r, tx, event{BoardID: boardID, Type: eventMembersChanged}); err != nil {
 		return err
 	}
 	return notifyChannelsChanged(r, tx, "")

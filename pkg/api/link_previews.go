@@ -386,7 +386,7 @@ func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 			return err
 		}
 		// One event for the board: its viewers refetch the board, and an open card with it.
-		return emitBoardEvent(ctx, tx, "", event{BoardID: job.BoardID, Type: "board.updated"})
+		return emitBoardEvent(ctx, tx, "", event{BoardID: job.BoardID, Type: eventBoardUpdated})
 	})
 	if err != nil {
 		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("store link preview")
@@ -415,7 +415,7 @@ func (s *Server) recordFailedLinkPreview(ctx context.Context, job previewJob, fe
 		if err != nil || !wasShowing {
 			return err
 		}
-		return emitBoardEvent(ctx, tx, "", event{BoardID: job.BoardID, Type: "board.updated"})
+		return emitBoardEvent(ctx, tx, "", event{BoardID: job.BoardID, Type: eventBoardUpdated})
 	})
 	if err != nil {
 		log.Error().Err(err).Str("host", hostOf(job.URL)).Msg("record failed link preview")

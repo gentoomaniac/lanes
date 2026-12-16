@@ -11,10 +11,9 @@ import (
 // chatEvent tells chat clients that a message or their list of channels changed. Like event
 // it carries ids only and is the payload of pg_notify.
 type chatEvent struct {
-	// Type is message.created|updated|deleted, typing or channels.changed.
-	Type      string `json:"type"`
-	ChannelID string `json:"channel_id,omitempty"`
-	MessageID string `json:"message_id,omitempty"`
+	Type      eventType `json:"type"`
+	ChannelID string    `json:"channel_id,omitempty"`
+	MessageID string    `json:"message_id,omitempty"`
 	// ParentID is set for replies, so that clients know which thread changed.
 	ParentID string `json:"parent_id,omitempty"`
 	// UserID limits a channels.changed event to the one user whose access changed; without it
@@ -29,7 +28,7 @@ type chatEvent struct {
 func (h *hub) publishChat(e chatEvent) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if e.UserID != "" && e.Type != typingEvent {
+	if e.UserID != "" && e.Type != eventTyping {
 		for sub := range h.byOwner[e.UserID] {
 			h.send(sub, e)
 		}
@@ -40,7 +39,7 @@ func (h *hub) publishChat(e chatEvent) {
 			// Nobody is told that they themselves are typing.
 			switch {
 			case sub.userID == "":
-			case e.Type != typingEvent:
+			case e.Type != eventTyping:
 				h.send(sub, e)
 			case sub.userID != e.UserID:
 				h.sendTyping(sub, e)
@@ -48,9 +47,6 @@ func (h *hub) publishChat(e chatEvent) {
 		}
 	}
 }
-
-// typingEvent is the type of the event that says somebody is typing in a channel or thread.
-const typingEvent = "typing"
 
 // notifyChat sends the event to every server process through Postgres, like notify.
 func notifyChat(r *http.Request, tx pgx.Tx, e chatEvent) error {
@@ -71,7 +67,7 @@ func sendChatEvent(ctx context.Context, tx pgx.Tx, fromClient string, e chatEven
 // notifyChannelsChanged tells the chat streams that who can read which channel changed:
 // those of one user, or of everybody when userID is empty.
 func notifyChannelsChanged(r *http.Request, tx pgx.Tx, userID string) error {
-	return notifyChat(r, tx, chatEvent{Type: "channels.changed", UserID: userID})
+	return notifyChat(r, tx, chatEvent{Type: eventChannelsChanged, UserID: userID})
 }
 
 func (s *Server) readableChannelIDs(r *http.Request, userID string) (map[string]bool, error) {

@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,10 +43,11 @@ func constValues(t *testing.T, file, typeName string) map[string]bool {
 	return values
 }
 
-// spelledOut lists the places in the package's code (tests and the file with the constants
-// excepted) where a string literal is exactly one of the values: a bare spelling that a typo
-// would silently break, where the constant should be used.
-func spelledOut(t *testing.T, values map[string]bool, constantsFile string) []string {
+// spelledOut lists the places in the package's code where a string literal is exactly one of the
+// values: a bare spelling that a typo would silently break, where the constant should be used.
+// Tests are skipped, and so are the excluded files: the one with the constants and those that use
+// the same words for something else.
+func spelledOut(t *testing.T, values map[string]bool, excluded ...string) []string {
 	t.Helper()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -53,7 +55,7 @@ func spelledOut(t *testing.T, values map[string]bool, constantsFile string) []st
 	}
 	var found []string
 	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") || file == constantsFile {
+		if strings.HasSuffix(file, "_test.go") || slices.Contains(excluded, file) {
 			continue
 		}
 		fileSet := token.NewFileSet()

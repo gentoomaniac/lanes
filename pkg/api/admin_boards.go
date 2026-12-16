@@ -439,7 +439,7 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 		if err != nil || !hasJoined {
 			return err
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventMembersChanged}); err != nil {
 			return err
 		}
 		return notifyChannelsChanged(r, tx, me.ID)

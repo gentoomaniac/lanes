@@ -319,7 +319,7 @@ func teamMemberBoardIDs(ctx context.Context, tx pgx.Tx, teamID string) ([]string
 // notifyTeamMembersChanged tells the viewers of the team's boards that their members changed,
 // and the chat streams of userID that their channels may have.
 func notifyTeamMembersChanged(r *http.Request, tx pgx.Tx, teamID, userID string) error {
-	if err := notifyTeamBoards(r, tx, teamID, "members.changed"); err != nil {
+	if err := notifyTeamBoards(r, tx, teamID, eventMembersChanged); err != nil {
 		return err
 	}
 	return notifyChannelsChanged(r, tx, userID)
@@ -420,12 +420,12 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 		for _, boardID := range boardIDs {
-			if err := notify(r, tx, event{BoardID: boardID, Type: "board.deleted"}); err != nil {
+			if err := notify(r, tx, event{BoardID: boardID, Type: eventBoardDeleted}); err != nil {
 				return err
 			}
 		}
 		for _, boardID := range memberBoardIDs {
-			if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+			if err := notify(r, tx, event{BoardID: boardID, Type: eventMembersChanged}); err != nil {
 				return err
 			}
 		}

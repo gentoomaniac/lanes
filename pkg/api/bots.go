@@ -227,12 +227,12 @@ func revokeBotTokensOf(ctx context.Context, tx pgx.Tx, ownerID string) error {
 // notifyRetired refreshes the boards and teams a retired bot was a member of, in the transaction.
 func notifyRetired(r *http.Request, tx pgx.Tx, retired retiredBots) error {
 	for _, boardID := range retired.boardIDs {
-		if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventMembersChanged}); err != nil {
 			return err
 		}
 	}
 	for _, teamID := range retired.teamIDs {
-		if err := notifyTeamBoards(r, tx, teamID, "members.changed"); err != nil {
+		if err := notifyTeamBoards(r, tx, teamID, eventMembersChanged); err != nil {
 			return err
 		}
 	}

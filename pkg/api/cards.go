@@ -250,7 +250,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "card.created", CardID: cardID, ListID: listID}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardCreated, CardID: cardID, ListID: listID}); err != nil {
 			return err
 		}
 		created, err = loadCardDetail(r.Context(), tx, me, cardID)
@@ -476,7 +476,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 				return err
 			}
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "card.updated", CardID: cardID}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardUpdated, CardID: cardID}); err != nil {
 			return err
 		}
 		saved, err = loadCardDetail(r.Context(), tx, me, cardID)
@@ -543,7 +543,7 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if tag.RowsAffected() == 0 {
 			return newError(http.StatusConflict, "only archived cards can be deleted")
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.deleted", CardID: cardID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDeleted, CardID: cardID})
 	})
 	if err != nil {
 		return err
@@ -616,7 +616,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 				return err
 			}
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.moved", CardID: cardID, ListID: body.ListID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardMoved, CardID: cardID, ListID: body.ListID})
 	})
 	if err != nil {
 		return err

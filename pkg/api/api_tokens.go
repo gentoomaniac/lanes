@@ -346,7 +346,7 @@ func revokeAPITokenOf(ctx context.Context, tx pgx.Tx, userID, tokenID string) er
 		return err
 	}
 	// So that streams opened with the token end at once instead of at their next ping.
-	return notifyUser(ctx, tx, userEvent{Type: "token.revoked", UserID: userID, TokenID: revokedID})
+	return notifyUser(ctx, tx, userEvent{Type: eventTokenRevoked, UserID: userID, TokenID: revokedID})
 }
 
 // revokeAPITokens ends all tokens of a user, when their account is deactivated or a password is

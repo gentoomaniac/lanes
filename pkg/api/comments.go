@@ -191,7 +191,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID}); err != nil {
 			return err
 		}
 		saved, err = loadComment(r.Context(), tx, me.ID, commentID)
@@ -228,7 +228,7 @@ func (s *Server) patchComment(w http.ResponseWriter, r *http.Request, me *user) 
 		if err := claimDrafts(r.Context(), tx, commentID, cardID, me.ID, request.AttachmentIDs); err != nil {
 			return err
 		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: "card.detail", CardID: cardID}); err != nil {
+		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID}); err != nil {
 			return err
 		}
 		saved, err = loadComment(r.Context(), tx, me.ID, commentID)
@@ -261,7 +261,7 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "card.detail"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail})
 	})
 	if err != nil {
 		return err

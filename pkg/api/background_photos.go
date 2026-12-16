@@ -90,7 +90,7 @@ func (s *Server) uploadBackgroundImage(w http.ResponseWriter, r *http.Request, m
 		if updated, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "board.updated"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventBoardUpdated})
 	})
 	if err != nil {
 		s.removeFiles(r.Context(), []string{upload.Key})

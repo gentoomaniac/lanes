@@ -133,7 +133,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, me *user) er
 // notifyUserRevoked tells every server process to end the user's open event streams. Inside the
 // transaction, NOTIFY is only sent once the sessions are really gone.
 func notifyUserRevoked(ctx context.Context, tx pgx.Tx, userID string) error {
-	return notifyUser(ctx, tx, userEvent{Type: "user.revoked", UserID: userID})
+	return notifyUser(ctx, tx, userEvent{Type: eventUserRevoked, UserID: userID})
 }
 
 func notifyUser(ctx context.Context, tx pgx.Tx, e userEvent) error {

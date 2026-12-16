@@ -88,7 +88,7 @@ func boardTeams(ctx context.Context, db querier, boardID string) ([]boardTeam, e
 // notifyMembersChanged tells the viewers of the board that its members changed, and the chat
 // streams of userID (everybody's, when empty) that their channels may have.
 func notifyMembersChanged(r *http.Request, tx pgx.Tx, boardID, userID string) error {
-	if err := notify(r, tx, event{BoardID: boardID, Type: "members.changed"}); err != nil {
+	if err := notify(r, tx, event{BoardID: boardID, Type: eventMembersChanged}); err != nil {
 		return err
 	}
 	return notifyChannelsChanged(r, tx, userID)

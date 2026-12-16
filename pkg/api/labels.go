@@ -37,7 +37,7 @@ func (s *Server) createLabel(w http.ResponseWriter, r *http.Request, me *user) e
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "board.updated"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventBoardUpdated})
 	})
 	if err != nil {
 		return err
@@ -81,7 +81,7 @@ func (s *Server) patchLabel(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "board.updated"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventBoardUpdated})
 	})
 	if err != nil {
 		return err
@@ -104,7 +104,7 @@ func (s *Server) deleteLabel(w http.ResponseWriter, r *http.Request, me *user) e
 		if err != nil {
 			return err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: "board.updated"})
+		return notify(r, tx, event{BoardID: boardID, Type: eventBoardUpdated})
 	})
 	if err != nil {
 		return err
