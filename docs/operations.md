@@ -136,7 +136,7 @@ file is the latest release). To upgrade, take a backup (above), change that one 
 in the shell or in the `.env` file next to the compose file, and recreate the containers:
 
 ```sh
-echo LANES_VERSION=0.3.0 >> .env     # or edit the existing line
+echo LANES_VERSION=0.4.0 >> .env     # or edit the existing line
 docker compose pull
 docker compose up -d
 ```
