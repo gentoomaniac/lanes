@@ -275,7 +275,13 @@ the card detail's members.
 `GET /api/attachments/{id}`, and the avatars of the people with a role on a world board (`GET /api/users/{id}/avatar`). They get no live event stream (it needs a login): they reload to see
 changes. These are registered with `routePublicRead`, which accepts GET patterns only
 (it panics on anything else when the server starts) and limits each address to 600 requests per
-minute (`429`, `limits.AnonymousReadsPerAddressPerMinute`); every other endpoint answers `401` without a login. A board that is `members` or
+minute (`429`, `limits.AnonymousReadsPerAddressPerMinute`). The board view of a visitor (a
+worst-case world board is tens of MB of JSON) also takes one of `limits.AnonymousBoardReadSlots`
+(4) global slots, waiting `AnonymousBoardReadWait` (2 s) before a `503` "busy, try again". The slot
+covers loading and encoding the view, not sending it: the answer is buffered and written after the
+slot is released, so a slow client cannot hold a slot. Logged-in readers are not gated, and the
+card detail is bounded by the content limits, so it is not. Every other endpoint answers `401`
+without a login. A board that is `members` or
 `instance` answers `401` as well, so a visitor cannot tell it from one that does not exist.
 
 **Caching.** Every `/api` response carries `Cache-Control: private, no-store` and `Vary: Cookie,

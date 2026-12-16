@@ -34,7 +34,7 @@ func TestFileImportGateAdmitsOnePerUserAndBoundsTheQueue(t *testing.T) {
 	for len(gate.admitted) < 2 {
 		time.Sleep(time.Millisecond)
 	}
-	if _, err := gate.enter(ctx, "cy"); !errors.Is(err, errHashingBusy) {
+	if _, err := gate.enter(ctx, "cy"); !errors.Is(err, errBusy) {
 		t.Fatalf("an import beyond the queue: %v", err)
 	}
 
@@ -59,11 +59,11 @@ func TestFileImportGiveUpWaitingAfterTheWaitTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer leave()
-	if _, err := gate.enter(t.Context(), "bob"); !errors.Is(err, errHashingBusy) {
+	if _, err := gate.enter(t.Context(), "bob"); !errors.Is(err, errBusy) {
 		t.Fatalf("waiting past the wait time: %v", err)
 	}
 	// Bob's place in the queue and his user entry are free again.
-	if _, err := gate.enter(t.Context(), "bob"); !errors.Is(err, errHashingBusy) {
+	if _, err := gate.enter(t.Context(), "bob"); !errors.Is(err, errBusy) {
 		t.Fatalf("second try: %v", err)
 	}
 }

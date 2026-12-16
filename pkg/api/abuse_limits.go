@@ -25,6 +25,12 @@ type limits struct {
 	// boards needs (a board view, its cards and covers), little enough to stop a crawler from
 	// walking the instance.
 	AnonymousReadsPerAddressPerMinute int
+	// AnonymousBoardReadSlots bounds the board views (tens of MB of JSON for a worst-case world
+	// board) that logged-out visitors have running at once, over all addresses, which the
+	// per-address limit does not bound. A visitor waits AnonymousBoardReadWait for a slot, then
+	// gets a 503. Logged-in readers are not gated.
+	AnonymousBoardReadSlots int
+	AnonymousBoardReadWait  time.Duration
 	// BodyReadTimeout is how long a client has to send the whole body of an ordinary request, and
 	// UploadReadTimeout the same for the routes that take files. The clock starts when the
 	// handler does and ends when the body is read; response streams are not affected.
@@ -48,6 +54,8 @@ func defaultLimits() limits {
 		HashSlots:                         4,
 		HashSlotWait:                      2 * time.Second,
 		AnonymousReadsPerAddressPerMinute: 600,
+		AnonymousBoardReadSlots:           4,
+		AnonymousBoardReadWait:            2 * time.Second,
 		BodyReadTimeout:                   30 * time.Second,
 		UploadReadTimeout:                 10 * time.Minute,
 		FileImportSlots:                   2,

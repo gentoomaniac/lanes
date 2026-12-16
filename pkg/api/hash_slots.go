@@ -8,7 +8,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-var errHashingBusy = newError(http.StatusServiceUnavailable, "busy, try again")
+var errBusy = newError(http.StatusServiceUnavailable, "busy, try again")
 
 // acquireSlot waits briefly for the one token of a slot channel; the caller releases it with the
 // returned function.
@@ -19,7 +19,7 @@ func acquireSlot(ctx context.Context, slots chan struct{}, wait time.Duration) (
 	case slots <- struct{}{}:
 		return func() { <-slots }, nil
 	case <-timeout.C:
-		return nil, errHashingBusy
+		return nil, errBusy
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

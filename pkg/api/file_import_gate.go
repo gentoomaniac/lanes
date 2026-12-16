@@ -50,7 +50,7 @@ func (g *fileImportGate) enter(ctx context.Context, userID string) (leave func()
 	case g.admitted <- struct{}{}:
 	default:
 		forgetUser()
-		return nil, errHashingBusy
+		return nil, errBusy
 	}
 	releaseRunning, err := acquireSlot(ctx, g.running, g.wait)
 	if err != nil {
