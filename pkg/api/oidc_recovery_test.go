@@ -51,10 +51,19 @@ func TestProviderLoginThatWaitedForARecoveryGetsNoSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// What the callback does: it reads the user of the identity, locks that row, and reads the
+	// identity again under the lock.
+	claims := oidcClaims{Subject: "sub", Email: "a@example.com", EmailVerified: true}
 	loginErr := make(chan error, 1)
 	go func() {
-		loginErr <- s.inTx(ctx, func(tx pgx.Tx) error {
-			_, err := s.userOfIdentity(ctx, tx, provider, oidcClaims{Subject: "sub"}, nil)
+		var plannedUserID string
+		plan := func() (txPlan, error) {
+			var err error
+			plannedUserID, err = s.oidcUserToLock(ctx, pendingOIDCLogin{purpose: purposeLogin}, provider, claims)
+			return txPlan{Users: rowLocks{plannedUserID: lockNoKeyUpdate}}, err
+		}
+		loginErr <- s.inTxReplanned(ctx, plan, func(tx pgx.Tx) error {
+			_, err := s.userOfIdentity(ctx, tx, provider, claims, nil, plannedUserID)
 			return err
 		})
 	}()
@@ -65,7 +74,8 @@ func TestProviderLoginThatWaitedForARecoveryGetsNoSession(t *testing.T) {
 	if err := recovery.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-loginErr; !errors.Is(err, oidcFailed) {
-		t.Errorf("login after the identity was removed: %v, want oidcFailed", err)
+	// The reset gave the account a password, so the address no longer links it: no session.
+	if err := <-loginErr; !errors.Is(err, oidcLinkRequired) {
+		t.Errorf("login after the identity was removed: %v, want oidcLinkRequired", err)
 	}
 }

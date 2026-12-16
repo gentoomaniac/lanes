@@ -94,7 +94,7 @@ func (s *Server) mailPasswordReset(m *mailer, email, address string) {
 		return
 	}
 	var token string
-	err = s.inTx(ctx, func(tx pgx.Tx) (err error) {
+	err = s.inTxPlanned(ctx, txPlan{Users: rowLocks{userID: lockNoKeyUpdate}}, func(tx pgx.Tx) (err error) {
 		token, err = issueResetToken(ctx, tx, userID)
 		return err
 	})
@@ -111,12 +111,12 @@ func (s *Server) mailPasswordReset(m *mailer, email, address string) {
 }
 
 // issueResetToken stores a new token for the user, replacing the one they had, and returns its
-// secret. Only the hash is stored. The user row is locked and checked first, like login does, so a
+// secret. Only the hash is stored. The user row is locked by the caller's plan and checked first, like login does, so a
 // request that waited cannot issue a token for an account deactivated meanwhile. A token issued
 // right after a password change is accepted: the user asked for the reset before changing it.
 func issueResetToken(ctx context.Context, tx pgx.Tx, userID string) (string, error) {
 	var isDeactivated bool
-	if err := tx.QueryRow(ctx, `SELECT deactivated FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&isDeactivated); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT deactivated FROM users WHERE id = $1`, userID).Scan(&isDeactivated); err != nil {
 		return "", err
 	}
 	if isDeactivated {
@@ -172,23 +172,27 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 	if err := checkPassword(body.Password); err != nil {
 		return err
 	}
-	var isKnown bool
-	err := s.db.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM password_resets WHERE token_hash = $1 AND expires_at > now())`,
-		hashToken(body.Token)).Scan(&isKnown)
-	if err != nil {
-		return err
+	// The user row is locked before the token is deleted, the order every other writer uses. The
+	// user is read from the token first, and the token read again under the lock. An unknown
+	// token is refused before the password is hashed.
+	var plannedUserID string
+	plan := func() (txPlan, error) {
+		err := s.db.QueryRow(r.Context(), `SELECT user_id FROM password_resets WHERE token_hash = $1 AND expires_at > now()`,
+			hashToken(body.Token)).Scan(&plannedUserID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return txPlan{}, errInvalidReset
+		}
+		return txPlan{Users: rowLocks{plannedUserID: lockUpdate}}, err
 	}
-	if !isKnown {
-		return errInvalidReset
+	if _, err := plan(); err != nil {
+		return err
 	}
 	hash, err := s.hashPassword(r.Context(), body.Password)
 	if err != nil {
 		return err
 	}
-
 	var email string
-	err = s.inTx(withoutAuthentication(r.Context()), func(tx pgx.Tx) error {
-		// The user row is locked before the token is deleted, the order every other writer uses.
+	err = s.inTxReplanned(withoutAuthentication(r.Context()), plan, func(tx pgx.Tx) error {
 		var userID string
 		err := tx.QueryRow(r.Context(), `SELECT user_id FROM password_resets WHERE token_hash = $1`, hashToken(body.Token)).Scan(&userID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -197,8 +201,11 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 		if err != nil {
 			return err
 		}
+		if !strings.EqualFold(userID, plannedUserID) {
+			return errPlanStale
+		}
 		var isDeactivated bool
-		if err := tx.QueryRow(r.Context(), `SELECT deactivated FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&isDeactivated); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT deactivated FROM users WHERE id = $1`, userID).Scan(&isDeactivated); err != nil {
 			return err
 		}
 		err = tx.QueryRow(r.Context(),

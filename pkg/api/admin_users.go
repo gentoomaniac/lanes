@@ -67,11 +67,12 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, me *user) err
 
 // requireActiveAdminTx is the admin check for mutations, run first inside their transaction: the
 // check at the top of a handler ran before the body was read, and the caller may have been
-// demoted, deactivated or logged out since. FOR SHARE makes a concurrent demotion wait for us.
+// demoted, deactivated or logged out since. The transaction holds the admin's row FOR SHARE (the
+// plan of inTxPlanned always locks the actor), which makes a concurrent demotion wait for us.
 // patchUser does the same with its own, stronger locks.
 func requireActiveAdminTx(r *http.Request, tx pgx.Tx, me *user) error {
 	var isActiveAdmin bool
-	err := tx.QueryRow(r.Context(), `SELECT is_admin AND NOT deactivated FROM users WHERE id = $1 FOR SHARE`, me.ID).
+	err := tx.QueryRow(r.Context(), `SELECT is_admin AND NOT deactivated FROM users WHERE id = $1`, me.ID).
 		Scan(&isActiveAdmin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errForbidden
@@ -183,6 +184,8 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 	var updated adminUser
 	// The admin's own row is left to the statement below, which locks all admins in id order.
 	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNone}}, func(tx pgx.Tx) error {
+		// The set of admins is known only by reading it, and nothing is locked before it.
+		allowLateLocks(tx)
 		// Locking every active admin makes concurrent demotions take turns, so the count of
 		// remaining admins below cannot be outdated. The target is locked in the same statement:
 		// user rows are always locked all at once in id order (see "Admin boards panel" in

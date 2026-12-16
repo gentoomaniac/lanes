@@ -283,7 +283,7 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request, me *user
 		// Under the user row lock, the session and the account must still be in order.
 		var mustChangePassword bool
 		err := tx.QueryRow(r.Context(),
-			`SELECT must_change_password FROM users WHERE id = $1 AND NOT deactivated FOR NO KEY UPDATE`,
+			`SELECT must_change_password FROM users WHERE id = $1 AND NOT deactivated`,
 			me.ID).Scan(&mustChangePassword)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errUnauthorized
