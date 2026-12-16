@@ -418,3 +418,10 @@
    most 10 per message, unsent drafts removed by the composer or swept after a day), and "Name
    is typing…" notices (no storage; per place and per person limits; only readers get them).
    Reviewed by Sonnet (two rounds) and Sol (three rounds).
+
+82. **Sol catch-up 2: anonymous sends, chat badges, board answers** (2026-12-16, GPT 6.1 Sol's
+   second catch-up review). The anonymous board gate holds its slot until the view is sent and
+   closes a connection whose send outlives 30 s or fails; connections that accept no byte for
+   30 s are closed beneath TLS (slow but progressing downloads are served); chat badges load on
+   the transaction's connection (a guard catches nested pool reads); board change answers are
+   read in their transaction. Reviewed by Sonnet and Sol (five rounds).
