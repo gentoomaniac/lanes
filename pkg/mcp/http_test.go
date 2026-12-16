@@ -166,3 +166,28 @@ func TestMCPCallsCarryTheCallersAddress(t *testing.T) {
 		}
 	}
 }
+
+// deadlineRecorder is a ResponseWriter that, like the server's, supports read deadlines.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	readDeadline time.Time
+}
+
+func (d *deadlineRecorder) SetReadDeadline(t time.Time) error {
+	d.readDeadline = t
+	return nil
+}
+
+// The server has no read timeout of its own, so the handler must put one on the connection
+// itself, or a client can trickle the body of a request for as long as it likes.
+func TestMCPBodiesHaveAReadDeadline(t *testing.T) {
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	handler := lanesmcp.NewHTTPHandler(api, time.Minute, func(*http.Request) string { return "" })
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+
+	handler.ServeHTTP(w, httptest.NewRequest("POST", "/mcp", strings.NewReader(`{}`)))
+
+	if until := time.Until(w.readDeadline); until < 50*time.Second || until > time.Minute {
+		t.Errorf("read deadline is in %v, want about a minute", until)
+	}
+}

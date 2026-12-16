@@ -42,9 +42,6 @@ func NewHTTPHandler(api http.Handler, timeout time.Duration, clientAddress func(
 		})
 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The server has no global read timeout (event streams are long), so set one here.
-		// Not every ResponseWriter supports deadlines, hence the ignored error.
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 		r = r.WithContext(context.WithValue(r.Context(), clientAddressKey{}, clientAddress(r)))
 
@@ -71,7 +68,15 @@ func NewHTTPHandler(api http.Handler, timeout time.Duration, clientAddress func(
 	})
 	// TimeoutHandler gives the request a context with the deadline, which the token check and
 	// the tools inherit, and answers 503 when it passes.
-	return http.TimeoutHandler(inner, timeout, "the request took too long")
+	withTimeout := http.TimeoutHandler(inner, timeout, "the request took too long")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The server has no global read timeout (event streams are long), so set one here. It
+		// is set on the server's own writer: TimeoutHandler's has no Unwrap, so inside it the
+		// call would fail silently and a trickled body would never be cut off. Not every
+		// ResponseWriter supports deadlines, hence the ignored error.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
+		withTimeout.ServeHTTP(w, r)
+	})
 }
 
 func refuse(w http.ResponseWriter, status int, message string) {
