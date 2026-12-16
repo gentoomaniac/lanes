@@ -136,7 +136,7 @@ func TestTestMailShowsTheAdminWhatWentWrong(t *testing.T) {
 	m := newMailEnv(t)
 	m.admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"smtp_port": 1})
 	failed := m.admin.expect(http.StatusBadGateway, "POST", "/api/admin/settings/test-mail", nil)
-	if !strings.Contains(failed["error"].(string), "connect") {
+	if !strings.Contains(strOf(t, failed, "error"), "connect") {
 		t.Errorf("error for the admin: %v", failed)
 	}
 }

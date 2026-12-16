@@ -51,8 +51,8 @@ func TestTrelloPreviewSuggestionsHideEmailAndAdminFlag(t *testing.T) {
 	e.register("bobbuilder")
 
 	_, preview := ada.uploadTrello("/api/import/trello/preview", trelloFixture(t, "board.json"), nil)
-	for _, member := range preview["members"].([]any) {
-		for _, suggestion := range member.(obj)["suggestions"].([]any) {
+	for _, member := range objsOf(t, preview, "members") {
+		for _, suggestion := range listOf(t, member, "suggestions") {
 			if len(suggestion.(obj)) != 4 {
 				t.Fatalf("a suggestion has only id, name, avatar_color and avatar_url: %v", suggestion)
 			}
@@ -86,8 +86,8 @@ func TestTrelloPreviewWithManyMembersAndCandidatesIsFast(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 5*time.Second {
 		t.Fatalf("preview took %v", elapsed)
 	}
-	for _, member := range preview["members"].([]any) {
-		if got := len(member.(obj)["suggestions"].([]any)); got != 3 {
+	for _, member := range listOf(t, preview, "members") {
+		if got := len(listOf(t, member.(obj), "suggestions")); got != 3 {
 			t.Fatalf("a member got %d suggestions, want 3", got)
 		}
 	}

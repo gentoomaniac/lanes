@@ -25,7 +25,7 @@ func TestListCanOnlyBeDeletedWhenArchivedAndTakesItsCardsAlong(t *testing.T) {
 	}
 	f.owner.expect(http.StatusNotFound, "GET", "/api/cards/"+card, nil)
 	archived := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived", nil)
-	if len(archived["lists"].([]any)) != 0 || len(archived["cards"].([]any)) != 0 {
+	if len(listOf(t, archived, "lists")) != 0 || len(listOf(t, archived, "cards")) != 0 {
 		t.Fatalf("nothing should be left: %v", archived)
 	}
 	f.owner.expect(http.StatusNotFound, "DELETE", "/api/lists/"+f.done, nil)
@@ -53,7 +53,7 @@ func TestListCanBeMarkedAsDoneList(t *testing.T) {
 
 	// A patch that leaves the flag out keeps it.
 	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.done, obj{"title": "Released"})
-	for _, l := range f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["lists"].([]any) {
+	for _, l := range listOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "lists") {
 		if l.(obj)["id"] == f.done && l.(obj)["is_done"] != true {
 			t.Fatalf("board view: %v", l)
 		}

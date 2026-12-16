@@ -87,7 +87,7 @@ func TestListMoveAndArchive(t *testing.T) {
 
 	f.owner.expect(http.StatusOK, "POST", "/api/lists/"+f.done+"/move", obj{"index": 0})
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	lists := view["lists"].([]any)
+	lists := listOf(t, view, "lists")
 	if lists[0].(obj)["title"] != "Done" {
 		t.Fatalf("list order: %v", lists)
 	}
@@ -95,11 +95,11 @@ func TestListMoveAndArchive(t *testing.T) {
 	card := f.addCard(f.done, "hidden soon")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.done, obj{"archived": true})
 	view = f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	if len(view["lists"].([]any)) != 1 || len(view["cards"].([]any)) != 0 {
+	if len(listOf(t, view, "lists")) != 1 || len(listOf(t, view, "cards")) != 0 {
 		t.Fatalf("archived list and its cards should leave the board view: %v", view)
 	}
 	archived := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/archived", nil)
-	if len(archived["lists"].([]any)) != 1 || id(archived["cards"].([]any)[0].(obj)) != card {
+	if len(listOf(t, archived, "lists")) != 1 || id(objsOf(t, archived, "cards")[0]) != card {
 		t.Fatalf("archived view: %v", archived)
 	}
 }
@@ -129,7 +129,7 @@ func TestCardPatchSetsAndClearsNullableFields(t *testing.T) {
 	updated := f.owner.expect(http.StatusOK, "PATCH", cardPath, obj{
 		"description": "# Notes", "due_at": "2030-01-02T03:04:05Z", "cover_color": "green",
 	})
-	dueAt, _ := time.Parse(time.RFC3339, updated["due_at"].(string))
+	dueAt, _ := time.Parse(time.RFC3339, strOf(t, updated, "due_at"))
 	if updated["description"] != "# Notes" || !dueAt.Equal(time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)) || updated["cover_color"] != "green" {
 		t.Fatalf("fields not set: %v", updated)
 	}
@@ -151,7 +151,7 @@ func TestCardLabelsMembersChecklistsAndComments(t *testing.T) {
 	stranger := e.register("stranger")
 
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	labelID := id(view["labels"].([]any)[0].(obj))
+	labelID := id(objsOf(t, view, "labels")[0])
 	f.owner.expectStatus(http.StatusNoContent, "PUT", cardPath+"/labels/"+labelID, nil)
 	f.owner.expectStatus(http.StatusNoContent, "PUT", cardPath+"/labels/"+labelID, nil)
 	f.owner.expectStatus(http.StatusNoContent, "PUT", cardPath+"/members/"+f.owner.id, nil)
@@ -168,14 +168,14 @@ func TestCardLabelsMembersChecklistsAndComments(t *testing.T) {
 	reader.expect(http.StatusForbidden, "PATCH", "/api/comments/"+id(comment), obj{"body": "mine now"})
 
 	detail := reader.expect(http.StatusOK, "GET", cardPath, nil)
-	if len(detail["labels"].([]any)) != 1 || len(detail["members"].([]any)) != 1 {
+	if len(listOf(t, detail, "labels")) != 1 || len(listOf(t, detail, "members")) != 1 {
 		t.Fatalf("labels/members: %v", detail)
 	}
-	checklists := detail["checklists"].([]any)
-	if len(checklists) != 1 || len(checklists[0].(obj)["items"].([]any)) != 2 {
+	checklists := listOf(t, detail, "checklists")
+	if len(checklists) != 1 || len(listOf(t, checklists[0].(obj), "items")) != 2 {
 		t.Fatalf("checklists: %v", checklists)
 	}
-	comments := detail["comments"].([]any)
+	comments := listOf(t, detail, "comments")
 	if len(comments) != 1 || comments[0].(obj)["body"] != "edited" || comments[0].(obj)["edited_at"] == nil {
 		t.Fatalf("comments: %v", comments)
 	}
@@ -183,8 +183,8 @@ func TestCardLabelsMembersChecklistsAndComments(t *testing.T) {
 		t.Fatalf("summary counts: %v", detail)
 	}
 
-	summary := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any)[0].(obj)
-	if len(summary["label_ids"].([]any)) != 1 || len(summary["member_ids"].([]any)) != 1 || summary["checklist_total"] != float64(2) {
+	summary := objsOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "cards")[0]
+	if len(listOf(t, summary, "label_ids")) != 1 || len(listOf(t, summary, "member_ids")) != 1 || summary["checklist_total"] != float64(2) {
 		t.Fatalf("board view card summary: %v", summary)
 	}
 
@@ -240,7 +240,7 @@ func TestCardEndpointsRejectForeignAndForbiddenRequests(t *testing.T) {
 
 	otherBoard := createBoard(f.owner, obj{"title": "Other"})
 	foreignList := createList(f.owner, otherBoard, "x")
-	foreignLabel := id(f.owner.expect(http.StatusOK, "GET", "/api/boards/"+otherBoard, nil)["labels"].([]any)[0].(obj))
+	foreignLabel := id(objsOf(t, f.owner.expect(http.StatusOK, "GET", "/api/boards/"+otherBoard, nil), "labels")[0])
 
 	archivedList := createList(f.owner, f.boardID, "Old")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+archivedList, obj{"archived": true})
@@ -282,8 +282,8 @@ func TestEmailsAreHiddenFromLoggedOutViewers(t *testing.T) {
 	assertEmails := func(viewer *client, wantEmail bool) {
 		t.Helper()
 		var members []any
-		members = append(members, viewer.expect(http.StatusOK, "GET", f.boardViewPath, nil)["members"].([]any)...)
-		members = append(members, viewer.expect(http.StatusOK, "GET", "/api/cards/"+card, nil)["members"].([]any)...)
+		members = append(members, listOf(t, viewer.expect(http.StatusOK, "GET", f.boardViewPath, nil), "members")...)
+		members = append(members, listOf(t, viewer.expect(http.StatusOK, "GET", "/api/cards/"+card, nil), "members")...)
 		if len(members) != 2 {
 			t.Fatalf("members: %v", members)
 		}
@@ -303,9 +303,9 @@ func TestCardSummaryCarriesUpdatedAtOfTheLastEdit(t *testing.T) {
 	f := newBoardFixture(e)
 	cardID := f.addCard(f.todo, "Edit me")
 	updatedAt := func() string {
-		for _, c := range f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any) {
-			if card := c.(obj); card["id"] == cardID {
-				return card["updated_at"].(string)
+		for _, c := range objsOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "cards") {
+			if card := c; card["id"] == cardID {
+				return strOf(t, card, "updated_at")
 			}
 		}
 		t.Fatal("card missing from the board")

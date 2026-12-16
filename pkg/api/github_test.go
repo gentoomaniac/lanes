@@ -166,7 +166,7 @@ func TestGitHubLoginIsKeyedByTheNumericIDAndNeverOpensSudo(t *testing.T) {
 	e := newGitHubEnv(t, config.Config{})
 	e.register("admin")
 
-	providers := e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil)["login_providers"].([]any)
+	providers := listOf(t, e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil), "login_providers")
 	if len(providers) != 1 || providers[0].(obj)["id"] != "github" || providers[0].(obj)["name"] != "GitHub" {
 		t.Fatalf("login providers: %v", providers)
 	}
@@ -192,7 +192,7 @@ func TestGitHubLoginIsKeyedByTheNumericIDAndNeverOpensSudo(t *testing.T) {
 	if status := b.do("POST", "/api/me/sudo/oidc", obj{"next": "/b/1", "provider": "github"}, nil); status != http.StatusConflict {
 		t.Fatalf("re-authentication with GitHub: status %d", status)
 	}
-	identities := b.expect(http.StatusOK, "GET", "/api/me/identities", nil)["identities"].([]any)
+	identities := listOf(t, b.expect(http.StatusOK, "GET", "/api/me/identities", nil), "identities")
 	if identities[0].(obj)["can_confirm_identity"] != false || identities[0].(obj)["name"] != "GitHub" {
 		t.Fatalf("identities: %v", identities)
 	}
@@ -310,7 +310,7 @@ func TestGitHubSettingsNeverShowTheSecretAndEnvironmentWins(t *testing.T) {
 	fixed := newGitHubEnv(t, config.Config{})
 	fixedAdmin := fixed.register("admin")
 	settings := fixedAdmin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)
-	if len(settings["github_env_fields"].([]any)) != 2 || settings["github_client_secret_set"] != true {
+	if len(listOf(t, settings, "github_env_fields")) != 2 || settings["github_client_secret_set"] != true {
 		t.Fatalf("settings: %v", settings)
 	}
 	fixedAdmin.expectStatus(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"github_client_secret": "x"})

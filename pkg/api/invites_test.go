@@ -39,11 +39,11 @@ func TestRegistrationModes(t *testing.T) {
 	e.setRegistrationMode(admin, "invite")
 	e.signup(http.StatusForbidden, "bob", "")
 	e.signup(http.StatusForbidden, "bob", "not-a-real-token")
-	token := admin.expect(http.StatusCreated, "POST", "/api/invites", obj{})["token"].(string)
+	token := strOf(t, admin.expect(http.StatusCreated, "POST", "/api/invites", obj{}), "token")
 	e.signup(http.StatusCreated, "bob", token)
 
 	e.setRegistrationMode(admin, "admin")
-	longInvite := admin.expect(http.StatusCreated, "POST", "/api/invites", obj{"max_uses": 5})["token"].(string)
+	longInvite := strOf(t, admin.expect(http.StatusCreated, "POST", "/api/invites", obj{"max_uses": 5}), "token")
 	e.signup(http.StatusForbidden, "carol", "")
 	e.signup(http.StatusForbidden, "carol", longInvite)
 
@@ -80,11 +80,11 @@ func TestInviteUsesExpiryAndRevoke(t *testing.T) {
 	if single["max_uses"] != float64(1) || single["status"] != "active" || single["team_id"] != nil {
 		t.Fatalf("defaults: %v", single)
 	}
-	e.signup(http.StatusCreated, "bob", single["token"].(string))
-	e.signup(http.StatusForbidden, "carol", single["token"].(string))
+	e.signup(http.StatusCreated, "bob", strOf(t, single, "token"))
+	e.signup(http.StatusForbidden, "carol", strOf(t, single, "token"))
 
 	// A sign-up that fails does not use up the link.
-	multi := admin.expect(http.StatusCreated, "POST", "/api/invites", obj{"max_uses": 2})["token"].(string)
+	multi := strOf(t, admin.expect(http.StatusCreated, "POST", "/api/invites", obj{"max_uses": 2}), "token")
 	e.newClient().expect(http.StatusConflict, "POST", "/api/auth/register",
 		obj{"email": "bob@example.com", "name": "Bob", "password": "password-bob", "invite_token": multi})
 	e.signup(http.StatusCreated, "carol", multi)
@@ -95,15 +95,15 @@ func TestInviteUsesExpiryAndRevoke(t *testing.T) {
 	if _, err := e.pool.Exec(context.Background(), `UPDATE invites SET expires_at = now() - interval '1 minute' WHERE id = $1`, id(expiring)); err != nil {
 		t.Fatal(err)
 	}
-	e.signup(http.StatusForbidden, "erin", expiring["token"].(string))
+	e.signup(http.StatusForbidden, "erin", strOf(t, expiring, "token"))
 
 	revoked := admin.expect(http.StatusCreated, "POST", "/api/invites", obj{})
 	admin.expectStatus(http.StatusNoContent, "DELETE", "/api/invites/"+id(revoked), nil)
-	e.signup(http.StatusForbidden, "erin", revoked["token"].(string))
+	e.signup(http.StatusForbidden, "erin", strOf(t, revoked, "token"))
 
 	statuses := map[string]string{}
 	for _, inv := range admin.expectList(http.StatusOK, "GET", "/api/invites", nil) {
-		statuses[id(inv)] = inv["status"].(string)
+		statuses[id(inv)] = strOf(t, inv, "status")
 		if inv["token"] != nil {
 			t.Fatal("the list must not expose tokens")
 		}
@@ -124,7 +124,7 @@ func TestInviteInfoIsPublic(t *testing.T) {
 	anonymous := e.newClient()
 
 	invite := admin.expect(http.StatusCreated, "POST", "/api/invites", obj{"team_id": id(team)})
-	info := anonymous.expect(http.StatusOK, "GET", "/api/invites/"+invite["token"].(string), nil)
+	info := anonymous.expect(http.StatusOK, "GET", "/api/invites/"+strOf(t, invite, "token"), nil)
 	if info["valid"] != true || info["team_name"] != "Platform" {
 		t.Fatalf("info: %v", info)
 	}
@@ -132,7 +132,7 @@ func TestInviteInfoIsPublic(t *testing.T) {
 		t.Fatalf("unknown token: %v", info)
 	}
 	admin.expectStatus(http.StatusNoContent, "DELETE", "/api/invites/"+id(invite), nil)
-	if info := anonymous.expect(http.StatusOK, "GET", "/api/invites/"+invite["token"].(string), nil); info["valid"] != false || info["team_name"] != nil {
+	if info := anonymous.expect(http.StatusOK, "GET", "/api/invites/"+strOf(t, invite, "token"), nil); info["valid"] != false || info["team_name"] != nil {
 		t.Fatalf("revoked token must not leak the team: %v", info)
 	}
 }
@@ -148,7 +148,7 @@ func TestInviteAddsNewUserToTeam(t *testing.T) {
 	if invite["team_name"] != "Platform" {
 		t.Fatalf("invite: %v", invite)
 	}
-	bob := e.signup(http.StatusCreated, "bob", invite["token"].(string))
+	bob := e.signup(http.StatusCreated, "bob", strOf(t, invite, "token"))
 
 	teams := bob.expectList(http.StatusOK, "GET", "/api/teams", nil)
 	if len(teams) != 1 || teams[0]["name"] != "Platform" || teams[0]["my_role"] != "member" {

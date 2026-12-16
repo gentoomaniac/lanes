@@ -22,9 +22,9 @@ func TestNewNotificationsArriveOnEveryStreamOfTheRecipient(t *testing.T) {
 	f.owner.expect(http.StatusCreated, "POST", "/api/cards/"+card+"/comments", obj{"body": "hello"})
 	for _, stream := range []*eventStream{tabOne, tabTwo} {
 		frame := stream.next()
-		entry := frame["notification"].(obj)
+		entry := objOf(t, frame, "notification")
 		if frame["unread"] != before+1 || entry["kind"] != "comment_added" || entry["is_read"] != false ||
-			entry["card"].(obj)["title"] != "live" || entry["actor"].(obj)["name"] != "owner" {
+			objOf(t, entry, "card")["title"] != "live" || objOf(t, entry, "actor")["name"] != "owner" {
 			t.Fatalf("frame: %v", frame)
 		}
 	}
@@ -48,9 +48,9 @@ func TestChatMentionArrivesAsNotificationFrame(t *testing.T) {
 
 	channel := f.owner.channelNamed("Work")
 	f.owner.say(channel, "ping @user:"+bob.id)
-	entry := stream.next()["notification"].(obj)
+	entry := objOf(t, stream.next(), "notification")
 	if entry["kind"] != "chat_mentioned" || entry["reason"] != "mention" || entry["channel_id"] != channel ||
-		entry["board"].(obj)["title"] != "Work" {
+		objOf(t, entry, "board")["title"] != "Work" {
 		t.Fatalf("mention: %v", entry)
 	}
 }

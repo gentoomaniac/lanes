@@ -71,7 +71,7 @@ func newPreviewFixture(t *testing.T, options ...envOption) previewFixture {
 }
 
 func (f previewFixture) previews(cardID string) []any {
-	return f.owner.expect(http.StatusOK, "GET", "/api/cards/"+cardID, nil)["link_previews"].([]any)
+	return listOf(f.e.t, f.owner.expect(http.StatusOK, "GET", "/api/cards/"+cardID, nil), "link_previews")
 }
 
 // waitForPreviews polls the card until it has n previews.
@@ -118,7 +118,7 @@ func TestLinkPreviewsOfTitleAndDescription(t *testing.T) {
 
 	// The board shows the first preview on the card front.
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	front := view["cards"].([]any)[0].(obj)["link_preview"].(obj)
+	front := objOf(t, objsOf(t, view, "cards")[0], "link_preview")
 	if front["title"] != "Page /title" {
 		t.Errorf("card front preview: %v", front)
 	}
@@ -128,7 +128,7 @@ func TestLinkPreviewsOfTitleAndDescription(t *testing.T) {
 	})
 	var titles []string
 	for _, preview := range f.waitForPreviews(cardID, 3) {
-		titles = append(titles, preview.(obj)["title"].(string))
+		titles = append(titles, strOf(t, preview.(obj), "title"))
 	}
 	if !slices.Equal(titles, []string{"Page /title", "Page /one", "Page /two"}) {
 		t.Errorf("previews: %v", titles)
@@ -178,7 +178,7 @@ func TestLinkPreviewImagesFollowCardAccess(t *testing.T) {
 	if resp, _ := anonymous.fetch(imagePath(cardID, address, "image")); resp.StatusCode != http.StatusOK {
 		t.Errorf("logged out, world board: %d", resp.StatusCode)
 	}
-	if previews := anonymous.expect(http.StatusOK, "GET", "/api/cards/"+cardID, nil)["link_previews"].([]any); len(previews) != 1 {
+	if previews := listOf(t, anonymous.expect(http.StatusOK, "GET", "/api/cards/"+cardID, nil), "link_previews"); len(previews) != 1 {
 		t.Errorf("logged-out previews: %v", previews)
 	}
 
@@ -262,7 +262,7 @@ func TestLinkPreviewsCanBeTurnedOff(t *testing.T) {
 		t.Errorf("detail still has previews: %v", got)
 	}
 	view := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)
-	if front := view["cards"].([]any)[0].(obj)["link_preview"]; front != nil {
+	if front := objsOf(t, view, "cards")[0]["link_preview"]; front != nil {
 		t.Errorf("card front still has a preview: %v", front)
 	}
 	if resp, _ := f.owner.fetch(imagePath(cardID, f.site.URL+"/before", "image")); resp.StatusCode != http.StatusNotFound {
@@ -414,13 +414,13 @@ func TestTitleOnlyLinksAreMarked(t *testing.T) {
 	address := f.site.URL + "/marked"
 	cardID := f.addCard(f.todo, address)
 	f.waitForPreviews(cardID, 1)
-	front := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any)[0].(obj)["link_preview"].(obj)
+	front := objOf(t, objsOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "cards")[0], "link_preview")
 	if front["is_title"] != true {
 		t.Errorf("a title that is only the address: %v", front)
 	}
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+cardID, obj{"title": "Read", "description": address})
 	f.waitForPreviews(cardID, 1)
-	front = f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["cards"].([]any)[0].(obj)["link_preview"].(obj)
+	front = objOf(t, objsOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "cards")[0], "link_preview")
 	if front["is_title"] != false {
 		t.Errorf("an address in the description: %v", front)
 	}

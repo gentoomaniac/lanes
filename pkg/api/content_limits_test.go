@@ -127,7 +127,7 @@ func TestBoardsAndCardsHaveBudgets(t *testing.T) {
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+second, obj{"archived": true})
 	f.owner.expect(http.StatusOK, "POST", "/api/cards/"+hidden+"/move", obj{"list_id": f.done, "index": 0})
 
-	labels := f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["labels"].([]any)
+	labels := listOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "labels")
 	f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+first+"/labels/"+id(labels[0].(obj)), nil)
 	f.owner.expect(http.StatusBadRequest, "PUT", "/api/cards/"+first+"/labels/"+id(labels[1].(obj)), nil)
 	f.owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+first+"/labels/"+id(labels[0].(obj)), nil) // again: still idempotent

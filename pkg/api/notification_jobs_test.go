@@ -44,7 +44,7 @@ func TestDueSoonNotifiesCardMembersOncePerDueDate(t *testing.T) {
 		t.Fatalf("new notifications after two runs: %v", got)
 	}
 	entry := notificationsOf(bob, "?unread=1")[0]
-	if entry["kind"] != "card_due_soon" || entry["reason"] != "due" || entry["actor"] != nil || entry["card"].(obj)["title"] != "soon" {
+	if entry["kind"] != "card_due_soon" || entry["reason"] != "due" || entry["actor"] != nil || objOf(t, entry, "card")["title"] != "soon" {
 		t.Fatalf("due-soon entry: %v", entry)
 	}
 	// Only the card's members hear about it, not the owner who is merely watching.

@@ -84,18 +84,18 @@ func TestTrelloPreviewSuggestsUsersAndCountsWhatWillBeImported(t *testing.T) {
 	if preview["board_name"] != "Website Relaunch" || preview["is_public"] != true {
 		t.Fatalf("preview %v", preview)
 	}
-	summary := preview["summary"].(obj)
+	summary := objOf(t, preview, "summary")
 	if summary["cards"] != 5.0 || summary["comments"] != 3.0 || summary["lists"] != 4.0 {
 		t.Fatalf("summary %v", summary)
 	}
 	suggestionsOf := map[string]int{}
-	for _, member := range preview["members"].([]any) {
-		suggestionsOf[member.(obj)["id"].(string)] = len(member.(obj)["suggestions"].([]any))
+	for _, member := range objsOf(t, preview, "members") {
+		suggestionsOf[strOf(t, member, "id")] = len(listOf(t, member, "suggestions"))
 	}
 	if suggestionsOf[trelloAda] != 1 || suggestionsOf[trelloBob] != 1 || suggestionsOf[trelloCarol] != 0 {
 		t.Fatalf("suggestions %v: Ada by name, Bob by email, Carol none", suggestionsOf)
 	}
-	if len(preview["warnings"].([]any)) == 0 {
+	if len(listOf(t, preview, "warnings")) == 0 {
 		t.Fatal("the fixture has warnings")
 	}
 	var boards int
@@ -120,13 +120,13 @@ func TestTrelloImportCreatesTheBoardWithEverything(t *testing.T) {
 	}
 
 	view := ada.expect(http.StatusOK, "GET", "/api/boards/"+id(board), nil)
-	if len(view["labels"].([]any)) != 6 || len(view["lists"].([]any)) != 3 || len(view["cards"].([]any)) != 3 {
+	if len(listOf(t, view, "labels")) != 6 || len(listOf(t, view, "lists")) != 3 || len(listOf(t, view, "cards")) != 3 {
 		t.Fatalf("labels, visible lists and visible cards: %d %d %d (archived ones are hidden)",
-			len(view["labels"].([]any)), len(view["lists"].([]any)), len(view["cards"].([]any)))
+			len(listOf(t, view, "labels")), len(listOf(t, view, "lists")), len(listOf(t, view, "cards")))
 	}
 	members := map[string]string{}
-	for _, member := range view["members"].([]any) {
-		members[member.(obj)["user_id"].(string)] = member.(obj)["role"].(string)
+	for _, member := range objsOf(t, view, "members") {
+		members[strOf(t, member, "user_id")] = strOf(t, member, "role")
 	}
 	if members[ada.id] != "owner" || members[bob.id] != "editor" || len(members) != 2 {
 		t.Fatalf("members %v", members)
@@ -134,21 +134,21 @@ func TestTrelloImportCreatesTheBoardWithEverything(t *testing.T) {
 	bob.expect(http.StatusOK, "GET", "/api/boards/"+id(board), nil)
 
 	var launchID string
-	for _, card := range view["cards"].([]any) {
-		if card.(obj)["title"] == "Write launch plan" {
-			launchID = id(card.(obj))
+	for _, card := range objsOf(t, view, "cards") {
+		if card["title"] == "Write launch plan" {
+			launchID = id(card)
 		}
 	}
 	card := ada.expect(http.StatusOK, "GET", "/api/cards/"+launchID, nil)
-	if len(card["checklists"].([]any)) != 2 || len(card["members"].([]any)) != 1 || len(card["labels"].([]any)) != 2 {
+	if len(listOf(t, card, "checklists")) != 2 || len(listOf(t, card, "members")) != 1 || len(listOf(t, card, "labels")) != 2 {
 		t.Fatalf("card %v", card)
 	}
-	comments := card["comments"].([]any)
+	comments := listOf(t, card, "comments")
 	if len(comments) != 2 {
 		t.Fatalf("comments %v", comments)
 	}
 	first := comments[0].(obj)
-	createdAt, _ := time.Parse(time.RFC3339, first["created_at"].(string))
+	createdAt, _ := time.Parse(time.RFC3339, strOf(t, first, "created_at"))
 	if first["user_id"] != ada.id || !createdAt.Equal(time.Date(2026, 1, 3, 9, 15, 0, 0, time.UTC)) ||
 		first["body"] != "*Originally by Carol Unmapped*\n\nCan we launch before the 20th?" {
 		t.Fatalf("comment of an unmapped author: %v", first)
@@ -227,8 +227,8 @@ func TestTrelloImportMapsAnUpperCaseUserID(t *testing.T) {
 	}
 	view := ada.expect(http.StatusOK, "GET", "/api/boards/"+id(board), nil)
 	members := map[string]string{}
-	for _, member := range view["members"].([]any) {
-		members[member.(obj)["user_id"].(string)] = member.(obj)["role"].(string)
+	for _, member := range objsOf(t, view, "members") {
+		members[strOf(t, member, "user_id")] = strOf(t, member, "role")
 	}
 	if members[bob.id] != "editor" {
 		t.Fatalf("members %v: Bob should be mapped", members)
