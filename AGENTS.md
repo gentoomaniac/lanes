@@ -37,9 +37,9 @@ project specifics.
   `gh pr merge --rebase --delete-branch`, then `git fetch github && git merge --ff-only
   github/main` locally and pushes `main` to `origin` (user: "always push to both"). A red PR run
   is fixed on the branch.
-- When `main` moved under an open PR, it is rebased so the tested head is what lands. Never
-  force-push, PR branches included: push the rebased branch under a new name
-  (`claude/<task>-2`), open a new PR and close the old one with a link to it.
+- When `main` moved under an open PR, it is rebased so the tested head is what lands, and the
+  PR branch is force-pushed (`git push --force-with-lease`; user, 2026-12-16: "You are allowed
+  to force push branches"). `main` itself is never force-pushed.
 - Local checks before a PR: `make check` and `make e2e` on the tip. The PR run covers the race
   tests (`go test -race`), so the local race run is only needed when the change is about
   concurrency.
