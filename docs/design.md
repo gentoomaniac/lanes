@@ -722,7 +722,16 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   markers run in a transaction that rechecks the access first. A change that writes rows for the
   actor and another user (adding a member or a card member, a comment or chat message with
   mentions, an import) first locks both FOR KEY SHARE in id order (`inTxLockingUsers`), as
-  `patchUser` takes its locks. **Every write transaction also holds the acting account's row
+  `patchUser` takes its locks. **The session row of a browser request comes right after the
+  user rows**, before teams and boards: `recheckAuthentication` locks it FOR SHARE, or FOR UPDATE
+  when the request changes its own session (sudo, password change; provider re-authentication
+  locks the person's row FOR NO KEY UPDATE first and the session FOR UPDATE in `openSudoWindow`),
+  so two of those cannot deadlock upgrading the lock; `patchUser` (`lockNone`) calls the recheck
+  itself after it locked its users. The routes that establish an identity (login, password reset,
+  the provider callback) run their transaction without an actor (`withoutAuthentication`), so
+  whatever cookie the browser carries is neither locked nor refused. Password reset and logout
+  take user, then session. The cleanup of expired sessions at login skips locked rows and deletes a bounded batch. **Every
+  write transaction also holds the acting account's row
   FOR SHARE** (`inTxWithLocks`, next to `recheckAuthentication`), taken in the same id order.
   It is a lock on a hot row under parallel calls of one account (a bot with many requests), but
   it is what makes a disabling or a deactivation wait for the writes that were already
@@ -856,11 +865,14 @@ contract. Plan, in three steps:
      owner's; admins disable a bot in the Users tab (`PATCH /api/admin/users/{id}`
      `{deactivated}`), which is all they need to stop one. At most 20 bots per owner.
    - **Authentication is checked again in every write.** `runTx` repeats, inside the
-     transaction and with the rows locked `FOR SHARE`, that the account is still active and
-     the API token unrevoked and unexpired (`recheckAuthentication`). A request that was
-     authenticated and is still sending its body when the bot is disabled, the token revoked or
-     the person deactivated therefore fails with 401 instead of writing: the change that ends
-     the credential either waits for the write to commit or comes first. The own-state writes
+     transaction and with the rows locked `FOR SHARE`, that the account is still active, that
+     it was not forced to change its password since the request began (403), and that the
+     credential is still good: the API token unrevoked and unexpired, or for a browser request
+     the session still there and unexpired (`recheckAuthentication`; the request context keeps
+     the hash of the cookie's secret for that). A request that was authenticated and is still
+     sending its body when the bot is disabled, the token revoked, the person deactivated, or the
+     session ended by logout, expiry or a password reset therefore fails with 401 instead of
+     writing: the change that ends the credential either waits for the write to commit or comes first. The own-state writes
      that used to bypass `runTx` (notification read marks and settings, chat read markers,
      unstar, the connection state of the Trello account import) go through it too, with the call
      to Trello outside the transaction, and a Trello import is queued only after the transaction

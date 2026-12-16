@@ -62,7 +62,7 @@ func (s *Server) enterSudo(w http.ResponseWriter, r *http.Request, me *user) err
 	}
 	var newSecret string
 	var until, expires time.Time
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTx(withSessionWrite(r.Context()), func(tx pgx.Tx) error {
 		var hash string
 		err := tx.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id = $1 AND NOT deactivated FOR SHARE`, me.ID).Scan(&hash)
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -75,6 +75,9 @@ type authResult struct {
 	// tokenID is set when an API token authenticated the request; the session cookie is then
 	// not looked at at all.
 	tokenID string
+	// sessionSecretHash is the hash of the session cookie that authenticated the request, nil
+	// for a token or a logged-out visitor. Write transactions look the session up again with it.
+	sessionSecretHash []byte
 	// scope is the scope of the token: tokenScopeRead or tokenScopeWrite.
 	scope string
 }
@@ -107,8 +110,7 @@ func authOf(ctx context.Context) authResult {
 func (s *Server) authenticate(r *http.Request) (authResult, error) {
 	headers := r.Header.Values("Authorization")
 	if len(headers) == 0 {
-		me, err := s.sessionUser(r)
-		return authResult{user: me}, err
+		return s.sessionAuth(r)
 	}
 	scheme, secret, _ := strings.Cut(headers[0], " ")
 	if len(headers) > 1 || !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(secret, apiTokenPrefix) {

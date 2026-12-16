@@ -251,7 +251,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	}
 	defer release()
 	var failure, failedUserID string
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	err = s.inTx(withoutAuthentication(r.Context()), func(tx pgx.Tx) error {
 		failure, failedUserID = "", ""
 		var passwordHash string
 		var isDeactivated bool
@@ -425,7 +425,11 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	}
 
 	var updated *user
-	err := s.inTxWithLocks(r.Context(), userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
+	ctx := r.Context()
+	if newHash != nil {
+		ctx = withSessionWrite(ctx)
+	}
+	err := s.inTxWithLocks(ctx, userLocks{me.ID: lockNoKeyUpdate}, func(tx pgx.Tx) error {
 		if newHash != nil {
 			if err := s.checkPasswordChange(r, tx, me, body.CurrentPassword, *body.Password); err != nil {
 				return err
@@ -566,20 +570,22 @@ func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, _ *user) er
 	return nil
 }
 
-// sessionUser returns the user of the session cookie, or nil for a logged-out visitor.
-func (s *Server) sessionUser(r *http.Request) (*user, error) {
+// sessionAuth authenticates the session cookie of the request: an empty result for a logged-out
+// visitor.
+func (s *Server) sessionAuth(r *http.Request) (authResult, error) {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return nil, nil
+		return authResult{}, nil
 	}
+	secretHash := hashToken(cookie.Value)
 	u, err := scanUser(s.db.QueryRow(r.Context(),
 		`SELECT `+userColumns+` FROM users
 		 WHERE NOT deactivated AND id = (SELECT user_id FROM sessions WHERE `+secretMatches("$1")+` AND expires_at > now())`,
-		hashToken(cookie.Value)))
+		secretHash))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return authResult{}, nil
 	}
-	return u, err
+	return authResult{user: u, sessionSecretHash: secretHash}, err
 }
 
 // sessionGrace is how long the previous secret of a session still works after sudo mode
@@ -618,6 +624,9 @@ type execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
+// expiredSessionsPerLogin bounds how many expired sessions a login deletes.
+const expiredSessionsPerLogin = 100
+
 // createSession stores a new session for the user and returns its secret and expiry.
 func createSession(ctx context.Context, db execer, userID string) (token string, expires time.Time, err error) {
 	token, err = newToken()
@@ -625,7 +634,9 @@ func createSession(ctx context.Context, db execer, userID string) (token string,
 		return "", time.Time{}, err
 	}
 	expires = time.Now().Add(sessionTTL)
-	if _, err := db.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
+	// A bounded batch that skips sessions a request holds locked, so a login never waits for one.
+	if _, err := db.Exec(ctx, `DELETE FROM sessions WHERE token_hash IN
+		(SELECT token_hash FROM sessions WHERE expires_at < now() LIMIT $1 FOR UPDATE SKIP LOCKED)`, expiredSessionsPerLogin); err != nil {
 		return "", time.Time{}, err
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,

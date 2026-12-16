@@ -105,28 +105,61 @@ func recordAccess(ctx context.Context, check accessCheck) {
 	}
 }
 
+// withoutAuthentication runs a transaction of a route that establishes who someone is (login, a
+// password reset, the provider callback) with no actor, whatever cookie the browser carries: the
+// recheck would lock a session that is about to end or be replaced, against the lock order (user,
+// then session), and refuse the request because an old cookie expired.
+func withoutAuthentication(ctx context.Context) context.Context {
+	return context.WithValue(ctx, authContextKey{}, authResult{})
+}
+
+type sessionWriteKey struct{}
+
+// withSessionWrite marks the transaction of a request that changes its own session row (sudo, a
+// password change): recheckAuthentication then locks the session FOR UPDATE at once. Two such
+// requests of one session would otherwise both hold FOR SHARE and deadlock upgrading it.
+func withSessionWrite(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sessionWriteKey{}, true)
+}
+
 // recheckAuthentication repeats in the transaction what authenticate checked before the body was
-// read: the account is still active and an API token still valid. runTx holds the account's row
-// FOR SHARE and the token row is locked here, so a disabled bot, a deactivated person or a revoked
-// token cannot slip through a request that was already on its way: the change that ends the
-// credential either waits for us or comes first.
+// read: the account is still active and not newly forced to change its password, and the session
+// or API token that proved the request is still valid. runTx holds the account's row FOR SHARE
+// and the session or token row is locked here, so a disabled bot, a deactivated person, a logout,
+// a password reset or a revoked token cannot slip through a request that was already on its way:
+// the change that ends the credential either waits for us or comes first.
 func recheckAuthentication(ctx context.Context, tx pgx.Tx) error {
 	auth := authOf(ctx)
 	if auth.user == nil {
 		return nil
 	}
-	var isActive bool
-	err := tx.QueryRow(ctx, `SELECT NOT deactivated FROM users WHERE id = $1`, auth.user.ID).Scan(&isActive)
+	var isActive, mustChangePassword bool
+	err := tx.QueryRow(ctx, `SELECT NOT deactivated, must_change_password FROM users WHERE id = $1`, auth.user.ID).
+		Scan(&isActive, &mustChangePassword)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isActive) {
 		return errUnauthorized
 	}
-	if err != nil || !auth.usesToken() {
+	if err != nil {
 		return err
 	}
-	var tokenID string
-	err = tx.QueryRow(ctx,
-		`SELECT id FROM api_tokens WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) FOR SHARE`,
-		auth.tokenID).Scan(&tokenID)
+	// authenticate let a user who was due to change the password call only the routes allowed
+	// meanwhile; one who became due since has no such route to be on, so every write is refused.
+	if mustChangePassword && !auth.user.MustChangePassword {
+		return newError(http.StatusForbidden, errPasswordChangeRequired)
+	}
+	if auth.usesToken() {
+		err = tx.QueryRow(ctx,
+			`SELECT id FROM api_tokens WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) FOR SHARE`,
+			auth.tokenID).Scan(new(string))
+	} else {
+		lock := "FOR SHARE"
+		if isSessionWrite, _ := ctx.Value(sessionWriteKey{}).(bool); isSessionWrite {
+			lock = "FOR UPDATE"
+		}
+		err = tx.QueryRow(ctx,
+			`SELECT token_hash FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now() `+lock,
+			auth.sessionSecretHash, auth.user.ID).Scan(new([]byte))
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errUnauthorized
 	}

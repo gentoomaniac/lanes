@@ -216,13 +216,14 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			return pgx.ErrNoRows
 		}
 		// The admin check at the top ran before the body was read and may be outdated: an admin who
-		// was demoted or deactivated meanwhile (and so lost the session) must not go on.
-		hasLiveSession, err := hasSession(r, tx, me.ID)
-		if err != nil {
-			return err
-		}
-		if !slices.Contains(activeAdmins, me.ID) || !hasLiveSession {
+		// was demoted or deactivated meanwhile, or whose session ended, must not go on. The
+		// session is locked only now, after the user rows: runTx leaves the recheck to this
+		// transaction because of lockNone.
+		if !slices.Contains(activeAdmins, me.ID) {
 			return errForbidden
+		}
+		if err := recheckAuthentication(r.Context(), tx); err != nil {
+			return err
 		}
 		// A bot has no password and is never an instance admin; an admin can only disable it.
 		if isBot && (newHash != nil || (body.IsAdmin != nil && *body.IsAdmin)) {
