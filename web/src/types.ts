@@ -24,6 +24,8 @@ export interface User {
   use_board_themes: boolean;
   /** Off: boards show the plain page background instead of their colour or photo. */
   show_board_backgrounds: boolean;
+  /** The user wants link previews on cards; false hides them (and their pictures are not requested). */
+  show_link_previews: boolean;
   is_admin: boolean;
   /** A bot account: it only exists for API tokens and cannot log in. */
   is_bot: boolean;
@@ -106,6 +108,8 @@ export interface Board {
   is_template: boolean;
   /** The board shows its archived cards and lists as a last lane. */
   show_archive_lane: boolean;
+  /** The board's cards get link previews. */
+  link_previews_enabled: boolean;
   /** Who sees the board's recorded changes besides the owner, who always does. */
   activity_visibility: ActivityVisibility;
   created_at: string;

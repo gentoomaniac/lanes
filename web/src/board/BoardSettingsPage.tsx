@@ -9,6 +9,7 @@ import { ActivitySection } from "./settings/ActivitySection";
 import { ArchiveSection } from "./settings/ArchiveSection";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import { DangerSection } from "./settings/DangerSection";
+import { LinkPreviewsSection } from "./settings/LinkPreviewsSection";
 import { OwnerSection } from "./settings/OwnerSection";
 import { PeopleSection, TeamsSection } from "./settings/PeopleSection";
 import "./board-settings.css";
@@ -50,6 +51,7 @@ export function BoardSettingsPage() {
           },
         ]
       : []),
+    ...(canEdit ? [{ slug: "link-previews", label: "Link previews", content: <LinkPreviewsSection /> }] : []),
     { slug: "archive", label: "Archive", content: <ArchiveSection /> },
     { slug: "activity", label: "Activity", content: <ActivitySection /> },
     { slug: "danger", label: "Danger zone", content: <DangerSection /> },

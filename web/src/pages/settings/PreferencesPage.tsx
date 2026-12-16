@@ -14,7 +14,7 @@ const THEMES: { value: Theme; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
-/** Appearance, offline reading and notifications: how the app behaves for this user. */
+/** Appearance, offline reading, link previews and notifications: how the app behaves for this user. */
 export function PreferencesPage() {
   const { user, instanceColorTheme } = useSession();
   const { patchProfile, error, setError } = useProfilePatch();
@@ -77,6 +77,15 @@ export function PreferencesPage() {
           This device saves the boards and cards you open, so that you can read them without a connection, until you log out or after 30 days.
           Anyone who can use this browser profile can read them; leave it off on a shared computer.
         </p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Link previews</legend>
+        <label className="picker-row">
+          <input type="checkbox" checked={user.show_link_previews} onChange={(e) => void patchProfile({ show_link_previews: e.target.checked })} />
+          Show link previews on cards
+        </label>
+        <p className="hint">Cards that link to a web page show its picture, title and site. Turn this off to see none of them; your boards and other people are not affected.</p>
       </fieldset>
 
       <NotificationSettingsSection />

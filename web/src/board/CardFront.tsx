@@ -7,12 +7,14 @@ import type { CardSummary, Reaction } from "../types";
 import { useBoard, useBoardDisplay } from "./BoardContext";
 import { colorValue } from "./colors";
 import { dueState, formatDate } from "./dates";
-import { LinkPreview } from "./LinkPreview";
+import { LinkPreview, useShowsLinkPreviews } from "./LinkPreview";
 import { toReactionCounts } from "./model";
 
 export function CardFront({ card, index }: { card: CardSummary; index: number }) {
   const { view, setView, canEdit, showError } = useBoard();
   const { isFiltering } = useBoardDisplay();
+  const showsLinkPreviews = useShowsLinkPreviews();
+  const linkPreview = showsLinkPreviews ? card.link_preview : null;
   const navigate = useNavigate();
   const { search } = useLocation();
   // The URL query holds the filter, which has to survive opening a card.
@@ -61,7 +63,7 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
           ) : (
             card.cover_color && <div className="card-cover" style={{ background: colorValue(card.cover_color) }} />
           )}
-          {card.link_preview && <LinkPreview cardId={card.id} preview={card.link_preview} variant="compact" />}
+          {linkPreview && <LinkPreview cardId={card.id} preview={linkPreview} variant="compact" />}
           <div className="card-front-body">
             {labels.length > 0 && (
               <div className="label-chips">
@@ -72,7 +74,7 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
                 ))}
               </div>
             )}
-            {!card.link_preview?.is_title && <div className="card-title">{card.title}</div>}
+            {!linkPreview?.is_title && <div className="card-title">{card.title}</div>}
             <div className="card-footer">
               {card.watching && (
                 <span className="badge" title="You are watching this card">

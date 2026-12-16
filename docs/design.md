@@ -2580,7 +2580,7 @@ fetches the pages, so the browser never contacts the third-party site.
   settings) stops fetching and hides every preview and picture; cached rows stay and show again
   when it is turned back on. A host deny list was left out for now.
 - **Board option** (user, 2026-12-16). `boards.link_previews_enabled` (default on, any editor
-  changes it with `PATCH /api/boards/{id}`, a "Link previews" section of the board settings). Off:
+  changes it with `PATCH /api/boards/{id}`, a "Link previews" page of the board settings). Off:
   the PATCH only flips the flag. `liveCardSQL` leaves the board out of every queue, the sweep and
   the pending list, workers drop its queued jobs, and the previews and the picture endpoint
   refuse its cached entries at once (`boardShowsPreviewsSQL`). The sweep, woken by the change
@@ -3706,7 +3706,7 @@ Built; sections of features that do not exist are not offered.
   settings are open and only swaps the lanes and header for the settings page, so edits and live
   changes reach it. One sidebar entry per page, each at `/b/<id>/settings/<page>`: `background`
   (editors), `owner` (owner and visibility, template, transfer), `people` (people and teams),
-  `labels`, `link-types` (editors), `archive`, `activity` and `danger`. A bare `/settings` or a
+  `labels`, `link-types` (editors), `link-previews` (editors), `archive`, `activity` and `danger`. A bare `/settings` or a
   page the role does not have leads to the first one. Readers (a logged-in non-member or a visitor)
   are sent back to the board, as they never had the menu. "Open archive" and "Open activity" go
   back to the board with the side panel open (the panels stay side panels); the archive panel
@@ -3720,7 +3720,7 @@ Built; sections of features that do not exist are not offered.
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
   `/settings/notifications` (the list of everything that concerns me, see "Personal notifications"),
   `/settings/preferences`, labelled "Settings" (appearance, colour theme, offline reading,
-  notifications with the desktop notifications and auto-watch) and `/settings/applications` (API
+  link previews, notifications with the desktop notifications and auto-watch) and `/settings/applications` (API
   tokens, bots, and the Trello connection with Disconnect and a link to the import page). The
   components of the old dialog moved unchanged (the Trello section of Applications is new); `useProfilePatch` is the profile save they share.
   The activity list only shows boards the user can still read and only what the board's activity
