@@ -1,4 +1,11 @@
+import { useSession } from "../session";
 import type { LinkPreview as LinkPreviewData } from "../types";
+
+/** Whether this user wants to see link previews; a logged-out visitor of a world board does. */
+export function useShowsLinkPreviews(): boolean {
+  const { user } = useSession();
+  return user?.show_link_previews !== false;
+}
 
 /**
  * A linked page: its picture, title and site. "compact" is for the card front (plain, the card
