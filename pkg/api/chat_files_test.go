@@ -179,20 +179,21 @@ func TestChatMessagesHoldTenFilesAndEditsAddOrRemoveFiles(t *testing.T) {
 	if got := stream.next(); got["type"] != "message.updated" || got["message_id"] != id(message) {
 		t.Errorf("removing a file sent %v", got)
 	}
-	if got := len(filesOf(t, f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(message), nil))); got != 9 {
-		t.Errorf("%d files after removing one", got)
+	if got := len(filesOf(t, f.ada.expect(http.StatusOK, "GET", "/api/chat/messages/"+id(message), nil))); got != 10 {
+		t.Errorf("%d files after removing one, want 9 and the placeholder of the removed one", got)
 	}
 	// Editing the text keeps the files, and an edit can add the one that was refused.
 	edited := f.bob.expect(http.StatusOK, "PATCH", "/api/chat/messages/"+id(message), obj{"body": "nine", "file_ids": []string{extra}})
-	if got := len(filesOf(t, edited)); got != 10 {
-		t.Errorf("edited message has %d files, want 10", got)
+	if got := len(filesOf(t, edited)); got != 11 {
+		t.Errorf("edited message has %d files, want 10 and a placeholder", got)
 	}
 	// Only the author removes a file, and only while they may write.
 	f.ada.expect(http.StatusNotFound, "DELETE", "/api/chat/files/"+drafts[1], nil)
 	f.bob.expectStatus(http.StatusNoContent, "DELETE", "/api/chat/files/"+drafts[1], nil)
 
-	// A message without text keeps its last file.
+	// A message without text keeps its last file as a placeholder, which cannot go as well.
 	bare := f.bob.sayWithFiles(f.teamChannel, "", f.bob.uploadChatFile(f.teamChannel))
+	f.bob.expectStatus(http.StatusNoContent, "DELETE", "/api/chat/files/"+id(filesOf(t, bare)[0].(obj)), nil)
 	f.bob.expect(http.StatusBadRequest, "DELETE", "/api/chat/files/"+id(filesOf(t, bare)[0].(obj)), nil)
 	f.bob.expect(http.StatusBadRequest, "PATCH", "/api/chat/messages/"+id(bare), obj{"body": ""})
 }

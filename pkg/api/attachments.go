@@ -301,7 +301,9 @@ func (s *Server) serveStoredFile(w http.ResponseWriter, r *http.Request, id, fil
 }
 
 // deleteAttachment is allowed for every editor, not only the uploader, except for the files of
-// comments and drafts: those only their author can delete, like the comment itself.
+// comments and drafts: those only their author can delete, like the comment itself. The file
+// stays as a placeholder (see tombstoneFile); deleting the placeholder, or a draft, removes the
+// row.
 func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *user) error {
 	attachmentID, err := pathID(r, "id")
 	if err != nil {
@@ -328,9 +330,20 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 	}
 	var keys []string
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		var err error
-		keys, err = deleteAttachmentRows(r.Context(), tx, `id = $1`, attachmentID)
+		var isDraft, isTombstone bool
+		err := tx.QueryRow(r.Context(), `SELECT is_draft, deleted_at IS NOT NULL FROM attachments WHERE id = $1 FOR UPDATE`, attachmentID).Scan(&isDraft, &isTombstone)
 		if err != nil {
+			return err
+		}
+		if isDraft || isTombstone {
+			keys, err = deleteAttachmentRows(r.Context(), tx, `id = $1`, attachmentID)
+		} else {
+			keys, err = tombstoneFile(r.Context(), tx, "attachments", `id = $1`, attachmentID)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE cards SET cover_attachment_id = NULL WHERE cover_attachment_id = $1`, attachmentID); err != nil {
 			return err
 		}
 		return notify(r, tx, event{BoardID: boardID, Type: eventCardDetail, CardID: cardID})

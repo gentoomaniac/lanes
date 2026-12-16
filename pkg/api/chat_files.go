@@ -116,8 +116,9 @@ func (s *Server) downloadChatFile(w http.ResponseWriter, r *http.Request, me *us
 	return s.serveStoredFile(w, r, fileID, row.filename, row.contentType, *row.key, false)
 }
 
-// deleteChatFile removes the uploader's draft, or a file of their own message. A message that
-// has no text keeps at least one file: deleting the message is how it goes away. With
+// deleteChatFile removes the uploader's draft, or a file of their own message, which stays as a
+// placeholder (see tombstoneFile); deleting the placeholder removes it for good. A message that
+// has no text keeps at least one file or placeholder: deleting the message is how it goes away. With
 // ?draft=true it removes only a draft and answers 204 whether or not there was one, which is
 // what a composer cleaning up after itself uses: it may not know that its message was created
 // (the response got lost) and must never take a published file away.
@@ -150,7 +151,8 @@ func (s *Server) deleteChatFile(w http.ResponseWriter, r *http.Request, me *user
 		// A draft may have been taken by a message since it was read above. The message is locked
 		// before the file, like the edit and the deletion of the message lock them.
 		var messageID *string
-		if err := tx.QueryRow(r.Context(), `SELECT message_id FROM chat_files WHERE id = $1`, fileID).Scan(&messageID); err != nil {
+		var isTombstone bool
+		if err := tx.QueryRow(r.Context(), `SELECT message_id, deleted_at IS NOT NULL FROM chat_files WHERE id = $1`, fileID).Scan(&messageID, &isTombstone); err != nil {
 			return err
 		}
 		var parentID *string
@@ -166,15 +168,20 @@ func (s *Server) deleteChatFile(w http.ResponseWriter, r *http.Request, me *user
 			if err != nil {
 				return err
 			}
-			if body == "" && remaining == 0 {
+			if isTombstone && body == "" && remaining == 0 {
 				return badRequest("a message without text needs a file; delete the message instead")
 			}
 		}
 		var err error
-		if keys, err = deleteChatFileRows(r.Context(), tx, `id = $1 AND message_id IS NOT DISTINCT FROM $2`, fileID, messageID); err != nil {
+		if messageID != nil && !isTombstone {
+			keys, err = tombstoneFile(r.Context(), tx, "chat_files", `id = $1 AND message_id = $2`, fileID, *messageID)
+		} else {
+			keys, err = deleteChatFileRows(r.Context(), tx, `id = $1 AND message_id IS NOT DISTINCT FROM $2`, fileID, messageID)
+		}
+		if err != nil {
 			return err
 		}
-		if len(keys) == 0 {
+		if len(keys) == 0 && !isTombstone {
 			return errNotFound
 		}
 		if messageID == nil {
@@ -230,7 +237,7 @@ func claimChatFiles(ctx context.Context, tx pgx.Tx, messageID, channelID, author
 		return invalid
 	}
 	var total int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM chat_files WHERE message_id = $1`, messageID).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM chat_files WHERE message_id = $1 AND deleted_at IS NULL`, messageID).Scan(&total); err != nil {
 		return err
 	}
 	if total > maxChatFilesPerMessage {

@@ -181,8 +181,13 @@ func TestCommentFilesFollowTheCommentRules(t *testing.T) {
 	if got := storedFiles(f.e); got != 0 {
 		t.Errorf("deleting a comment file left %d files", got)
 	}
-	if got := listOf(t, f.bob.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID+"/comments", nil), "comments"); len(got) != 1 || len(listOf(t, got[0].(obj), "attachments")) != 0 {
-		t.Errorf("the comment after deleting its file: %v", got)
+	// The comment keeps a placeholder where the file was.
+	comments := listOf(t, f.bob.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID+"/comments", nil), "comments")
+	if len(comments) != 1 {
+		t.Fatalf("the comments after deleting a file: %v", comments)
+	}
+	if files := listOf(t, comments[0].(obj), "attachments"); len(files) != 1 || files[0].(obj)["is_deleted"] != true {
+		t.Errorf("the comment after deleting its file: %v", files)
 	}
 
 	// Deleting the comment deletes its files, rows and stored files.
