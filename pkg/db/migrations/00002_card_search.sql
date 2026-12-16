@@ -7,3 +7,4 @@ CREATE INDEX cards_description_trgm_idx ON cards USING gin (description gin_trgm
 
 -- +goose Down
 DROP INDEX cards_description_trgm_idx, cards_title_trgm_idx;
+DROP EXTENSION pg_trgm;
