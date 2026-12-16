@@ -100,7 +100,7 @@ func (f *fakeTrello) config() config.Config {
 // newTrelloState asks for the single-use value that goes through Trello's authorize page.
 func (c *client) newTrelloState() string {
 	c.t.Helper()
-	return c.expect(http.StatusOK, "POST", "/api/import/trello/connect-state", nil)["state"].(string)
+	return strOf(c.t, c.expect(http.StatusOK, "POST", "/api/import/trello/connect-state", nil), "state")
 }
 
 // connectTrello connects like the authorize flow does: a fresh state, then the token.

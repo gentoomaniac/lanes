@@ -11,7 +11,7 @@ func quotaFile() []byte { return bytes.Repeat([]byte("a"), 600<<10) }
 
 func storageOf(c *client) (usedBytes, limitMB float64) {
 	me := c.expect(http.StatusOK, "GET", "/api/me", nil)
-	return me["storage_used_bytes"].(float64), me["storage_limit_mb"].(float64)
+	return numOf(c.t, me, "storage_used_bytes"), numOf(c.t, me, "storage_limit_mb")
 }
 
 func TestStorageIsUnlimitedByDefault(t *testing.T) {

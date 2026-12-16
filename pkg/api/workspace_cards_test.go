@@ -14,8 +14,8 @@ const workspaceCardsPath = "/api/me/cards"
 func workspaceTitles(c *client, query string) []string {
 	c.t.Helper()
 	titles := []string{}
-	for _, card := range c.expect(http.StatusOK, "GET", workspaceCardsPath+query, nil)["cards"].([]any) {
-		titles = append(titles, card.(obj)["title"].(string))
+	for _, card := range objsOf(c.t, c.expect(http.StatusOK, "GET", workspaceCardsPath+query, nil), "cards") {
+		titles = append(titles, strOf(c.t, card, "title"))
 	}
 	return titles
 }
@@ -47,17 +47,17 @@ func TestWorkspaceCardsListOpenCardsOfMyBoardsDueFirst(t *testing.T) {
 		t.Errorf("a viewer without cards sees assigned %v", got)
 	}
 
-	first := editor.expect(http.StatusOK, "GET", workspaceCardsPath, nil)["cards"].([]any)[0].(obj)
+	first := objsOf(t, editor.expect(http.StatusOK, "GET", workspaceCardsPath, nil), "cards")[0]
 	if first["board_title"] != "Work" || first["list_title"] != "To do" || first["due_at"] == nil || first["can_edit"] != true {
 		t.Errorf("a card names its board, list and due date and says the editor may edit: %v", first)
 	}
-	if members := first["members"].([]any); len(members) != 1 || members[0].(obj)["name"] != "editor" {
+	if members := listOf(t, first, "members"); len(members) != 1 || members[0].(obj)["name"] != "editor" {
 		t.Errorf("a card lists its members: %v", first["members"])
 	}
 	if labels, ok := first["labels"].([]any); !ok || len(labels) != 0 {
 		t.Errorf("a card without labels has an empty list: %v", first["labels"])
 	}
-	viewed := viewer.expect(http.StatusOK, "GET", workspaceCardsPath, nil)["cards"].([]any)[0].(obj)
+	viewed := objsOf(t, viewer.expect(http.StatusOK, "GET", workspaceCardsPath, nil), "cards")[0]
 	if viewed["can_edit"] != false {
 		t.Errorf("a viewer may not edit: %v", viewed)
 	}
@@ -188,12 +188,12 @@ func TestWorkspaceCardsAreCutAtTheLimit(t *testing.T) {
 		f.addCard(f.todo, title)
 	}
 	page := f.owner.expect(http.StatusOK, "GET", workspaceCardsPath, nil)
-	if got := len(page["cards"].([]any)); got != 2 || page["truncated"] != true {
+	if got := len(listOf(t, page, "cards")); got != 2 || page["truncated"] != true {
 		t.Errorf("%d cards, truncated %v; want 2 and true", got, page["truncated"])
 	}
 	f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"title": "Work"})
 	page = f.owner.expect(http.StatusOK, "GET", workspaceCardsPath+"?scope=personal&assigned=true", nil)
-	if len(page["cards"].([]any)) != 0 || page["truncated"] != false {
+	if len(listOf(t, page, "cards")) != 0 || page["truncated"] != false {
 		t.Errorf("a query below the limit is not truncated: %v", page)
 	}
 }

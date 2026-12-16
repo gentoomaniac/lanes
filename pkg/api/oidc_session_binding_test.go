@@ -57,7 +57,7 @@ func TestPendingReauthenticationDoesNotOpenALaterSession(t *testing.T) {
 	alice.expectStatus(http.StatusNoContent, "POST", "/api/auth/logout", nil)
 	alice.expect(http.StatusOK, "POST", "/api/auth/login", obj{"email": "alice@example.com", "password": alice.password})
 
-	location := e.callback(t, alice, e.authorize(t, alice, out["url"].(string), loginOptions{}))
+	location := e.callback(t, alice, e.authorize(t, alice, strOf(t, out, "url"), loginOptions{}))
 	if !strings.Contains(location, "oidc_error=") {
 		t.Errorf("the callback of a re-authentication started in an ended session redirected to %q", location)
 	}

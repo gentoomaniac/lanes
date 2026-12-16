@@ -63,7 +63,7 @@ const smallFileContent = "hello"
 
 func serveBoard(t *testing.T, fake *fakeTrello, board obj, elsewhere string) {
 	t.Helper()
-	fake.handle("/1/boards/"+board["id"].(string), func(w http.ResponseWriter, r *http.Request) { writeFakeJSON(w, board) })
+	fake.handle("/1/boards/"+strOf(t, board, "id"), func(w http.ResponseWriter, r *http.Request) { writeFakeJSON(w, board) })
 	download := "/1/cards/" + cardOneID + "/attachments/"
 	fake.handle(download+smallFileID+"/download/notes.txt", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, smallFileContent) })
 	fake.handle(download+liarFileID+"/download/liar.bin", func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +111,7 @@ func TestAccountImportOfSeveralBoardsWithMappingAndFiles(t *testing.T) {
 	if view["status"] != "done" || view["boards_done"] != 2.0 || view["cards_done"] != 2.0 {
 		t.Fatalf("finished import: %v", view)
 	}
-	boards := view["boards"].([]any)
+	boards := listOf(t, view, "boards")
 	personal, team := boards[0].(obj), boards[1].(obj)
 	if personal["state"] != "done" || personal["board_id"] == nil || personal["name"] != "Personal board" || personal["files"] != 1.0 {
 		t.Fatalf("personal board: %v", personal)
@@ -135,8 +135,8 @@ func TestAccountImportOfSeveralBoardsWithMappingAndFiles(t *testing.T) {
 	}
 
 	// Everything else stays a link: over the limit, announced wrongly, redirected away, a plain link.
-	card := ada.expect(http.StatusOK, "GET", "/api/boards/"+personal["board_id"].(string), nil)["cards"].([]any)[0].(obj)
-	description := ada.expect(http.StatusOK, "GET", "/api/cards/"+id(card), nil)["description"].(string)
+	card := objsOf(t, ada.expect(http.StatusOK, "GET", "/api/boards/"+strOf(t, personal, "board_id"), nil), "cards")[0]
+	description := strOf(t, ada.expect(http.StatusOK, "GET", "/api/cards/"+id(card), nil), "description")
 	for _, listed := range []string{"huge.bin", "liar.bin", "redirect.bin", "Website"} {
 		if !strings.Contains(description, listed) {
 			t.Errorf("%s should stay a link in the description: %s", listed, description)
@@ -195,7 +195,7 @@ func TestAccountImportOneFailingBoardDoesNotStopTheOthers(t *testing.T) {
 		"boards": []obj{{"trello_id": fakeBoardOne}, {"trello_id": fakeBoardTwo}},
 	})
 	view := waitForImport(t, ada)
-	boards := view["boards"].([]any)
+	boards := listOf(t, view, "boards")
 	if view["status"] != "done_with_errors" || boards[0].(obj)["state"] != "failed" || boards[0].(obj)["error"] == "" || boards[1].(obj)["state"] != "done" {
 		t.Fatalf("import: %v", view)
 	}
@@ -302,7 +302,7 @@ func TestImportsLeftByARestartAreFailedWithAMessage(t *testing.T) {
 
 	for _, user := range []*client{ada, bob} {
 		view := user.expect(http.StatusOK, "GET", "/api/import/trello/imports/latest", nil)
-		if view["status"] != "failed" || !strings.Contains(view["error"].(string), "interrupted by a server restart") {
+		if view["status"] != "failed" || !strings.Contains(strOf(t, view, "error"), "interrupted by a server restart") {
 			t.Errorf("%s: interrupted import: %v", user.id, view)
 		}
 	}

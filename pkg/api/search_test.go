@@ -13,7 +13,7 @@ func (c *client) search(q string) []string {
 	c.t.Helper()
 	titles := []string{}
 	for _, found := range c.expectList(http.StatusOK, "GET", "/api/search?q="+url.QueryEscape(q), nil) {
-		titles = append(titles, found["title"].(string))
+		titles = append(titles, strOf(c.t, found, "title"))
 	}
 	slices.Sort(titles)
 	return titles
@@ -24,7 +24,7 @@ func (c *client) searchPublic(q string) []string {
 	c.t.Helper()
 	titles := []string{}
 	for _, found := range c.expectList(http.StatusOK, "GET", "/api/search?include_public=true&q="+url.QueryEscape(q), nil) {
-		titles = append(titles, found["title"].(string))
+		titles = append(titles, strOf(c.t, found, "title"))
 	}
 	slices.Sort(titles)
 	return titles
@@ -125,7 +125,7 @@ func TestSearchMatchesTitleAndDescriptionAndSkipsArchivedCards(t *testing.T) {
 		t.Fatalf("fix: %v", found)
 	}
 	result := found[0]
-	labels := result["labels"].([]any)
+	labels := listOf(t, result, "labels")
 	if result["board_title"] != "Work" || result["list_title"] != "To do" || result["board_id"] != f.boardID ||
 		len(labels) != 1 || labels[0].(obj)["name"] != "Bug" {
 		t.Errorf("result details: %v", result)

@@ -32,8 +32,8 @@ func reactionSummary(t *testing.T, groups any) string {
 	for _, g := range groups.([]any) {
 		group := g.(obj)
 		var names []string
-		for _, u := range group["users"].([]any) {
-			names = append(names, u.(obj)["name"].(string))
+		for _, u := range objsOf(t, group, "users") {
+			names = append(names, strOf(t, u, "name"))
 		}
 		part := fmt.Sprintf("%s %v (%s)", group["emoji"], group["count"], strings.Join(names, ","))
 		if group["mine"] == true {
@@ -133,7 +133,7 @@ func TestReactionsAreShownWithTheItems(t *testing.T) {
 	if got := reactionSummary(t, card["reactions"]); got != "🎉 2 (ada,eve)" {
 		t.Errorf("card: %s", got)
 	}
-	comments := card["comments"].([]any)
+	comments := listOf(t, card, "comments")
 	if got := reactionSummary(t, comments[0].(obj)["reactions"]); got != "👍 1 (ada)" {
 		t.Errorf("comment in card: %s", got)
 	}
@@ -141,13 +141,13 @@ func TestReactionsAreShownWithTheItems(t *testing.T) {
 		t.Errorf("own card view: %v", got["reactions"])
 	}
 	page := f.vic.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID+"/comments", nil)
-	if got := reactionSummary(t, page["comments"].([]any)[0].(obj)["reactions"]); got != "👍 1 (ada)" {
+	if got := reactionSummary(t, objsOf(t, page, "comments")[0]["reactions"]); got != "👍 1 (ada)" {
 		t.Errorf("comment list: %s", got)
 	}
 	activity := f.vic.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID+"/activity", nil)
-	for _, item := range activity["items"].([]any) {
-		reactions := item.(obj)["reactions"]
-		switch item.(obj)["kind"] {
+	for _, item := range objsOf(t, activity, "items") {
+		reactions := item["reactions"]
+		switch item["kind"] {
 		case "comment":
 			if got := reactionSummary(t, reactions); got != "👍 1 (ada)" {
 				t.Errorf("comment in activity: %s", got)
@@ -159,11 +159,11 @@ func TestReactionsAreShownWithTheItems(t *testing.T) {
 		}
 	}
 	messages := f.vic.expect(http.StatusOK, "GET", "/api/chat/channels/"+f.boardChannel+"/messages", nil)
-	if got := reactionSummary(t, messages["messages"].([]any)[0].(obj)["reactions"]); got != "😀 1 (ada)" {
+	if got := reactionSummary(t, objsOf(t, messages, "messages")[0]["reactions"]); got != "😀 1 (ada)" {
 		t.Errorf("message: %s", got)
 	}
 	replies := f.vic.expect(http.StatusOK, "GET", "/api/chat/messages/"+f.messageID+"/replies", nil)
-	if got := reactionSummary(t, replies["messages"].([]any)[0].(obj)["reactions"]); got != "👀 1 (eve)" {
+	if got := reactionSummary(t, objsOf(t, replies, "messages")[0]["reactions"]); got != "👀 1 (eve)" {
 		t.Errorf("reply: %s", got)
 	}
 	// An item without reactions has an empty list, not null.
@@ -226,7 +226,7 @@ func TestReactionsOnPublicAndInstanceBoards(t *testing.T) {
 		t.Errorf("anonymous: %s", got)
 	}
 	activity := anonymous.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID+"/activity", nil)
-	if got := reactionSummary(t, activity["items"].([]any)[0].(obj)["reactions"]); got != "👍 1 (ada)" {
+	if got := reactionSummary(t, objsOf(t, activity, "items")[0]["reactions"]); got != "👍 1 (ada)" {
 		t.Errorf("anonymous activity: %s", got)
 	}
 	f.zed.expectStatus(http.StatusForbidden, "PUT", reactionPath("cards", f.cardID, "🎉"), nil)
@@ -272,7 +272,7 @@ func TestReactionValidation(t *testing.T) {
 		f.ada.react("PUT", reactionPath("cards", f.cardID, good))
 	}
 	card := f.ada.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID, nil)
-	if got := len(card["reactions"].([]any)); got != 5 {
+	if got := len(listOf(t, card, "reactions")); got != 5 {
 		t.Errorf("%d reactions", got)
 	}
 	var stored int
@@ -328,7 +328,7 @@ func TestReactionsDisappearWithTheirItem(t *testing.T) {
 	f.ada.expectStatus(http.StatusNotFound, "PUT", reactionPath("chat/messages", f.messageID, "👍"), nil)
 	f.ada.expectStatus(http.StatusNotFound, "PUT", reactionPath("comments", f.commentID, "👍"), nil)
 	messages := f.ada.expect(http.StatusOK, "GET", "/api/chat/channels/"+f.boardChannel+"/messages", nil)
-	if got := messages["messages"].([]any)[0].(obj)["reactions"]; len(got.([]any)) != 0 {
+	if got := objsOf(t, messages, "messages")[0]["reactions"]; len(got.([]any)) != 0 {
 		t.Errorf("deleted message shows %v", got)
 	}
 	f.ada.expect(http.StatusOK, "PATCH", "/api/cards/"+f.cardID, obj{"archived": true})
@@ -429,7 +429,7 @@ func TestReactionListsNameOnlyTheFirstReactors(t *testing.T) {
 	}
 	groups := f.ada.react("PUT", reactionPath("cards", f.cardID, "👍")).([]any)
 	group := groups[0].(obj)
-	users := group["users"].([]any)
+	users := listOf(t, group, "users")
 	if group["count"] != float64(16) || group["mine"] != true || len(users) != 10 {
 		t.Fatalf("count %v, mine %v, %d names", group["count"], group["mine"], len(users))
 	}
@@ -438,11 +438,11 @@ func TestReactionListsNameOnlyTheFirstReactors(t *testing.T) {
 	}
 	// The read paths give the same bounded list; the caller is counted although not named.
 	card := f.ada.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID, nil)
-	again := card["reactions"].([]any)[0].(obj)
-	if again["count"] != float64(16) || again["mine"] != true || len(again["users"].([]any)) != 10 {
+	again := objsOf(t, card, "reactions")[0]
+	if again["count"] != float64(16) || again["mine"] != true || len(listOf(t, again, "users")) != 10 {
 		t.Errorf("card read: %v", again)
 	}
-	if other := f.eve.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID, nil)["reactions"].([]any)[0].(obj); other["mine"] != false {
+	if other := objsOf(t, f.eve.expect(http.StatusOK, "GET", "/api/cards/"+f.cardID, nil), "reactions")[0]; other["mine"] != false {
 		t.Errorf("mine for somebody else: %v", other["mine"])
 	}
 }

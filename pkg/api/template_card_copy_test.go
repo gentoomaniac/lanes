@@ -27,7 +27,7 @@ func TestCardFromTemplateCopiesTheContentAndNothingElse(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	f := newBoardFixture(e)
-	label := id(f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil)["labels"].([]any)[0].(obj))
+	label := id(objsOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "labels")[0])
 	template := f.templateCardOf(label)
 
 	copied := f.owner.expect(http.StatusCreated, "POST", "/api/lists/"+f.done+"/cards", obj{"template_id": template})
@@ -37,16 +37,16 @@ func TestCardFromTemplateCopiesTheContentAndNothingElse(t *testing.T) {
 	if copied["is_template"] != false || copied["list_id"] != f.done || copied["id"] == template {
 		t.Fatalf("the copy is an ordinary card of the chosen list: %v", copied)
 	}
-	if labels := copied["labels"].([]any); len(labels) != 1 || id(labels[0].(obj)) != label {
+	if labels := listOf(t, copied, "labels"); len(labels) != 1 || id(labels[0].(obj)) != label {
 		t.Fatalf("labels: %v", labels)
 	}
-	checklists := copied["checklists"].([]any)
-	items := checklists[0].(obj)["items"].([]any)
+	checklists := listOf(t, copied, "checklists")
+	items := listOf(t, checklists[0].(obj), "items")
 	if len(checklists) != 1 || checklists[0].(obj)["title"] != "Triage" || len(items) != 1 ||
 		items[0].(obj)["text"] != "Reproduce" || items[0].(obj)["done"] != false {
 		t.Fatalf("checklists are copied unchecked: %v", checklists)
 	}
-	if copied["due_at"] != nil || len(copied["members"].([]any)) != 0 || len(copied["comments"].([]any)) != 0 {
+	if copied["due_at"] != nil || len(listOf(t, copied, "members")) != 0 || len(listOf(t, copied, "comments")) != 0 {
 		t.Fatalf("due date, members and comments stay behind: %v", copied)
 	}
 
@@ -60,7 +60,7 @@ func TestCardFromTemplateCopiesTheContentAndNothingElse(t *testing.T) {
 
 	// The template itself is untouched.
 	original := f.owner.expect(http.StatusOK, "GET", "/api/cards/"+template, nil)
-	if original["checklists"].([]any)[0].(obj)["items"].([]any)[0].(obj)["done"] != true || original["due_at"] == nil {
+	if objsOf(t, listOf(t, original, "checklists")[0].(obj), "items")[0]["done"] != true || original["due_at"] == nil {
 		t.Fatalf("template changed: %v", original)
 	}
 }
@@ -120,8 +120,8 @@ func TestCardFromTemplateIsRecordedInTheActivity(t *testing.T) {
 	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+template, obj{"is_template": true})
 	copied := id(f.owner.expect(http.StatusCreated, "POST", "/api/lists/"+f.done+"/cards", obj{"template_id": template}))
 
-	items := f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/activity?card="+copied, nil)["items"].([]any)
-	data := items[0].(obj)["data"].(obj)
+	items := listOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath+"/activity?card="+copied, nil), "items")
+	data := objOf(t, items[0].(obj), "data")
 	if items[0].(obj)["kind"] != "card_created" || data["template_id"] != template || data["title"] != "Template" {
 		t.Fatalf("activity: %v", items[0])
 	}

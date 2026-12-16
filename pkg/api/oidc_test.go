@@ -249,7 +249,7 @@ func (e *oidcEnv) startBound(t *testing.T, c *client, path string) (authURL stri
 	if status != http.StatusOK {
 		return "", status
 	}
-	return out["url"].(string), status
+	return strOf(t, out, "url"), status
 }
 
 // signIn runs a whole login in the browser and returns where it was sent.
@@ -305,7 +305,7 @@ func TestOIDCLoginCreatesAnAccountOnce(t *testing.T) {
 	// The account has no password: the password login cannot match it, and it cannot unlink its only way in.
 	e.newClient().expectStatus(http.StatusUnauthorized, "POST", "/api/auth/login", obj{"email": "person@example.com", "password": "!"})
 	identities := b.expect(http.StatusOK, "GET", "/api/me/identities", nil)
-	if identities["has_password"] != false || len(identities["identities"].([]any)) != 1 {
+	if identities["has_password"] != false || len(listOf(t, identities, "identities")) != 1 {
 		t.Fatalf("identities: %v", identities)
 	}
 	b.expectStatus(http.StatusConflict, "DELETE", "/api/me/identities/oidc", nil)
@@ -364,9 +364,9 @@ func TestOIDCNewAccountsFollowTheRegistrationMode(t *testing.T) {
 	e.expectRefused(t, b, e.signIn(t, b, loginOptions{query: url.Values{"invite": {"not-a-token"}}}), "closed")
 
 	b = e.browser()
-	location := e.signIn(t, b, loginOptions{query: url.Values{"invite": {invite["token"].(string)}}})
+	location := e.signIn(t, b, loginOptions{query: url.Values{"invite": {strOf(t, invite, "token")}}})
 	me := e.expectSignedIn(t, b, location)
-	members := admin.expect(http.StatusOK, "GET", "/api/teams/"+id(team), nil)["members"].([]any)
+	members := listOf(t, admin.expect(http.StatusOK, "GET", "/api/teams/"+id(team), nil), "members")
 	if len(members) != 2 || me["email"] != "person@example.com" {
 		t.Fatalf("the invite adds the new account to its team: %v", members)
 	}
@@ -463,7 +463,7 @@ func TestOIDCLinkFromTheProfile(t *testing.T) {
 		t.Fatalf("link redirected to %q", got)
 	}
 	identities := alice.expect(http.StatusOK, "GET", "/api/me/identities", nil)
-	if len(identities["identities"].([]any)) != 1 || identities["has_password"] != true {
+	if len(listOf(t, identities, "identities")) != 1 || identities["has_password"] != true {
 		t.Fatalf("identities: %v", identities)
 	}
 
@@ -506,7 +506,7 @@ func TestOIDCUnlinkWithAPassword(t *testing.T) {
 
 	alice.expectStatus(http.StatusNotFound, "DELETE", "/api/me/identities/other", nil)
 	alice.expectStatus(http.StatusNoContent, "DELETE", "/api/me/identities/oidc", nil)
-	if got := alice.expect(http.StatusOK, "GET", "/api/me/identities", nil); len(got["identities"].([]any)) != 0 {
+	if got := alice.expect(http.StatusOK, "GET", "/api/me/identities", nil); len(listOf(t, got, "identities")) != 0 {
 		t.Fatalf("identities after unlinking: %v", got)
 	}
 }
@@ -668,7 +668,7 @@ func TestOIDCSettingsNeverShowTheSecret(t *testing.T) {
 	if strings.Contains(raw.String(), secret) {
 		t.Fatal("the client secret was sent back")
 	}
-	providers := e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil)["login_providers"].([]any)
+	providers := listOf(t, e.newClient().expect(http.StatusOK, "GET", "/api/auth/registration", nil), "login_providers")
 	if len(providers) != 1 || providers[0].(obj)["name"] != "Corp" {
 		t.Fatalf("login providers: %v", providers)
 	}
@@ -689,7 +689,7 @@ func TestOIDCEnvironmentWinsOverStoredSettings(t *testing.T) {
 	admin := e.register("admin")
 
 	settings := admin.expect(http.StatusOK, "GET", "/api/admin/settings", nil)
-	if settings["oidc_client_secret_set"] != true || settings["oidc_name"] != "Test ID" || len(settings["oidc_env_fields"].([]any)) != 4 {
+	if settings["oidc_client_secret_set"] != true || settings["oidc_name"] != "Test ID" || len(listOf(t, settings, "oidc_env_fields")) != 4 {
 		t.Fatalf("settings: %v", settings)
 	}
 	admin.expectStatus(http.StatusBadRequest, "PATCH", "/api/admin/settings", obj{"oidc_issuer": "https://other.example"})
@@ -703,7 +703,7 @@ func TestOIDCIsOffWithoutAPublicURL(t *testing.T) {
 	e := newEnv(t, withConfig(config.Config{OIDCIssuer: idp.server.URL, OIDCClientID: fakeClientID}))
 	e.register("admin")
 	anyone := e.browser()
-	if providers := anyone.expect(http.StatusOK, "GET", "/api/auth/registration", nil)["login_providers"].([]any); len(providers) != 0 {
+	if providers := listOf(t, anyone.expect(http.StatusOK, "GET", "/api/auth/registration", nil), "login_providers"); len(providers) != 0 {
 		t.Fatalf("login providers: %v", providers)
 	}
 	resp, err := anyone.http.Get(anyone.url + "/api/auth/oidc/start?provider=oidc")

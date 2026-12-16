@@ -11,15 +11,15 @@ func notificationsOf(c *client, query string) []obj {
 	c.t.Helper()
 	page := c.expect(http.StatusOK, "GET", "/api/notifications"+query, nil)
 	entries := []obj{}
-	for _, n := range page["notifications"].([]any) {
-		entries = append(entries, n.(obj))
+	for _, n := range objsOf(c.t, page, "notifications") {
+		entries = append(entries, n)
 	}
 	return entries
 }
 
 func unreadCount(c *client) float64 {
 	c.t.Helper()
-	return c.expect(http.StatusOK, "GET", "/api/notifications/unread-count", nil)["unread"].(float64)
+	return numOf(c.t, c.expect(http.StatusOK, "GET", "/api/notifications/unread-count", nil), "unread")
 }
 
 // watchRows returns the kinds of the objects the user watches, sorted.
@@ -59,15 +59,15 @@ func TestNotificationPanelShowsResolvedEntriesAndMarksThemRead(t *testing.T) {
 	}
 	moved := entries[0]
 	if moved["kind"] != "card_moved" || moved["reason"] != "watching" || moved["is_read"] != false ||
-		moved["actor"].(obj)["name"] != "owner" || moved["card"].(obj)["title"] != "Ship it" ||
-		moved["board"].(obj)["title"] != "Work" || moved["to_list"].(obj)["title"] != "Done" {
+		objOf(t, moved, "actor")["name"] != "owner" || objOf(t, moved, "card")["title"] != "Ship it" ||
+		objOf(t, moved, "board")["title"] != "Work" || objOf(t, moved, "to_list")["title"] != "Done" {
 		t.Fatalf("moved entry: %v", moved)
 	}
 	if entries[2]["kind"] != "board_member_added" || entries[2]["reason"] != "added" {
 		t.Fatalf("oldest entry: %v", entries[2])
 	}
 
-	bob.expectStatus(http.StatusNoContent, "POST", "/api/notifications/"+path("%v", moved["id"].(float64))+"/read", nil)
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/notifications/"+path("%v", numOf(t, moved, "id"))+"/read", nil)
 	if unreadCount(bob) != 2 || len(notificationsOf(bob, "?unread=1")) != 2 || len(notificationsOf(bob, "")) != 3 {
 		t.Fatal("reading one entry should leave two unread and keep it in the full list")
 	}
@@ -88,13 +88,13 @@ func TestNotificationsArePaged(t *testing.T) {
 		f.addCard(f.todo, title)
 	}
 	page := bob.expect(http.StatusOK, "GET", "/api/notifications?limit=3", nil)
-	first := page["notifications"].([]any)
+	first := listOf(t, page, "notifications")
 	if len(first) != 3 || page["has_more"] != true {
 		t.Fatalf("first page: %v", page)
 	}
-	before := path("%v", first[2].(obj)["id"].(float64))
+	before := path("%v", numOf(t, first[2].(obj), "id"))
 	page = bob.expect(http.StatusOK, "GET", "/api/notifications?limit=3&before="+before, nil)
-	if len(page["notifications"].([]any)) != 2 || page["has_more"] != false {
+	if len(listOf(t, page, "notifications")) != 2 || page["has_more"] != false {
 		t.Fatalf("second page: %v", page)
 	}
 	bob.expectStatus(http.StatusBadRequest, "GET", "/api/notifications?before=x", nil)
@@ -108,7 +108,7 @@ func TestNotificationsBelongToTheirRecipient(t *testing.T) {
 	bob, cy := e.register("bob"), e.register("cy")
 	f.addBoardMember(bob, "editor")
 	entry := notificationsOf(bob, "")[0]
-	notificationPath := "/api/notifications/" + path("%v", entry["id"].(float64)) + "/read"
+	notificationPath := "/api/notifications/" + path("%v", numOf(t, entry, "id")) + "/read"
 
 	if got := notificationsOf(cy, ""); len(got) != 0 {
 		t.Fatalf("cy sees %v", got)
@@ -169,12 +169,12 @@ func TestWatchStateAppearsInBoardListsAndCards(t *testing.T) {
 	if view["watching"] != true {
 		t.Fatalf("board watching: %v", view["watching"])
 	}
-	for _, l := range view["lists"].([]any) {
+	for _, l := range listOf(t, view, "lists") {
 		if l.(obj)["watching"] != (id(l.(obj)) == f.done) {
 			t.Fatalf("list watching: %v", l)
 		}
 	}
-	for _, c := range view["cards"].([]any) {
+	for _, c := range listOf(t, view, "cards") {
 		if c.(obj)["watching"] != (id(c.(obj)) == watched) {
 			t.Fatalf("card watching: %v", c)
 		}
