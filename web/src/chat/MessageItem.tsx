@@ -8,6 +8,7 @@ import { MessageBody } from "./MessageBody";
 import { formatAgo, formatTime } from "./time";
 import type { ChatMember, ChatMessage } from "./types";
 import { useConfirm } from "../components/Confirm";
+import { ReactionBar } from "../reactions/ReactionBar";
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -15,7 +16,7 @@ interface MessageItemProps {
   canWrite: boolean;
   /** Given in the channel, where a message shows its replies; replies are not threads. */
   onOpenThread?: (message: ChatMessage) => void;
-  /** Called with the message as the server has it after an edit or a delete. */
+  /** Called with the message as the server has it after an edit or a delete, and with its reactions as they are expected to be while one is being changed. */
   onChanged: (message: ChatMessage) => void;
 }
 
@@ -65,6 +66,9 @@ export function MessageItem({ message, members, canWrite, onOpenThread, onChange
           />
         ) : (
           <MessageBody body={message.body} refs={message.refs} />
+        )}
+        {!message.deleted && (
+          <ReactionBar path={`/chat/messages/${message.id}`} reactions={message.reactions ?? []} canReact={canWrite} onChange={(reactions) => onChanged({ ...message, reactions })} />
         )}
         {error && <p className="form-error">{error}</p>}
         {onOpenThread && message.reply_count > 0 && (

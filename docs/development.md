@@ -28,6 +28,10 @@ of `tests.yaml`; against any running Lanes: `BASE_URL=... CHROME=... node web/e2
 script seeds a demo team, board and cards through the API, generates every picture on a canvas
 (no network) and overwrites the ten PNGs in `docs/assets/screenshots/`; retake them when the
 board or card UI changes.
+The emoji list for reactions (`pkg/emoji/emoji.json` and `web/src/emoji/emoji.json`, equal; a Go
+test checks it) is generated from the Unicode file with
+`node web/scripts/make-emoji.mjs <emoji-test.txt>`; run it when a new Emoji version should be
+offered.
 `make mail-preview` (`lanes mail-preview --dir DIR --url URL`) needs no database. To see the logo in
 the HTML mails, nothing else is needed: the preview writes the logo as `mail-logo.png` next to the
 pages (in a real mail it is an inline part). `--url` only sets the links; a `file:` URL would be

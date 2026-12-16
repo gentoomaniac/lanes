@@ -1,6 +1,7 @@
 // Shapes of the chat API, see "Chat" in docs/design.md.
 
 import type { BotInfo } from "../components/Avatar";
+import type { Reaction } from "../types";
 
 export interface ChatChannel {
   id: string;
@@ -45,6 +46,7 @@ export interface ChatMessage {
   reply_count: number;
   last_reply_at: string | null;
   refs: ChatRefs;
+  reactions: Reaction[];
 }
 
 export interface ChatMember {

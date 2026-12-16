@@ -49,6 +49,12 @@ export function ThreadView({ channel, parentId }: { channel: ChatChannel; parent
     }
   });
 
+  // The message changed on this device: show it as it is, an event follows for the others.
+  const replaceMessage = (changed: ChatMessage) => {
+    if (changed.id === parentId) setParent(changed);
+    else setThread((current) => ({ ...current, replies: current.replies.map((reply) => (reply.id === changed.id ? changed : reply)) }));
+  };
+
   const loadOlder = async () => {
     const oldestReply = thread.replies[0];
     if (!oldestReply) return;
@@ -70,7 +76,7 @@ export function ThreadView({ channel, parentId }: { channel: ChatChannel; parent
         hasMore={thread.hasMore}
         onLoadOlder={loadOlder}
         renderMessage={(message) => (
-          <MessageItem message={message} members={members} canWrite={channel.can_write} onChanged={() => void reload()} />
+          <MessageItem message={message} members={members} canWrite={channel.can_write} onChanged={replaceMessage} />
         )}
       />
       {channel.can_write && !parent.deleted ? (

@@ -22,6 +22,7 @@ import { CardLinks } from "./CardLinks";
 import "./card.css";
 import { useConfirm } from "../../components/Confirm";
 import { LinkPreview } from "../LinkPreview";
+import { ReactionBar } from "../../reactions/ReactionBar";
 
 function Section({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
   return (
@@ -413,6 +414,13 @@ export function CardModal() {
                 )}
               </div>
             )}
+
+            <ReactionBar
+              path={`/cards/${card.id}`}
+              reactions={card.reactions}
+              canReact={canEdit}
+              onChange={(reactions) => setLoadedCard((current) => ({ ...current, reactions }))}
+            />
 
             <Section icon="description" title="Description">
               <CardDescription description={card.description} canEdit={canEdit} uploadFile={uploadFile} onSave={(description) => patchCard({ description })} />
