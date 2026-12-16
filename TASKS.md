@@ -42,28 +42,26 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    (reverse proxy or the self-signed flag); the settings page says so when unavailable. Web Push
    (notifications with no tab open, service worker + VAPID keys) is a later step. After
    notifications merges.
-9. **User activity for admins** (user, 2026-12-15). "Last active" next to last login in the
-   Users tab, sorting, "inactive for more than N days" filter. Small; any time.
-10. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
+9. **Instance audit log** (user, 2026-12-15: "an audit log so that you can see recent
    activity"). Security and admin events plus every setting change (server, board,
    team, account; old and new value), admin tab, retention setting. After the admin boards
    panel (its admin_* activity rows move here).
-11. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
+10. **Board activity view** (user, 2026-12-15: "the board owner can set what is shown to
    whom"). Activity panel per board and card, visibility per editors / viewers / world set by
    the owner. After notifications and board ownership and access.
-12. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
+11. **Server metrics** (user, 2026-12-15). Prometheus `/metrics` behind a token, admin
    Overview tab with a few numbers.
-13. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
+12. **Settings pages with a sidebar** (user, 2026-12-15, screenshot of a settings sidebar with
    "Personal settings" and "Workspace" sections). `/settings/...` replaces the profile dialog:
    Personal (Profile, Activity = my recent activity, Cards = cards I'm on across boards,
    Settings = notifications, auto-watch and appearance, Applications = API tokens, bots and
    connected Trello as those land) and one section per team I'm in (Boards, Members, Settings),
    replacing the team page layout. Sections for unbuilt features appear when they are built.
-14. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
+13. **Login throttling for real accounts** (Sol review 2026-12-16, non-blocking). When the
    account limiter is full (50,000 live keys), untracked keys get no per-account limit. Keep
    separate counters for existing accounts after the lookup and before bcrypt, so made-up
    emails can't use up their room; weigh the enumeration trade-off.
-15. **Flaky tests under load** (2026-12-16). Under parallel worker load the browser smoke test
+14. **Flaky tests under load** (2026-12-16). Under parallel worker load the browser smoke test
    still times out in a few waits (the `.card-front` wait after the phone-emulation steps, the
    "five tabs" 10 s waits), and two Go tests fail now and then
    (`TestRunningImportStopsAfterTheBoardWhenCancelled`, `TestShutdownEndsALiveEventStream`).
