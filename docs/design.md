@@ -1357,6 +1357,11 @@ Asked by the user on 2026-12-15.
     the same events that refresh the card feed), so a change made elsewhere appears while the panel
     is open. The three switches are in the settings' "Activity" section for everyone on the
     board, disabled for all but the owner ("Only the board owner can change this").
+  - **One controller.** The card's feed, the board's panel and the my-activity page all use
+    `useActivityFeed` (`web/src/board/card/`): first page, `before`/`before_at` paging, a refetch
+    that keeps the older pages (and the "older exist" answer when it does) and only the newest
+    request reporting an error or ending the loading state. Subscriptions and rendering stay in
+    the views.
   - **Offline.** The board activity is not saved for offline reading: it is unbounded and
     paged, and a filter and a cursor make every request different, so a kept copy would be a
     stale page nobody could continue from (the card feed saves only its plain first page for the
