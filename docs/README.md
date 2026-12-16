@@ -4,6 +4,7 @@
 |----------|--------------|
 | [architecture.md](architecture.md) | How the parts fit together |
 | [configuration.md](configuration.md) | Server settings, environment variables, deployment options |
+| [operations.md](operations.md) | Upgrading, backup and restore, disk space, orphan files |
 | [development.md](development.md) | Building, checks, running locally |
 | [mcp.md](mcp.md) | Connecting agents (Claude Code and others) through MCP: tokens, setup, tools |
 | [ci.md](ci.md) | GitHub Actions workflows and how to cut a release |

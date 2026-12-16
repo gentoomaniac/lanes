@@ -1,5 +1,6 @@
 # Alternative to the podman pod (deploy/pod.yaml): `docker compose up -d` pulls the released
-# images; add `--build` to build them from this checkout instead. The app is at
+# images of one release (LANES_VERSION, change that single value to upgrade; see
+# docs/operations.md); add `--build` to build them from this checkout instead. The app is at
 # http://<host>:${LANES_PORT:-8080}.
 #
 # The defaults below are for a LAN test. Set POSTGRES_PASSWORD (and COOKIE_SECURE=true behind
@@ -22,7 +23,7 @@ services:
     restart: unless-stopped
 
   server:
-    image: ghcr.io/gentoomaniac/lanes-server:latest
+    image: ghcr.io/gentoomaniac/lanes-server:${LANES_VERSION:-0.2.0}
     build:
       context: .
       dockerfile: deploy/Containerfile.server
@@ -51,7 +52,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: ghcr.io/gentoomaniac/lanes-web:latest
+    image: ghcr.io/gentoomaniac/lanes-web:${LANES_VERSION:-0.2.0}
     build:
       context: .
       dockerfile: deploy/Containerfile.web

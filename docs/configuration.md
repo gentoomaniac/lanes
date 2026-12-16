@@ -90,9 +90,11 @@ also serves MCP over HTTP at `/mcp` (bearer token); see [mcp.md](mcp.md).
 
 - **podman pod** (`make up`): `deploy/pod.yaml` runs Postgres, the server and nginx in one pod;
   only nginx publishes port 8080. Data lives in the podman volume `lanes-pgdata`.
-- **compose**: `docker compose up -d` pulls `ghcr.io/gentoomaniac/lanes-{server,web}:latest`
-  (see [ci.md](ci.md)); `docker compose up -d --build` builds them from the checkout. Settings
-  come from the environment or an `.env` file: `LANES_PORT` (default 8080),
+- **compose**: `docker compose up -d` pulls `ghcr.io/gentoomaniac/lanes-{server,web}:${LANES_VERSION}`
+  (see [ci.md](ci.md)); the default is the release the checkout belongs to, and one
+  `LANES_VERSION` value pins both images (upgrades: [operations.md](operations.md)).
+  `docker compose up -d --build` builds them from the checkout. Settings
+  come from the environment or an `.env` file: `LANES_VERSION`, `LANES_PORT` (default 8080),
   `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` (default `lanes`), `COOKIE_SECURE`,
   `REGISTRATION_MODE` (empty: falls back to `REGISTRATION_OPEN`, then `open`), `TRUSTED_PROXIES`
   (added to the web container's fixed address, `10.254.77.10` in the subnet `10.254.77.0/24`,
