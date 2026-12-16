@@ -106,24 +106,32 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 		if err != nil {
 			return err
 		}
-		var inviteTeamID *string
+		var invite claimedInvite
 		if !isFirst {
 			mode, err := s.registrationMode(r.Context(), tx)
 			if err != nil {
 				return err
 			}
-			if inviteTeamID, err = claimInvite(r.Context(), tx, mode, inviteHash(body.InviteToken)); err != nil {
+			if invite, err = claimInvite(r.Context(), tx, mode, inviteHash(body.InviteToken)); err != nil {
 				return err
 			}
 		}
 		created, err = scanUser(tx.QueryRow(r.Context(),
 			`INSERT INTO users (email, name, password_hash, is_admin) VALUES ($1, $2, $3, $4)
 			 RETURNING `+userColumns, signup.email, signup.name, signup.passwordHash, isFirst))
-		if err != nil || inviteTeamID == nil {
+		if err != nil {
+			return err
+		}
+		details := map[string]any{"method": "password", "first_account": isFirst}
+		if invite.ID != "" {
+			details["invite_id"] = invite.ID
+		}
+		err = recordAudit(r.Context(), tx, auditEntry{ActorID: created.ID, Kind: auditAccountCreated, TargetType: auditTargetUser, TargetID: created.ID, Details: details})
+		if err != nil || invite.TeamID == nil {
 			return err
 		}
 		_, err = tx.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`,
-			*inviteTeamID, created.ID)
+			*invite.TeamID, created.ID)
 		return err
 	})
 	if err != nil {
@@ -204,6 +212,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	}
 	attempt, err := s.takeLoginAttempt(account, s.clientIP(r), accountExists)
 	if err != nil {
+		if attempt.isNewThrottle {
+			// The address is the point; the typed email is kept for failed logins only.
+			s.auditRefusal(r.Context(), auditEntry{
+				Kind:    auditLoginThrottled,
+				Details: map[string]any{"limit": attempt.throttledBy},
+			})
+		}
 		return err
 	}
 	// Only a failed login stays counted, so a busy server or a right password gives the attempt
@@ -233,7 +248,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		return err
 	}
 	defer release()
+	var failure, failedUserID string
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+		failure, failedUserID = "", ""
 		var passwordHash string
 		var isDeactivated bool
 		err := tx.QueryRow(r.Context(),
@@ -242,21 +259,37 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 			&u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme)
 		if errors.Is(err, pgx.ErrNoRows) {
 			_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(body.Password))
+			failure = "unknown_email"
 			return invalid
 		}
 		if err != nil {
 			return err
 		}
 		if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.Password)) != nil {
+			failure, failedUserID = "wrong_password", u.ID
 			return invalid
 		}
 		isFailure = false
 		if isDeactivated {
+			failure, failedUserID = "deactivated", u.ID
 			return newError(http.StatusForbidden, "this account is deactivated")
 		}
 		token, expires, err = createSession(r.Context(), tx, u.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		return recordAudit(r.Context(), tx, auditEntry{
+			ActorID: u.ID, Kind: auditLogin, TargetType: auditTargetUser, TargetID: u.ID,
+			Details: map[string]any{"method": "password"},
+		})
 	})
+	if failure != "" {
+		// Nothing of what was typed is kept, and an unknown address is written like a known one.
+		s.auditRefusal(r.Context(), auditEntry{
+			Kind: auditLoginFailed, TargetType: targetTypeOf(failedUserID, auditTargetUser), TargetID: failedUserID,
+			Details: map[string]any{"reason": failure},
+		})
+	}
 	if err != nil {
 		return err
 	}
@@ -267,13 +300,52 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *user) error {
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		if _, err := s.db.Exec(r.Context(), `DELETE FROM sessions WHERE `+secretMatches("$1"), hashToken(cookie.Value)); err != nil {
+		if err := s.endSession(r.Context(), cookie.Value); err != nil {
 			return err
 		}
 	}
 	s.setSessionCookie(w, "", time.Unix(0, 0))
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// endSession deletes the session and records the logout. It does not use inTx, which checks the
+// login first: a logout must work for a session that is about to end.
+func (s *Server) endSession(ctx context.Context, cookieValue string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	// Lock the user before touching the session, as every other path does (a password reset locks
+	// the user, then deletes its sessions); the audit row's foreign key would otherwise take the
+	// user's lock after the session's and could deadlock with it.
+	var userID string
+	err = tx.QueryRow(ctx, `SELECT u.id FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE `+secretMatches("$1")+` FOR KEY SHARE OF u`, hashToken(cookieValue)).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE `+secretMatches("$1"), hashToken(cookieValue))
+	if err != nil {
+		return err
+	}
+	err = recordAudit(ctx, tx, auditEntry{ActorID: userID, Kind: auditLogout, TargetType: auditTargetUser, TargetID: userID})
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// targetTypeOf is the target type of a row that has a target only when the id is known.
+func targetTypeOf(id, targetType string) string {
+	if id == "" {
+		return ""
+	}
+	return targetType
 }
 
 // meResponse is the user with their storage usage, which the profile shows.
@@ -377,8 +449,13 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 			return err
 		}
 		// The password just changed, so the window of the old one ends.
-		_, err = tx.Exec(r.Context(), `UPDATE sessions SET sudo_until = NULL WHERE `+secretMatches("$1"), hashToken(cookie.Value))
-		return err
+		if _, err = tx.Exec(r.Context(), `UPDATE sessions SET sudo_until = NULL WHERE `+secretMatches("$1"), hashToken(cookie.Value)); err != nil {
+			return err
+		}
+		return recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditPasswordChanged, TargetType: auditTargetUser, TargetID: me.ID,
+			Details: map[string]any{"other_sessions_revoked": true},
+		})
 	})
 	if err != nil {
 		return err

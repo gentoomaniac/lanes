@@ -161,6 +161,10 @@ func withQuery(path, name, value string) string {
 // page the person came from for a link or a re-authentication (the login page would bounce a
 // logged-in person away).
 func (s *Server) failOIDCLogin(w http.ResponseWriter, r *http.Request, purpose, next string, failure oidcFailure) {
+	// Refusals by the rate limit are not recorded: whoever floods the limit would flood the log.
+	if failure != oidcLimited {
+		s.auditRefusal(r.Context(), auditEntry{Kind: auditOIDCFailed, Details: map[string]any{"purpose": purpose, "reason": string(failure)}})
+	}
 	if purpose == purposeLogin {
 		http.Redirect(w, r, "/login?oidc_error="+url.QueryEscape(string(failure)), http.StatusFound)
 		return
@@ -464,6 +468,13 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		if err != nil {
 			return err
 		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			ActorID: userID, Kind: auditLogin, TargetType: auditTargetUser, TargetID: userID,
+			Details: map[string]any{"method": "oidc"},
+		})
+		if err != nil {
+			return err
+		}
 		// Signing in at the provider just now counts as confirming the identity, like typing the
 		// password for the sudo window; a login the provider answered from an old session of
 		// its own does not.
@@ -512,7 +523,13 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, issuer string, claims 
 	if isUniqueViolation(err) {
 		return oidcAlreadyLinked
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return recordAudit(r.Context(), tx, auditEntry{
+		ActorID: userID, Kind: auditIdentityLinked, TargetType: auditTargetUser, TargetID: userID,
+		Details: map[string]any{"issuer": issuer, "by": "link"},
+	})
 }
 
 // reauthenticate opens the sudo window of the session that started the re-authentication, if the
@@ -540,7 +557,10 @@ func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.T
 		return err
 	}
 	s.setSessionCookie(w, secret, expires)
-	return nil
+	return recordAudit(r.Context(), tx, auditEntry{
+		ActorID: userID, Kind: auditSudo, TargetType: auditTargetUser, TargetID: userID,
+		Details: map[string]any{"method": "oidc"},
+	})
 }
 
 func isUniqueViolation(err error) bool {
@@ -619,6 +639,13 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, issuer string, c
 	if isUniqueViolation(err) {
 		return "", oidcFailed
 	}
+	if err != nil {
+		return "", err
+	}
+	err = recordAudit(ctx, tx, auditEntry{
+		ActorID: userID, Kind: auditIdentityLinked, TargetType: auditTargetUser, TargetID: userID,
+		Details: map[string]any{"issuer": issuer, "by": "verified_email"},
+	})
 	return userID, err
 }
 
@@ -641,7 +668,7 @@ func (s *Server) createUserOfIdentity(ctx context.Context, tx pgx.Tx, issuer str
 	if mode == config.RegistrationAdmin {
 		return "", oidcClosed
 	}
-	inviteTeamID, err := claimInvite(ctx, tx, mode, inviteHash)
+	invite, err := claimInvite(ctx, tx, mode, inviteHash)
 	var refused *apiError
 	if errors.As(err, &refused) {
 		return "", oidcClosed
@@ -666,9 +693,15 @@ func (s *Server) createUserOfIdentity(ctx context.Context, tx pgx.Tx, issuer str
 		oidcProviderID, issuer, claims.Subject, userID, claims.Email); err != nil {
 		return "", err
 	}
-	if inviteTeamID != nil {
-		_, err = tx.Exec(ctx, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, *inviteTeamID, userID)
+	details := map[string]any{"method": "oidc"}
+	if invite.ID != "" {
+		details["invite_id"] = invite.ID
 	}
+	err = recordAudit(ctx, tx, auditEntry{ActorID: userID, Kind: auditAccountCreated, TargetType: auditTargetUser, TargetID: userID, Details: details})
+	if err != nil || invite.TeamID == nil {
+		return userID, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, *invite.TeamID, userID)
 	return userID, err
 }
 
@@ -736,10 +769,13 @@ func (s *Server) unlinkIdentity(w http.ResponseWriter, r *http.Request, me *user
 			return newError(http.StatusConflict, "set a password first, or you could not log in any more")
 		}
 		tag, err := tx.Exec(r.Context(), `DELETE FROM external_identities WHERE user_id = $1 AND provider = $2`, me.ID, provider)
-		if err == nil && tag.RowsAffected() == 0 {
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
 			return errNotFound
 		}
-		return err
+		return recordAudit(r.Context(), tx, auditEntry{Kind: auditIdentityUnlinked, TargetType: auditTargetUser, TargetID: me.ID})
 	})
 	if err != nil {
 		return err

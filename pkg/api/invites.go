@@ -164,10 +164,18 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) 
 		if err := requireInviteManagerTx(r, tx, me, body.TeamID); err != nil {
 			return err
 		}
-		return tx.QueryRow(r.Context(),
+		err := tx.QueryRow(r.Context(),
 			`INSERT INTO invites (token_hash, team_id, created_by, expires_at, max_uses)
 			 VALUES ($1, $2, $3, now() + make_interval(hours => $4), $5) RETURNING id`,
 			hashToken(token), body.TeamID, me.ID, hours, uses).Scan(&id)
+		if err != nil {
+			return err
+		}
+		// The addresses the link is mailed to are not kept, only how many.
+		return recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditInviteCreated, TargetType: auditTargetInvite, TargetID: id,
+			Details: map[string]any{"team_id": body.TeamID, "expires_in_hours": hours, "max_uses": uses, "emails": len(emails)},
+		})
 	})
 	if err != nil {
 		return err
@@ -292,8 +300,14 @@ func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request, me *user) 
 		if err := requireInviteManagerTx(r, tx, me, teamID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `UPDATE invites SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1`, id)
-		return err
+		tag, err := tx.Exec(r.Context(), `UPDATE invites SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, id)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return recordAudit(r.Context(), tx, auditEntry{
+			Kind: auditInviteRevoked, TargetType: auditTargetInvite, TargetID: id,
+			Details: map[string]any{"team_id": teamID},
+		})
 	})
 	if err != nil {
 		return err
@@ -332,40 +346,55 @@ func inviteHash(token string) []byte {
 }
 
 // claimInvite decides whether a sign-up is allowed in the registration mode and takes one use of
-// the invite the visitor brings, if any. It returns the invite's team, nil for none. Callers
-// run it in the sign-up transaction, so a failed sign-up gives the use back. tokenHash is
-// inviteHash of the link's token, nil for none.
-func claimInvite(ctx context.Context, tx pgx.Tx, mode string, tokenHash []byte) (teamID *string, err error) {
+// the invite the visitor brings, if any, and records it in the audit log. It returns the
+// invite, whose ID is empty for none. Callers run it in the sign-up transaction, so a failed
+// sign-up gives the use back. tokenHash is inviteHash of the link's token, nil for none.
+func claimInvite(ctx context.Context, tx pgx.Tx, mode string, tokenHash []byte) (claimed claimedInvite, err error) {
 	switch {
 	case mode == config.RegistrationAdmin:
-		return nil, errRegistrationClosed
+		return claimedInvite{}, errRegistrationClosed
 	case tokenHash == nil && mode == config.RegistrationInvite:
-		return nil, newError(http.StatusForbidden, "registration needs an invite link")
+		return claimedInvite{}, newError(http.StatusForbidden, "registration needs an invite link")
 	case tokenHash == nil:
-		return nil, nil
+		return claimedInvite{}, nil
 	}
 	// Lock order is team, then invite, like revoking an invite (the membership row written
 	// after this needs the team too). The invite is read first only to find its team and checked
 	// again by the update below, under the locks.
 	errInvalid := newError(http.StatusForbidden, "this invite link is invalid, expired or used up")
+	var teamID *string
 	err = tx.QueryRow(ctx, `SELECT team_id FROM invites WHERE token_hash = $1`, tokenHash).Scan(&teamID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errInvalid
+		return claimedInvite{}, errInvalid
 	}
 	if err != nil {
-		return nil, err
+		return claimedInvite{}, err
 	}
 	if teamID != nil {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM teams WHERE id = $1 FOR SHARE`, *teamID); err != nil {
-			return nil, err
+			return claimedInvite{}, err
 		}
 	}
 	err = tx.QueryRow(ctx,
 		`UPDATE invites SET uses = uses + 1
 		 WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses
-		 RETURNING team_id`, tokenHash).Scan(&teamID)
+		 RETURNING id, team_id`, tokenHash).Scan(&claimed.ID, &claimed.TeamID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errInvalid
+		return claimedInvite{}, errInvalid
 	}
-	return teamID, err
+	if err != nil {
+		return claimedInvite{}, err
+	}
+	err = recordAudit(ctx, tx, auditEntry{
+		Kind: auditInviteClaimed, TargetType: auditTargetInvite, TargetID: claimed.ID,
+		Details: map[string]any{"team_id": claimed.TeamID},
+	})
+	return claimed, err
+}
+
+// claimedInvite is the invite a sign-up used: ID is empty when it used none, TeamID is the team
+// the invite adds the new account to, nil for none.
+type claimedInvite struct {
+	ID     string
+	TeamID *string
 }

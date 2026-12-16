@@ -68,16 +68,17 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request, _ *user)
 	if m == nil {
 		return errNotFound
 	}
-	if !s.resetByIP.allow(s.clientIP(r), 1) {
+	address := s.clientIP(r)
+	if !s.resetByIP.allow(address, 1) {
 		return errTooManyRequests
 	}
-	s.workers.start("password reset mail", func() { s.mailPasswordReset(m, email) })
+	s.workers.start("password reset mail", func() { s.mailPasswordReset(m, email, address) })
 	writeJSON(w, http.StatusAccepted, statusResponse{Status: "If an account with this address exists, a reset link is on its way."})
 	return nil
 }
 
-func (s *Server) mailPasswordReset(m *mailer, email string) {
-	ctx, cancel := context.WithTimeout(s.ctx, mailSendTimeout)
+func (s *Server) mailPasswordReset(m *mailer, email, address string) {
+	ctx, cancel := context.WithTimeout(withClientAddress(s.ctx, address), mailSendTimeout)
 	defer cancel()
 	var userID, name string
 	err := s.db.QueryRow(ctx, `SELECT id, name FROM users WHERE lower(email) = $1 AND NOT deactivated AND NOT is_bot`, email).Scan(&userID, &name)
@@ -129,7 +130,11 @@ func issueResetToken(ctx context.Context, tx pgx.Tx, userID string) (string, err
 		`INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))
 		 ON CONFLICT (user_id) DO UPDATE SET token_hash = $1, expires_at = excluded.expires_at`,
 		hashToken(token), userID, resetTokenTTL.Seconds())
-	return token, err
+	if err != nil {
+		return "", err
+	}
+	// Anonymous when the person asked for it, the admin's account when an admin sent the link.
+	return token, recordAudit(ctx, tx, auditEntry{Kind: auditResetRequested, TargetType: auditTargetUser, TargetID: userID})
 }
 
 // sendResetMail mails the link that lets the user choose a new password.
@@ -214,6 +219,13 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 			return err
 		}
 		if err := revokeAPITokens(r.Context(), tx, userID); err != nil {
+			return err
+		}
+		err = recordAudit(r.Context(), tx, auditEntry{
+			ActorID: userID, Kind: auditPasswordReset, TargetType: auditTargetUser, TargetID: userID,
+			Details: map[string]any{"sessions_revoked": true, "tokens_revoked": true},
+		})
+		if err != nil {
 			return err
 		}
 		return notifyUserRevoked(r.Context(), tx, userID)

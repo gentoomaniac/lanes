@@ -38,6 +38,11 @@ func accountKey(email string) string {
 type loginAttempt struct {
 	address, account reservation
 	accountLimiter   *rateLimiter
+	// throttledBy names the limit (address or account) that refused the attempt, and
+	// isNewThrottle tells whether the refusal is the first of its key in the window, which is
+	// the one that goes to the log and the audit log.
+	throttledBy   string
+	isNewThrottle bool
 }
 
 // takeLoginAttempt counts a login against its client address and its account, and refuses it
@@ -60,7 +65,7 @@ func (s *Server) takeLoginAttempt(account, ip string, accountExists func() (bool
 	var retryAfter time.Duration
 	attempt.address, isAllowed, retryAfter = s.loginByAddress.reserve(addressBucket(ip))
 	if !isAllowed {
-		return attempt, s.throttleLogin("address", addressBucket(ip), account, ip, retryAfter)
+		return attempt, s.throttleLogin(&attempt, "address", addressBucket(ip), account, ip, retryAfter)
 	}
 	exists, err := accountExists()
 	if err != nil {
@@ -74,7 +79,7 @@ func (s *Server) takeLoginAttempt(account, ip string, accountExists func() (bool
 	attempt.account, isAllowed, retryAfter = attempt.accountLimiter.reserve(account)
 	if !isAllowed {
 		s.loginByAddress.refund(attempt.address)
-		return attempt, s.throttleLogin("account", account, account, ip, retryAfter)
+		return attempt, s.throttleLogin(&attempt, "account", account, account, ip, retryAfter)
 	}
 	if !attempt.address.isTracked() {
 		s.throttleLog.warnLimiterFull("login address")
@@ -91,8 +96,9 @@ func (s *Server) refundLoginAttempt(attempt loginAttempt) {
 }
 
 // throttleLogin logs the event and builds the 429. limitKey is the key of the limit that was hit.
-func (s *Server) throttleLogin(limit, limitKey, account, ip string, retryAfter time.Duration) error {
-	s.throttleLog.log(limit, limitKey, account, ip)
+func (s *Server) throttleLogin(attempt *loginAttempt, limit, limitKey, account, ip string, retryAfter time.Duration) error {
+	attempt.throttledBy = limit
+	attempt.isNewThrottle = s.throttleLog.log(limit, limitKey, account, ip)
 	minutes := max(int(math.Ceil(retryAfter.Minutes())), 1)
 	unit := "minutes"
 	if minutes == 1 {
@@ -158,16 +164,18 @@ func (t *throttleLogger) warnLimiterFull(name string) {
 	}
 }
 
-func (t *throttleLogger) log(limit, limitKey, account, ip string) {
+// log returns whether it logged the event, so that the caller can keep the same rhythm.
+func (t *throttleLogger) log(limit, limitKey, account, ip string) bool {
 	if !t.perKey.allow(limit+limitKey, 1) {
-		return
+		return false
 	}
 	if !t.total.allow("", 1) {
 		t.suppressed.Add(1)
 		if t.summary.allow("", 1) {
 			t.logger.Warn().Int64("suppressed", t.suppressed.Swap(0)).Msg("more login throttle events not logged")
 		}
-		return
+		return false
 	}
 	t.logger.Warn().Str("limit", limit).Str("ip", ip).Str("email_hash", account[:emailHashLogLength]).Msg("login throttled")
+	return true
 }
