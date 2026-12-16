@@ -142,7 +142,7 @@ func (s *Server) inChannelTx(ctx context.Context, me *user, channelID string, ne
 }
 
 // inChannelTxMentioning is inChannelTx for a message that mentions people: they are locked
-// with the author first, see inTxLockingUsers.
+// with the author first, see keyShared.
 func (s *Server) inChannelTxMentioning(ctx context.Context, me *user, channelID string, needWrite bool, mentioned []string, fn func(tx pgx.Tx) error) error {
 	users := rowLocks{}
 	for _, id := range append([]string{me.ID}, mentioned...) {

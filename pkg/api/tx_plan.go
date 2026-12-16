@@ -33,10 +33,24 @@ var lockRank = map[string]int{lockKeyShare: 1, lockShare: 2, lockNoKeyUpdate: 3,
 // rowLocks says which row lock a transaction takes on which rows of one table, by id.
 type rowLocks map[string]string
 
+// The lock order of every transaction, so that none can wait for another that waits for it:
+//
+//	users (in id order, each with its own mode) -> teams (id order) -> boards (id order, each FOR
+//	UPDATE, or FOR SHARE when only read for a long time: txPlan.SharedBoards)
+//	-> lists and cards -> background photo rows -> the owner's photo library (advisory) -> the files
+//	of photos (advisory, in key order; see lockLibrary and lockFiles). A photo row may be
+//	share-locked after the library lock but never after a file lock: a deleter holds the row and
+//	then waits for the file.
+//
+// A change that needs a user, team or board lock puts it in its txPlan, which takes them in this
+// order before anything else; a request that finds it needs an earlier kind after a later one
+// (the owner of a board is only known by reading it) reads first without a lock, plans, and
+// validates what it read under the locks.
+
 // txPlan is every user, team and board lock a transaction takes, known before it takes the
-// first one. inTxPlanned acquires them in the one global order (see the lock order in
-// position.go), each row once, in the mode asked for, so that no lock is ever upgraded and no
-// transaction waits for a row of an earlier kind while it holds one of a later kind.
+// first one. inTxPlanned acquires them in the one global order (see the lock order above), each
+// row once, in the mode asked for, so that no lock is ever upgraded and no transaction waits
+// for a row of an earlier kind while it holds one of a later kind.
 //
 // A handler that learns which rows it needs only by reading them (the owner of a board, the
 // users of a body) reads them without a lock, plans, and checks under the locks that what it
@@ -92,15 +106,10 @@ func (s *Server) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return s.inTxPlanned(ctx, txPlan{}, fn)
 }
 
-// inTxLockingUsers is inTx that also locks the given users FOR KEY SHARE: a transaction that
-// writes rows referencing two users (an actor and the person it adds, mentions or imports)
-// would otherwise take their foreign key locks one at a time, in the order of its inserts, and
-// deadlock with patchUser, which locks users in id order.
-func (s *Server) inTxLockingUsers(ctx context.Context, userIDs []string, fn func(tx pgx.Tx) error) error {
-	return s.inTxPlanned(ctx, txPlan{Users: keyShared(userIDs)}, fn)
-}
-
-// keyShared asks for the users FOR KEY SHARE.
+// keyShared asks for the users FOR KEY SHARE: a transaction that writes rows referencing two
+// users (an actor and the person it adds, mentions or imports) would otherwise take their
+// foreign key locks one at a time, in the order of its inserts, and deadlock with patchUser,
+// which locks users in id order.
 func keyShared(userIDs []string) rowLocks {
 	users := make(rowLocks, len(userIDs))
 	for _, id := range userIDs {
