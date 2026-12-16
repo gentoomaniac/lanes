@@ -78,3 +78,34 @@ func TestPlannedTransactionRefusesLateLocks(t *testing.T) {
 		t.Errorf("a lock on another table: %v", err)
 	}
 }
+
+// disableBotsOf runs inside the plan of patchUser, which holds the bots already: it must not lock
+// users itself (the guard of plannedTx refuses that) and must only touch the owner's active bots.
+func TestDisableBotsOfTakesNoLateLocks(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.New(t)
+	s := &Server{db: pool}
+	ctx := t.Context()
+	ownerID := insertReturningID(t, pool, `INSERT INTO users (email, name, password_hash) VALUES ('o@example.com', 'o', 'x') RETURNING id`)
+	botID := insertReturningID(t, pool,
+		`INSERT INTO users (email, name, password_hash, is_bot, bot_owner_user_id) VALUES ('b@bots.invalid', 'b', '!', true, $1) RETURNING id`, ownerID)
+	otherOwnerID := insertReturningID(t, pool, `INSERT INTO users (email, name, password_hash) VALUES ('p@example.com', 'p', 'x') RETURNING id`)
+	otherBotID := insertReturningID(t, pool,
+		`INSERT INTO users (email, name, password_hash, is_bot, bot_owner_user_id) VALUES ('c@bots.invalid', 'c', '!', true, $1) RETURNING id`, otherOwnerID)
+
+	err := s.inTxPlanned(ctx, txPlan{Users: rowLocks{ownerID: lockUpdate, botID: lockUpdate}}, func(tx pgx.Tx) error {
+		return disableBotsOf(ctx, tx, ownerID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var isBotDeactivated, isOtherBotDeactivated bool
+	err = pool.QueryRow(ctx, `SELECT (SELECT deactivated FROM users WHERE id = $1), (SELECT deactivated FROM users WHERE id = $2)`,
+		botID, otherBotID).Scan(&isBotDeactivated, &isOtherBotDeactivated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isBotDeactivated || isOtherBotDeactivated {
+		t.Errorf("owner's bot deactivated: %v, somebody else's bot: %v", isBotDeactivated, isOtherBotDeactivated)
+	}
+}

@@ -112,8 +112,7 @@ func TestResetBetweenAuthenticationAndBodyStopsTheWrite(t *testing.T) {
 
 // TestSessionLockModeAndPlace: the session is locked after the user rows, FOR SHARE for a plain
 // write and FOR UPDATE for one that changes the session itself (two of those would deadlock
-// upgrading), and a transaction with lockNone (patchUser) locks it only when it asks for the
-// recheck, after it took its user rows.
+// upgrading).
 func TestSessionLockModeAndPlace(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.New(t)
@@ -150,18 +149,6 @@ func TestSessionLockModeAndPlace(t *testing.T) {
 	inTx(withSessionWrite(requestCtx), nil, func(pgx.Tx) error {
 		if canLock("SHARE") {
 			t.Error("a write that changes the session should hold it FOR UPDATE")
-		}
-		return nil
-	})
-	inTx(requestCtx, rowLocks{userID: lockNone}, func(tx pgx.Tx) error {
-		if !canLock("UPDATE") {
-			t.Error("with lockNone the session is not locked before the transaction asks")
-		}
-		if err := recheckAuthentication(requestCtx, tx); err != nil {
-			return err
-		}
-		if canLock("UPDATE") {
-			t.Error("the recheck should lock the session")
 		}
 		return nil
 	})

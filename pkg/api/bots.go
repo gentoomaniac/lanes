@@ -240,7 +240,8 @@ func notifyRetired(r *http.Request, tx pgx.Tx, retired retiredBots) error {
 }
 
 // disableBotsOf disables the personal bots of a person who was deactivated, and ends their
-// tokens: a bot answers to its owner. Reactivating the person does not enable them again.
+// tokens: a bot answers to its owner. Reactivating the person does not enable them again. The
+// caller's plan holds the bots' rows already (patchUserLockSet), so this takes no lock of its own.
 func disableBotsOf(ctx context.Context, tx pgx.Tx, ownerID string) error {
 	rows, err := tx.Query(ctx,
 		`UPDATE users SET deactivated = true WHERE bot_owner_user_id = $1 AND NOT deactivated RETURNING id`, ownerID)
