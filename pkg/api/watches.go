@@ -101,32 +101,29 @@ func dropWatchesWithoutMembership(ctx context.Context, tx pgx.Tx, boardWhere str
 	return err
 }
 
-// watchedByMe returns the ids of the lists and cards of the board the user watches directly,
-// and whether they watch the board.
-func (s *Server) watchedByMe(ctx context.Context, userID, boardID string) (watchingBoard bool, lists, cards map[string]bool, err error) {
-	lists, cards = map[string]bool{}, map[string]bool{}
+// watchedByMe returns the ids of the lists of the board the user watches directly, and whether
+// they watch the board. The cards say it themselves (queryCards).
+func (s *Server) watchedByMe(ctx context.Context, userID, boardID string) (watchingBoard bool, lists map[string]bool, err error) {
+	lists = map[string]bool{}
 	rows, err := s.db.Query(ctx,
 		`SELECT object_kind, object_id::text FROM watches
 		 WHERE user_id = $1 AND ((object_kind = 'board' AND object_id = $2)
-		   OR (object_kind = 'list' AND object_id IN (SELECT id FROM lists WHERE board_id = $2))
-		   OR (object_kind = 'card' AND object_id IN (SELECT id FROM cards WHERE board_id = $2)))`, userID, boardID)
+		   OR (object_kind = 'list' AND object_id IN (SELECT id FROM lists WHERE board_id = $2)))`, userID, boardID)
 	if err != nil {
-		return false, nil, nil, err
+		return false, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var kind, objectID string
 		if err := rows.Scan(&kind, &objectID); err != nil {
-			return false, nil, nil, err
+			return false, nil, err
 		}
 		switch kind {
 		case "board":
 			watchingBoard = true
 		case "list":
 			lists[objectID] = true
-		case "card":
-			cards[objectID] = true
 		}
 	}
-	return watchingBoard, lists, cards, rows.Err()
+	return watchingBoard, lists, rows.Err()
 }
