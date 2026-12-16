@@ -153,3 +153,7 @@
    10 per address and hour, and bcrypt work to 4 slots (then 503). Unknown emails answer like
    wrong passwords (dummy compare, per-email lock against timing); a password reset lifts a
    lockout; throttle logs are capped. Reviewed by Sonnet and three GPT 6.1 Sol rounds.
+38. **Faster API tests** (2026-12-16, architecture review; user: "No check should run that
+   long"). The race suite went from ~17 min to ~30 s: a migrated template database cloned per
+   test, the cheap bcrypt cost in test servers (one test keeps the real cost), background
+   workers opt-in, `api.Options` instead of mutable globals, and `t.Parallel()` everywhere.
