@@ -37,7 +37,7 @@ func TestRequireActiveAdminTxSeesChangesSinceTheRequestWasAuthenticated(t *testi
 	request.AddCookie(&http.Cookie{Name: sessionCookie, Value: "secret"})
 
 	check := func() error {
-		return s.inTx(ctx, func(tx pgx.Tx) error { return requireActiveAdminTx(request, tx, staleMe) })
+		return s.inTx(ctx, func(tx pgx.Tx) error { return s.requireActiveAdminTx(request, tx, staleMe) })
 	}
 	exec := func(query string) {
 		t.Helper()

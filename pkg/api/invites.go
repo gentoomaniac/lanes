@@ -75,12 +75,15 @@ func (s *Server) registerInviteRoutes() {
 }
 
 // requireInviteManager allows instance admins for every invite and team admins for the invites
-// of their team. Invites for the whole instance (no team) are for instance admins only.
-func (s *Server) requireInviteManager(ctx context.Context, me *user, teamID *string) error {
+// of their team. Invites for the whole instance (no team) are for instance admins only. An admin
+// whose right a group gave is no team admin by that when creating: an invite into a team gives
+// lasting access to its boards, which the end of the group would not take back. Listing and
+// revoking invites, which only take away, stay theirs (isCreating false).
+func (s *Server) requireInviteManager(ctx context.Context, me *user, teamID *string, isCreating bool) error {
 	switch {
 	case teamID == nil:
 		return requireInstanceAdmin(me)
-	case me.IsAdmin:
+	case me.IsAdmin && !(me.IsAdminViaSSO && isCreating):
 		var exists bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM teams WHERE id = $1)`, *teamID).Scan(&exists); err != nil {
 			return err
@@ -97,8 +100,8 @@ func (s *Server) requireInviteManager(ctx context.Context, me *user, teamID *str
 
 // inviteManagerPlan locks the team of an invite for a manager who is not an instance admin, which
 // requireInviteManagerTx needs for the role check.
-func inviteManagerPlan(me *user, teamID *string) txPlan {
-	if teamID == nil || me.IsAdmin {
+func inviteManagerPlan(me *user, teamID *string, isCreating bool) txPlan {
+	if teamID == nil || (me.IsAdmin && !(me.IsAdminViaSSO && isCreating)) {
 		return txPlan{}
 	}
 	return txPlan{Teams: rowLocks{*teamID: lockUpdate}}
@@ -107,9 +110,9 @@ func inviteManagerPlan(me *user, teamID *string) txPlan {
 // requireInviteManagerTx repeats the check of requireInviteManager inside the write's
 // transaction: the instance admin rights, or the role of team admin under the team lock of
 // inviteManagerPlan.
-func requireInviteManagerTx(r *http.Request, tx pgx.Tx, me *user, teamID *string) error {
-	if teamID == nil || me.IsAdmin {
-		return requireActiveAdminTx(r, tx, me)
+func (s *Server) requireInviteManagerTx(r *http.Request, tx pgx.Tx, me *user, teamID *string, isCreating bool) error {
+	if teamID == nil || (me.IsAdmin && !(me.IsAdminViaSSO && isCreating)) {
+		return s.requireActiveAdminTx(r, tx, me)
 	}
 	_, err := requireTeamRoleIn(r.Context(), tx, me, *teamID, teamRoleAdmin)
 	return err
@@ -152,7 +155,7 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	if err := s.requireInviteManager(r.Context(), me, body.TeamID); err != nil {
+	if err := s.requireInviteManager(r.Context(), me, body.TeamID, true); err != nil {
 		return err
 	}
 	var inviteMailer *mailer
@@ -170,8 +173,8 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 	var id string
-	err = s.inTxPlanned(r.Context(), inviteManagerPlan(me, body.TeamID), func(tx pgx.Tx) error {
-		if err := requireInviteManagerTx(r, tx, me, body.TeamID); err != nil {
+	err = s.inTxPlanned(r.Context(), inviteManagerPlan(me, body.TeamID, true), func(tx pgx.Tx) error {
+		if err := s.requireInviteManagerTx(r, tx, me, body.TeamID, true); err != nil {
 			return err
 		}
 		err := tx.QueryRow(r.Context(),
@@ -272,7 +275,7 @@ func (s *Server) listInvites(w http.ResponseWriter, r *http.Request, me *user) e
 		return err
 	}
 	if teamID != nil {
-		if err := s.requireInviteManager(r.Context(), me, teamID); err != nil {
+		if err := s.requireInviteManager(r.Context(), me, teamID, false); err != nil {
 			return err
 		}
 	}
@@ -303,11 +306,11 @@ func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request, me *user) 
 	if err := s.db.QueryRow(r.Context(), `SELECT team_id FROM invites WHERE id = $1`, id).Scan(&teamID); err != nil {
 		return err
 	}
-	if err := s.requireInviteManager(r.Context(), me, teamID); err != nil {
+	if err := s.requireInviteManager(r.Context(), me, teamID, false); err != nil {
 		return err
 	}
-	err = s.inTxPlanned(r.Context(), inviteManagerPlan(me, teamID), func(tx pgx.Tx) error {
-		if err := requireInviteManagerTx(r, tx, me, teamID); err != nil {
+	err = s.inTxPlanned(r.Context(), inviteManagerPlan(me, teamID, false), func(tx pgx.Tx) error {
+		if err := s.requireInviteManagerTx(r, tx, me, teamID, false); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(r.Context(), `UPDATE invites SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, id)

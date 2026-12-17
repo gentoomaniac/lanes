@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,14 +24,18 @@ type adminUser struct {
 	// StorageLimitMB is the user's own quota in MiB: null follows the server setting, 0 is none.
 	StorageLimitMB   *int  `json:"storage_limit_mb"`
 	StorageUsedBytes int64 `json:"storage_used_bytes"`
+	// AdminViaSSO marks an admin whose right a group of the OIDC provider gave.
+	AdminViaSSO bool `json:"admin_via_sso"`
 }
 
-var adminUserColumns = userColumns + `, deactivated, last_login_at, last_active_at, ` + botOwnerNameForAdmins("users.") + `, storage_limit_mb, ` + uploadedBytesSQL("users.")
+// adminUserColumns reads the stored admin right, group-given or not, as the list is for the admins
+// who manage it (userColumns leaves out a group-given right, see there).
+var adminUserColumns = userColumnsWith("is_admin") + `, deactivated, last_login_at, last_active_at, ` + botOwnerNameForAdmins("users.") + `, storage_limit_mb, ` + uploadedBytesSQL("users.") + `, admin_from_groups`
 
 func scanAdminUser(row pgx.Row) (adminUser, error) {
 	var u adminUser
 	err := row.Scan(append(u.scanTargets(),
-		&u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner, &u.StorageLimitMB, &u.StorageUsedBytes)...)
+		&u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner, &u.StorageLimitMB, &u.StorageUsedBytes, &u.AdminViaSSO)...)
 	return u, err
 }
 
@@ -68,25 +71,53 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, me *user) err
 // check at the top of a handler ran before the body was read, and the caller may have been
 // demoted, deactivated or logged out since. The transaction holds the admin's row FOR SHARE (the
 // plan of inTxPlanned always locks the actor), which makes a concurrent demotion wait for us.
-// patchUser does the same with its own, stronger locks.
-func requireActiveAdminTx(r *http.Request, tx pgx.Tx, me *user) error {
-	var isActiveAdmin bool
-	err := tx.QueryRow(r.Context(), `SELECT is_admin AND NOT deactivated FROM users WHERE id = $1`, me.ID).
-		Scan(&isActiveAdmin)
+// patchUser does the same with its own, stronger locks. An admin right that a group sync gave
+// counts only in a session of the OIDC provider (see groupAdminApplies).
+func (s *Server) requireActiveAdminTx(r *http.Request, tx pgx.Tx, me *user) error {
+	_, err := s.checkAdminTx(r, tx, me)
+	return err
+}
+
+// requireLocalAdminTx is requireActiveAdminTx for what a group-given admin may not do: change who
+// is a permanent admin or their credentials, or the sign-in settings. The right that the
+// provider gives is revocable by the provider, so what it could use to outlast that is reserved
+// for admins that no provider can take away (see "Privilege retention" in docs/design.md).
+// action finishes "only a local admin can ...".
+func (s *Server) requireLocalAdminTx(r *http.Request, tx pgx.Tx, me *user, action string) error {
+	isFromGroups, err := s.checkAdminTx(r, tx, me)
+	if err == nil && isFromGroups {
+		return newError(http.StatusForbidden, "only a local admin can "+action)
+	}
+	return err
+}
+
+// checkAdminTx is the check of requireActiveAdminTx; it also says whether the admin right the
+// request uses is a group-given one.
+func (s *Server) checkAdminTx(r *http.Request, tx pgx.Tx, me *user) (isFromGroups bool, err error) {
+	var isAdmin, isDeactivated bool
+	err = tx.QueryRow(r.Context(), `SELECT is_admin, admin_from_groups, deactivated FROM users WHERE id = $1`, me.ID).
+		Scan(&isAdmin, &isFromGroups, &isDeactivated)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errForbidden
+		return false, errForbidden
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	hasLiveSession, err := hasSession(r, tx, me.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !isActiveAdmin || !hasLiveSession {
-		return errForbidden
+	if isDeactivated || !hasLiveSession {
+		return false, errForbidden
 	}
-	return nil
+	isActiveAdmin, err := s.adminRightApplies(r, tx, me.ID, isAdmin, isFromGroups)
+	if err != nil {
+		return false, err
+	}
+	if !isActiveAdmin {
+		return false, errForbidden
+	}
+	return isFromGroups, nil
 }
 
 // createUser makes an account with a password the admin chose; the user must replace it on the
@@ -109,7 +140,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, me *user) er
 	}
 	var created adminUser
 	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
 		created, err = scanAdminUser(tx.QueryRow(r.Context(),
@@ -146,8 +177,11 @@ func notifyUser(ctx context.Context, tx pgx.Tx, e userEvent) error {
 }
 
 // patchUserLockSet selects the users patchUser locks ($1 the target, $2 whether the target's
-// active personal bots are deactivated with it).
-const patchUserLockSet = `((is_admin AND NOT deactivated) OR id = $1 OR ($2 AND bot_owner_user_id = $1 AND NOT deactivated))`
+// active personal bots are deactivated with it). The admins are the local ones: an admin right
+// that a group sync gave never counts for the last-admin rule, so the instance keeps one that no
+// provider can take away (the sync changes those rows without this lock set, see "Privilege
+// retention" in docs/design.md).
+const patchUserLockSet = `((is_admin AND NOT admin_from_groups AND NOT deactivated) OR id = $1 OR ($2 AND bot_owner_user_id = $1 AND NOT deactivated))`
 
 // patchUserRequest is the body of patchUser. It is an alias of an unnamed struct on purpose: the
 // type error readJSON returns names the struct, and clients see that text.
@@ -218,7 +252,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		if err != nil {
 			return err
 		}
-		if err := checkUserPatch(r, tx, me, targetID, body, newHash, locked); err != nil {
+		if err := s.checkUserPatch(r, tx, me, targetID, body, newHash, locked); err != nil {
 			return err
 		}
 		var wasStorageLimitMB *int
@@ -238,19 +272,33 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			return newError(http.StatusConflict, "there must be at least one active instance admin")
 		}
 
+		// Any admin change by hand makes the right a manual one: promoting a group-given admin
+		// keeps it for good, demoting one also leaves an exclusion, so the sync does not give it
+		// again while a group still does.
+		isAdminFromGroups := locked.wasAdminFromGroups && body.IsAdmin == nil
 		updated, err = scanAdminUser(tx.QueryRow(r.Context(),
 			`UPDATE users SET is_admin = $2, deactivated = $3, password_hash = coalesce($4, password_hash),
 			        must_change_password = must_change_password OR $4::text IS NOT NULL,
 			        bot_admin_disabled = CASE WHEN $5::boolean IS NULL THEN bot_admin_disabled ELSE is_bot AND $5 END,
-			        storage_limit_mb = CASE WHEN $6 THEN $7 ELSE storage_limit_mb END
+			        storage_limit_mb = CASE WHEN $6 THEN $7 ELSE storage_limit_mb END,
+			        admin_from_groups = $8
 			 WHERE id = $1 RETURNING `+adminUserColumns, targetID, isAdmin, isDeactivated, newHash, body.Deactivated,
-			body.StorageLimitMB.isSet, body.StorageLimitMB.value))
+			body.StorageLimitMB.isSet, body.StorageLimitMB.value, isAdminFromGroups))
 		if err != nil {
 			return err
 		}
 		changes := map[string]any{}
 		if isAdmin != locked.wasAdmin {
 			changes["is_admin"] = auditChange(locked.wasAdmin, isAdmin)
+		}
+		if isAdminFromGroups != locked.wasAdminFromGroups {
+			changes["admin_from_groups"] = auditChange(locked.wasAdminFromGroups, isAdminFromGroups)
+			if !isAdmin {
+				_, err = tx.Exec(r.Context(), `INSERT INTO oidc_group_exclusions (user_id, team_id) VALUES ($1, NULL) ON CONFLICT DO NOTHING`, targetID)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if isDeactivated != locked.wasDeactivated {
 			changes["deactivated"] = auditChange(locked.wasDeactivated, isDeactivated)
@@ -286,15 +334,17 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 
 // lockedUsers is what patchUser reads under the locks of its plan.
 type lockedUsers struct {
-	activeAdmins                    []string
-	wasAdmin, wasDeactivated, isBot bool
+	// activeAdmins are the local ones: see patchUserLockSet.
+	activeAdmins []string
+	// The target as it was: wasAdmin is the stored right, group-given or not.
+	wasAdmin, wasAdminFromGroups, wasDeactivated, isBot bool
 }
 
 // loadLockedUsers reads the users patchUser has locked: the active admins and the state of the
 // target. A target that does not exist or is a deleted bot is pgx.ErrNoRows.
 func loadLockedUsers(ctx context.Context, tx pgx.Tx, targetID string, isDeactivating bool) (lockedUsers, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT id, is_admin, deactivated, is_bot, bot_deleted FROM users WHERE `+patchUserLockSet+` ORDER BY id`,
+		`SELECT id, is_admin, admin_from_groups, deactivated, is_bot, bot_deleted FROM users WHERE `+patchUserLockSet+` ORDER BY id`,
 		targetID, isDeactivating)
 	if err != nil {
 		return lockedUsers{}, err
@@ -303,15 +353,16 @@ func loadLockedUsers(ctx context.Context, tx pgx.Tx, targetID string, isDeactiva
 	var isDeleted, isTargetFound bool
 	for rows.Next() {
 		var rowID string
-		var isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow bool
-		if err := rows.Scan(&rowID, &isAdminRow, &isDeactivatedRow, &isBotRow, &isDeletedRow); err != nil {
+		var isAdminRow, isFromGroupsRow, isDeactivatedRow, isBotRow, isDeletedRow bool
+		if err := rows.Scan(&rowID, &isAdminRow, &isFromGroupsRow, &isDeactivatedRow, &isBotRow, &isDeletedRow); err != nil {
 			return lockedUsers{}, err
 		}
-		if isAdminRow && !isDeactivatedRow {
+		if isAdminRow && !isFromGroupsRow && !isDeactivatedRow {
 			locked.activeAdmins = append(locked.activeAdmins, rowID)
 		}
 		if rowID == targetID {
-			locked.wasAdmin, locked.wasDeactivated, locked.isBot, isDeleted, isTargetFound = isAdminRow, isDeactivatedRow, isBotRow, isDeletedRow, true
+			locked.wasAdmin, locked.wasAdminFromGroups, locked.wasDeactivated, locked.isBot, isDeleted, isTargetFound =
+				isAdminRow, isFromGroupsRow, isDeactivatedRow, isBotRow, isDeletedRow, true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -326,12 +377,26 @@ func loadLockedUsers(ctx context.Context, tx pgx.Tx, targetID string, isDeactiva
 // checkUserPatch refuses a change the acting admin may not make to the target: the admin must
 // still be an active admin, a bot has its own restrictions, and the sensitive changes need a
 // recently confirmed password.
-func checkUserPatch(r *http.Request, tx pgx.Tx, me *user, targetID string, body patchUserRequest, newHash *string, locked lockedUsers) error {
+func (s *Server) checkUserPatch(r *http.Request, tx pgx.Tx, me *user, targetID string, body patchUserRequest, newHash *string, locked lockedUsers) error {
 	// The admin check at the top ran before the body was read and may be outdated: an admin who
-	// was demoted or deactivated meanwhile, or whose session ended, must not go on (the
-	// session was rechecked by the plan).
-	if !slices.Contains(locked.activeAdmins, me.ID) {
-		return errForbidden
+	// was demoted or deactivated meanwhile, or whose session ended, must not go on. The acting
+	// admin may be group-given, who is no member of activeAdmins, so the right is checked as the
+	// request's session has it.
+	// What would let a group-given admin outlast the group is reserved for local admins: making
+	// admins, the passwords of other people and the sessions of other admins.
+	switch {
+	case body.IsAdmin != nil:
+		if err := s.requireLocalAdminTx(r, tx, me, "grant or remove admin rights"); err != nil {
+			return err
+		}
+	case targetID != me.ID && (newHash != nil || (body.Deactivated != nil && locked.wasAdmin)):
+		if err := s.requireLocalAdminTx(r, tx, me, "set the password of another person or deactivate another admin"); err != nil {
+			return err
+		}
+	default:
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
+			return err
+		}
 	}
 	// A bot has no password and is never an instance admin; an admin can only disable it.
 	if locked.isBot && (newHash != nil || (body.IsAdmin != nil && *body.IsAdmin)) {
@@ -351,7 +416,8 @@ func checkUserPatch(r *http.Request, tx pgx.Tx, me *user, targetID string, body 
 	}
 	// A stolen admin cookie must not be able to make another admin, set a password or bring an
 	// account back; those need a recently confirmed password.
-	isGrantingAdmin := body.IsAdmin != nil && *body.IsAdmin != locked.wasAdmin
+	// Taking over a group-given admin right by hand, in either direction, is such a change too.
+	isGrantingAdmin := body.IsAdmin != nil && (*body.IsAdmin != locked.wasAdmin || locked.wasAdminFromGroups)
 	isReactivating := locked.wasDeactivated && body.Deactivated != nil && !*body.Deactivated
 	if isGrantingAdmin || isReactivating || newHash != nil {
 		return requireSudoTx(r, tx, me)

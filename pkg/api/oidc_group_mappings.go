@@ -13,10 +13,18 @@ import (
 // The table of group mappings of the OIDC provider, as one list that is read and replaced whole
 // (see "Group claims" in docs/design.md).
 
+// groupMapping maps a group to a role in a team, or to instance admin when it has neither team
+// nor role.
 type groupMapping struct {
 	Group  string `json:"group"`
 	TeamID string `json:"team_id"`
-	Role   string `json:"role" enum:"owner,admin,member"`
+	Role   string `json:"role" enum:",owner,admin,member"`
+}
+
+func (m groupMapping) isAdminTarget() bool { return m.TeamID == "" }
+
+func hasAdminTarget(mappings []groupMapping) bool {
+	return slices.ContainsFunc(mappings, groupMapping.isAdminTarget)
 }
 
 type groupMappingsBody struct {
@@ -28,6 +36,9 @@ type groupMappingsResponse struct {
 	// GrantedMembers is how many memberships a sync gave, which emptying the claim turns into
 	// ordinary ones: the page names the number in its confirm text.
 	GrantedMembers int `json:"granted_members"`
+	// GrantedAdmins is how many instance admins a sync made, who lose the right when the claim
+	// is emptied or the admin switch turned off.
+	GrantedAdmins int `json:"granted_admins"`
 }
 
 func (s *Server) registerGroupMappingRoutes() {
@@ -40,7 +51,7 @@ const mappedTeamsQuery = `SELECT DISTINCT team_id FROM oidc_group_mappings WHERE
 
 func loadGroupMappings(ctx context.Context, q querier) (groupMappingsResponse, error) {
 	rows, err := q.Query(ctx,
-		`SELECT group_name, team_id, role FROM oidc_group_mappings WHERE team_id IS NOT NULL ORDER BY group_name, team_id`)
+		`SELECT group_name, coalesce(team_id::text, ''), coalesce(role, '') FROM oidc_group_mappings ORDER BY group_name, team_id`)
 	if err != nil {
 		return groupMappingsResponse{}, err
 	}
@@ -52,7 +63,8 @@ func loadGroupMappings(ctx context.Context, q querier) (groupMappingsResponse, e
 	if loaded.Mappings == nil {
 		loaded.Mappings = []groupMapping{}
 	}
-	err = q.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE oidc_granted`).Scan(&loaded.GrantedMembers)
+	err = q.QueryRow(ctx, `SELECT (SELECT count(*) FROM team_members WHERE oidc_granted), (SELECT count(*) FROM users WHERE admin_from_groups)`).
+		Scan(&loaded.GrantedMembers, &loaded.GrantedAdmins)
 	return loaded, err
 }
 
@@ -62,7 +74,7 @@ func (s *Server) getGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 	}
 	var loaded groupMappingsResponse
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
 		var err error
@@ -89,19 +101,26 @@ func validateGroupMappings(mappings []groupMapping) ([]string, error) {
 		if !utf8.ValidString(m.Group) || !isUsableGroupName(m.Group) {
 			return nil, badRequest("a group name must be 1 to 255 bytes without control characters")
 		}
-		if teamRank(m.Role) == 0 {
-			return nil, badRequest("a role must be owner, admin or member")
+		// A mapping to instance admin has neither a team nor a role.
+		if (m.TeamID == "") != (m.Role == "") {
+			return nil, badRequest("a mapping needs a team and a role, or neither for instance admin")
 		}
-		teamID, err := parseID(m.TeamID)
-		if err != nil {
-			return nil, badRequest("a mapping needs the id of a team")
+		teamID := ""
+		if !m.isAdminTarget() {
+			if teamRank(m.Role) == 0 {
+				return nil, badRequest("a role must be owner, admin or member")
+			}
+			var err error
+			if teamID, err = parseID(m.TeamID); err != nil {
+				return nil, badRequest("a mapping needs the id of a team")
+			}
+			m.TeamID = teamID
+			teamIDs = append(teamIDs, teamID)
 		}
-		m.TeamID = teamID
 		if seen[key{m.Group, teamID}] {
-			return nil, badRequest("a group may be mapped to a team once")
+			return nil, badRequest("a group may be mapped to a team, or to instance admin, once")
 		}
 		seen[key{m.Group, teamID}] = true
-		teamIDs = append(teamIDs, teamID)
 	}
 	slices.Sort(teamIDs)
 	return slices.Compact(teamIDs), nil
@@ -124,7 +143,10 @@ func (s *Server) putGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 		return err
 	}
 
-	var oldTeamIDs []string
+	var oldTeamIDs, flaggedAdminIDs []string
+	var oldAdminGroups []string
+	newAdminGroups := adminGroupNames(body.Mappings)
+	isChangingAdminGroups := func() bool { return !slices.Equal(oldAdminGroups, newAdminGroups) }
 	plan := func() (txPlan, error) {
 		// Read on every attempt: a team deleted since the last one is "no such team", not a stale plan.
 		existing, err := queryIDs(r.Context(), s.db, `SELECT id FROM teams WHERE id = ANY($1::uuid[])`, nonNil(newTeamIDs))
@@ -141,11 +163,27 @@ func (s *Server) putGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 		for _, teamID := range slices.Concat(oldTeamIDs, newTeamIDs) {
 			teams.raise(teamID, lockShare)
 		}
-		return txPlan{Teams: teams, teamsMayVanish: true}, nil
+		planned := txPlan{Teams: teams, teamsMayVanish: true}
+		rows, err := s.db.Query(r.Context(), `SELECT group_name FROM oidc_group_mappings WHERE team_id IS NULL ORDER BY group_name`)
+		if err != nil {
+			return txPlan{}, err
+		}
+		if oldAdminGroups, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return txPlan{}, err
+		}
+		// Changing which groups give instance admin ends the admin sessions made so far and the
+		// right of the admins who are no longer in such a group: they come first in the lock
+		// order, before the teams.
+		flaggedAdminIDs = nil
+		if isChangingAdminGroups() {
+			planned.Users, flaggedAdminIDs, err = flaggedAdminLocks(r.Context(), s.db)
+		}
+		return planned, err
 	}
 	var saved groupMappingsResponse
 	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		// The mappings decide who gets in, so only a local admin changes them.
+		if err := s.requireLocalAdminTx(r, tx, me, "change the group mappings"); err != nil {
 			return err
 		}
 		if err := requireSudoTx(r, tx, me); err != nil {
@@ -157,6 +195,11 @@ func (s *Server) putGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 		if err := lockProviderSettings(r.Context(), tx, oidcProviderID, true); err != nil {
 			return err
 		}
+		// Decided again under the lock: a change that committed while this waited for it may
+		// have ended the right.
+		if err := s.requireLocalAdminTx(r, tx, me, "change the group mappings"); err != nil {
+			return err
+		}
 		before, err := loadGroupMappings(r.Context(), tx)
 		if err != nil {
 			return err
@@ -164,6 +207,25 @@ func (s *Server) putGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 		saved = before
 		if slices.EqualFunc(sortedMappings(before.Mappings), sortedMappings(body.Mappings), func(a, b groupMapping) bool { return a == b }) {
 			return nil
+		}
+		// The mappings only change under the lock just taken: a different state than the plan
+		// saw means the admins to lock were not the right ones.
+		if !slices.Equal(adminGroupNames(before.Mappings), oldAdminGroups) {
+			return errPlanStale
+		}
+		if hasAdminTarget(body.Mappings) {
+			settings, err := s.loadOIDCSettings(r.Context(), tx)
+			if err != nil {
+				return err
+			}
+			if !settings.GroupsGrantAdmin {
+				return badRequest("turn on admin rights from groups before mapping a group to instance admin")
+			}
+		}
+		if isChangingAdminGroups() {
+			if err := requireSameIDs(r.Context(), tx, flaggedAdminIDs, flaggedAdminsQuery); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(r.Context(), `DELETE FROM oidc_group_mappings`); err != nil {
 			return err
@@ -173,10 +235,16 @@ func (s *Server) putGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 			groups, teamIDs, roles = append(groups, m.Group), append(teamIDs, m.TeamID), append(roles, m.Role)
 		}
 		_, err = tx.Exec(r.Context(),
-			`INSERT INTO oidc_group_mappings (group_name, team_id, role) SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[])`,
+			`INSERT INTO oidc_group_mappings (group_name, team_id, role)
+			 SELECT group_name, nullif(team_id, '')::uuid, nullif(role, '') FROM unnest($1::text[], $2::text[], $3::text[]) AS m(group_name, team_id, role)`,
 			groups, teamIDs, roles)
 		if err != nil {
 			return err
+		}
+		if isChangingAdminGroups() {
+			if err := endGroupAdmins(r.Context(), tx, revokedMappingChanged, newAdminGroups); err != nil {
+				return err
+			}
 		}
 		if saved, err = loadGroupMappings(r.Context(), tx); err != nil {
 			return err

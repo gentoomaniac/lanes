@@ -168,7 +168,7 @@ export function UsersTab() {
                 )}
               </span>
               {target.is_bot && <span className="role-badge">bot</span>}
-              {target.is_admin && <span className="role-badge">admin</span>}
+              {target.is_admin && <span className="role-badge">{target.admin_via_sso ? "admin via SSO" : "admin"}</span>}
               {target.deactivated && <span className="role-badge status-revoked">deactivated</span>}
               {target.must_change_password && <span className="role-badge">password change pending</span>}
             </div>
@@ -178,15 +178,20 @@ export function UsersTab() {
                   Remove avatar
                 </button>
               )}
-              {!target.is_bot && (
+              {!target.is_bot && !me?.is_admin_via_sso && (
                 <button className="button" onClick={() => void run(() => api.patch(`/admin/users/${target.id}`, { is_admin: !target.is_admin }))}>
                   {target.is_admin ? "Remove admin" : "Make admin"}
                 </button>
               )}
-              <button className="button" onClick={() => void run(() => api.patch(`/admin/users/${target.id}`, { deactivated: !target.deactivated }))}>
+              <button
+                className="button"
+                disabled={!!me?.is_admin_via_sso && target.is_admin && target.id !== me.id}
+                title={me?.is_admin_via_sso && target.is_admin ? "Only a local admin can deactivate or reactivate another admin" : undefined}
+                onClick={() => void run(() => api.patch(`/admin/users/${target.id}`, { deactivated: !target.deactivated }))}
+              >
                 {target.is_bot ? (target.deactivated ? "Enable" : "Disable") : target.deactivated ? "Reactivate" : "Deactivate"}
               </button>
-              {!target.is_bot && (
+              {!target.is_bot && (!me?.is_admin_via_sso || target.id === me.id) && (
                 <button
                   className="button"
                   onClick={() => (canMail ? void sendResetLink(target) : setResettingId(resettingId === target.id ? null : target.id))}

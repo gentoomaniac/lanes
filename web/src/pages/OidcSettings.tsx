@@ -6,6 +6,7 @@ import { ProviderIcon } from "../components/ProviderIcon";
 import { OidcGroups } from "./OidcGroups";
 import type { ServerSettings } from "../types";
 import { useLoad } from "../useLoad";
+import { LOCAL_ADMIN_ONLY, useIsAdminViaSSO } from "./localAdminOnly";
 
 /** Login with an OIDC provider; the secret is write-only, and fields from the environment are fixed. */
 export function OidcSettings() {
@@ -172,6 +173,7 @@ function ClientForm({
   guide: ReactNode;
   note?: string;
 }) {
+  const isViaSSO = useIsAdminViaSSO();
   const isSecretSet = settings[`${provider}_client_secret_set`];
   const envFields = settings[`${provider}_env_fields`];
   const isEnabled = settings[`${provider}_enabled`];
@@ -208,7 +210,9 @@ function ClientForm({
       </details>
       <ClientCredentialFields credentials={credentials} isSecretSet={isSecretSet} envFields={envFields} />
       <div className="row">
-        <button className="button primary">Save</button>
+        <button className="button primary" disabled={isViaSSO} title={isViaSSO ? LOCAL_ADMIN_ONLY : undefined}>
+          Save
+        </button>
       </div>
       <FormError message={error} />
       {status && <p className="form-ok">{status}</p>}
@@ -217,6 +221,7 @@ function ClientForm({
 }
 
 function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (settings: ServerSettings) => void }) {
+  const isViaSSO = useIsAdminViaSSO();
   const [issuer, setIssuer] = useState(settings.oidc_issuer);
   const credentials = useClientCredentials(settings.oidc_client_id);
   const [name, setName] = useState(settings.oidc_name);
@@ -304,7 +309,9 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
         of Lanes only. Lanes keeps the ID token of such a login until the session ends, to tell the provider whom to sign out; switching this off deletes the stored tokens.
       </p>
       <div className="row">
-        <button className="button primary">Save</button>
+        <button className="button primary" disabled={isViaSSO} title={isViaSSO ? LOCAL_ADMIN_ONLY : undefined}>
+          Save
+        </button>
       </div>
       <FormError message={error} />
       {status && <p className="form-ok">{status}</p>}

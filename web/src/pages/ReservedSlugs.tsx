@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, errorMessage } from "../api";
 import { FormError } from "../components/FormError";
+import { useSession } from "../session";
 import { useLoad } from "../useLoad";
 
 interface ReservedSlug {
@@ -11,6 +12,8 @@ interface ReservedSlug {
 export function ReservedSlugs() {
   const { data: slugs, setData: setSlugs, error: loadError } = useLoad<ReservedSlug[]>("/admin/board-slugs", []);
   const [releaseError, setReleaseError] = useState("");
+  // An admin whose right a group gave may not release names: a free name can be taken for a board of theirs.
+  const isViaSSO = !!useSession().user?.is_admin_via_sso;
   const error = releaseError || loadError;
 
   const release = async (slug: string) => {
@@ -35,7 +38,7 @@ export function ReservedSlugs() {
         {slugs.map(({ slug }) => (
           <li key={slug} className="row">
             <code>{slug}</code>
-            <button className="button" onClick={() => void release(slug)}>
+            <button className="button" disabled={isViaSSO} title={isViaSSO ? "Only a local admin can release a board name" : undefined} onClick={() => void release(slug)}>
               Release {slug}
             </button>
           </li>

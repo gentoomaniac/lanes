@@ -282,6 +282,65 @@ What to know:
   memberships, nobody is removed. Every change is in the audit log: `oidc.groups_synced` (teams
   and roles, never group names) and `oidc.group_mappings_changed`.
 
+#### Instance admin from groups
+
+A group can also make people instance admins. This is off until an admin turns on "Let groups
+make people instance admins" in the same section (it has no environment variable either) and
+chooses "Instance admin" as the target of a mapping, which has neither a team nor a role. Turning
+the switch on and saving mappings to it ask for the password. It is the dangerous half of the
+feature, so these rules apply on top of the ones above:
+
+- **Whoever controls the provider, or can put themselves into a mapped group, gets full control
+  of the instance.** Keep admin local where you can, and map teams only.
+- The right works **only in the session whose sign-in with the provider gave or kept it**, and
+  only while the switch is on and the provider works. In a password session of the same person, in
+  an older session, in a session made without the group, and with an API token (which never
+  carries admin rights) they are an ordinary user, and the web page shows them no admin settings.
+- It is taken back at the person's next SSO sign-in after they left the group, and at once for a
+  sign-in whose claim cannot be read (the teams are kept then, the admin right is not). Nothing
+  else ends it sooner than these changes, which end every admin session when you save, so that
+  the people who keep the right sign in again: turning the switch off, emptying the claim,
+  changing which groups are mapped to Instance admin (removing one, or removing and adding it
+  again), changing the issuer, clearing the client id or the public address (anything that stops
+  the provider working; changing it back does not bring old sessions back). Of these, turning the
+  switch off, emptying the claim and mapping changes also take the right from the people who are
+  no longer in a mapped group (judged by the groups of their stored sessions; none stored means
+  they lose it). Turning the switch off also removes the mappings to Instance admin. Back-channel
+  logout and signing the person out everywhere shorten the time until the next sign-in.
+- **A group-given admin cannot make the right outlast the group.** The aim is that when the
+  provider takes the group away, the person's control ends. Only a local admin (one whose right
+  does not come from a group) can: make or remove an admin (also for themselves), set the
+  password of another person or send them a reset link (or deactivate or reactivate another
+  admin), change the sign-in settings (the OIDC fields, the claim, this switch, the Google and
+  GitHub fields), the mail settings and the public address (they decide where reset mails go),
+  save the group mappings, join a board, transfer its ownership or open it to more people
+  (members to instance or world, instance to world) on the Boards panel, invite people into a
+  team they are no owner or admin of through a membership (listing and revoking invites stays
+  theirs), release the name of a deleted board, and shorten the retention of the audit
+  log (raising it is fine). They get 403 "only a local admin can ...". Everything else an admin
+  does, they can: reading all admin pages, other people's storage limits, deactivating people
+  who are no admin, archiving a board or making it less open. **Known limit:** they can still
+  create accounts and teamless invites and change the registration mode; such an account is no admin and has no team or private-board membership, but
+  it keeps what every account has: reading boards open to the instance or the world, and creating
+  its own boards and teams. Asking for their password does not make
+  the other rights safe, as it proves who they are, not that the right is theirs to keep.
+- Each admin session is stamped with the person's own generation as well: when their right ends
+  by any path (a sign-in without the group or with an unreadable claim, a change by hand), older
+  sessions are never admin sessions again, whatever a later sign-in gives. A server whose own
+  provider settings differ from those last recorded (a rolling change of the environment) gives
+  and accepts no admin session.
+- A group never changes an admin that someone made by hand, and a person who made a group-given
+  admin an ordinary user (Users tab, "Remove admin") stays one for as long as the group still
+  gives the right. Making a group-given admin an admin "by hand" in the Users tab keeps the right
+  for good (it asks for the password).
+- **There is always an admin that no provider can take away.** An admin made by a group does not
+  count when Lanes checks that the last active admin is not removed or deactivated, so the last
+  admin who is not group-given cannot be demoted or deactivated. A person who signs in only by SSO
+  is not a way to recover the instance: keep one local admin with a password.
+- The Users tab marks group-given admins ("admin via SSO"); `GET /api/me` has `is_admin_via_sso`, true only for the requester when their right comes from a group (the page hides what only a local admin may do). Every grant and every revocation is
+  in the audit log: `oidc.groups_synced` with `admin: granted` or `revoked`, and `user.updated`
+  with a `reason` when a switch took the right away.
+
 ### Google
 
 Google is an OIDC provider with a fixed issuer, so only the client id and secret are set, in the

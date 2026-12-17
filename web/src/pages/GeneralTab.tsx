@@ -6,6 +6,8 @@ import { useAction } from "../useAction";
 import { api } from "../api";
 import { DEFAULT_PRESET_ID, PRESETS, findPreset } from "../theme/presets";
 import { useSession } from "../session";
+import { SHORTENING_REFUSED, isShortening } from "./auditRetention";
+import { useIsAdminViaSSO } from "./localAdminOnly";
 import type { RegistrationMode, ServerSettings } from "../types";
 import { useLoad } from "../useLoad";
 import { LinkPreviewCache } from "./LinkPreviewCache";
@@ -22,6 +24,7 @@ const MODES: { value: RegistrationMode; label: string; help: string }[] = [
 /** Registration, colour theme, uploads, link previews, audit retention, push notifications and integrations. */
 export function GeneralTab() {
   const { setInstanceColorTheme } = useSession();
+  const isViaSSO = useIsAdminViaSSO();
   const { data: settings, setData: setSettings, error: loadError } = useLoad<ServerSettings>("/admin/settings");
   const { run, error: saveError } = useAction();
   const error = saveError || loadError;
@@ -91,9 +94,20 @@ export function GeneralTab() {
         max={3650}
         key={settings.audit_retention_days}
         megabytes={settings.audit_retention_days}
-        onSave={(days) => save({ audit_retention_days: days })}
+        // Kept for ever, every other value would shorten it.
+        isDisabled={isViaSSO && settings.audit_retention_days === 0}
+        onSave={(days) =>
+          isViaSSO && isShortening(settings.audit_retention_days, days)
+            ? run(async () => {
+                throw new Error(SHORTENING_REFUSED);
+              })
+            : save({ audit_retention_days: days })
+        }
       />
-      <p className="hint">Older entries are deleted every hour. Changing this needs your password again.</p>
+      <p className="hint">
+        Older entries are deleted every hour. Changing this needs your password again.
+        {isViaSSO && " Your admin right comes from a group of the sign-in provider, so you can only keep entries longer (or for ever), not shorter."}
+      </p>
       <h2>List automation</h2>
       <MegabytesForm
         label="Rules per list (1 to 10)"
@@ -178,7 +192,21 @@ function TrelloKeyForm({ apiKey, onSave }: { apiKey: string; onSave: (apiKey: st
   );
 }
 
-function MegabytesForm({ label, min = 1, max, megabytes, onSave }: { label: string; min?: number; max: number; megabytes: number; onSave: (megabytes: number) => Promise<unknown> }) {
+function MegabytesForm({
+  label,
+  min = 1,
+  max,
+  megabytes,
+  isDisabled = false,
+  onSave,
+}: {
+  label: string;
+  min?: number;
+  max: number;
+  megabytes: number;
+  isDisabled?: boolean;
+  onSave: (megabytes: number) => Promise<unknown>;
+}) {
   const [value, setValue] = useState(String(megabytes));
   return (
     <form
@@ -190,9 +218,9 @@ function MegabytesForm({ label, min = 1, max, megabytes, onSave }: { label: stri
     >
       <label>
         {label}
-        <input type="number" min={min} max={max} required value={value} onChange={(e) => setValue(e.target.value)} />
+        <input type="number" min={min} max={max} required disabled={isDisabled} value={value} onChange={(e) => setValue(e.target.value)} />
       </label>
-      <button type="submit" className="button primary" disabled={Number(value) === megabytes}>
+      <button type="submit" className="button primary" disabled={isDisabled || Number(value) === megabytes}>
         Save
       </button>
     </form>

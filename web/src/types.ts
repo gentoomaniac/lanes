@@ -29,6 +29,8 @@ export interface User {
   /** The layout of the table on the cards page. */
   cards_table: "standard" | "compact";
   is_admin: boolean;
+  /** Only for the signed-in user: their admin right comes from a group of the sign-in provider, so the server leaves what outlasts the group to local admins. */
+  is_admin_via_sso?: boolean;
   /** A bot account: it only exists for API tokens and cannot log in. */
   is_bot: boolean;
   /** Set for a bot: whose it is, shown as the owner's avatar with the bot's icon. */
@@ -647,6 +649,8 @@ export interface ServerSettings {
   oidc_rp_logout: boolean;
   /** The claim of the ID token that holds the person's groups; empty while teams from groups are off. */
   oidc_groups_claim: string;
+  /** A group can make people instance admins, in sessions made with the OIDC provider. */
+  oidc_groups_grant_admin: boolean;
   /** Fields (issuer, client_id, client_secret, name, scopes, rp_logout) the environment fixes. */
   oidc_env_fields: string[];
   /** The address to register at the provider; empty while Lanes has no public address. */
@@ -674,6 +678,8 @@ export interface AdminUser extends User {
   storage_used_bytes: number;
   /** The user's own quota in MiB: null follows the server setting, 0 is unlimited. */
   storage_limit_mb: number | null;
+  /** The admin right was given by a group of the OIDC provider. */
+  admin_via_sso: boolean;
 }
 
 export type InviteStatus = "active" | "expired" | "used" | "revoked";
@@ -828,17 +834,19 @@ export interface CardLink {
   other: LinkedCard;
 }
 
-/** A group of the OIDC provider mapped to a role in a team. */
+/** A group of the OIDC provider mapped to a role in a team, or to instance admin with neither team nor role. */
 export interface GroupMapping {
   group: string;
   team_id: string;
-  role: TeamRole;
+  role: TeamRole | "";
 }
 
 export interface GroupMappings {
   mappings: GroupMapping[];
   /** How many memberships a sign-in gave; emptying the claim turns them into ordinary ones. */
   granted_members: number;
+  /** How many instance admins a sign-in made; emptying the claim or turning the admin switch off takes the right from them. */
+  granted_admins: number;
 }
 
 export interface NamedRef {

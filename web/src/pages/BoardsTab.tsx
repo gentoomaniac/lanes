@@ -6,6 +6,7 @@ import { Dialog, DialogHeader } from "../components/Dialog";
 import { FormError } from "../components/FormError";
 import { Popover } from "../components/Popover";
 import { UserSearch } from "../components/UserSearch";
+import { useSession } from "../session";
 import { VISIBILITIES, VISIBILITY_NAMES } from "../components/visibility";
 import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User, Visibility } from "../types";
 import { useLoad } from "../useLoad";
@@ -197,6 +198,9 @@ interface BoardMenuProps {
 }
 
 function BoardMenu({ board, change, openDialog }: BoardMenuProps) {
+  // An admin whose right a group gave may not join, hand over or open up a board: that access
+  // would outlast the group.
+  const isViaSSO = !!useSession().user?.is_admin_via_sso;
   return (
     <Popover button="Actions ▾" buttonClassName="button" title={board.title} align="right">
       {(close) => {
@@ -211,24 +215,30 @@ function BoardMenu({ board, change, openDialog }: BoardMenuProps) {
                 Open
               </Link>
             ) : (
-              <button className="menu-item" onClick={run(() => openDialog("join"))}>
-                Join as editor…
-              </button>
+              !isViaSSO && (
+                <button className="menu-item" onClick={run(() => openDialog("join"))}>
+                  Join as editor…
+                </button>
+              )
             )}
             <button className="menu-item" onClick={run(() => void change({ archived: !board.archived }))}>
               {board.archived ? "Restore" : "Archive"}
             </button>
-            {VISIBILITIES.filter((visibility) => visibility !== board.visibility).map((visibility) => (
+            {VISIBILITIES.filter((visibility) => visibility !== board.visibility && !(isViaSSO && VISIBILITIES.indexOf(visibility) > VISIBILITIES.indexOf(board.visibility))).map((visibility) => (
               <button key={visibility} className="menu-item" onClick={run(() => openDialog("visibility", visibility))}>
                 Make visible to: {VISIBILITY_NAMES[visibility].toLowerCase()}
               </button>
             ))}
-            <button className="menu-item" onClick={run(() => openDialog("transferToTeam"))}>
-              Transfer to a team…
-            </button>
-            <button className="menu-item" onClick={run(() => openDialog("transferToUser"))}>
-              Transfer to a person…
-            </button>
+            {!isViaSSO && (
+              <>
+                <button className="menu-item" onClick={run(() => openDialog("transferToTeam"))}>
+                  Transfer to a team…
+                </button>
+                <button className="menu-item" onClick={run(() => openDialog("transferToUser"))}>
+                  Transfer to a person…
+                </button>
+              </>
+            )}
             <button className="menu-item danger" onClick={run(() => openDialog("delete"))}>
               Delete…
             </button>

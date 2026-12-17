@@ -52,6 +52,10 @@ type user struct {
 	// MustChangePassword is set for accounts with a password an admin chose; until the user
 	// replaces it, serve only allows the calls in allowedWhilePasswordChangeIsDue.
 	MustChangePassword bool `json:"must_change_password"`
+	// IsAdminViaSSO is set for the requester only, when their admin right of this request is one
+	// that a group of the OIDC provider gave: it is no right to what outlasts the group (see
+	// requireLocalAdminTx), which the page uses to leave out what it could not do.
+	IsAdminViaSSO bool `json:"is_admin_via_sso,omitempty"`
 }
 
 // registrationLockID is the key of the advisory lock that serializes registrations.
@@ -65,7 +69,16 @@ const noPasswordHash = "!"
 const hasPasswordSQL = `password_hash <> '` + noPasswordHash + `'`
 
 // userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn. Scan it with user.scanTargets.
-var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, cards_table`
+//
+// Its is_admin leaves out an admin right that a group sync gave (users.admin_from_groups): that
+// right counts only in a session of the OIDC provider, which sessionAuth alone decides, so a
+// reader that forgets the rule fails closed.
+var userColumns = userColumnsWith("(is_admin AND NOT admin_from_groups)")
+
+// userColumnsWith is userColumns with isAdminExpr as the column that user.IsAdmin is scanned from.
+func userColumnsWith(isAdminExpr string) string {
+	return `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, ` + isAdminExpr + `, is_bot, created_at, must_change_password, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, cards_table`
+}
 
 // scanTargets are the fields userColumns selects, in its order: the one place that keeps a
 // query of userColumns and its Scan in step. Append the targets of extra columns after them.
@@ -459,12 +472,18 @@ func (s *Server) sessionAuth(r *http.Request) (authResult, error) {
 		return authResult{}, nil
 	}
 	secretHash := hashToken(secret)
-	u, err := scanUser(s.db.QueryRow(r.Context(),
-		`SELECT `+userColumns+` FROM users
+	u := &user{}
+	var isGroupAdmin bool
+	err := s.db.QueryRow(r.Context(),
+		`SELECT `+userColumns+`, (is_admin AND admin_from_groups) FROM users
 		 WHERE NOT deactivated AND id = (SELECT user_id FROM sessions WHERE `+secretMatches("$1")+` AND expires_at > now())`,
-		secretHash))
+		secretHash).Scan(append(u.scanTargets(), &isGroupAdmin)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return authResult{}, nil
+	}
+	if err == nil && isGroupAdmin {
+		u.IsAdmin, err = s.groupAdminApplies(r, s.db, u.ID)
+		u.IsAdminViaSSO = u.IsAdmin
 	}
 	return authResult{user: u, sessionSecretHash: secretHash}, err
 }
