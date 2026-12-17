@@ -39,6 +39,7 @@ type Config struct {
 	SMTPPassword    string         `help:"SMTP password." env:"SMTP_PASSWORD"`
 	SMTPFromAddress string         `help:"Sender address of outgoing mail." env:"SMTP_FROM_ADDRESS"`
 	SMTPFromName    string         `help:"Sender name of outgoing mail." env:"SMTP_FROM_NAME" default:"Lanes"`
+	SMTPReplyTo     string         `help:"Reply-To address of outgoing mail; empty sets none." env:"SMTP_REPLY_TO"`
 	SMTPTLS         string         `help:"Connection security: none, starttls or tls (TLS from the start, usually port 465)." env:"SMTP_TLS" enum:"none,starttls,tls" default:"starttls"`
 	TrustedProxies  TrustedProxies `help:"Addresses or CIDR ranges of the reverse proxies in front of Lanes, comma separated. Their X-Forwarded-For header is believed; nothing is trusted by default." env:"TRUSTED_PROXIES"`
 	// TrelloAPIKey is an initial value too; the stored setting wins.

@@ -22,6 +22,7 @@ import (
 	netmail "net/mail"
 	"net/smtp"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +51,30 @@ type Message struct {
 	// InlineImages travel inside the message and are shown by the HTML through "cid:" links,
 	// so they load even where the recipient's mail client cannot reach the server.
 	InlineImages []InlineImage
+	// Headers are extra headers, only those of allowedHeaders. Send refuses CR or LF in a name or
+	// a value instead of stripping it, so a header is never silently changed.
+	Headers map[string]string
 }
+
+// allowedHeaders are the extra headers a message may carry, in canonical form. Everything else is
+// set by render, so a caller cannot replace From, To or Subject through Headers. Reply-To is not
+// one of them: it comes from Config.ReplyTo, so a message cannot add a second one.
+var allowedHeaders = map[string]bool{
+	"List-Unsubscribe":      true,
+	"List-Unsubscribe-Post": true,
+	"Auto-Submitted":        true,
+	"Precedence":            true,
+}
+
+// RecipientRefusedError is the SMTP server's permanent refusal (a 5xx reply to RCPT TO) of the
+// recipient: the address does not exist or does not take mail. Retrying cannot help, unlike
+// every other failure of Send, which may be transient.
+type RecipientRefusedError struct{ Err *textproto.Error }
+
+func (e *RecipientRefusedError) Error() string {
+	return "the server refused the recipient: " + e.Err.Error()
+}
+func (e *RecipientRefusedError) Unwrap() error { return e.Err }
 
 // InlineImage is a picture the HTML refers to as <img src="cid:ContentID">.
 type InlineImage struct {
@@ -75,6 +99,9 @@ type Config struct {
 	FromAddress string
 	FromName    string
 	TLS         string
+	// ReplyTo is the Reply-To address of every message; empty sets none, as nobody reads a reply
+	// to a notification.
+	ReplyTo string
 	// RootCAs replaces the system roots when verifying the server; tests use it.
 	RootCAs *x509.CertPool
 }
@@ -146,6 +173,10 @@ func (m *SMTP) Send(ctx context.Context, msg Message) error {
 		return err
 	}
 	if err := client.Rcpt(to); err != nil {
+		var reply *textproto.Error
+		if errors.As(err, &reply) && reply.Code >= 500 {
+			return &RecipientRefusedError{Err: reply}
+		}
 		return err
 	}
 	w, err := client.Data()
@@ -215,6 +246,14 @@ func (m *SMTP) render(msg Message, from, to string) ([]byte, error) {
 	if msg.HTML == "" {
 		headers = append(headers, [2]string{"Content-Transfer-Encoding", "quoted-printable"})
 	}
+	if m.cfg.ReplyTo != "" {
+		headers = append(headers, [2]string{"Reply-To", stripLineBreaks(m.cfg.ReplyTo)})
+	}
+	extra, err := extraHeaders(msg.Headers)
+	if err != nil {
+		return nil, err
+	}
+	headers = append(headers, extra...)
 	var out bytes.Buffer
 	for _, header := range headers {
 		fmt.Fprintf(&out, "%s: %s\r\n", header[0], header[1])
@@ -222,6 +261,26 @@ func (m *SMTP) render(msg Message, from, to string) ([]byte, error) {
 	out.WriteString("\r\n")
 	out.Write(content.Bytes())
 	return out.Bytes(), nil
+}
+
+// extraHeaders checks the headers of a message and returns them in name order.
+func extraHeaders(headers map[string]string) ([][2]string, error) {
+	names := make([]string, 0, len(headers))
+	for name, value := range headers {
+		if strings.ContainsAny(name, "\r\n") || strings.ContainsAny(value, "\r\n") {
+			return nil, fmt.Errorf("header %q contains a line break", name)
+		}
+		if !allowedHeaders[textproto.CanonicalMIMEHeaderKey(name)] {
+			return nil, fmt.Errorf("header %q is not allowed", name)
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	out := make([][2]string, 0, len(names))
+	for _, name := range names {
+		out = append(out, [2]string{textproto.CanonicalMIMEHeaderKey(name), headers[name]})
+	}
+	return out, nil
 }
 
 func writeTextPart(parts *multipart.Writer, mediaType, body string) error {

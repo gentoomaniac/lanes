@@ -17,6 +17,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `SMTP_TLS` | `starttls` | Connection security: `none`, `starttls` or `tls` (TLS from the start, usually port 465) |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | empty | SMTP login; no username means no authentication |
 | `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
+| `SMTP_REPLY_TO` | empty | Reply-To address of outgoing mail; none is set while empty. An initial value, the stored setting wins |
 | `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
 | `TLS_SELF_SIGNED` (`--tls-self-signed`) | `false` | Lanes serves HTTPS itself with a self-signed certificate; see [Serving HTTPS yourself](#serving-https-yourself) |
 | `TLS_CERT`, `TLS_KEY` | empty | Serve HTTPS with this certificate chain and private key (PEM files) instead |

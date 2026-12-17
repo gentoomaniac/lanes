@@ -73,6 +73,8 @@ type Server struct {
 
 	mu       sync.Mutex
 	messages []Received
+	// recipientReply, when set, is the whole reply to RCPT TO, such as "550 no such user".
+	recipientReply string
 }
 
 // New starts a server whose connection security is one of the mail.TLS* modes.
@@ -96,6 +98,14 @@ func (s *Server) Messages() []Received {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]Received(nil), s.messages...)
+}
+
+// RefuseRecipients makes the server answer every RCPT TO with reply (a status code and text,
+// "550 no such user" or "451 try later"); an empty reply accepts again.
+func (s *Server) RefuseRecipients(reply string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recipientReply = reply
 }
 
 // WaitForMessages blocks until n messages arrived (for mail the server sends in the background).
@@ -168,6 +178,13 @@ func (s *Server) serve(conn net.Conn) {
 			reply("250 ok")
 		case "RCPT":
 			current.To = addressIn(argument)
+			s.mu.Lock()
+			refusal := s.recipientReply
+			s.mu.Unlock()
+			if refusal != "" {
+				reply("%s", refusal)
+				continue
+			}
 			reply("250 ok")
 		case "DATA":
 			reply("354 end with <CRLF>.<CRLF>")

@@ -24,6 +24,7 @@ const (
 	settingSMTPPassword    = "smtp_password"
 	settingSMTPFromAddress = "smtp_from_address"
 	settingSMTPFromName    = "smtp_from_name"
+	settingSMTPReplyTo     = "smtp_reply_to"
 	settingSMTPTLS         = "smtp_tls"
 	settingPublicURL       = "public_url"
 )
@@ -42,7 +43,9 @@ type mailSettings struct {
 	Password    string `json:"-"`
 	FromAddress string `json:"smtp_from_address"`
 	FromName    string `json:"smtp_from_name"`
-	TLS         string `json:"smtp_tls"`
+	// ReplyTo is the Reply-To address of every mail; empty sets none.
+	ReplyTo string `json:"smtp_reply_to"`
+	TLS     string `json:"smtp_tls"`
 	// PublicURL is where people reach Lanes, without a trailing slash. Links in emails start
 	// with it; the Host header of a request is never trusted for that.
 	PublicURL string `json:"public_url"`
@@ -67,6 +70,7 @@ func (s *Server) loadMailSettings(ctx context.Context, q querier) (mailSettings,
 		{settingSMTPPassword, &m.Password, s.cfg.SMTPPassword},
 		{settingSMTPFromAddress, &m.FromAddress, s.cfg.SMTPFromAddress},
 		{settingSMTPFromName, &m.FromName, s.cfg.SMTPFromName},
+		{settingSMTPReplyTo, &m.ReplyTo, s.cfg.SMTPReplyTo},
 		{settingSMTPTLS, &m.TLS, s.cfg.SMTPTLS},
 		{settingPublicURL, &m.PublicURL, s.cfg.PublicURL},
 	} {
@@ -108,7 +112,7 @@ func (s *Server) loadMailer(ctx context.Context) (*mailer, error) {
 	}
 	return &mailer{Mailer: mail.NewSMTP(mail.Config{
 		Host: settings.Host, Port: settings.Port, Username: settings.Username, Password: settings.Password,
-		FromAddress: settings.FromAddress, FromName: settings.FromName, TLS: settings.TLS,
+		FromAddress: settings.FromAddress, FromName: settings.FromName, ReplyTo: settings.ReplyTo, TLS: settings.TLS,
 	}), publicURL: settings.PublicURL}, nil
 }
 
@@ -131,6 +135,7 @@ type mailPatch struct {
 	Password    *string `json:"smtp_password"`
 	FromAddress *string `json:"smtp_from_address"`
 	FromName    *string `json:"smtp_from_name"`
+	ReplyTo     *string `json:"smtp_reply_to"`
 	TLS         *string `json:"smtp_tls"`
 	PublicURL   *string `json:"public_url"`
 }
@@ -152,6 +157,7 @@ func (p mailPatch) fields() []patchedMailField {
 		{settingSMTPPassword, p.Password, p.Password != nil},
 		{settingSMTPFromAddress, p.FromAddress, p.FromAddress != nil},
 		{settingSMTPFromName, p.FromName, p.FromName != nil},
+		{settingSMTPReplyTo, p.ReplyTo, p.ReplyTo != nil},
 		{settingSMTPTLS, p.TLS, p.TLS != nil},
 		{settingPublicURL, p.PublicURL, p.PublicURL != nil},
 	}
@@ -164,7 +170,7 @@ func (p mailPatch) isChanging() bool {
 
 // validate checks the fields and normalizes them in place (trimmed, no trailing slash).
 func (p *mailPatch) validate() error {
-	for _, text := range []*string{p.Host, p.Username, p.FromAddress, p.FromName, p.PublicURL} {
+	for _, text := range []*string{p.Host, p.Username, p.FromAddress, p.FromName, p.ReplyTo, p.PublicURL} {
 		if text != nil {
 			*text = strings.TrimSpace(*text)
 			if strings.ContainsAny(*text, "\r\n") {
@@ -181,6 +187,11 @@ func (p *mailPatch) validate() error {
 	if p.FromAddress != nil && *p.FromAddress != "" {
 		if _, err := mail.ValidateAddress(*p.FromAddress); err != nil {
 			return badRequest("smtp_from_address is not a valid email address")
+		}
+	}
+	if p.ReplyTo != nil && *p.ReplyTo != "" {
+		if _, err := mail.ValidateAddress(*p.ReplyTo); err != nil {
+			return badRequest("smtp_reply_to is not a valid email address")
 		}
 	}
 	if t := p.TLS; t != nil && *t != mail.TLSNone && *t != mail.TLSStartTLS && *t != mail.TLSImplicit {
