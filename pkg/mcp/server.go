@@ -53,7 +53,7 @@ Descriptions and comments are Markdown. Dates are RFC 3339 (2026-12-31T17:00:00Z
 Your personal inbox (add_to_inbox, list_inbox, move_from_inbox) is a private list of cards that is no board: its cards
 are not in get_board or search_cards, and have no labels, members or links.
 The same boards and cards can be read as resources: lanes://boards lists the boards you can see,
-lanes://board/{id or slug} and lanes://card/{id or reference} read one.`
+lanes://board/{id or slug} and lanes://card/{id or reference} read one, lanes://inbox is your inbox.`
 
 // NewServer returns the MCP server with all Lanes tools and resources.
 func NewServer(clients ClientSource) *mcp.Server {
