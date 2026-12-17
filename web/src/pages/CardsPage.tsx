@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
+import { useOverviewReload } from "../board/liveUpdates";
 import { CardCalendar } from "../cardviews/CardCalendar";
 import { CompactTable } from "../cardviews/CompactTable";
 import { WorkspaceTable } from "../cardviews/WorkspaceTable";
@@ -89,6 +90,8 @@ export function CardsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  // The reload is the page's own, so a live update keeps the scope, filter and calendar range.
+  useOverviewReload("cards", load);
 
   // Cards loaded before the connection dropped stay readable but cannot be dragged.
   // A card marked done here leaves the list at once when done cards are hidden.
