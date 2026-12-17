@@ -10,7 +10,9 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    Projects sync (planned)" in docs/design.md. Step 0 is a spike against GitHub with the user's
    token and a scratch repo and project (a user task on the board); building waits for it.
 2. **SSO single logout and group claims** (LT-113; user 2026-12-17: build the design doc's "not
-   built" items, except syncs to other services); then MCP resources, prompts and bot scopes
+   built" items, except syncs to other services): the plan in docs/design.md is approved (Opus,
+   four rounds); build it in its 8 commits with Sol reviews. The back-channel commit waits for the
+   provider's logout-token shape (LT-121, question 8). Then MCP resources, prompts and bot scopes
    (LT-111).
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
