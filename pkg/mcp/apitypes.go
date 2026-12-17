@@ -65,6 +65,7 @@ type apiCardSummary struct {
 	DueAt          *string  `json:"due_at"`
 	DueComplete    bool     `json:"due_complete"`
 	Archived       bool     `json:"archived"`
+	Marker         *string  `json:"marker"`
 	LabelIDs       []string `json:"label_ids"`
 	MemberIDs      []string `json:"member_ids"`
 	ChecklistTotal int      `json:"checklist_total"`
