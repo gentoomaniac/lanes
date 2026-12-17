@@ -80,6 +80,8 @@ type serverSettings struct {
 	OIDCClientSecretSet bool `json:"oidc_client_secret_set"`
 	// OIDCRedirectURL is the address to register at the provider; empty while there is no public URL.
 	OIDCRedirectURL string `json:"oidc_redirect_url"`
+	// OIDCPostLogoutURL is the address to register at the provider for the sign-out; empty while there is no public URL.
+	OIDCPostLogoutURL string `json:"oidc_post_logout_url"`
 	// OIDCEnabled is true while the login button is shown.
 	OIDCEnabled bool `json:"oidc_enabled"`
 	// The client secrets of Google and GitHub are never sent either; their client ids, the fields the
@@ -141,6 +143,7 @@ func (s *Server) loadSettings(ctx context.Context, q querier) (serverSettings, e
 	settings.oidcSettings = oidcConfig
 	settings.OIDCClientSecretSet = oidcConfig.ClientSecret != ""
 	settings.OIDCRedirectURL = oidcConfig.redirectURL()
+	settings.OIDCPostLogoutURL = postLogoutURL(oidcConfig.PublicURL)
 	settings.OIDCEnabled = oidcConfig.isEnabled()
 	settings.GoogleClientID = googleClient.ClientID
 	settings.GoogleClientSecretSet = googleClient.ClientSecret != ""
@@ -278,6 +281,18 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if err := storeProviderSettings(r.Context(), tx, me.ID, oidc); err != nil {
 			return err
+		}
+		if body.RPLogout != nil {
+			after, err := s.loadOIDCSettings(r.Context(), tx)
+			if err != nil {
+				return err
+			}
+			if err := recordRPLogoutEpoch(r.Context(), tx, after.RPLogout); err != nil {
+				return err
+			}
+			if err := eraseStaleIDTokens(r.Context(), tx); err != nil {
+				return err
+			}
 		}
 		for _, patch := range clientPatches {
 			_, current, err := s.loadClientProvider(r.Context(), tx, patch.providerID)

@@ -26,6 +26,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty | "Sign in with Google" (fixed issuer `https://accounts.google.com`); see [Google](#google). Both and `PUBLIC_URL` are needed |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | "Sign in with GitHub" (an OAuth app); see [GitHub](#github). Both and `PUBLIC_URL` are needed |
 | `OIDC_NAME`, `OIDC_SCOPES` | `SSO`, `openid email profile` | Name on the button ("Sign in with ...") and the scopes asked for |
+| `OIDC_RP_LOGOUT` | empty (off) | `true` or `false` fixes whether logging out of Lanes signs out at the OIDC provider too; empty leaves it to the switch in Server settings, which is off until turned on. See [Sign-out at the provider](#sign-out-at-the-provider) |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
 | `PUSH_ENABLED` | empty (on when `PUBLIC_URL` is `https://`) | Web Push notifications on (`true`) or off (`false`) until an instance admin stores a choice on the General tab; push is always off without an `https://` public URL. See [Push notifications](#push-notifications) |
 | `PUSH_EXTRA_HOSTS` | empty | Host suffixes of push services besides the known ones (Google, Mozilla, Apple, Microsoft), comma separated, for a self-hosted push server; an initial value, the stored setting wins. See [Push notifications](#push-notifications) |
@@ -196,6 +197,42 @@ exact redirect address and a copy button. For the generic provider:
 2. Allow the redirect URI `PUBLIC_URL/api/auth/oidc/callback`.
 3. Enter the issuer address, client id and client secret; the scopes must include `openid`
    (`email` and `profile` give the email and the name).
+
+### Sign-out at the provider
+
+By default logging out of Lanes ends only the Lanes session; the person stays signed in at the
+provider. The switch "Sign out at the provider as well" (Server settings, tab Single sign-on, or
+`OIDC_RP_LOGOUT=true`) makes a logout after a login with the generic OIDC provider go on to the
+provider's sign-out page (OpenID RP-Initiated Logout) and come back to the login page.
+
+1. In your provider allow the post-logout redirect URI `PUBLIC_URL/login` for the client (the
+   settings page shows it with a copy button). In Keycloak it is the client's "Valid post logout
+   redirect URIs"; Authentik and Zitadel have a field of the same meaning. Without it the
+   provider shows its own page or an error, and the Lanes session has ended in any case.
+2. Switch it on. It applies to logins made after it was turned on; older sessions, sessions made
+   with a password, Google or GitHub, and sessions of another issuer than the configured one log
+   out of Lanes only.
+
+What to know:
+
+- Lanes keeps the ID token of such a login, in plain text like the client secret, until the
+  session ends, to send it back as `id_token_hint` (a token over 8 KiB is not kept, and the
+  sign-out then goes without it). Switching the setting off, in the settings or with `OIDC_RP_LOGOUT=false` at the next start,
+  deletes the stored tokens, and a token stored before a switch is never used afterwards, even
+  before it is erased (a job erases leftovers every 10 minutes). The same holds after every
+  restart of the server, which cannot prove that the setting was never off in between: a session
+  from before a restart signs out at the provider without the ID token hint, and the provider
+  may ask the person to confirm. With several Lanes servers on
+  one database give them the same `OIDC_RP_LOGOUT`. The token
+  is never logged and no API returns it, with one exception: the sign-out address of the logout
+  answer carries it as `id_token_hint`, once, to the browser of the session that logs out. The
+  request log records only route, status and duration, never addresses or bodies.
+- The address the browser is sent to comes from the provider's discovery document
+  (`end_session_endpoint`) as Lanes last read it. A logout never waits for the provider: right
+  after a restart, before anybody has started a login, or when the provider has no such endpoint,
+  the logout stays at Lanes. The return address is always `PUBLIC_URL/login`.
+- `POST /api/auth/logout` answers `200 {"end_session_url": "..."}` instead of `204` in this case;
+  the web page follows it, other clients can ignore it.
 
 ### Google
 

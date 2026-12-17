@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,6 +84,11 @@ type Server struct {
 	// provider's keys and endpoints, see oidc.go.
 	oidcByAddress *rateLimiter
 	oidcDiscovery oidcDiscovery
+	// isRPLogoutReconciled is false until the stored ID tokens agree with the sign-out setting
+	// (see reconcileRPLogout); no token is stored or used before.
+	isRPLogoutReconciled atomic.Bool
+	// afterLogoutCommit is a hook for tests, see Options.
+	afterLogoutCommit func()
 	// googleIssuer is Google's OIDC issuer, replaced in tests.
 	googleIssuer string
 	// github holds GitHub's addresses, replaced in tests.
@@ -189,6 +195,9 @@ type Options struct {
 	GitHubEndpoints GitHubEndpoints
 	// Now is the clock of the last-active tracking; tests give a fake one. Nil: the real clock.
 	Now func() time.Time
+	// AfterLogoutCommit runs after a logout has committed and before its answer is built, so that
+	// a test can change the settings in between.
+	AfterLogoutCommit func()
 }
 
 // NewWithOptions is New with the settings that only tests change.
@@ -279,6 +288,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		anonymousBoardSendTimeout: lim.AnonymousBoardSendTimeout,
 	}
 	s.loginByUnknownEmail.maxKeys = lim.LoginUnknownEmailKeys
+	s.afterLogoutCommit = opts.AfterLogoutCommit
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
 	s.push = newPushDeliverer(s, opts.PushForTests)
 	if !opts.NoWorkers || opts.PushForTests != nil {
@@ -292,9 +302,11 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		s.startLinkPreviewWorkers(ctx)
 		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })
 		s.workers.start("audit log cleanup", func() { s.cleanUpAuditLog(ctx) })
+		s.workers.start("stale OIDC ID token sweep", func() { s.sweepStaleIDTokens(ctx) })
 		s.workers.start("list clean-up", func() { s.runListCleanups(ctx) })
 		s.workers.start("draft attachment cleanup", func() { s.cleanUpDraftAttachments(ctx) })
 	}
+	s.reconcileRPLogout(ctx)
 	s.registerRoutes()
 	s.registerServerMetrics()
 	// Not a Server.handle route either: /metrics is no part of the JSON API and checks its own token.

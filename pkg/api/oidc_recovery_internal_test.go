@@ -117,7 +117,10 @@ func TestLogoutWaitsForALinkThatCheckedTheSession(t *testing.T) {
 	}
 
 	logoutErr := make(chan error, 1)
-	go func() { logoutErr <- s.endSession(ctx, token) }()
+	go func() {
+		_, err := s.endSession(ctx, token)
+		logoutErr <- err
+	}()
 	waitUntilBlocked(t, pool)
 	if err := link.Commit(ctx); err != nil {
 		t.Fatal(err)

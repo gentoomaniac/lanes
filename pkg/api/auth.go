@@ -352,23 +352,37 @@ func (s *Server) checkPasswordLogin(ctx context.Context, tx pgx.Tx, body loginRe
 	})
 }
 
+// logout ends the session. It answers 204, or 200 with the address that signs the browser out at
+// the OIDC provider too when the session came from it and the setting is on.
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *user) error {
+	var endSessionURL string
 	if secret, ok := sessionSecretOf(r); ok {
-		if err := s.endSession(r.Context(), secret); err != nil {
+		ended, err := s.endSession(r.Context(), secret)
+		if err != nil {
 			return err
 		}
+		if s.afterLogoutCommit != nil {
+			s.afterLogoutCommit()
+		}
+		// After the commit: the local logout never depends on the provider.
+		endSessionURL = s.endSessionURL(r.Context(), ended)
 	}
 	s.setSessionCookie(w, "", time.Unix(0, 0))
-	w.WriteHeader(http.StatusNoContent)
+	if endSessionURL == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	writeJSON(w, http.StatusOK, logoutAnswer{EndSessionURL: endSessionURL})
 	return nil
 }
 
-// endSession deletes the session and records the logout. It does not use inTx, which checks the
-// login first: a logout must work for a session that is about to end.
-func (s *Server) endSession(ctx context.Context, cookieValue string) error {
+// endSession deletes the session and records the logout. It returns the login at the OIDC
+// provider that the session came from, nil for any other session. It does not use inTx, which
+// checks the login first: a logout must work for a session that is about to end.
+func (s *Server) endSession(ctx context.Context, cookieValue string) (*providerSession, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	// Lock the user before touching the session, as every other path does (a password reset locks
@@ -378,20 +392,35 @@ func (s *Server) endSession(ctx context.Context, cookieValue string) error {
 	err = tx.QueryRow(ctx, `SELECT u.id FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE `+secretMatches("$1")+` FOR KEY SHARE OF u`, hashToken(cookieValue)).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE `+secretMatches("$1"), hashToken(cookieValue))
+	// The session row is locked before its login is read, so that a re-authentication that holds
+	// it has committed its new session id and ID token by then. Database work only: the provider
+	// is not asked inside this transaction.
+	var sessionID string
+	err = tx.QueryRow(ctx, `SELECT id FROM sessions WHERE `+secretMatches("$1")+` FOR UPDATE`, hashToken(cookieValue)).Scan(&sessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return err
+		return nil, err
+	}
+	ended, err := providerSessionOf(ctx, tx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, sessionID)
+	if err != nil {
+		return nil, err
 	}
 	err = recordAudit(ctx, tx, auditEntry{ActorID: userID, Kind: auditLogout, TargetType: auditTargetUser, TargetID: userID})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit(ctx)
+	return ended, tx.Commit(ctx)
 }
 
 // targetTypeOf is the target type of a row that has a target only when the id is known.

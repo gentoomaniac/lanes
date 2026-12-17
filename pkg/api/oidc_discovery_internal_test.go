@@ -110,3 +110,37 @@ func TestOIDCDiscoveryOfOneIssuerFetchesOnce(t *testing.T) {
 		t.Fatalf("the provider was asked %d times by 10 requests, want 1", got)
 	}
 }
+
+func TestOIDCDiscoveryCachedNeverWaitsForAFetch(t *testing.T) {
+	t.Parallel()
+	idp := newDiscoveryServer(t)
+	idp.hold = make(chan struct{})
+	var discovery oidcDiscovery
+	if discovery.cached(idp.server.URL) != nil {
+		t.Fatal("a provider that was never discovered is cached")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := discovery.get(t.Context(), idp.server.URL)
+		done <- err
+	}()
+	for idp.requests.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if discovery.cached(idp.server.URL) != nil {
+		t.Fatal("a provider that is being discovered is cached")
+	}
+	close(idp.hold)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if discovery.cached(idp.server.URL) == nil {
+		t.Fatal("a discovered provider is not cached")
+	}
+	// An old answer is still the best address of the provider's sign-out page.
+	discovery.byIssuer[idp.server.URL].fetchedAt = time.Now().Add(-2 * oidcDiscoveryTTL)
+	if discovery.cached(idp.server.URL) == nil {
+		t.Fatal("a discovery older than its TTL is not cached")
+	}
+}

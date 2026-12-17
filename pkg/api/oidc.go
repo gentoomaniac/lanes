@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -87,8 +88,9 @@ type oidcDiscovery struct {
 
 // issuerDiscovery is the cached answer for one issuer; its mutex is held during the fetch.
 type issuerDiscovery struct {
-	mu        sync.Mutex
-	provider  *oidc.Provider
+	mu sync.Mutex
+	// provider is read without the mutex by cached, which must not wait for a fetch.
+	provider  atomic.Pointer[oidc.Provider]
 	fetchedAt time.Time
 	// failure is the last failed fetch, kept for oidcDiscoveryFailureTTL so that a provider that
 	// is down is not asked again by every request.
@@ -117,8 +119,8 @@ func (d *oidcDiscovery) get(ctx context.Context, issuer string) (*oidc.Provider,
 
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
-	if entry.provider != nil && time.Since(entry.fetchedAt) < oidcDiscoveryTTL {
-		return entry.provider, nil
+	if provider := entry.provider.Load(); provider != nil && time.Since(entry.fetchedAt) < oidcDiscoveryTTL {
+		return provider, nil
 	}
 	if entry.failure != nil && time.Since(entry.failedAt) < oidcDiscoveryFailureTTL {
 		return nil, entry.failure
@@ -133,8 +135,22 @@ func (d *oidcDiscovery) get(ctx context.Context, issuer string) (*oidc.Provider,
 		}
 		return nil, err
 	}
-	entry.provider, entry.fetchedAt, entry.failure = provider, time.Now(), nil
+	entry.provider.Store(provider)
+	entry.fetchedAt, entry.failure = time.Now(), nil
 	return provider, nil
+}
+
+// cached returns the provider of the issuer as it was last discovered, however long ago, and nil
+// when it never was. It never waits for a fetch and never starts one: a sign-out must not depend
+// on the provider answering.
+func (d *oidcDiscovery) cached(issuer string) *oidc.Provider {
+	d.mu.Lock()
+	entry := d.byIssuer[issuer]
+	d.mu.Unlock()
+	if entry == nil {
+		return nil
+	}
+	return entry.provider.Load()
 }
 
 func oauthConfig(settings providerSettings, endpoint oauth2.Endpoint) *oauth2.Config {
@@ -393,6 +409,12 @@ type oidcClaims struct {
 	Nonce             string       `json:"nonce"`
 	// AuthTime is when the person signed in at the provider, in Unix seconds; 0 when absent.
 	AuthTime int64 `json:"auth_time"`
+	// SessionID is the provider's own session of the person (sid); empty when it names none.
+	SessionID string `json:"sid"`
+	// IssuedAt and IDToken are taken from the verified token, not decoded from its claims; only
+	// the OIDC providers have them. The token is kept for the sign-out, see recordSessionOIDC.
+	IssuedAt time.Time `json:"-"`
+	IDToken  string    `json:"-"`
 }
 
 // isFreshSignIn tells whether the person signed in at the provider just now. A login through a
@@ -442,6 +464,7 @@ func verifiedOIDCClaims(ctx context.Context, settings providerSettings, provider
 	if err := idToken.Claims(&claims); err != nil {
 		return oidcClaims{}, err
 	}
+	claims.IssuedAt, claims.IDToken = idToken.IssuedAt, rawIDToken
 	if subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(pending.nonce)) != 1 {
 		return oidcClaims{}, claimsRefusal("the nonce of the ID token is not the one of this login")
 	}
@@ -555,6 +578,9 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 			}
 		}
 		if err := s.requireSettingsInForce(r.Context(), tx, settings); err != nil {
+			return err
+		}
+		if err := s.recordSessionOIDC(r.Context(), tx, settings, claims, token); err != nil {
 			return err
 		}
 		s.setSessionCookie(w, token, expires)
