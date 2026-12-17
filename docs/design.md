@@ -2996,8 +2996,10 @@ cards you create. Built as part of the activity log task. Defaults taken:
   transaction of each mutation. It inserts the activity row and, in the same statement, the
   notifications: the direct recipients (`Direct`) plus, for the kinds in `watcherKinds`, the
   watchers of the card, of its current list and of the board. It is one `INSERT ... SELECT`, so
-  the cost does not grow with the number of recipients. The actor is never a recipient, and a
-  recipient must pass `canReadSQL` (deactivated users and users who lost access do not), which
+  the cost does not grow with the number of recipients. The actor is never a recipient (an empty
+  `ActorID` writes `activity.user_id` as `NULL`, a change nobody made: the automation of a team
+  board, "Team-owned automation"; `IS DISTINCT FROM` keeps such an entry from notifying nobody;
+  the web shows it as "Automation (list «…»)"), and a recipient must pass `canReadSQL` (deactivated users and users who lost access do not), which
   is applied again when notifications are listed. Each new notification also runs `pg_notify`
   in the same transaction, so it is delivered only if the change commits.
 - **Kinds.** `card_created`, `list_created`, `comment_added` (`data.mentioned` holds the

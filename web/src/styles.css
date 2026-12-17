@@ -480,6 +480,11 @@ label input {
   font-size: 12px;
 }
 
+.avatar-automation {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+}
+
 .avatar-lg {
   width: 48px;
   height: 48px;

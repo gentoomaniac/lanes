@@ -80,6 +80,7 @@ func copyTemplateCard(ctx context.Context, tx pgx.Tx, boardID, listID, templateI
 // (unless one is given), description, cover colour, marker, labels and unchecked checklists.
 // Members, comments, attachments, dates and the template mark are not copied. The caller holds
 // the board locked, has checked what may be copied, and refreshes the links of the new card.
+// An empty creatorID is a card nobody made (a copy by the automation of a team board).
 func copyCardTo(ctx context.Context, tx pgx.Tx, boardID, listID, placement, sourceID, title, creatorID string) (cardID, copiedTitle string, err error) {
 	var sourceTitle, description string
 	var coverColor, marker *string
@@ -105,7 +106,7 @@ func copyCardTo(ctx context.Context, tx pgx.Tx, boardID, listID, placement, sour
 	}
 	err = tx.QueryRow(ctx,
 		`INSERT INTO cards (list_id, board_id, number, title, description, cover_color, marker, position, created_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, nullif($9, '')::uuid) RETURNING id`,
 		listID, boardID, number, title, description, coverColor, marker, position, creatorID).Scan(&cardID)
 	if err != nil {
 		return "", "", err

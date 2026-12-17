@@ -113,6 +113,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 // whether or not they watch the card; they start watching if their settings say so). It says
 // whether the user was added, false when they were a member already. The caller holds the board
 // locked and the user at least FOR SHARE, and has checked that the user is a member of the board.
+// An empty actorID is a change nobody made (the automation of a team board).
 // automationListID names the list whose automation adds the user, empty for a person's change.
 func (s *Server) addMemberToCard(ctx context.Context, tx pgx.Tx, boardID, cardID, userID, actorID, automationListID string) (isAdded bool, err error) {
 	if err := refuseRetiredBot(ctx, tx, userID); err != nil {

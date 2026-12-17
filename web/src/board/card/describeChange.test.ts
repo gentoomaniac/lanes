@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BoardMember, Label, List } from "../../types.ts";
-import { describeChange } from "./describeChange.ts";
+import { automationActorLabel, describeChange } from "./describeChange.ts";
 
 const view = {
   lists: [
@@ -58,4 +58,15 @@ test("the summary of a clean-up and a card it archived say which clean-up and ho
   const archived = { kind: "card_archived", user_id: "anna", data: { automation_list_id: "done", days: 30 } };
   assert.equal(describeChange(archived, view), 'archived this card (clean-up of "Done", after 30 days)');
   assert.equal(describeChange({ kind: "card_archived", user_id: "anna", data: {} }, view), "archived this card");
+});
+
+test("a change with no user that names a list is the automation of that list", () => {
+  const entry = { user_id: null, data: { automation_list_id: "todo" } };
+  assert.equal(automationActorLabel(entry, view), "Automation (list «To do»)");
+  // A list that is not on the board's view, or no view at all: the name stays general.
+  assert.equal(automationActorLabel({ user_id: null, data: { automation_list_id: "gone" } }, view), "Automation");
+  assert.equal(automationActorLabel(entry, null), "Automation");
+  // A person's change, and a change with no user that is no automation's.
+  assert.equal(automationActorLabel({ user_id: "anna", data: { automation_list_id: "todo" } }, view), null);
+  assert.equal(automationActorLabel({ user_id: null, data: { list_id: "todo" } }, view), null);
 });

@@ -69,3 +69,21 @@ func ListCleanupRound(ctx context.Context, pool *pgxpool.Pool, dropped []string)
 func CleanUpListBoard(ctx context.Context, pool *pgxpool.Pool, boardID string) (int, error) {
 	return (&Server{db: pool}).cleanUpListBoard(ctx, boardID)
 }
+
+// RecordActivityWithoutActor writes an entry nobody made, as the automation of a team board does,
+// for the card (empty for none) of the board.
+func RecordActivityWithoutActor(ctx context.Context, pool *pgxpool.Pool, boardID, cardID, kind string, data any, exceptUsers []string) error {
+	entry := activityEntry{BoardID: &boardID, Kind: activityKind(kind), Data: data, ExceptUsers: exceptUsers}
+	if cardID != "" {
+		entry.CardID = &cardID
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := recordActivity(ctx, tx, entry); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

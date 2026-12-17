@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { Avatar, botLabel } from "../../components/Avatar";
+import { AutomationAvatar } from "../../components/AutomationAvatar";
 import { MessageBody } from "../../chat/MessageBody";
 import { useSession } from "../../session";
 import type { ActivityItem, Attachment, CardDetail, Comment } from "../../types";
@@ -11,7 +12,7 @@ import { EditRefs } from "../../components/editRefs";
 import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
 import { useCardTokenPicker } from "../../components/useCardTokenPicker";
 import { useActivityFeed } from "./useActivityFeed";
-import { describeChange } from "./describeChange";
+import { automationActorLabel, describeChange } from "./describeChange";
 import { AttachFilesButton, CommentFiles, isShownInText } from "./CommentFiles";
 import { CommentEditor } from "./CommentEditor";
 import { useCommentDrafts } from "./useCommentDrafts";
@@ -137,8 +138,9 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
         </label>
       )}
       {items.map((item) => {
-        const author = item.user_name ?? "Someone";
-        const avatar = <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} bot={item.bot} />;
+        const automation = automationActorLabel(item, view);
+        const author = automation ?? item.user_name ?? "Someone";
+        const avatar = automation ? <AutomationAvatar title={automation} /> : <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} bot={item.bot} />;
         if (item.kind !== "comment") {
           return (
             <div key={item.id} className="activity-entry">

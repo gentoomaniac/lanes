@@ -10,6 +10,17 @@ interface RecordedChange {
 }
 
 /**
+ * Who a change nobody made is credited to: the automation of a list of a team board (an entry
+ * with no user that names the list). Null for a change a person made.
+ */
+export function automationActorLabel(item: Pick<RecordedChange, "user_id" | "data">, view: Pick<BoardView, "lists"> | null): string | null {
+  const listId = item.data?.automation_list_id;
+  if (item.user_id !== null || typeof listId !== "string") return null;
+  const title = view?.lists.find((list) => list.id === listId)?.title;
+  return title ? `Automation (list «${title}»)` : "Automation";
+}
+
+/**
  * What a recorded change says after the name of whoever made it. `card` is how the sentence
  * refers to the card: "this card" in the card's own feed, "a card" on the board, which names
  * the card on a line of its own. The board's lists and members name what the change mentions;
