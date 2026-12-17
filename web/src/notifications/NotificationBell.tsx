@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
 import { FormError } from "../components/FormError";
@@ -50,6 +50,8 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
   const [error, setError] = useState("");
   // Counts the interruptions of the stream, so that an open panel reloads after each.
   const [resyncs, setResyncs] = useState(0);
+  // Counts the reads of the list from its start, so that a "Load more" answer of an older list can be told and dropped.
+  const listReads = useRef(0);
 
   const loadUnread = useCallback(() => {
     api.get<{ unread: number }>("/notifications/unread-count").then((count) => setUnread(count.unread), () => {});
@@ -82,6 +84,7 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
   useEffect(() => {
     if (!isOpen) return;
     setError("");
+    listReads.current++;
     // A filter toggled while the list loads starts a second read; the answer of the first must not replace the second's.
     let isStale = false;
     api.get<NotificationPage>(listPath(onlyUnread)).then(
@@ -101,12 +104,14 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
 
   const loadMore = async () => {
     if (!entries?.length) return;
+    const read = listReads.current;
     try {
       const page = await api.get<NotificationPage>(listPath(onlyUnread, entries[entries.length - 1].id));
+      if (read !== listReads.current) return;
       setEntries((current) => [...(current ?? []), ...page.notifications]);
       setHasMore(page.has_more);
     } catch (e) {
-      setError(errorMessage(e));
+      if (read === listReads.current) setError(errorMessage(e));
     }
   };
 
