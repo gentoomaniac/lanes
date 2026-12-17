@@ -3,7 +3,7 @@ import { baseUrl, sleep } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const offlineReading = defineStep("offline-reading", "offline: the saved board and card can be read, nothing can be changed, nothing is sent", ["card-front"], async (ctx) => {
-  const { page, problems, setOffline, settle, shot, switchViewport, waitForSavedData } = ctx;
+  const { apiSend, page, problems, setOffline, settle, shot, switchViewport, waitForSavedData } = ctx;
   const savedBoardUrl = page.url();
   const savedBoardPath = `/api/boards/${savedBoardUrl.split("/b/")[1].split(/[/?]/)[0]}`;
   // In a browser tab nothing is saved unless the user chooses so.
@@ -25,6 +25,13 @@ export const offlineReading = defineStep("offline-reading", "offline: the saved 
   const savedTitle = await page.$eval(".card-dialog .inline-edit", (el) => el.textContent);
   await page.keyboard.press("Escape");
   await waitForSavedData(true, savedBoardPath);
+  const inboxTitle = `Saved inbox card ${Date.now()}`;
+  const inboxCard = await apiSend("POST", "/inbox/cards", { title: inboxTitle });
+  await page.goto(`${baseUrl}/inbox`);
+  await page.waitForSelector(".inbox-card-title");
+  await waitForSavedData(true, "/api/inbox");
+  await page.goto(savedBoardUrl);
+  await page.waitForSelector(".card-front");
   const writesWhileOffline = [];
   page.on("request", (request) => request.method() !== "GET" && request.url().includes("/api/") && writesWhileOffline.push(request.url()));
   await setOffline(true);
@@ -57,11 +64,21 @@ export const offlineReading = defineStep("offline-reading", "offline: the saved 
   if (await page.$(".card-dialog .inline-edit.editable, .card-dialog textarea")) problems.push("offline: the card dialog still offers editing");
   await shot("05h-offline-card");
   await page.keyboard.press("Escape");
+  await page.goto(`${baseUrl}/inbox`);
+  await page.waitForSelector(".inbox-card-title");
+  const savedInboxTitles = await page.$$eval(".inbox-card-title", (els) => els.map((el) => el.textContent));
+  if (!savedInboxTitles.includes(inboxTitle)) problems.push("offline: the inbox does not show its saved card");
+  if (!(await page.$eval('input[aria-label="Add to the inbox"]', (el) => el.disabled))) problems.push("offline: the inbox still offers to add a card");
+  await page.goto(savedBoardUrl);
+  await page.waitForSelector(".card-front");
   await setOffline(false);
   await page.waitForFunction(() => !document.querySelector(".connection-pill"), { timeout: 20000 });
   await page.waitForSelector(".card-front");
   await page.waitForFunction(() => !document.querySelector(".live-status"), { timeout: 10000 });
   if (writesWhileOffline.length) problems.push(`offline: writes were sent: ${writesWhileOffline.join(", ")}`);
+  // The inbox step expects an empty inbox.
+  await apiSend("PATCH", `/cards/${inboxCard.id}`, { archived: true });
+  await apiSend("DELETE", `/cards/${inboxCard.id}`);
   Object.assign(ctx, { savedBoardPath, savedBoardUrl });
 });
 

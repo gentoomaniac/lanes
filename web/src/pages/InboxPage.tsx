@@ -74,11 +74,11 @@ export function InboxPage() {
   const isCardOpen = useMatch("/inbox/c/:cardId") !== null;
 
   const load = useCallback(async () => {
-    if (isOffline) return;
     const isNewest = beginRequest();
     try {
       const loaded = await api.get<InboxView>("/inbox");
-      const loadedArchive = isArchiveOpen ? (await api.get<InboxView>("/inbox?archived=true")).cards : null;
+      // The service worker answers the inbox from the saved copy offline, but never keeps the archive.
+      const loadedArchive = isArchiveOpen && !isOffline ? (await api.get<InboxView>("/inbox?archived=true")).cards : null;
       if (!isNewest()) return;
       setInbox(loaded);
       if (loadedArchive) setArchived(loadedArchive);
@@ -180,8 +180,9 @@ export function InboxPage() {
     }
   };
 
-  if (isOffline && !inbox) return <p className="page-message">The inbox needs a connection. It opens when you are back online.</p>;
-  if (error && !inbox) return <p className="page-message">{error}</p>;
+  if (error && !inbox) {
+    return <p className="page-message">{isOffline ? "The inbox is not saved on this device. It opens when you are back online." : error}</p>;
+  }
   if (!inbox || !context) return <p className="page-message">Loading…</p>;
 
   return (
@@ -220,7 +221,8 @@ export function InboxPage() {
             <button className="link-button" aria-expanded={isArchiveOpen} onClick={() => setIsArchiveOpen((isOpen) => !isOpen)}>
               Archived ({inbox.archived_count})
             </button>
-            {isArchiveOpen && (
+            {isArchiveOpen && isOffline && !archived && <p className="hint">The archive is not available offline.</p>}
+            {isArchiveOpen && (!isOffline || archived) && (
               <ul className="inbox-cards">
                 {(archived ?? []).map((card) => (
                   <li key={card.id} className="inbox-card">
