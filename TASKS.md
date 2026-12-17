@@ -3,11 +3,7 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-0.6.0 and 0.7.0 are released (2026-12-17). Open:
-
-1. **List automation follow-ups** (user answers on LT-101, 2026-12-17): position choice for move
-   and copy, several rules per list with admin settings for rules per list and actions per rule,
-   template boards copy their rules. Plan: "Follow-ups" in docs/design.md "List automation".
+0.6.0 and 0.7.0 are released (2026-12-17). The queue is empty; next ideas are under Later.
 
 ## Later
 
