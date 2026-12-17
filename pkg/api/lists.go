@@ -134,6 +134,9 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 		if err := attachListAutomations(r.Context(), tx, withAutomation); err != nil {
 			return err
 		}
+		if err := attachListCleanups(r.Context(), tx, withAutomation); err != nil {
+			return err
+		}
 		updated = withAutomation[0]
 		return notify(r, tx, event{BoardID: boardID, Type: eventListUpdated, ListID: listID})
 	})

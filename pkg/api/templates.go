@@ -222,8 +222,9 @@ func (s *Server) requireTemplateFits(ctx context.Context, tx pgx.Tx, templateID 
 
 // copyTemplateBoard copies the template's labels, open lists and open cards (those not archived,
 // in lists that are not archived) with their labels and unchecked checklists to the new board,
-// and the automation rules of the open lists (see copyAutomationRules). Due and start dates only
-// stay with keepDueDates; members, comments, attachments, links and chat are never copied. The
+// the automation rules and clean-ups of the open lists (see copyAutomationRules, copyListCleanups).
+// Due and start dates only stay with keepDueDates; members, comments, attachments, links and chat
+// are never copied. The
 // new board starts empty, so only a template that is bigger than the budgets (they were lowered
 // since) can exceed them: that is a 400 like any other create, and the caller's transaction rolls
 // the copy back.
@@ -308,7 +309,10 @@ func (s *Server) copyTemplateBoard(ctx context.Context, tx pgx.Tx, templateID, b
 	if err := pointCopiedRefsToCopies(ctx, tx, boardID, cards); err != nil {
 		return err
 	}
-	return copyAutomationRules(ctx, tx, creatorID, lists, labels)
+	if err := copyAutomationRules(ctx, tx, creatorID, lists, labels); err != nil {
+		return err
+	}
+	return copyListCleanups(ctx, tx, creatorID, lists)
 }
 
 // survivingAutomationActions is the CTE of the actions of the open lists' rules that the copy

@@ -91,6 +91,10 @@ type list struct {
 	// list has an automation, and it does not run because its owner lost the right to edit.
 	HasAutomation    bool `json:"has_automation" db:"-"`
 	AutomationPaused bool `json:"automation_paused" db:"-"`
+	// CleanupDays and CleanupPaused are set by the same responses: cards left in the list this many
+	// days are archived (null: no clean-up), and the clean-up does not run.
+	CleanupDays   *int `json:"cleanup_days" db:"-" doc:"Cards that have been in the list for more than this many days are archived; null: the list has no clean-up."`
+	CleanupPaused bool `json:"cleanup_paused" db:"-"`
 }
 
 // boardView is everything the board page needs in one response.
@@ -511,6 +515,9 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return err
 	}
 	if err = attachListAutomations(r.Context(), s.db, view.Lists); err != nil {
+		return err
+	}
+	if err = attachListCleanups(r.Context(), s.db, view.Lists); err != nil {
 		return err
 	}
 	view.Cards, err = queryCards(r.Context(), s.db, `c.board_id = $1 AND NOT c.archived AND NOT l.archived`, boardID)
