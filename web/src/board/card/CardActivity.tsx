@@ -35,7 +35,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
   const newTokens = useCardTokenPicker(setNewBody, card.board_id, newRefs);
 
   const [onlyComments, setOnlyComments] = useState(false);
-  const { items, hasOlder, isLoadingOlder, error, refresh, loadOlder, update: setItems } = useActivityFeed<ActivityItem>(
+  const { items, hasOlder, isLoadingOlder, error, refresh, loadOlder, update: setItems, markRequest } = useActivityFeed<ActivityItem>(
     `/cards/${card.id}/activity${onlyComments ? "?only=comments" : ""}`,
   );
 
@@ -185,6 +185,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
                     reactions={item.reactions ?? []}
                     canReact={canEdit}
                     onChange={(reactions) => setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, reactions } : existing)))}
+                    markRequest={markRequest}
                   />
                   {user?.id === item.user_id && canEdit && (
                     <div className="comment-actions">

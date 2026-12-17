@@ -1,28 +1,53 @@
+/** Begins a request; see newestRequestGuard. */
+export interface RequestGuard {
+  (): () => boolean;
+  /**
+   * Notes the moment without beginning a request, so that no earlier request becomes outdated.
+   * The function it returns tells whether no request has begun since: for a change of one's own
+   * that is sent and answered while the resource is fetched again meanwhile.
+   */
+  mark: () => () => boolean;
+}
+
 /**
  * Guards a resource that is fetched again and again (board, card, thread) against answers that
  * arrive out of order: call the returned function when sending a request, and apply the answer
  * only if the function it gave back still returns true, i.e. no newer request was sent since.
  */
-export function newestRequestGuard(): () => () => boolean {
+export function newestRequestGuard(): RequestGuard {
   let latest = 0;
-  return () => {
+  const begin = () => {
     const mine = ++latest;
     return () => mine === latest;
   };
+  begin.mark = () => {
+    const at = latest;
+    return () => at === latest;
+  };
+  return begin;
+}
+
+/** The same per key. */
+export interface KeyedRequestGuard {
+  (key: string): () => boolean;
+  mark: (key: string) => () => boolean;
 }
 
 /**
  * The same for requests per key (a message id): a newer request for a key outdates older ones
  * for that key only.
  */
-export function newestRequestPerKeyGuard(): (key: string) => () => boolean {
-  const guards = new Map<string, ReturnType<typeof newestRequestGuard>>();
-  return (key) => {
-    let beginKeyRequest = guards.get(key);
-    if (!beginKeyRequest) {
-      beginKeyRequest = newestRequestGuard();
-      guards.set(key, beginKeyRequest);
+export function newestRequestPerKeyGuard(): KeyedRequestGuard {
+  const guards = new Map<string, RequestGuard>();
+  const guardOf = (key: string) => {
+    let guard = guards.get(key);
+    if (!guard) {
+      guard = newestRequestGuard();
+      guards.set(key, guard);
     }
-    return beginKeyRequest();
+    return guard;
   };
+  const begin = (key: string) => guardOf(key)();
+  begin.mark = (key: string) => guardOf(key).mark();
+  return begin;
 }

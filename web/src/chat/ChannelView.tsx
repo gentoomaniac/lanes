@@ -60,6 +60,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
             canWrite={channel.can_write}
             onOpenThread={onOpenThread}
             onChanged={(changed) => update((current) => upsert(current, changed, false))}
+            markRequest={() => beginMessageRequest.mark(message.id)}
           />
         )}
       />

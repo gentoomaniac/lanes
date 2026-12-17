@@ -20,9 +20,11 @@ interface MessageItemProps {
   onOpenThread?: (message: ChatMessage) => void;
   /** Called with the message as the server has it after an edit or a delete, and with its reactions as they are expected to be while one is being changed. */
   onChanged: (message: ChatMessage) => void;
+  /** The mark of the guard that orders the refetches of this message, see ReactionBar. */
+  markRequest?: () => () => boolean;
 }
 
-export function MessageItem({ message, members, canWrite, onOpenThread, onChanged }: MessageItemProps) {
+export function MessageItem({ message, members, canWrite, onOpenThread, onChanged, markRequest }: MessageItemProps) {
   const { user } = useSession();
   const [isEditing, setIsEditing] = useState(false);
   const [error, setError] = useState("");
@@ -75,7 +77,7 @@ export function MessageItem({ message, members, canWrite, onOpenThread, onChange
           </>
         )}
         {!message.deleted && (
-          <ReactionBar path={`/chat/messages/${message.id}`} reactions={message.reactions ?? []} canReact={canWrite} onChange={(reactions) => onChanged({ ...message, reactions })} />
+          <ReactionBar path={`/chat/messages/${message.id}`} reactions={message.reactions ?? []} canReact={canWrite} onChange={(reactions) => onChanged({ ...message, reactions })} markRequest={markRequest} />
         )}
         <FormError message={error} />
         {onOpenThread && message.reply_count > 0 && (

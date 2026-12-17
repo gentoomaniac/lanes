@@ -13,7 +13,7 @@ import { useMessageHistory } from "./useMessageHistory";
 export function ThreadView({ channel, parentId }: { channel: ChatChannel; parentId: string }) {
   const [parent, setParent] = useState<ChatMessage | null>(null);
   const [parentError, setParentError] = useState("");
-  const { messages: replies, hasMore, error: repliesError, refresh: refreshReplies, loadOlder, update } = useMessageHistory(`/chat/messages/${parentId}/replies`);
+  const { messages: replies, hasMore, error: repliesError, refresh: refreshReplies, loadOlder, update, markRequest: markRepliesRequest } = useMessageHistory(`/chat/messages/${parentId}/replies`);
   const [members, setMembers] = useState<ChatMember[]>([]);
   const beginParentRequest = useMemo(newestRequestGuard, []);
 
@@ -65,7 +65,13 @@ export function ThreadView({ channel, parentId }: { channel: ChatChannel; parent
         hasMore={hasMore}
         onLoadOlder={loadOlder}
         renderMessage={(message) => (
-          <MessageItem message={message} members={members} canWrite={channel.can_write} onChanged={replaceMessage} />
+          <MessageItem
+            message={message}
+            members={members}
+            canWrite={channel.can_write}
+            onChanged={replaceMessage}
+            markRequest={message.id === parentId ? beginParentRequest.mark : markRepliesRequest}
+          />
         )}
       />
       <TypingIndicator key={parentId} channelId={channel.id} parentId={parentId} members={members} newestMessage={replies.at(-1)} />

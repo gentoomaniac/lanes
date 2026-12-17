@@ -74,5 +74,5 @@ export function useActivityFeed<T extends FeedItem>(path: string, isPaused = fal
   /** Changes the loaded items, e.g. after a comment was edited or deleted on this device. */
   const update = (change: (items: T[]) => T[]) => setFeed((current) => ({ ...current, items: change(current.items) }));
 
-  return { items: feed.items, hasOlder: feed.hasOlder, isLoading, isLoadingOlder, error, refresh, loadOlder, update };
+  return { items: feed.items, hasOlder: feed.hasOlder, isLoading, isLoadingOlder, error, refresh, loadOlder, update, markRequest: beginRequest.mark };
 }

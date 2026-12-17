@@ -52,5 +52,5 @@ export function useMessageHistory(path: string) {
   const update = (change: (messages: ChatMessage[]) => ChatMessage[]) =>
     setHistory((current) => current && { ...current, items: change(current.items) });
 
-  return { messages: history?.items ?? null, hasMore: history?.hasOlder ?? false, error, refresh, loadOlder, update };
+  return { messages: history?.items ?? null, hasMore: history?.hasOlder ?? false, error, refresh, loadOlder, update, markRequest: beginRequest.mark };
 }

@@ -258,6 +258,7 @@ export function CardModal() {
               reactions={card.reactions}
               canReact={canEdit}
               onChange={(reactions) => setLoadedCard((current) => ({ ...current, reactions }))}
+              markRequest={beginCardRequest.mark}
             />
 
             <Section icon="description" title="Description">
