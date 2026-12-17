@@ -103,7 +103,7 @@ export function ListAutomationDialog({ list, onClose }: { list: List; onClose: (
               {actions.map((action, index) => (
                 <li key={index} className="automation-row">
                   <span className="automation-kind">{ACTION_KINDS.find((candidate) => candidate.kind === action.kind)?.title}</span>
-                  <ActionParameter action={action} lists={otherLists} onChange={(changed) => change(index, changed)} myUserId={user?.id ?? ""} />
+                  <ActionParameter position={index + 1} action={action} lists={otherLists} onChange={(changed) => change(index, changed)} myUserId={user?.id ?? ""} />
                   <span className="automation-row-buttons">
                     <button className="icon-button" disabled={index === 0} onClick={() => swap(index, index - 1)} aria-label={`Move up, action ${index + 1}`} title="Move up">
                       <Icon name="up" size={14} />
@@ -160,6 +160,8 @@ export function ListAutomationDialog({ list, onClose }: { list: List; onClose: (
 }
 
 interface ActionParameterProps {
+  /** The number of the action in the list, so that the pickers of different rows have different names. */
+  position: number;
   action: AutomationAction;
   /** The lists a move or copy may go to. */
   lists: List[];
@@ -168,13 +170,13 @@ interface ActionParameterProps {
 }
 
 /** The picker of the one field an action's kind takes. */
-function ActionParameter({ action, lists, onChange, myUserId }: ActionParameterProps) {
+function ActionParameter({ position, action, lists, onChange, myUserId }: ActionParameterProps) {
   const { view } = useBoard();
   switch (action.kind) {
     case "move":
     case "copy":
       return (
-        <select aria-label="List" value={action.list_id ?? ""} onChange={(e) => onChange({ ...action, list_id: e.target.value })}>
+        <select aria-label={`List, action ${position}`} value={action.list_id ?? ""} onChange={(e) => onChange({ ...action, list_id: e.target.value })}>
           <option value="">Choose a list…</option>
           {lists.map((candidate) => (
             <option key={candidate.id} value={candidate.id}>
@@ -186,7 +188,7 @@ function ActionParameter({ action, lists, onChange, myUserId }: ActionParameterP
     case "add_label":
     case "remove_label":
       return (
-        <select aria-label="Label" value={action.label_id ?? ""} onChange={(e) => onChange({ ...action, label_id: e.target.value })}>
+        <select aria-label={`Label, action ${position}`} value={action.label_id ?? ""} onChange={(e) => onChange({ ...action, label_id: e.target.value })}>
           <option value="">Choose a label…</option>
           {view.labels.map((label) => (
             <option key={label.id} value={label.id}>
@@ -198,7 +200,7 @@ function ActionParameter({ action, lists, onChange, myUserId }: ActionParameterP
     case "add_member":
       return (
         <>
-          <select aria-label="Member" value={action.user_id ?? ""} onChange={(e) => onChange({ ...action, user_id: e.target.value })}>
+          <select aria-label={`Member, action ${position}`} value={action.user_id ?? ""} onChange={(e) => onChange({ ...action, user_id: e.target.value })}>
             <option value="">Choose a member…</option>
             {view.members.map((member) => (
               <option key={member.user_id} value={member.user_id}>
