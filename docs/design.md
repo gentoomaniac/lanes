@@ -4361,6 +4361,491 @@ the person who saved it. No environment variable.
 8. **Days** are periods of exactly 24 hours of the server clock (`make_interval(hours => 24 * N)`), not calendar days in a user's time
    zone, like "N days from now" in arrival rules (decision 3). Default: that.
 
+### Team-owned automation (planned)
+
+Asked for by the user on 2026-12-17 (board card LT-107). The user's words: "thinking about teams where a
+member leaves that set up all the automation. this should not cause the teams automation to break. So I'd
+say the automation for team boards is always on the team and is owned by the team even though someone else
+created it. It stays on when they leave. The audit log still shows who created it. all board editors can
+edit it." The proposal below (run-time rights, the board moving, the clean-up) was approved by the user
+("Sounds good, make it so"). **It covers both kinds of automation**: the arrival rules (`list_automations`,
+"How it works") and the clean-up (`list_cleanups`, "Clean-up after N days"; this text names the files and
+functions of the branch `claude/list-cleanup`, which merges first). Every claim about code names the file.
+This subsection is a plan: nothing in it is built.
+
+**The rule in one sentence.** On a board that a team owns (`boards.owner_team_id` set) automation belongs to
+the team: it runs as the team, not as a person, so nobody's leaving, demotion or deactivation stops it, and
+every board editor may change or remove it. On a personal board nothing changes (it runs with the rights of
+the person who saved it last, and pauses as today).
+
+#### 1. What exists today, and what has to give way
+
+- Both kinds run **as `set_by`**, a person, and check it at run time: the account is active and
+  `board_access_level(board, set_by) >= editor` (`runListAutomation`, `pkg/api/list_automation_run.go`; the
+  sweep's `active` CTE and hint on the branch, `pkg/api/list_cleanup_sweep.go`). A rule that fails is paused
+  (`paused`, `paused_reason` `inactive` or `not_editor`: `readAutomationRules`, `attachListAutomations`,
+  `readListCleanup`, `attachListCleanups`). On a team board that is exactly the failure the user describes:
+  the access of a team member to the team's boards is their team membership (`board_access_level`, migration
+  00051: level 3, team owners and admins 4, from `team_members`), so the day the person is removed from the
+  team every rule they saved pauses.
+- The activity actor of a run is `set_by` as well (`recordActivity` with `ActorID: set_by`, decision 4).
+- **Every target of an action is on the rule's own board**: `requireAutomationTarget` checks `lists.board_id`
+  and `labels.board_id` at save time, `openListSkipReason` checks `board_id` at run time, and no code
+  sets `lists.board_id` to another board (`moveList` calls `moveTo` with the board it is already in,
+  `pkg/api/lists.go`), so a list never changes its board. There is **no cross-board move or copy** in Lanes today. So "move and copy only to
+  lists of this team's boards" already holds in the strongest form (this board only); the plan adds no
+  cross-board target, and section 6 says what a later one must check (open question 1).
+
+#### 2. Data model: derive the owner, store who made it
+
+**No column `owner_team_id` on the rules: derive it.** Whether a rule is the team's is
+`boards.owner_team_id IS NOT NULL` of the rule's board (`list_automations.list_id` to `lists.board_id`;
+`list_cleanups.list_id` the same). Reasons: the owner is one column that changes in one place
+(`transferBoardOwnership`, `pkg/api/board_ownership.go`, the only `UPDATE boards SET owner_*` in the code,
+called by the owner's transfer and by the admin's), under the board lock. A stored copy on every rule would
+have to be rewritten there and could drift: a bug in one path would leave a rule claiming a team that no
+longer owns the board, and it would then run with rights nobody gave it. A derived value cannot disagree
+with the board. The cost is a join to `boards` that the sweep already makes and that the run makes with
+the board id it already holds.
+
+**Who made it: two columns, in place of `set_by`** (migration `00054_automation_authors.sql`, after the
+clean-up's 00052 and 00053), on both tables:
+
+```
+list_automations:  created_by uuid NOT NULL -> users ON DELETE CASCADE   -- who saved it first, never changes
+                   updated_by uuid NOT NULL -> users ON DELETE CASCADE   -- was set_by: who saved it last
+list_cleanups:     the same two columns
+```
+
+Migration 00054 holds only the rename and `created_by`. A second migration, `00055_automation_needs_review.sql`,
+ships **in the commit that switches behaviour** (commit 4) and adds, on both tables,
+`needs_review boolean NOT NULL DEFAULT false` (see "Nothing wakes up" below).
+
+
+- `set_by` is **renamed** to `updated_by` (the meaning is unchanged: "you saved it last", decision 4); the
+  foreign key constraints and the two indexes on it (`list_automations_set_by_idx`, 00048, and
+  `list_cleanups_set_by_idx`, 00053) are renamed with it. A column called `set_by` on a
+  team rule, where it grants no rights, would lie. `created_by` is new.
+- **On a personal board `updated_by` is the account the rule runs as**, exactly as `set_by` today. **On a team
+  board neither column grants anything**: they are history, shown in the dialog and recorded in the audit.
+- **Backfill.** Who saved a rule first is not stored anywhere (the save routes keep only the last saver, and
+  saving a rule records no activity), so the Up sets `created_by = updated_by` for every existing row, the
+  best true statement the data allows, then sets the column NOT NULL and adds the foreign key. Down drops
+  `created_by` and renames columns and constraints back (`TestMigrationsRollBackAndForward` compares the
+  schema; `pkg/db/list_automation_test.go` seeds rows, and the seeds that insert `set_by` (lines 42, 129 and 132 there)
+  change with the rename).
+- `created_by` is written by the insert only (`saveAutomationRule`'s insert and the clean-up's `PUT` insert;
+  `replaceAutomationRule` and the upsert's conflict branch leave it alone), and `updated_by` is always the
+  account of the request's session, never a value from the body.
+- **Nothing wakes up (`needs_review`).** Today a rule or clean-up on a team board may be paused (its author was
+  deactivated by an admin, or lost the team months ago). If the update simply derived "team-owned, never
+  paused", all of those would start at once, and a clean-up on a list that filled up meanwhile would archive
+  its old cards in the next hour. So the Up **of 00055** sets `needs_review = true` on the rows of team boards whose
+  `updated_by` is deactivated or below editor at that moment. It must be in the commit that makes team rules
+  ignore the person: commits deploy as they merge, so a backfill in an earlier commit would miss the rules that
+  pause between the two and they would wake up unflagged; **a run skips a flagged row, and a save clears the flag**: exactly the writes that make the saver
+  `updated_by` set `needs_review = false`, which are `saveAutomationRule`'s insert, `replaceAutomationRule` and the
+  clean-up `PUT`'s `ON CONFLICT` branch. The order route (`putAutomationOrder`) does **not** clear it: it saves
+  nobody's rule. The same happens when a board goes
+  **from a person to a team** (section 5): `transferBoardOwnership` flags the rows that are paused at that moment (commit 4, not earlier).
+  A flagged row is reported as `paused` with the reason `needs_review`. It is the coordinator's default, to
+  confirm with the user (open question 10). The flag has no other meaning: a row of a personal board is paused
+  by the derivation as today, and the flag is cleared when a board goes to a person.
+- `ON DELETE CASCADE` stays as the backstop it is today (users are never deleted). Noted: were a user row
+  deleted by hand, the rules they made would go with it, team-owned ones too; no code path deletes users.
+
+A team rule survives its authors because the board owns the lists, the lists own the rules (`ON DELETE
+CASCADE` all the way) and the team owns the board: a rule lives and dies with its board.
+
+#### 3. The run-time check for a team rule
+
+For a rule of a board whose `owner_team_id` is set, **nothing about a person is checked**: not active, not an
+editor, not a member of the team. What replaces it are the facts that were always the real limits:
+
+1. **The board is a team board now**, read in the transaction that holds the board lock, so a transfer that
+   changed the owner is either before the run or after it.
+2. The board is an ordinary open board (`b.kind = 'board'`, not archived, not a template; the sweep says so
+   already, and an arrival happens in the request of an editor on an open board).
+3. The targets are what they were: a move or copy target is an open list of this board and not the rule's
+   list (`openListSkipReason`), a label belongs to this board, a person to add is a member of this board **at
+   this moment** (`boardRoleOf >= roleViewer`, `skippedNotMember`) and not a retired bot. A person who left the
+   team is not a member any more, so an `add_member` of a leaver is skipped with that reason: the leaver
+   cannot use their own rule to stay on the cards.
+
+So **a team rule is never paused because of a person**: it is paused only while `needs_review` is set (the
+migration or a person-to-team transfer found it paused; any editor's save turns it on), and the API says
+`paused: true, paused_reason: "needs_review"` then. A step that cannot run is skipped and recorded, as now. What stops an unwanted team rule is that every editor can delete
+it (section 7), not a pause.
+
+**Personal board: unchanged**, pausing and "Take over" included. In code the run's rule query and the sweep's
+selection say "team board, or (setter active and editor)":
+
+```sql
+-- run: one row per rule of the list, in order
+SELECT a.id, a.created_by, a.updated_by, b.owner_team_id IS NOT NULL AS is_team_owned,
+       CASE WHEN b.owner_team_id IS NULL THEN u.deactivated OR board_access_level(b.id, a.updated_by) < $3
+            ELSE a.needs_review END AS is_paused
+FROM list_automations a JOIN boards b ON b.id = $2 JOIN users u ON u.id = a.updated_by
+WHERE a.list_id = $1 ORDER BY a.position
+```
+
+The same condition, `CASE WHEN b.owner_team_id IS NOT NULL THEN NOT k.needs_review ELSE NOT u.deactivated AND
+board_access_level(...) >= editor END`, goes into
+the sweep's hint and its `active` CTE (so a team board whose clean-up setter left is a candidate, and a
+personal one with a lost setter still is not, which keeps the hint from spinning), and the flags and
+listings report `paused` with the same `CASE` (`attachListAutomations`, `attachListCleanups`,
+`readAutomationRules`, `readListCleanup`).
+
+#### 4. Locks
+
+The order stays users, teams, boards, lists and cards (`pkg/api/tx_plan.go`).
+
+- **A team rule needs the board lock and nothing else about its authors**: no lock on `created_by` or
+  `updated_by` (nothing about them is checked or written by a run), and no team lock. Both arrival call sites
+  (`createCard` and `moveCard`, `pkg/api/cards.go`) and the move out of an inbox (`pkg/api/inbox_move.go`) go
+  through `automationPlan` and already lock the board `FOR UPDATE`; so does the sweep per board. The owner of
+  the rule is read from the board row, which a transfer changes under the same lock, so the team row adds
+  nothing. A personal rule keeps locking `updated_by` `FOR SHARE` (a deactivation must either wait for the
+  run or come first).
+- **Still locked, for both kinds: the people the actions add** (`user_id` of `add_member` actions, `lockShare`,
+  as in "How it works", 4).
+- **How the plan knows which kind it plans for, without a new lock.** `automationUsersSQL`
+  (`pkg/api/list_automation_run.go`) is a `UNION` of the rules' `set_by` (now `updated_by`) and the people the
+  actions add; its first half joins `lists` and `boards` and filters `b.owner_team_id IS NULL`, so a team
+  board's plan has only the added people. The sweep's `listCleanupSettersSQL` has no `UNION` and no added
+  people: it is only the setters, so it gets the same join and filter, and for a team board it is empty.
+  `requireSameIDs` under the locks notices a transfer between plan and lock by itself: a board that became a
+  team board, or stopped being one, makes the set differ and `errPlanStale` plans again (at most three
+  times, then 409; the sweep leaves the board to its next round).
+- **The sweep must not read "no setters" as "no clean-ups".** Today `requireSameSetters` answers
+  `hasCleanups = len(plannedSetters) > 0` (`list_cleanup_sweep.go`) and a board without setters returns before
+  any selection: a team board's empty set would make **every team clean-up a no-op**. `hasCleanups` becomes
+  `EXISTS (SELECT 1 FROM list_cleanups k JOIN lists l ON l.id = k.list_id WHERE l.board_id = $1)`, read under
+  the board lock, independent of who the setters are; the board is still locked whenever it exists, so
+  nothing archives without it. A test archives on a team board whose setters set is empty (section 8).
+  Nothing in the callback takes a user, team or board lock, as `plannedTx` demands.
+- **Transfer.** `transferPlan` (`pkg/api/board_ownership.go`) holds the actor, the previous and the new owner
+  accounts and the teams `FOR SHARE` and the board `FOR UPDATE` before the callback. Writing `updated_by =
+  <new owner>` on the board's rules (section 5) takes `KEY SHARE` on the new owner's row through the foreign
+  key, which the plan holds `FOR SHARE` already. No new lock, no new order.
+- **Team deletion** (`deleteTeam`, `pkg/api/teams.go`) locks the team and its owned and shared boards
+  (`teamBoardsQuery`) and deletes the owned boards (`deleteTeamRows`), and the rules with their lists. A run
+  that holds a board lock first makes the deletion wait; one that comes after finds no board (an empty plan or
+  `errPlanStale`; an empty sweep).
+- **A team member's removal** (`deleteTeamMember`) plans the team's boards, owned and shared, `FOR UPDATE`
+  (`teamBoardsQuery`, `teamChangePlan`), so it takes turns with every run on those boards: an `add_member`
+  step reads the person's board role under a lock that the removal needs too, and either sees them or not.
+  It writes no rule table. For a personal board *shared with* a team (a member team, not the owner) the
+  removed person's personal rules pause as today.
+- **A board a team loses** is a transfer: section 5.
+
+#### 5. A board changes owner
+
+`transferBoardOwnership` (`pkg/api/board_ownership.go`) is the one place the owner changes. It is called by
+`transferBoardByOwner` (the owner, with the sudo window) and by the admin's `PATCH` in
+`pkg/api/admin_boards.go`, both inside the transaction of `transferPlan`. **The rewrite goes into
+`transferBoardOwnership` itself**, after the `UPDATE boards`, so both paths do it, in the same transaction as
+the owner change and under the same locks:
+
+| From, to | What happens to the rules and clean-ups of the board |
+|----------|------------------------------------------------------|
+| team to person | `UPDATE list_automations a SET updated_by = $new FROM lists l WHERE l.id = a.list_id AND l.board_id = $board`, the same for `list_cleanups`. They become the new owner's and run as them (the owner is level 4). `created_by` is kept, `needs_review` is cleared (a personal row is paused by the derivation). |
+| person to team | The rows are the team's by the derived test; `updated_by` and `created_by` stay as history. The rows that are paused at that moment (setter deactivated or no editor) get `needs_review = true`; "paused" is decided **before** the `UPDATE boards`, with the rights of the old model (the board is still the person's, so `board_access_level` is the personal one; after the update it would read the team's), and a test pins it, so the switch does not start them ("Nothing wakes up"). The previous owner stays an editor (`addBoardEditor`), as today. |
+| team to team, person to person | No write. Team to team: team-owned before and after. Person to person: the existing behaviour, the previous owner stays an editor and their rules keep running (open question 2). |
+
+- The team to person rewrite exists because the old `updated_by` may have no rights on the new personal board:
+  the rule would run as them, or pause, for no reason anybody chose. The user asked for it ("set_by = new
+  owner"). The target of a transfer is an active person (`requireActiveTransferTarget`), never a bot, so the
+  rewrite hands nothing to a bot.
+- The audit entry `board.transferred` (`recordBoardTransfer`) gets `rules_reassigned` and `cleanups_reassigned`
+  (team to person) and `rules_flagged`, `cleanups_flagged` (person to team) in its details when they are above
+  zero; `transferBoardOwnership` returns the counts to its two callers, which pass them on: the log shows that standing behaviour changed hands.
+- The stale-plan check is the one that exists (`errPlanStale` when the owner differs from the one the locks
+  were planned for); the rules are written under the same board lock.
+- The previous team keeps editing the board as a member team (`board_member_teams` editor, existing code), so
+  its people may change the now personal rules; from their next save the rule runs as them. That is the
+  personal model as it is.
+
+**Boards made from a template** (`copyAutomationRules`, `pkg/api/templates.go`; `copyListCleanups`, `pkg/api/
+list_cleanup.go`): `created_by` and `updated_by` are the creator, on a team board as on a personal one (the
+creator is a team member by `checkCreateBoard`, so the history names a real person); the rest of "Follow-ups",
+C stays: a bot as creator gets none, an `add_member` is kept only for the creator, targets are the new board's
+lists and labels. The new board's owner decides what the rules are, not the template's: a team's template
+copied to a personal board gives personal rules of the person who made it, a personal template copied into a
+team's board gives the team's. **Trello import** makes no rule.
+
+#### 6. Security analysis
+
+What is new is only **who is accountable**: a team rule runs without a person's rights. So the question for
+each kind of person is whether a team rule lets them do more than they can by hand on the board.
+
+- **What a run can do is bounded by the code, not by a person.** It changes the arriving card, makes at most 3
+  copies (`AutomationCopiesPerList`) on the same board, adds a member who is a member of the board, and the
+  sweep archives open cards of the board. All of it is something an editor of this board does by hand; no
+  action reaches another board, another team, a setting or a file (targets checked as in section 1, at save
+  time and again at run time).
+- **Member (team editor):** saving a team rule needs board editor, as now. No new reach: it is the editor's own
+  power, run later, and any editor can undo it.
+- **Viewer, reader, anonymous:** cannot save (`403`), cannot trigger an arrival (creating or moving a card needs
+  editor, checked in both handlers and again under the lock), readers cannot read the rules (`403`); viewers
+  may, as now (they see names, and now the team's name). A world-visible team board gives readers the board,
+  never the rule routes.
+- **Removed or demoted member, deactivated account:** they lose the board, so they cannot read or change
+  what they set up. The rule keeps running: the user's decision. What could a leaver's rule do that they
+  could not? Nothing beyond the board. It **cannot move or copy a card out** (all targets are on this board),
+  and **"add member" adds only people who are board members at that moment**, and a leaver is not one. The
+  residual risk is a rule that is *harmful on this board* (archives everything, marks every card). The team's
+  editors can see it (the bolt in the list header, the dialog, the "Automation (list «…»)" entries naming who
+  set it up) and delete it. The dialog flags a rule whose authors are no longer on the board (the client
+  compares them with the board's members, no server work), so it gets looked at. An admin who deactivates an
+  account to stop a malicious ex-member does **not** stop that person's team rules (LT-107): the team's
+  editors do, by deleting them.
+- **Bot:** bots still cannot save a rule or a clean-up (`peopleOnly`, `403`; `DELETE` stays open to them, it
+  only takes standing behaviour away). A bot that is an editor of a team board can trigger a team rule as it
+  could trigger a personal one; the effects are the board's. A bot is never `created_by` or `updated_by` (it
+  cannot save; a template copy by a bot gets no rules; a transfer target is never a bot).
+- **Cross-team and sharing.** (a) A board owned by team A and shared with team B (`board_member_teams`) has
+  A's rules; B's editors may edit them ("all board editors") and they stay A's. (b) Outside people added to a
+  team board (`board_members` editors) may save rules there; they are the team's and act on the board only,
+  the power any editor has. (c) A rule never references another board, so the transfers of section 5 are the
+  only way a rule changes owner, and after any of them its targets are still on its own board: a transfer
+  cannot make a rule write to somebody else's board. (d) **Pushing rules into a team:** an owner who moves a
+  personal board into a team they belong to (`requireTeamRoleIn(..., teamRoleMember)`) hands the team the rules
+  on it. That is the existing consent model of a transfer (no consent of the team's admins); the rules are
+  visible in the dialog and the list headers and any editor removes them; no new power results, because they
+  act on that board only.
+- **The inbox:** a `kind = 'inbox'` board is never a team board (`boards_inbox_is_private` requires
+  `owner_user_id`, `00051_personal_inbox.sql`, and an inbox cannot be shared), `requireRoleFor(..., kindList,
+  ...)` answers `404` for an inbox list so no rule or clean-up can be saved there, and the sweep's `b.kind =
+  'board'` fails closed. A card moved from an inbox *into* a team board runs that board's rules
+  (`moveInboxCard`, `pkg/api/inbox_move.go`, already calls `runListAutomation`): the run is the team's, the
+  triggering owner's copy allowance applies, and it touches the target board only.
+- **Copy budgets and amplification: unchanged, and not larger.** A copy action is charged to the **triggering
+  user's** hourly allowance (`takeCopyAllowance`, `s.cardCopyStarts.allow(me.ID, copies)`), not to the author
+  and not to a team pool, so a team rule that outlives its author makes no more cards than the editors who
+  still trigger it may: at most 3 copies per list, the board's `OpenCardsPerBoard`, no chaining (decision 5 of
+  "How it works"). The sweep is bounded as on the branch (50 cards per board per round, 30 seconds per run).
+- **Attribution cannot be forged:** `updated_by` and `created_by` come from the authenticated account of the
+  request, never from the body, and `created_by` is not written after the insert.
+- **A new failure mode, stated:** a personal rule fails *closed* (a lost right pauses it); a team rule fails
+  *open* (it keeps running). That is what the user chose; the mitigations are visibility and the editors'
+  power to delete, not a pause.
+- **A later cross-board action** (not built, section 1) checks at save time and at run time that the target
+  list's board has the **same non-null `owner_team_id`** as the rule's board (for a personal rule: a board its
+  `updated_by` may edit); at run time a target that fails it pauses the rule with a new reason `outside_team`.
+  It is named here so that the first cross-board action carries the check from its first commit.
+
+#### 7. Activity, audit, API and interface
+
+**Who the entries name.** The activity actor of a team run is **nobody**: `activity.user_id` is `NULL` and the
+entry's data says it is the automation. Checked: the column is nullable (`ON DELETE SET NULL`,
+`00001_init.sql`), `card_due_soon` is already written without an actor (`dueSoonSQL`,
+`pkg/api/notification_jobs.go`), and the readers tolerate it: `LEFT JOIN users` in `board_activity.go`,
+`card_activity.go`, `notifications.go` and `archive.go`, `UserID *string` in `boardActivityItem`, the web's
+`item.user_name ?? "Someone"` in `ActivityPanel.tsx`; `my_feeds.go` selects `a.user_id = $1`, so an automation
+never shows in anybody's "my activity". What does assume a non-null actor, and changes:
+
+1. `recordActivity` (`pkg/api/activity.go`) takes `ActorID string`, and its recipient filter is `r.user_id <>
+   a.user_id`, never true for a null actor: **nobody would be notified**. The filter becomes `r.user_id IS
+   DISTINCT FROM a.user_id`, and an empty `ActorID` is written as `NULL` (`nullif($5, '')::uuid`, as
+   `recordAudit` does). Effect: the watchers of the target list get the automation's `card_moved` as before,
+   and a person added by a team rule gets their `card_member_added` as before (`Direct`). Who is *not*
+   told changes. Today the person excluded is the rule's last saver, because the actor of the move is
+   `set_by` (`moveCardInAutomation`, `list_automation_run.go`), **not** the person who triggered the rule. With
+   no actor on a team run, the saver is no longer excluded; instead the **triggering user is passed as
+   `ExceptUsers`** of the entry (`me.ID` is at hand at the three call sites, `createCard`, `moveCard` and
+   `moveInboxCard`, which put it in `arrival`), so nobody is notified of an automated move they caused
+   themselves (open question 5). `ExceptUsers` also filters `Direct`, so a triggering user whom a team rule adds to
+   the card gets no "added you" notice either (they caused it; the card shows them as a member). For a personal run the saver stays excluded as the actor.
+2. `copyCardTo` (`pkg/api/templates.go`) takes `creatorID string` for `cards.created_by`, a nullable column
+   (`00001_init.sql`): a copy made by a team rule has `created_by` `NULL`; the helper maps an empty id to `NULL` (done in commit 1).
+3. `addMemberToCard` (`pkg/api/card_labels_members.go`) passes its `actorID` to `recordActivity`: empty is the team.
+   It takes a new parameter for the extra data keys (today only `automation_list_id`), so a team run can add
+   `set_up_by` and `changed_by`, and one for `ExceptUsers`.
+4. The archive lane's `archived_by` comes from the latest `card_archived` entry's `user_id` (`archive.go`): a
+   card the sweep archived on a team board has `archived_by: null` and still the right `archived_at` (the
+   entry is found by kind). The lane shows "Clean-up of «list»" instead of an archiver for such a card: `archive.go` already selects the
+   entry (`ar`), and it also takes its `data` (`automation_list_id`), so the client has the list (commit 4;
+   open question 6).
+
+The code carries the actor as `automationActor` (`pkg/api/list_automation_run.go`, replacing
+`automationCard.setBy string`): the account id (empty for the team) and the two authors as `{id, name}`. Every
+entry a **team** run writes (`automation_ran` per rule, the move's `card_moved`, `card_member_added`, the
+sweep's `card_archived` and its per-list `automation_ran` summary) has `user_id` `NULL` and in its data
+`automation_list_id` (the kinds that have it keep it; `automation_ran` has `list_id` already, and gets it as
+well, so the client has one key to read), `set_up_by` and `changed_by`, each `{id, name}`. **Names are stored
+in the entry** (a snapshot): the client can only name board members, and a leaver is none. A personal run
+keeps `ActorID: updated_by` and carries none of these keys. The client's test is `user_id == null &&
+automation_list_id`: the actor reads **"Automation (list «Done»)"** with a bolt as its avatar
+(`ActivityPanel.tsx`, the card feed's author in `CardActivity.tsx` (line 140), `describeChange.ts`,
+`web/src/notifications/describe.ts` and `NotificationEntryRow.tsx`, which has no actor to show) and the entry's meta line says
+"set up by Anna, last changed by Ben".
+
+**The audit log.** The instance audit log has no rule entries today (`audit_boards.go` keeps board settings,
+not content). Rules on a team board are standing behaviour that outlives their authors, so saving and
+removing them is recorded (`recordAudit` in the saving transaction, the actor of the request):
+`board.automation_saved` and `board.automation_removed` (target the board; details `list_id`, `rule_id` or
+`cleanup`, `created_by`, `updated_by`, the kinds of the actions or the clean-up's days, no card data), **for
+team boards only** (a personal board's rules are the owner's affair, like its title). Only instance admins
+see the audit log, so the team itself needs more: **each save and removal on a team board also records a
+board activity entry** (`automation_changed`, a new kind in `activity_kinds.go`, `BoardID` only, actor the saver,
+data `{list_id, rule_id or cleanup, removed}`, not a `watcherKind`, so it notifies nobody), shown in the board's
+activity panel as "changed the automation of «list»" (`describeChange.ts`). It is one `recordActivity` call
+beside the `recordAudit` one, so it is cheap (open question 7). The admin tab filters by
+the prefix `board.` and needs no change; "Instance audit log" lists the two kinds. "The audit log still shows
+who created it" is then true twice: the row names who saved every change, and the run entries name the two
+authors.
+
+**API** (`pkg/api/list_automation.go`, `list_cleanup.go`; named types and descriptions in
+`openapi_operations.go`):
+
+- A rule and a clean-up get `created_by` and `updated_by` (each `{id, name, avatar_color, avatar_url, bot}`, the
+  type `automationSetter` renamed `automationPerson`). **`set_by` stays for one release as a read-only alias of
+  `updated_by`** (its `doc:` text says deprecated, same as `updated_by`, and that it grants nothing on a team board): bundles of the web app that are still open (and cached by the service worker) read
+  `rule.set_by.id` (`listAutomationRequest.ts`, `rulesSignature`) and `cleanup.set_by.id` (`listCleanup.ts`).
+  Its removal is planned for the release after, and the field's description and the release notes say so.
+  There is no `team_owned` and no `team` in the answers: the web derives them from the board it has
+  (`owner_team_id`, and the team's name from the teams it already loads, else "the team"). For a team-owned
+  rule `paused` is true only with `paused_reason: "needs_review"`; for a personal one both are as today.
+- `GET /api/boards/{id}` keeps `has_automation`, `automation_paused` and `cleanup_paused`; a team rule makes the
+  last two true only while it is flagged `needs_review`.
+- Routes, rights and bots as today: `GET` viewer or more, `POST`, `PUT` and the order route editors and not
+  bots, `DELETE` editors and bots. Whoever saves becomes `updated_by`; a `PUT` of a team rule by an editor who
+  is not in the team is allowed ("all board editors").
+- **MCP** needs no change (no rule tools, no `set_by` in `get_board`); `docs/mcp.md` says in one line that
+  automation on team boards belongs to the team.
+
+**Interface** (`web/src/board/`): in `AutomationRuleEditor.tsx` and `ListCleanupSection.tsx` the line "Set up
+by <name>." becomes, on a team board, "Set up by Anna, last changed by Ben. This automation belongs to the team
+«Platform» and keeps running when people leave." and, on a personal board, "Set up by Anna, last changed by
+Ben. It runs with Ben's rights." (the second name only when it differs); the paused warning and "Saving
+makes it run as you" appear for personal rules only. A team rule flagged `needs_review` shows "Paused when automation became the team's: save it to start it again."
+(the `paused_reason` enum of the OpenAPI types gains `needs_review`; a bundle that is still open shows its generic
+paused text for one release). A rule whose author is not on the board's member list
+gets "(no longer on this board)" after the name. The list header's bolt needs no change. `web/src/types.ts` gets
+the fields.
+
+#### 8. Tests
+
+Go (`newEnv`, `pkg/api/helpers_test.go`). The existing personal-board tests keep passing unchanged, which is
+the proof that nothing moved there.
+
+- **Migration 00054**, both tables, with data: `created_by = updated_by` after the Up, constraint and index
+  names, the Down, `TestMigrationsRollBackAndForward`.
+- **Run (team board):** a rule saved by a team member who is then removed from the team still runs on the next
+  arrival; the same when its author is demoted to viewer (a board member, not a team member), deactivated,
+  or a retired bot's rule left by an old data row; `paused` is `false` in all of them (the rows were not flagged), while the same cases
+  on a personal board are still paused (the control). Entries have `user_id` `NULL`, `set_up_by`, `changed_by`
+  and `automation_list_id`; the listing has `created_by`, `updated_by`; an editor outside the
+  team (a `board_members` editor, an editor of a member team) can `PUT` and `DELETE` the rule and becomes
+  `updated_by`; a viewer gets `403`.
+- **The test that is inverted:** `TestAutomationStopsWhenItsOwnerLeavesTheOwningTeam`
+  (`list_automation_rights_test.go`) asserts today that a rule stops when its setter leaves the owning team; in
+  commit 4 it becomes "keeps running", and its personal-board twin stays as it is.
+- **Nothing wakes up:** the migration flags the team-board rows whose author is deactivated or no editor and
+  leaves the others; a flagged rule and a flagged clean-up do not run (the sweep archives nothing from a list
+  full of old cards); `paused_reason` is `needs_review`; a save by an editor clears it and the rule runs; a
+  person-to-team transfer flags a paused row and not an active one; team to person clears it.
+- **Sweep on a team board with no setters:** the sweep archives (the `hasCleanups` regression: `listCleanupSettersSQL`
+  returns nothing for a team board).
+- **Run-time rights:** a leaver as `add_member` target is skipped with `skippedNotMember`; an archived target
+  is skipped; a copy beyond `OpenCardsPerBoard` is skipped; copies are charged to the triggering user's
+  allowance, not to the author's; a move or copy naming a list of **another board of the same team** is `400`
+  at save time (the invariant of section 1, a test that fails if a cross-board target is added without the
+  check of section 6), and a row put in by SQL is skipped at run time.
+- **Notifications:** a watcher of the target list is told of the team rule's move, the triggering user is not
+  (`ExceptUsers`), the rule's last saver is (no longer the actor), the added person is notified, except a triggering
+  user added by the rule, who is not (`ExceptUsers` filters `Direct`); `recordActivity` with an empty actor stores
+  `NULL` and the readers list it (board activity, card feed, notifications, the archive lane with `archived_by`
+  null).
+- **Clean-up on a team board:** the sweep archives when the setter left the team, is deactivated, or is a
+  viewer; it writes `card_archived` with a `NULL` actor and the three keys, and the summary entry; no watcher
+  is told; a personal clean-up with a lost setter is still paused and archives nothing; the hint does not
+  drop a team board whose setter lost rights.
+- **Transfer:** team to person rewrites `updated_by` of the board's rules and clean-ups to the new owner (in the
+  owner's transfer and the admin's), `created_by` kept; person to team writes nothing and the rule runs
+  although its `updated_by` is not on the team; team to team writes nothing; the audit row has the counts; a
+  transfer racing a run (a forced stale plan: the arrival's and the sweep's plans run again) and racing a `PUT`
+  of a rule, with `-race`.
+- **Locks:** `list_automation_plan_internal_test.go` and `list_cleanup_plan_internal_test.go` get cases: a team
+  board's plan has no author in `Users` and a personal board's has; `plannedTx` is not tripped; a run
+  against `patchUser` deactivating the author of a team rule is not held up by it and a personal one is; a
+  run against `deleteTeam` and against `deleteTeamMember`.
+- **Templates:** a team template copied to a personal board (personal rules, `updated_by` the creator), a
+  personal template copied into a team's board (team rules, `created_by` the creator), a bot creator gets none.
+- **Inbox:** the rule and clean-up routes are `404` for an inbox list; a card moved from an inbox into a team
+  board runs the team's rule.
+- **Audit and activity:** `board.automation_saved` and `_removed` and the board activity entry `automation_changed`
+  on a team board, none on a personal board; the archive lane's clean-up line; the `board.transferred` counts; `openapi_internal_test.go` for the changed types.
+- **Frontend unit tests:** the dialog's lines for both kinds of board, `describeChange` and the notification
+  text for an entry with no actor and an `automation_list_id`. The e2e step `automation.mjs` gets a team-board
+  part only if the earlier steps already make a team board (`profile.mjs` makes a team; whether a board of it
+  exists is to be checked then); else the Go tests carry it.
+
+#### 9. Commits (each passes `make check` alone and can be reverted alone)
+
+1. **Activity without a person.** `recordActivity` takes an empty actor as `NULL`, the recipient filter becomes
+   `IS DISTINCT FROM`, `copyCardTo` and `addMemberToCard` map an empty actor, the web shows a `NULL` actor with
+   an `automation_list_id` as "Automation (list «…»)". Nothing writes such an entry yet (like the marker
+   commit of 0.7.0); tests for the readers and the notifications.
+2. **Two authors per rule and clean-up.** Migration 00054 (`created_by`, `set_by` renamed to `updated_by`,
+   backfill), every read and write of both tables, the API fields (`created_by` and `updated_by` in, `set_by` kept as an alias), the dialog's two lines for a personal board, template copies, OpenAPI. No change of
+   behaviour: everything still runs as `updated_by`.
+3. **The rules of a board follow its owner.** `transferBoardOwnership` rewrites `updated_by` for team to
+   person, returning the counts for the audit; tests for both transfer paths. Useful before the next commit: no rule is
+   left with an author who has no rights on a personal board.
+4. **Team-owned automation.** The derived test in the run, the sweep, the flags and the listings, the plan
+   SQL, `automationActor`, the entries without an actor and their keys, the dialog's team lines, the activity and notification texts, migration 00055 with the `needs_review` column and its backfill, the flag in the run, the sweep
+   and the listings, the flagging of paused rows in the person-to-team transfer, `automation_changed`, the archive lane's clean-up line; the run, rights, notification, clean-up,
+   lock, template and inbox tests. Its audit part (`board.automation_saved` and `_removed`) is a commit of its
+   own before it if the diff is too large for one review.
+5. **Docs.** This subsection turns from plan into description; decisions 4, 5, 6, 10 and 12, the clean-up's
+   "Rights" paragraph and its open question 6 get "(personal boards)" and a pointer here; new decisions
+   13 to 15 (the text after this list); `docs/configuration.md` (the "List clean-up" paragraph: "as the team on a team board"),
+   `docs/mcp.md`, "Instance audit log", the release-notes line about `set_by`. Docs that the earlier commits
+   make wrong are fixed in those commits; this one is the summary.
+
+Commits 1 to 3 change nothing a person sees apart from the dialog's two lines and the transfer, so they are safe
+to land before the fourth.
+
+#### 10. Open questions (default taken; the user may still change them)
+
+1. **Cross-board targets.** The brief of this plan speaks of move and copy "only to lists of this team's
+   boards", but there is no cross-board action. Default: none is added; rules stay "this board only", and
+   section 6 says what the first cross-board action must check. Say if a move or copy to the team's other
+   boards is wanted as a feature.
+2. **Person to person transfers** keep `updated_by` (the previous owner stays an editor, so their rules keep
+   running as before); only team to person rewrites. Default: that. The alternative is to rewrite on every
+   transfer to an account.
+3. **`created_by` of existing rules** is backfilled with `updated_by`, because the first saver was never
+   recorded: the dialog may say "Set up by Ben" for a rule Anna made and Ben last changed. Default: accepted,
+   for the rules that exist at the update.
+4. **How an automation is the actor:** `activity.user_id` `NULL` plus keys in the entry's data (default; no
+   schema change; precedent `card_due_soon`). The alternative is a column `activity.automation` or a system
+   account, which every "who is this" query would have to know about.
+5. **Notifications of a team rule's move.** Today the person left out is the rule's last saver (the actor);
+   the triggering user is told like any watcher. Default (changed after review): a team run passes the
+   **triggering user as `ExceptUsers`**, so nobody is told of an automated move they caused, and the last
+   saver gets it like any watcher. The alternative is to leave both unexcluded.
+6. **The archive lane's "archived by"** for a card a team clean-up archived. Default: the lane shows "Clean-up
+   of «list»" (commit 4).
+7. **Audit entries and activity** for saving and removing team rules, team boards only. Default: both, the
+   audit row (only admins see the audit log) and a board activity entry `automation_changed` that the team
+   sees. Say if the activity entry is too much.
+8. **A team rule is never paused for a person,** also when every author is gone and nobody on the team knows it. Default:
+   yes (the user's decision); the dialog's "no longer on this board" note is the only nudge.
+9. **`set_by` alias:** kept read-only for one release, removed in the next. Default: that.
+10. **Rules paused at the update stay paused** (`needs_review`) until an editor saves them again, also after a
+    person-to-team transfer. Default: yes (the user's "it stays on" is about running rules, not about waking
+    stopped ones). The alternative is to start them all at once.
+
+**Decisions to add to "Decisions" when this is built:** 13. *On a team board automation belongs to the team*
+(user, LT-107, 2026-12-17): it runs as the team, is never paused for a person (only flagged `needs_review` at the switch), outlives its authors and may be
+changed by every board editor; personal boards keep the "last saver" model. 14. *The actor of a team run is
+nobody:* `activity.user_id` is `NULL` and the entry names the list and the two authors (open question 4).
+15. *A board that changes from a team to a person hands its rules to the new owner,* in the transfer's
+transaction; from a person to a team they become the team's with no write.
+
 ### Decisions
 
 The user's choices for the points that were open when the feature was planned; each took the default below
