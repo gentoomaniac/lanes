@@ -23,10 +23,18 @@ interface ReactionBarProps {
   canReact: boolean;
   /** Called with the reactions to show: at once with the expected ones, then with the server's. */
   onChange: (reactions: Reaction[]) => void;
+  /**
+   * The `mark` of the guard of whatever refetches the item on events (see newestRequest.ts). The
+   * server's answer to a change is dropped when such a refetch began after the change was sent:
+   * the refetch is newer than the answer's snapshot, which may predate another user's change.
+   */
+  markRequest?: () => () => boolean;
   /** The small form on a board's card: the reactors are not named, the add button shows on hover, and a failure goes to onError instead of under the chips. */
   isOnCardFront?: boolean;
   onError?: (message: string) => void;
 }
+
+const ALWAYS_CURRENT = () => () => true;
 
 /** The server names the first few reactors only; the others are counted. */
 function whoReacted(reaction: Reaction) {
@@ -43,7 +51,7 @@ function chipLabel(reaction: Reaction, canReact: boolean) {
 }
 
 /** The chips under a card, comment or message ("👍 3"), and the button that adds a reaction. */
-export function ReactionBar({ path, reactions, canReact, onChange, isOnCardFront = false, onError }: ReactionBarProps) {
+export function ReactionBar({ path, reactions, canReact, onChange, markRequest = ALWAYS_CURRENT, isOnCardFront = false, onError }: ReactionBarProps) {
   const { user } = useSession();
   const [error, setError] = useState("");
   const [peeked, setPeeked] = useState<Reaction | null>(null);
@@ -62,12 +70,14 @@ export function ReactionBar({ path, reactions, canReact, onChange, isOnCardFront
     if (!user || !canReact) return;
     setError("");
     const before = reactions;
+    const isCurrent = markRequest();
     onChange(withReaction(reactions, emoji, isAdding, { id: user.id, name: user.name }));
     try {
       const url = `${path}/reactions/${encodeURIComponent(emoji)}`;
-      onChange(await (isAdding ? api.put<Reaction[]>(url) : api.delete<Reaction[]>(url)));
+      const answer = await (isAdding ? api.put<Reaction[]>(url) : api.delete<Reaction[]>(url));
+      if (isCurrent()) onChange(answer);
     } catch (problem) {
-      onChange(before);
+      if (isCurrent()) onChange(before);
       if (onError) onError(errorMessage(problem));
       else setError(errorMessage(problem));
     }

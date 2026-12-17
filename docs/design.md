@@ -2111,8 +2111,12 @@ Emoji reactions to cards, card comments and chat messages (user, 2026-12-16).
   user who may only read gets the chips without the button, and clicking does nothing
   (`aria-disabled`); offline the board context turns `canEdit` off, so the same holds there. In
   comments and chat the button shows on hover or focus (always on touch screens) until the
-  item has a reaction. The chat thread view replaces the message in place instead of
-  refetching, so the optimistic chip is not overwritten by an older answer. On a board's card
+  item has a reaction. The server's answer to a change is applied only if the refetch guard of
+  the place (`newestRequest.ts`; the chat message, the thread, the card dialog, the comment feed)
+  has begun no request since the change was sent (`markRequest`, a mark that does not outdate
+  requests already on their way): a refetch begun later is newer than the answer's snapshot and
+  may show another user's change the answer lacks. Known gap: the card tiles on the board
+  (`isOnCardFront`) have no per-card refetch guard, so there the answer is always applied. On a board's card
   `ReactionBar` runs with `isOnCardFront`: smaller chips without reactor names (the tooltip says
   "3 people reacted with 👍", the accessible name "React with 👍, 3 people, including you"),
   errors as the board's toast, and the "+" shown while the tile is hovered or has focus (always

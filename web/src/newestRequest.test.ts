@@ -19,6 +19,27 @@ test("guards are independent", () => {
   assert.equal(boardRequest(), true);
 });
 
+test("a mark outdates no request and tells whether one began since", () => {
+  const begin = newestRequestGuard();
+  const earlier = begin();
+  const mark = begin.mark();
+  assert.equal(earlier(), true);
+  assert.equal(mark(), true);
+  const later = begin();
+  assert.equal(mark(), false);
+  assert.equal(later(), true);
+  assert.equal(earlier(), false);
+});
+
+test("a mark of a key follows the requests of that key only", () => {
+  const begin = newestRequestPerKeyGuard();
+  const markOfA = begin.mark("a");
+  begin("b");
+  assert.equal(markOfA(), true);
+  begin("a");
+  assert.equal(markOfA(), false);
+});
+
 test("a newer request outdates older ones of its key only", () => {
   const begin = newestRequestPerKeyGuard();
   const firstOfA = begin("a");
