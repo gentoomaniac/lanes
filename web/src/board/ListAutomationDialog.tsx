@@ -25,9 +25,12 @@ export function ListAutomationDialog({ list, onClose }: { list: List; onClose: (
   const [actions, setActions] = useState<AutomationAction[]>([]);
   const [loadError, setLoadError] = useState("");
 
+  const [hasRuleAtOpen] = useState(list.has_automation);
+  // Loads once when the dialog opens: a later change of the flag (a live update) must not drop
+  // the user's edits, so it only shows a hint.
   useEffect(() => {
     // The view says whether there is a rule; a stale view may still be wrong, hence the 404 below.
-    if (!list.has_automation) {
+    if (!hasRuleAtOpen) {
       setSaved(null);
       return;
     }
@@ -38,7 +41,9 @@ export function ListAutomationDialog({ list, onClose }: { list: List; onClose: (
       },
       (e) => (e instanceof ApiError && e.status === 404 ? setSaved(null) : setLoadError(errorMessage(e))),
     );
-  }, [list.id, list.has_automation]);
+  }, [list.id, hasRuleAtOpen]);
+
+  const isChangedByOthers = saved !== undefined && list.has_automation !== (saved !== null);
 
   const setFlags = (hasAutomation: boolean) =>
     setView((current) => ({ ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, has_automation: hasAutomation, automation_paused: false } : item)) }));
@@ -80,6 +85,11 @@ export function ListAutomationDialog({ list, onClose }: { list: List; onClose: (
       <div className="dialog-body stack">
         {saved === undefined && !loadError && <p className="hint">Loading…</p>}
         <FormError message={loadError} role="alert" />
+        {isChangedByOthers && (
+          <p className="hint" role="status">
+            This list's automation was changed by someone else. Saving replaces it with what is shown here.
+          </p>
+        )}
         {saved && <p className="hint">Set up by {saved.set_by.name}.</p>}
         {saved?.paused && (
           <p className="form-error" role="status">
