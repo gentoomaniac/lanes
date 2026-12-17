@@ -497,3 +497,5 @@
 117. **Plan: SSO single logout and group claims** (2026-12-17, LT-113). Approved by Opus after four rounds; build next.
 
 118. **Plan: MCP resources, prompts and token scopes** (2026-12-17, LT-111). Approved by Opus after two rounds; build next.
+
+119. **Plan: live board overview and cards page** (2026-12-17, LT-123). Approved by Opus after two rounds; build next.
