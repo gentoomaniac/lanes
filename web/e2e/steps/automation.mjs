@@ -102,6 +102,29 @@ export const automation = defineStep(
     await clickText(".automation-dialog .dialog-footer button", "Close");
     await page.waitForSelector(".automation-dialog", { hidden: true });
     await page.waitForSelector('.list[aria-label="To do"] .list-automation-mark', { hidden: true });
+
+    // The clean-up: the dialog counts what one day would archive (nothing here, the cards are new),
+    // saves it, and the list shows the bolt. The sweep itself is covered by the Go tests.
+    const cleanupDays = ".automation-cleanup input";
+    await openAutomation("To do");
+    await page.waitForSelector(cleanupDays);
+    await page.$eval(cleanupDays, (input) => input.select());
+    await page.type(cleanupDays, "1");
+    await waitForText(".automation-cleanup .cleanup-preview", "0 cards would be archived right away");
+    const savedCleanup = waitForApi("PUT", "/lists/");
+    await clickText(".automation-cleanup button", "Save clean-up");
+    await savedCleanup;
+    await clickText(".automation-dialog .dialog-footer button", "Close");
+    await page.waitForSelector(".automation-dialog", { hidden: true });
+    await page.waitForSelector('.list[aria-label="To do"] .list-automation-mark[title*="archives cards after 1 day"]');
+    await openAutomation("To do");
+    await waitForText(".automation-cleanup .hint", "Set up by");
+    await clickText(".automation-cleanup button", "Remove clean-up");
+    await answerConfirm("Remove clean-up");
+    await page.waitForFunction(() => [...document.querySelectorAll(".automation-cleanup button")].find((button) => button.textContent === "Remove clean-up")?.disabled);
+    await clickText(".automation-dialog .dialog-footer button", "Close");
+    await page.waitForSelector(".automation-dialog", { hidden: true });
+    await page.waitForSelector('.list[aria-label="To do"] .list-automation-mark', { hidden: true });
     await apiSend("PATCH", "/admin/settings", { automation_rules_per_list: 1 });
     await apiSend("PATCH", `/cards/${automatedId}`, { archived: true });
     await apiSend("DELETE", `/cards/${automatedId}`);

@@ -3939,9 +3939,9 @@ scheduled rules** ("leave out everything else", at the top of this section): the
 the only rules with a card-adding trigger, and the clean-up described here is the one thing that runs
 without a request. The questions were put to the user on the board; the answers below are the defaults
 taken and may still change (see "Open questions" at the end of this subsection). Every claim about code
-names the file. **Built so far (commits 1 to 3 of the commit plan at the end): the entry time of a card in
-its list (migration 00052), the storage and routes of the clean-up (migration 00053, the template copy)
-and the sweep. The interface and MCP are still planned, so for now a clean-up is set by the API only.**
+names the file. **Built so far (commits 1 to 4 of the commit plan at the end): the entry time of a card in
+its list (migration 00052), the storage and routes of the clean-up (migration 00053, the template copy),
+the sweep and the interface. MCP is still planned.**
 The text describes the code as it is; where the code differs from the plan it says "as built".
 
 **What the user gets.**
@@ -4235,7 +4235,14 @@ access function is 0 for everybody, "Personal inbox"), so none of the four route
 clean-up row can be made; the sweep's `b.kind = 'board'` makes it fail closed all the same. A route test
 covers it. No new activity kind: `activity_kinds_internal_test.go` is unaffected.
 
-**6. Interface** (`web/src/board/`).
+**6. Interface** (built; `web/src/board/`). As built: the buttons read "Save clean-up" and "Remove clean-up",
+the rules sit under a heading "When a card is added to this list", the field starts at 30 days for a list
+without a clean-up (so the preview line shows what 30 days would do), and what needs no component (the
+days of the field, the requests, the signature, the flags and the title of the bolt) is in
+`web/src/board/listCleanup.ts` with its unit tests. Saving asks first, in-app, when the count is more than
+none ("Archive 37 cards right away and keep cleaning this list after 30 days?"); Save always asks the server for
+the count at that moment (`isSaveConfirmed`), whatever the preview on the screen says, so the question never
+rests on a stale number. A hint says that cards restored before the feature was added may count from an earlier date.
 
 - `ListAutomationDialog.tsx` gets a section `ListCleanupSection.tsx` under the rules: "Archive cards that
   have been in this list for [N] days", the preview line, "Save", "Remove", "Set up by <name>", and for

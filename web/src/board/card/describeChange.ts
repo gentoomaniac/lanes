@@ -19,6 +19,7 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
   const data = (item.data ?? {}) as Record<string, string | null>;
   const listTitle = (listId: string | null) => view?.lists.find((list) => list.id === listId)?.title ?? "another list";
   const memberName = (userId: string | null) => view?.members.find((member) => member.user_id === userId)?.name ?? "someone";
+  const days = (count: unknown) => `${count} ${Number(count) === 1 ? "day" : "days"}`;
   const byAutomation = data.automation_list_id ? ` (automation of "${listTitle(data.automation_list_id)}")` : "";
   switch (item.kind) {
     // Without a board at hand (the lists across boards) the lists are not named.
@@ -33,7 +34,7 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
     case "card_moved":
       return view ? `moved ${card} from ${listTitle(data.from_list_id)} to ${listTitle(data.to_list_id)}` : `moved ${card}`;
     case "card_archived":
-      return `archived ${card}`;
+      return data.automation_list_id ? `archived ${card} (clean-up of "${listTitle(data.automation_list_id)}", after ${days(data.days)})` : `archived ${card}`;
     case "card_restored":
       return `restored ${card}`;
     case "card_due_changed":
@@ -48,6 +49,12 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
       return (data.user_id === item.user_id ? `joined ${card}` : `added ${memberName(data.user_id)} to ${card}`) + byAutomation;
     case "automation_ran": {
       if (!view) return "ran an automation";
+      // The sweep's summary of a list's clean-up: no card and no steps.
+      const cleanup = item.data?.cleanup as { days: number } | undefined;
+      if (cleanup) {
+        const archived = Number(item.data?.archived);
+        return `ran the clean-up of "${listTitle(data.list_id)}": archived ${archived} ${archived === 1 ? "card that had" : "cards that had"} been in it for ${days(cleanup.days)}`;
+      }
       const steps = (item.data?.steps ?? []) as AutomationStep[];
       const labelName = (labelId?: string) => view?.labels.find((label) => label.id === labelId)?.name ?? "a label";
       const stepText = (step: AutomationStep) => {

@@ -49,3 +49,13 @@ test("a card from an inbox says so, and the lists of the inbox are not on the bo
 test("a run without a board at hand does not name lists", () => {
   assert.equal(describeChange({ kind: "automation_ran", user_id: "anna", data: { list_id: "todo", steps: [] } }, null), "ran an automation");
 });
+
+test("the summary of a clean-up and a card it archived say which clean-up and how long", () => {
+  const summary = { kind: "automation_ran", user_id: "anna", data: { list_id: "done", cleanup: { days: 30 }, archived: 3 } };
+  assert.equal(describeChange(summary, view), 'ran the clean-up of "Done": archived 3 cards that had been in it for 30 days');
+  const one = { kind: "automation_ran", user_id: "anna", data: { list_id: "done", cleanup: { days: 1 }, archived: 1 } };
+  assert.equal(describeChange(one, view), 'ran the clean-up of "Done": archived 1 card that had been in it for 1 day');
+  const archived = { kind: "card_archived", user_id: "anna", data: { automation_list_id: "done", days: 30 } };
+  assert.equal(describeChange(archived, view), 'archived this card (clean-up of "Done", after 30 days)');
+  assert.equal(describeChange({ kind: "card_archived", user_id: "anna", data: {} }, view), "archived this card");
+});
