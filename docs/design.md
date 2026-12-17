@@ -2399,8 +2399,11 @@ rolls the whole login back and nothing is half applied:
    say enough and a claim can be long). A login that changes nothing writes nothing.
 
 Team activity rows and live notifications come from the same code the team handlers use, so the
-handlers' membership parts (`addTeamMember`, `removeTeamMember`, the last-owner and watch cleanup)
-are first extracted into functions that take a transaction, in a refactor commit of its own.
+handlers' membership parts are first extracted into functions that take a transaction, in a
+refactor commit of its own (built: `insertTeamMember`, `setTeamMemberRole` and `removeTeamMember`
+in `teams.go`, with the activity row, the live notices and the watch clean-up; the handlers keep
+their permission checks and their own audit rows, and `hasAnotherOwner` is the last-owner test
+that `requireAnotherOwner` turns into a 409 and the sync turns into a skip).
 Sync changes have no actor in `recordActivity` (an instance rule, not a person, like automation).
 
 **Locks and plan.** The diff in step 2 is computed first without locks and is almost always empty,
@@ -2668,7 +2671,7 @@ with the commit that uses it.
    (migration 00062), the route and its wrapper, the key guard, validation, limits, the login
    and re-authentication refusal, push drop, audit kind, metric, docs. The provider token shapes
    are checked first (see the top).
-5. Refactor: team member add and remove (with the last-owner and watch parts) into transaction
+5. (Built.) Refactor: team member add and remove (with the last-owner and watch parts) into transaction
    functions that the handlers use; no behaviour change.
 6. Group sync for teams: migration 00063 (flags, mappings, exclusions), `oidc_groups_claim`
    (settings only), the mapping `GET/PUT` with its lock plan, the sync with its plan and locks,
