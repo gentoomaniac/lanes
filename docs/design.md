@@ -3185,6 +3185,418 @@ are the normal ones.
   of the card dialog. Below the "Add a card" composer of every list, "From template…" (only when the board has
   template cards) opens a menu of them; picking one creates the copy at the end of that list at once.
 
+## List automation (planned)
+
+Asked for by the user on 2026-12-17 (0.7.0), inspired by the "Automation" entry of Trello's list menu.
+**Scope: one trigger, "when a card is added to this list", with a list of actions.** Nothing else from
+Trello's automation (user: "leave out everything else"): no scheduled or sorting rules, no other triggers,
+no buttons, no general rule builder. This section is the plan; it is reviewed before work starts and
+becomes the description of what was built as the commits land. Every claim about existing code names the
+file; names that do not exist yet are marked *new*.
+
+### What the user gets
+
+- **List menu → "Automation…"** (editors) opens a dialog "When a card is added to «list»" with an ordered
+  list of actions. A list that has actions shows a small bolt in its header, like the done mark and the
+  watch eye (`web/src/board/ListColumn.tsx`).
+- **Actions**, run top to bottom (the order is the user's, with up and down buttons per row):
+  1. move the card to the end of a list of this board;
+  2. copy the card to the end of a list of this board (the copy is what a template card copy is: title,
+     description, cover colour, labels, unchecked checklists; see "Templates");
+  3. add a label, 4. remove a label;
+  5. add a member (any member of the board; the dialog's "Join" button picks the person who is editing);
+  6. set the due date to "N days from now" (0 to 365), 7. clear the due date, 8. mark the due date
+     complete;
+  9. archive the card;
+  10. set the marker (one emoji), 11. clear the marker.
+- **Marker.** A card has an optional emoji, `cards.marker`. It is set by hand (card dialog, "Marker" quick
+  action) or by an automation. It shows in front of the title on the card front, in the card dialog's
+  header and in "Linked cards" of the cards linked to it, next to the existing done tick. A ✅ on cards that
+  reached Done is the use case. No automation is needed to use it.
+- **Every run is visible.** A run records one board activity entry "Automation of «list» ran" listing the
+  steps (and the steps it skipped, with the reason). The people the automation adds to a card are notified
+  like for a manual add.
+
+### Decisions
+
+**1. What counts as "added to the list"** (the trigger). A card is added when, in a request of a user, it
+is **created in the list** (`createCard`, `pkg/api/cards.go`; also from a template card, which goes through
+the same handler) or **moved into the list from another list** (`moveCard`, `pkg/api/cards.go`, only when
+`fromListID` differs, the test the handler already makes for the `card_moved` activity). Everything that
+reaches the API reaches these two handlers: the web app, API tokens and bots, and MCP, whose tools call the
+REST API (`create_card` and `move_card` in `pkg/mcp/cards.go`; see "API tokens, bot accounts and MCP").
+Paths that do **not** trigger, each on purpose:
+
+| Path | Why |
+|------|-----|
+| Moving a card within its list | Not added; `moveCard` already says "reordering within a list is not news to anybody". |
+| A card that is archived or is a template card (`is_template`) | `moveCard` does not refuse an archived card (it only checks the target list), so the API and MCP can move one. An archived card is not on the board and a template card is a pattern, not work: rules run only for an open, non-template card, checked first in the run. |
+| Restoring a card from the archive (`patchCard` with `archived: false`) | The card never left its list, and a rule that archives would re-archive what someone just restored. This includes the fallback move of `leaveArchivedList` (the card's list is archived, so it goes to the first open list): a restore is not an arrival. |
+| Unarchiving a list; moving a list (`moveList` only re-orders the lists of a board, the cards stay) | The cards do not arrive anywhere. There is no list copy in Lanes. |
+| Board from a template (`copyTemplateBoard`, `pkg/api/templates.go`) | It writes the cards of a new board directly. Rules are **not copied** (they name a person whose rights they run with, and the new board's owner did not set them), so the new lists have none. |
+| Trello import (`pkg/trelloimport/import.go`, `insertCard`) | Writes straight into a new board that has no rules; there is no import into an existing board. The importer runs no Lanes handler. |
+| Moves, copies and creations **made by an automation** | No chaining: see decision 5. |
+
+Reading it the other way: there are exactly two trigger sites. A static guard test (*new*,
+`pkg/api/card_arrival_guard_internal_test.go`, in the style of `notify_guard_internal_test.go`) fails when
+`INSERT INTO cards` or `moveTo(..., "cards", "list_id", ...)` appears outside the functions that were
+looked at (`createCard`, `moveCard`, `leaveArchivedList`, `copyCardTo` once commit 3 moved the insert
+there, `copyTemplateBoard`, the automation's own move), so a later card-adding path has to decide whether
+it triggers. Like `notify_guard_internal_test.go` it checks syntax only, and its doc comment says what it
+misses: SQL assembled from parts, and a statement in a helper that is not named.
+
+**2. Data model** (migrations 00047 and 00048; the last one now is 00046).
+
+```
+-- 00047_card_marker.sql
+cards.marker text NULL CHECK (octet_length(marker) <= 64)   -- one emoji in its canonical form
+
+-- 00048_list_automation.sql
+list_automations(list_id uuid pk -> lists ON DELETE CASCADE,
+                 set_by uuid NOT NULL -> users ON DELETE CASCADE,   -- whose rights it runs with
+                 updated_at timestamptz NOT NULL)
+list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCADE,
+                 position integer NOT NULL, kind text NOT NULL CHECK (kind IN (...the eleven...)),
+                 target_list_id NULL -> lists ON DELETE CASCADE,   -- move, copy
+                 label_id NULL -> labels ON DELETE CASCADE,        -- add_label, remove_label
+                 user_id NULL -> users ON DELETE CASCADE,          -- add_member
+                 days integer NULL CHECK (days BETWEEN 0 AND 365), -- set_due
+                 marker text NULL CHECK (octet_length(marker) <= 64), -- set_marker
+                 unique (list_id, position),
+                 CHECK (...exactly the columns of its kind are set...))
+```
+
+- **One rule per list, one trigger.** The rule is the header row plus its ordered actions. A table of
+  typed columns (not a jsonb array) so that the references are foreign keys: a deleted label or list
+  takes its action with it (`ON DELETE CASCADE`), so a rule never names something that is gone. The dialog
+  shows what is left; there is no dangling reference to handle at run time. A rule whose last action
+  vanished this way has no actions and is no rule (`has_automation` is about actions, see 7).
+- **A list that is archived but not deleted** keeps its actions; a move or copy to it is skipped at run
+  time ("the list is archived"), like a member who has since left the board ("not a member of this board").
+- **Cards:** `cards.marker`. It is part of `cardSummary` (`pkg/api/cards.go`; the `queryCards` SELECT and
+  the struct are read by position, `pgx.RowToStructByPos`, so both change together, after `is_template`),
+  of `linkedCard` (`pkg/api/links.go`, omitted for a hidden card like `done`) and of the template copies:
+  `copyTemplateCard` and `copyTemplateBoard` copy it like `cover_color`, because it is a plain mark of the
+  card. The workspace cards (calendar and table views) have their own query and do not get it in 0.7.0.
+- Migration 00047's Down drops the column; 00048's drops the two tables (`TestMigrationsRollBackAndForward`
+  compares the schema, see "Architecture").
+
+**3. Rights: whose identity the actions run with.**
+
+- **Who sets rules.** Board editors (`requireRoleFor(..., kindList, ..., roleEditor)`, as `patchList`).
+  Saving a rule makes the saver `set_by`, also when an editor only changes one action of somebody else's
+  rule: "you saved it last" is the rule a person can reason about. Any editor may delete it.
+- **Who it runs as.** `set_by`, the person (or bot) who saved it last, not the person whose move triggered
+  it. The trigger only needs what the request needed anyway: an editor of the board (a reader or viewer
+  cannot move or create cards, so cannot trigger; `requireRoleFor` in both handlers, repeated under the
+  board lock by `recheckAccess`).
+- **What is checked at run time**, inside the transaction of the triggering change, before the first
+  action: the setter's account is active (`users.deactivated` is false; that flag is also how a disabled
+  or retired bot is stopped, see "Bot accounts") and `boardRoleOf(tx, set_by, board) >= roleEditor`
+  (`pkg/api/permissions.go`, which asks `board_access_level`, so team roles and visibility count like
+  everywhere). If not, **the whole rule is skipped, silently, and the triggering change still happens**
+  (a card move must never fail because of somebody else's lost rights). Nothing is recorded per skipped run
+  (it could be every move); the dialog and the list's bolt say so instead (see 8). Rights come back by the
+  rule being saved again by an editor ("Take over").
+- **What an action may do** is what an editor of this board may do: all targets are on the same board
+  (a move or copy target is checked to be a list of the rule's board at save time, so an action that names
+  another board cannot be stored), the label must belong to the board, the added member must be a member
+  (viewer or more, as `addCardMember` demands: `role < roleViewer` is a 400 there) and not a retired bot
+  (`refuseRetiredBot`, `pkg/api/bots.go`). Each of these is checked at save time (400) and again at run
+  time, because the world moves on: a failed run-time check **skips that one action** and records the
+  reason in the run entry; the other actions still run. The budgets of the board apply as for a person
+  (`requireRoomForOpenCard` for a copy or a move out of an archived list, `LabelsPerCard`, `MembersPerCard`);
+  a refusal (`badRequest` from `requireRoom`, `pkg/api/field_limits.go`, which only reads) is a skipped
+  action, not an error of the request. No action runs a statement that could abort the transaction on an
+  expected condition.
+- **Lost access, deactivation.** Deactivating a person or disabling a bot makes their rules run no more
+  (`NOT deactivated`), reactivating brings them back (the rows stay). Users are never deleted
+  (`ON DELETE CASCADE` on `set_by` is only a backstop); retiring a bot also removes its board memberships
+  (`retireBots`, `pkg/api/bots.go`), so its rules fail the role check. Removing a person from a board or a
+  team, or demoting them to viewer, stops their rules the same way. The role is read in the board-locked
+  transaction; a team membership change that does not lock the board can race one run, which is the same
+  window every other write has.
+- **Not a privilege escalation.** The rule gives nobody power over cards they could not change: the trigger
+  needs an editor, the actions need the setter to be an editor, and all effects stay on the board. The one
+  thing a rule changes is *who* does it: Bob may set a rule that adds Carol to every card that arrives, and
+  Carol is told (see 6) like for a manual add. **Bot accounts cannot save rules**
+  (`PUT` answers `403` for a bot, like the routes closed to bots by `peopleOnly`), so a rule always runs as
+  a person: a bot's rule would keep running after its token was revoked, with nobody watching. A person's
+  rule is stopped by deactivating the person or taking away the editing right. MCP gets no tool to save
+  rules either, since a rule is standing behaviour that outlives the token that made it (see 7).
+
+**4. Where it runs, and the locks.**
+
+- **One function, two call sites.** `runListAutomation(ctx, tx, arrival)` (*new*,
+  `pkg/api/list_automation_run.go`) is called by `createCard` and `moveCard` inside their `inBoardTx`
+  callback: after the insert or move and its `recordActivity`, before the live event, so everything it does
+  commits or rolls back with the triggering change (one transaction; the events go out on commit, see
+  "Live updates"). `arrival` holds the board, the list and the card (events go out with an empty client id, see 6) and the
+  number of copies the caller was allowed, `copiesAllowed` (see 5).
+- **Locks.** `moveCard` and `createCard` plan only the board (`inBoardTx` is `txPlan{Boards: [board]}` plus
+  the actor, `pkg/api/position.go`). A run adds rows of users: the setter (it must stay active while the
+  run holds it: `FOR SHARE`, a mode that the `FOR UPDATE` of `patchUser` waits for, so a deactivation either
+  waits for the run or comes first) and the people the actions add (`lockShare`, like the target of
+  `addCardMember`, whose insert and `refuseRetiredBot` need the row stable). They are only known by reading
+  the rule, so the two handlers use the pattern the lock plan has for exactly this ("Reading first, then
+  locking"): `inTxReplanned` with a plan function that reads the destination list's rule without a lock and
+  returns `txPlan{Boards: [board], Users: ...}`, and in the callback `requireSameIDs`
+  (`pkg/api/tx_plan.go`) over `SELECT set_by FROM list_automations ... UNION SELECT user_id FROM
+  list_automation_actions ...`, which returns `errPlanStale` if the rule changed meanwhile (planned again,
+  at most three times, then 409). A list without a rule, the common case, plans no extra user and the check
+  is one primary key lookup. The order stays users, then boards, then lists and cards, as in the lock order
+  of `tx_plan.go`; `plannedTx` keeps the run from taking a user lock late (the people are locked by the
+  plan, so the run's own SQL has no lock clause on `users`).
+- **The run holds the board lock already**, so the rule, the target lists and the card cannot change
+  underneath it (lists, labels and rules of a board are changed by editors under the same board lock:
+  `patchList`, `deleteList`, the label routes in `pkg/api/labels.go` and the new rule routes all use
+  `inBoardTx`).
+- **Reuse, not a second copy of the rules.** The bodies of the handlers for labels, members and copies move
+  into helpers that take a transaction and are used by the handlers and by the run (a refactoring commit
+  before the feature): `addLabelToCard` (from `addCardLabel`, `pkg/api/card_labels_members.go`: label on the
+  board, `LabelsPerCard`), `addMemberToCard` (from `addCardMember`: retired bot, `MembersPerCard`,
+  `autoWatch`, the `card_member_added` entry with `Direct`), and `copyCardTo` (the insert half of
+  `copyTemplateCard`, `pkg/api/templates.go`, without the "is a template" condition; `copyTemplateCard`
+  calls it). Moves use `moveTo(ctx, tx, "cards", "list_id", target, card, math.MaxInt32)`, the call
+  `leaveArchivedList` already makes for "end of the list". Archive, due date, complete and marker are single
+  `UPDATE cards` statements that set `updated_at = now()` like `patchCard` (`pkg/api/cards.go`). A copy takes its number with `takeCardNumber`, its position with
+  `nextPosition` and runs `refreshCardLinks`, like `createCard`.
+
+**Order of the steps.** They run top to bottom against the card as the earlier steps left it. **Archive
+  ends the run**: the steps below it are recorded as skipped ("the card is archived"), and the dialog asks
+  for it to be listed last. A rule may hold **at most one move** (two would only mean that the later one
+  wins; `PUT` answers `400`); copies and everything else may repeat.
+
+**5. Safety: loops and amplification.**
+
+- **No chaining.** The run calls the helpers above, never `createCard` or `moveCard`, and never
+  `runListAutomation`: the arrival of a card by an automation (its move, its copy) triggers nothing. So there
+  is no loop of two lists that send cards to each other, and no chain whose length anybody has to bound. A
+  user who wants "A, then B's actions" puts B's actions in A's rule. The dialog says so.
+- **Work per trigger is bounded.** At most `AutomationActionsPerList` (*new* in `budgets.Counts`,
+  `pkg/budgets/budgets.go`, default 10, a field so tests can shrink it; 400 at save) actions per rule, and
+  one rule per list, so a trigger runs at most 10 small statements plus a few activity rows and at most
+  three kinds of event. Stored rows: at most `ListsPerBoard` (1,000) lists times 10 actions per board.
+- **Copies are limited like template copies.** "Templates" (Copy limits) says why: counts alone would let a
+  100 byte request make many cards, so a user may make 200 cards an hour from templates
+  (`limits.CardCopiesPerUserPerHour`, `429`). An automation copy is a card made by one request too, so the
+  triggering user's allowance is used: `s.cardCopyStarts.allow(me.ID, copies)` (the call `createCard` makes
+  for a template, `pkg/api/cards.go`). The plan function of `inTxReplanned` runs again on `errPlanStale`
+  (`pkg/api/tx_plan.go`), so the allowance cannot be taken there, and not in the callback either, which also
+  runs again. It is taken **once, before `inTxReplanned`**, after a separate read without a lock of the
+  target list's number of copy actions together with the card's `list_id`, `archived` and `is_template`
+  (`moveCard` reads the card's list in its transaction today; this read is an extra one before it). The
+  allowance is charged only for a **likely arrival**: a rule with copy actions, a card of a different list
+  (or a new card), open, and not a template. `arrival.copiesAllowed` is the charged count, or 0 when the
+  limiter refused. Under the board lock the run makes **at most `copiesAllowed` copies** and skips the rest
+  with a reason in the run entry ("too many cards created from copies"), which also covers a rule that was
+  edited in between to have more copies; the rest of the run goes on. The charge is all or nothing
+  (`allow(me.ID, copies)`): a user with fewer copies left than the rule makes gets none, with the same
+  reason. A copy from a template card in the same createCard keeps its own `allow(me.ID, 1)`. Accepted: a card that moved or was
+  archived between the read and the lock, or a setter who lost their rights, costs an allowance that is not
+  given back (rare, and only against the user's own hourly allowance). A rule holds **at most `AutomationCopiesPerList` (*new*, default 3) copy actions** within
+  its 10 actions, so one arrival makes at most 3 cards, each counted against `OpenCardsPerBoard` (a copy
+  beyond the board's limit is skipped and the move stands). The copies trigger nothing, so there is no
+  fan-out beyond those 3.
+- **No bulk path.** There is no endpoint that moves many cards at once, so a request costs one trigger.
+
+**6. Activity, notifications and live events.**
+
+- **Run entry.** New kind `activityAutomationRan = "automation_ran"` (`pkg/api/activity_kinds.go`; the
+  strings are stored and sent to clients, and `activity_kinds_internal_test.go` checks that kinds are
+  declared and not spelled out elsewhere). `recordActivity` with `BoardID`, `CardID`, `ActorID: set_by` (the
+  entry says whose rights ran; `recordActivity` never notifies the actor, so a setter who watches the card
+  is not told about their own rule; the actor is not `NULL`, because the recipient filter `r.user_id <>
+  a.user_id` is never true for a null actor, so nobody would be notified) and data:
+  `{list_id, steps: [{kind, list_id?, label_id?, user_id?, card_id?, days?, marker?, skipped?}]}` with ids
+  only, like `card_moved`; the client names them from the board it has. At most 10 steps. It is recorded
+  when the rule ran (also when every step was skipped, so the reason is visible), not when the setter's
+  rights were gone (see 3).
+- **One rule for what notifies whom:** a step that has an activity kind of its own and is news to
+  watchers records it; the others are only in the run entry. The automation's **move** records
+  `card_moved` (a `watcherKind`) with `ActorID: set_by` and `automation_list_id` in its data, so the
+  watchers of the target list (the Done list) get the usual notice; the move is also a step of the run
+  entry (the feed shows both: the run entry is the record of the run, the `card_moved` is what notifies).
+  Archive, due date, complete, labels, marker and copy have no notice of their own and are only in the run
+  entry. The run entry is **not a `watcherKind`**: watchers already hear about the triggering change
+  (`card_created`, `card_moved`), and a second notice per run would double every watched list. Added
+  members keep their `card_member_added` (below), which is `Direct`. The entry shows in the board's
+  activity panel and in the card's feed (`listCardActivity`, `pkg/api/card_activity.go`, selects every kind
+  but comments), to those the board's activity setting lets see changes ("Board activity view").
+- **People who are added** get a `card_member_added` entry with `Direct: [user]` and `ActorID: set_by`, as
+  from `addCardMember` (not hidden by the activity setting, notified whether or not they watch), and
+  `autoWatch(settingWatchCardsAddedTo, ...)` runs as there. The entry's data gains `automation_list_id` so
+  the feed can say "by the automation of «list»". Nothing else the automation does notifies anybody.
+- **Live events**: after the steps, `emitBoardEvent` (`pkg/api/events.go`) with an **empty client id**, so
+  the tab of the person who moved the card refetches too (`notify(r, ...)` would make it skip its own events
+  and keep the card where the user dropped it, not where the rule sent it): `card.updated` for the card,
+  `card.moved` with the final list if it moved on, `card.created` for each copy. Clients refetch what they
+  show (`web/src/board/liveUpdates.ts`), as for a change from another tab. The move answer tells the
+  client as well: `moveResult` (`pkg/api/lists.go`) gets `automation_ran` (omitted when false), and its `list_id` becomes the card's final list (today it
+  is the request's `body.ListID`, `pkg/api/cards.go`), which MCP's `move_card` reports; the frontend
+  reloads the board when it is true (`BoardPage.tsx` `handleDragEnd` and `CardModal.tsx` `moveToList` reload
+  already for `renumbered`); `createCard` answers with the card as it is after the run (`loadCardDetail`
+  runs last in the transaction). `addCard` in `ListColumn.tsx` upserts that answer into the view, so it
+  must not show a card the rule archived or sent to another list: it drops an archived card, takes the
+  `list_id` of the answer for the others, and reloads the board when the card is not in the list it was
+  made in.
+- Done state: a rule that archives, completes the due date or moves into a done list changes what the
+  card's linked cards show; like every done-state change, other boards learn at their next refetch
+  ("Card links", Events). Nothing new.
+
+**7. API, OpenAPI, MCP.**
+
+| Method & path | Notes |
+|---------------|-------|
+| `GET /api/lists/{id}/automation` | Members (viewer or more; readers get `403`, the rule names people). `{set_by: {id, name, avatar_color, avatar_url, bot}, paused: boolean, paused_reason?: "inactive" \| "not_editor", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?}]}`; `paused_reason` only for editors; `404` when the list has none. |
+| `PUT /api/lists/{id}/automation` | Editors. `{actions: [...]}` replaces the rule (delete and insert in one transaction under the board lock) and makes the caller `set_by`; `403` for a bot; at most 10 actions, at most 3 copies and one move, at least one (`DELETE` removes it), each validated as in decision 3 (`400` with the reason); a target that is the list itself or an archived list is a `400`. Plan: `Users` = the caller and the added people, `Boards` = the board. Sends `list.updated`. |
+| `DELETE /api/lists/{id}/automation` | Editors; `204`, also when there is none. Sends `list.updated`. |
+| `PATCH /api/cards/{id}` | gains `marker` (an emoji or `null`). Validated with `emoji.Canonical` (`pkg/emoji/emoji.go`: exactly one emoji of the bundled list, stored in its canonical form), `400` otherwise. Not an activity entry, like the cover colour. |
+| `GET /api/boards/{id}` | each list gains `has_automation` and `automation_paused` (plain booleans, `false` when none, for everyone who can see the board; the reason is only in the rule `GET` for editors), filled for all lists of the view in one query (like `attachBotBadges`; fields with `db:"-"`, as `list.Watching`, `pkg/api/boards.go`); `patchList` answers with them too, or a rename would drop the bolt in the client. Cards carry `marker`, in the board view, the card detail and the archive, which share `queryCards`. |
+
+Request and response types are named Go types with descriptions in `pkg/api/openapi_operations.go`
+(`openapi_internal_test.go` fails on a route without a descriptor), so the OpenAPI document and the tests
+stay in step. `PUT` and `DELETE` need a `write` token (mutations, `admitToken`).
+
+- **MCP** (`pkg/mcp`): `update_card` takes `marker` and the card outputs show it (`get_card`, `get_board`,
+  `search_cards`), so an agent can mark cards without any automation. **No tool to save or delete rules**
+  in 0.7.0: a rule is standing behaviour that outlives the token that made it (decision 3), which is not
+  what a "keep my boards up to date" agent should create unseen. `get_board` shows `has_automation` on lists so
+  an agent knows that a move triggers something, and `move_card` (`pkg/mcp/cards.go`) reports the card's
+  final list from the answer and says when a rule ran (`automation_ran`), so the agent does not believe
+  the card is where it put it. The REST API and OpenAPI cover everything. Documented in
+  `docs/mcp.md`.
+
+**8. Interface.**
+
+- **List menu** (`ListColumn.tsx`, `Popover` with `menu-item`s): "Automation…" with a bolt icon, for
+  editors, between "Mark as Done list" and "Archive this list". The icon comes in through `make icons`
+  (`web/scripts/make-icons.mjs`).
+- **Dialog** `ListAutomationDialog.tsx` (*new*, `web/src/board/`, on `components/Dialog.tsx`): title
+  "When a card is added to «list»", the rows, "Add action" (a menu of the eleven kinds), each row with the
+  pickers its kind needs (list select for move and copy, the board's labels, the board's members with "Join"
+  for yourself, a number of days, the `web/src/emoji` picker for the marker), up and down, remove; "Save",
+  "Remove automation". A line says "Set up by <name>" and a warning when `paused` ("Anna can no longer
+  edit this board, so this does not run. Saving makes it run as you."); a line explains that cards the
+  automation moves or copies trigger nothing. In-app confirm for "Remove automation" (`useConfirm`), no
+  native dialogs. Viewers and readers see no menu entry.
+- **List header**: a bolt next to the done mark when `has_automation`, with the title "Automation: runs when
+  a card is added" and a warning colour when `automation_paused`.
+- **Marker.** `CardFront.tsx`: the emoji in front of the title. Card dialog: in the header, and a "Marker"
+  button in the quick actions (`CardQuickActions.tsx`) opening a `Popover` with the emoji picker and
+  "Remove marker". "Linked cards" (`CardLinks.tsx`, the `link-done` circle next to the title): the emoji
+  after the done tick. The done look needs nothing new: the circle already fills with a check when
+  `cardIsDone` (`pkg/api/links.go`: archived, `due_complete` or in a done list) is true, and all of an
+  automation's ways to finish a card (move into a done list, archive, complete the due date) end there. The
+  marker is the free-form addition on top. A hidden card has neither.
+- **Activity text** (`web/src/board/card/describeChange.ts`, `web/src/notifications/describe.ts`,
+  `ActivityPanel.tsx`): "Automation of «list» ran: moved the card to «Done», added label «x»" with skipped
+  steps struck through and a short reason; "added <name> (automation of «list»)" for the member entry.
+- **Offline.** The saved board view carries the new fields without further work; the rule dialog needs the
+  network (like the activity, it is not in the service worker's allowlist).
+
+**9. Trello import.** Butler rules are not in the board JSON export that `pkg/trelloimport` reads
+(`export.go`, the plan in `plan.go`), and nothing in the importer or the account import looks for them, so
+they are not imported and need no code. The user's Trello automations have to be set up again by hand in
+Lanes; the import section of the docs says so when this ships. The marker is not imported either (Trello
+has none). The import runs no trigger (decision 1).
+
+**10. Tests** (Go, against the throwaway Postgres like every API test, `newEnv` in
+`pkg/api/helpers_test.go`):
+
+- Migration: `TestMigrationsRollBackAndForward` covers 00047 and 00048; the CHECK that each kind has exactly
+  its columns is tried with an insert per kind and a bad row.
+- Marker: set, clear, a non-emoji and two emoji are `400`, canonical form stored, shows in the card summary,
+  detail, a linked card's `other` (and not for a hidden card), copied by a template card and a template board.
+- Rule routes: save, replace, delete, `400` for each validation (a list or label of another board, an
+  archived target, the list itself, a non-member, a retired bot, too many actions, no actions, days out of
+  range), who may read (viewer yes, reader `403`) and write (viewer `403`, editor ok), `set_by` becomes the
+  saver, the `paused` values, the cascade when a label or an archived target list is deleted, the
+  `list.updated` event, `has_automation` in the board view and in `patchList`'s answer.
+- **Each action**, as a table over the kinds: move (position at the end, `card_moved` entry plus the run
+  entry), copy (title, labels, checklists, number, position of the copy), add and remove label, add member
+  (the member gets one notification, the setter none, `autoWatch`), set due (N days), clear due, complete
+  due (skipped when there is no due date), archive, set and clear marker. The run entry lists the steps in
+  order; steps after a move still apply to the card; steps after archive are skipped with the reason; a
+  rule with two moves or four copies is `400`; the move's `card_moved` entry has `set_by` as actor and
+  notifies a watcher of the target list, the other steps notify nobody; the card's `updated_at` changes.
+- **Copy limit**: the copies use the triggering user's `cardCopyStarts` allowance once even when the
+  transaction runs again (a forced stale plan); with the allowance used up the copies are skipped with the
+  reason and the move stands; a rule edited to have more copies between the read and the lock makes no more
+  than were allowed; a reorder within the list costs no allowance, and neither does moving an archived or a
+  template card.
+- **Each trigger path**: create, create from a template card, move from another list (the web route and the
+  same through an API token and through MCP's `move_card` and `create_card`), and the paths that must not
+  trigger: reorder within the list, restore of an archived card, restore into the first open list, an archived card moved to a list with a
+  rule (by the API and by MCP) and a template card moved there (one test each: no run, no
+  entry), unarchive
+  of a list, move of a list, board from a template (no rules copied), the copy and the move made by an
+  automation.
+- **Rights**: a reader and a viewer cannot trigger (they fail before anything runs); the setter demoted to
+  viewer, removed from the board, removed from the owning team, deactivated, a disabled and a retired bot:
+  the card still moves, no action runs, no entry, `paused` says why; saving again by an editor revives it;
+  an action naming a member who left is skipped with a reason while the others run; a copy beyond the open
+  card budget is skipped and the move stands; a rule saved while the same list receives a card (the plan is
+  stale and runs again, `errPlanStale`).
+- **Loops**: lists A and B with rules that move into each other: a card moved into A ends in B and B's rule
+  did not run (one run entry); a rule that copies into a list that has a rule: the copy triggers nothing. A
+  rule with the maximum of copy actions makes at most that many cards.
+- **Locks**: a concurrent run against `patchUser` deactivating the setter and against the rule being saved,
+  run with `-race` (the CI run does); `plannedTx` is not tripped (it fails the test that reaches a late
+  lock).
+- **Guard** for the card-adding sites (decision 1); `openapi_internal_test.go` for the new routes; MCP tests
+  for `update_card` with `marker` and the lists' `has_automation` flag and the final list and rule notice of `move_card`; `PUT` as a bot is `403`.
+- **Frontend unit tests** for the dialog's request building (like `createBoardRequest.test.ts`), and **an
+  e2e step** `automation.mjs` in `web/e2e/steps/` after `cards.cardLinks` (needs the board and cards of the
+  earlier steps; the marker itself is checked inside an existing `cards` step, in commit 2): set up a rule "add a label, set the marker ✅, move to the second list", add a card to the
+  first list, see it in the second list with the label and the marker on its front, see the marker in
+  "Linked cards" of a card linked to it, see the run in the activity panel, then remove the rule. It waits
+  for outcomes, no sleeps.
+
+**11. Commit plan.** Atomic; each commit passes `make check` on its own and carries its docs:
+
+1. **Card marker, backend.** Migration 00047, `cardSummary` and `linkedCard`, `PATCH` with `marker`,
+   template copies, OpenAPI, MCP `update_card`, tests; design "Data model" and "Templates", `docs/mcp.md`.
+2. **Card marker, interface.** Card front, dialog header, quick action, "Linked cards"; unit tests and a marker check inside an
+   existing `cards` e2e step (no new step yet).
+3. **Share the card helpers.** `addLabelToCard`, `addMemberToCard`, `copyCardTo` out of the handlers, no
+   behaviour change (the existing tests are the proof).
+4. **Rule storage and routes.** Migration 00048, `AutomationActionsPerList` and `AutomationCopiesPerList`, the three routes (bots refused), the list
+   flags in the board view and in `patchList`, OpenAPI, the "Rule routes" tests; design "Content limits"
+   and "Data model". No run yet.
+5. **Run the rule.** `runListAutomation`, the two call sites with their replanned transactions, the
+   activity kind and its frontend text, events, `moveResult.automation_ran` with the client reload, the copy allowance, MCP `move_card`, the guard
+   test and all the trigger, action, rights, loop and lock tests; this section turns from plan into
+   description.
+6. **Interface for rules.** Bolt icon, list menu entry, dialog, list header mark; the e2e
+   step `automation.mjs`; the "Templates" and "Trello import" sections say what is and is not carried over.
+
+Commits 1 and 2 are useful alone (the marker works without automation), so they can land first.
+
+### Open points (the defaults are taken)
+
+1. **Restoring a card from the archive** does not trigger (decision 1). Default: no. The alternative,
+   "restore triggers", would make a rule that archives re-archive restored cards.
+2. **Move and copy go to the end of the target list.** Default: the end. A "top or bottom" choice per
+   action is a small addition if wanted.
+3. **"N days from now"** keeps the time of day of the run, cut to the minute, in UTC like all dates in the API. Default: that;
+   a fixed time or business days are out of scope.
+4. **The run entry's actor is the person whose rights ran** (`set_by`), not the person who moved the card.
+   Default: yes.
+5. **A rule whose setter lost editing rights is paused silently** and the move goes on. Default: yes, shown
+   in the list header and the dialog; no notification to the editors.
+6. **Rules are not copied with a template board.** Default: not copied; the marker is.
+7. **No MCP tools to save rules** in 0.7.0. Default: none, only the marker and a read flag.
+8. **One rule per list** (one trigger). Default: yes; it is also what "leave out everything else" asks for.
+9. **Copy semantics** are those of a template card copy (no members, dates, comments, attachments).
+   Default: yes; a copy that keeps the due date and members is a later option.
+10. **Bots cannot save rules** (`PUT` is `403` for a bot account), so a rule always runs as a person.
+    Default: people only. The alternative, bot-owned rules, would keep running after a token is revoked.
+11. **Archived and template cards do not trigger** (decision 1). Default: no run for either, also when the
+    API or MCP moves them.
+12. **Automation copies count against the copy limit** of the triggering user (200 an hour, at most 3 copy
+    actions per rule). Default: yes; with no limit a rule would be a way around "Templates", Copy limits.
+
 ## Trello import
 
 Asked for by the user on 2026-12-15: an importer to move data over from Trello. Built, except the two follow-ups named below.
