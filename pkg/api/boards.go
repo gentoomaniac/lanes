@@ -755,6 +755,9 @@ func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(
 				return err
 			}
 		}
+		if err := requireOrdinaryBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
 		var title string
 		if err := tx.QueryRow(r.Context(), `SELECT title FROM boards WHERE id = $1`, boardID).Scan(&title); err != nil {
 			return err

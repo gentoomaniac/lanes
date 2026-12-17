@@ -172,8 +172,8 @@ func (s *Server) loadInstanceStats(ctx context.Context) (instanceStats, error) {
 	err := s.db.QueryRow(ctx, `
 		SELECT (SELECT count(*) FROM users WHERE NOT deactivated AND NOT is_bot),
 		       (SELECT count(*) FROM users WHERE deactivated AND NOT is_bot),
-		       (SELECT count(*) FROM boards),
-		       (SELECT count(*) FROM cards),
+		       (SELECT count(*) FROM boards WHERE kind = 'board'),
+		       (SELECT count(*) FROM cards c JOIN boards b ON b.id = c.board_id WHERE b.kind = 'board'),
 		       (SELECT coalesce(sum(size_bytes), 0) FROM attachments)
 		         + (SELECT coalesce(sum(size_bytes), 0) FROM background_photos)
 		         + (SELECT coalesce(sum(size_bytes), 0) FROM link_previews),

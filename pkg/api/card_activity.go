@@ -56,7 +56,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader)
+	boardID, role, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleReader)
 	if err != nil {
 		return err
 	}
@@ -65,10 +65,6 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 		return err
 	}
 	before, beforeAt, err := activityCursor(r)
-	if err != nil {
-		return err
-	}
-	role, err := boardRoleOf(r.Context(), s.db, userIDOf(me), boardID)
 	if err != nil {
 		return err
 	}

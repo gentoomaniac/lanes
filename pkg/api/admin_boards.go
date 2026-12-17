@@ -52,7 +52,7 @@ var adminBoardSelect = `
 	                (SELECT max(c.updated_at) FROM cards c WHERE c.board_id = b.id)) AS last_activity,
 	       b.created_at,
 	       ` + isMemberOfBoard + ` AS is_member
-	FROM boards b
+	FROM (SELECT * FROM boards WHERE kind = 'board') b
 	LEFT JOIN users cb ON cb.id = b.created_by
 	LEFT JOIN users ou ON ou.id = b.owner_user_id
 	LEFT JOIN teams ot ON ot.id = b.owner_team_id`
@@ -312,6 +312,9 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
+		if err := requireOrdinaryBoard(r.Context(), tx, boardID); err != nil {
+			return err
+		}
 		if target != nil {
 			if err := requireActiveTransferTarget(r.Context(), tx, *target); err != nil {
 				return err
@@ -414,6 +417,9 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 	var hasJoined bool
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		if err := requireActiveAdminTx(r, tx, me); err != nil {
+			return err
+		}
+		if err := requireOrdinaryBoard(r.Context(), tx, boardID); err != nil {
 			return err
 		}
 		role, err := boardRoleOf(r.Context(), tx, me.ID, boardID)
