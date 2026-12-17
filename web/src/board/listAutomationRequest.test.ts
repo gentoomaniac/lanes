@@ -1,7 +1,7 @@
 // Run with `npm test`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { automationRequest, emptyAction, isComplete } from "./listAutomationRequest.ts";
+import { automationOrderRequest, automationRequest, emptyAction, isComplete, rulesSignature } from "./listAutomationRequest.ts";
 
 test("the request carries the field of each kind and nothing else", () => {
   // The dialog keeps what was picked before the kind of a row changed; the server refuses it.
@@ -46,4 +46,18 @@ test("days are a whole number from 0 to 365", () => {
   assert.equal(isComplete({ kind: "set_due", days: -1 }), false);
   assert.equal(isComplete({ kind: "set_due", days: 1.5 }), false);
   assert.equal(isComplete({ kind: "set_due" }), false);
+});
+
+test("the order request names the rules in the order they are to run", () => {
+  assert.deepEqual(automationOrderRequest(["b", "a"]), { rule_ids: ["b", "a"] });
+});
+
+test("the signature of the rules changes with their order, setter and actions, not with the pause", () => {
+  const setBy = { id: "ada", name: "Ada", avatar_color: "", avatar_url: null, bot: false };
+  const rule = { id: "r1", set_by: setBy, paused: false, actions: [{ kind: "archive" as const }] };
+  const other = { ...rule, id: "r2" };
+  assert.equal(rulesSignature([rule, other]), rulesSignature([{ ...rule, paused: true }, other]));
+  assert.notEqual(rulesSignature([rule, other]), rulesSignature([other, rule]));
+  assert.notEqual(rulesSignature([rule]), rulesSignature([{ ...rule, set_by: { ...setBy, id: "bob" } }]));
+  assert.notEqual(rulesSignature([rule]), rulesSignature([{ ...rule, actions: [{ kind: "clear_due" as const }] }]));
 });

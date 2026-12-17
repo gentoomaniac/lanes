@@ -36,7 +36,7 @@ func TestLoweringTheActionLimitOnlyAffectsSaves(t *testing.T) {
 
 	f.owner.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"automation_actions_per_rule": 2})
 	// The rule is as it was and still runs.
-	if got := objsOf(t, f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil), "actions"); len(got) != 5 {
+	if got := objsOf(t, f.ruleOf(f.owner, f.todo), "actions"); len(got) != 5 {
 		t.Fatalf("the rule is kept: %d actions", len(got))
 	}
 	card := id(f.createIn(f.owner, f.todo, "Still runs"))
@@ -50,5 +50,5 @@ func TestLoweringTheActionLimitOnlyAffectsSaves(t *testing.T) {
 		t.Fatalf("the message names the limit: %q", message)
 	}
 	f.putRuleAsOwner(f.todo, f.automationActions(2)...)
-	f.owner.expectStatus(http.StatusNoContent, "DELETE", f.automationPath(f.done), nil)
+	f.owner.expectStatus(http.StatusNoContent, "DELETE", f.firstRulePath(f.done), nil)
 }

@@ -1,256 +1,215 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../api";
 import { useConfirm } from "../components/Confirm";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { FormError } from "../components/FormError";
-import { Icon } from "../components/Icon";
-import { Popover } from "../components/Popover";
 import { ApiError } from "../httpResult";
-import { EmojiPicker } from "../reactions/EmojiPicker";
 import { useSession } from "../session";
-import type { AutomationAction, List, ListAutomation } from "../types";
+import type { AutomationAction, AutomationRule, List, ListAutomations } from "../types";
 import { useAction } from "../useAction";
+import { AutomationRuleEditor } from "./AutomationRuleEditor";
 import { useBoard } from "./BoardContext";
-import { ACTION_KINDS, automationRequest, emptyAction, isComplete } from "./listAutomationRequest";
+import { automationOrderRequest, automationRequest, rulesSignature } from "./listAutomationRequest";
 import "./automation.css";
+
+/** A rule that is not saved yet; the key keeps its editor's state when its first save gives it an id. */
+interface NewRule {
+  key: string;
+  actions: AutomationAction[];
+}
 
 /** Sets what happens when a card is added to the list, see "List automation" in docs/design.md. */
 export function ListAutomationDialog({ list, onClose }: { list: List; onClose: () => void }) {
-  const { view, setView } = useBoard();
+  const { view, setView, subscribe } = useBoard();
   const { user } = useSession();
   const confirm = useConfirm();
   const { run, error, isBusy } = useAction();
-  /** The saved rule: undefined while it loads, null when the list has none. */
-  const [saved, setSaved] = useState<ListAutomation | null | undefined>(undefined);
-  const [actions, setActions] = useState<AutomationAction[]>([]);
+  /** The saved rules as the server had them, in the order they run; undefined while they load. */
+  const [rules, setRules] = useState<AutomationRule[] | undefined>(undefined);
+  const [limits, setLimits] = useState<ListAutomations["limits"] | undefined>(undefined);
+  /** The unsaved edits of the saved rules, by rule id. */
+  const [edits, setEdits] = useState<Record<string, AutomationAction[]>>({});
+  const [newRules, setNewRules] = useState<NewRule[]>([]);
   const [loadError, setLoadError] = useState("");
+  const [isChangedByOthers, setIsChangedByOthers] = useState(false);
+  const knownSignature = useRef("");
+  const newRuleCount = useRef(0);
 
-  const [hasRuleAtOpen] = useState(list.has_automation);
-  // Loads once when the dialog opens: a later change of the flag (a live update) must not drop
-  // the user's edits, so it only shows a hint.
+  const rulesPath = `/lists/${list.id}/automations`;
+
+  /**
+   * Takes the rules as the server has them after a change of our own. The signature is set at once,
+   * not after the next render: the answer to a refetch for a live update may arrive in between and
+   * must not look like somebody else's change.
+   */
+  const commitRules = (next: AutomationRule[]) => {
+    knownSignature.current = rulesSignature(next);
+    setRules(next);
+  };
+
+  // Loads once when the dialog opens: a later change by somebody else (a live update) must not
+  // drop the user's edits, so it only shows a hint.
   useEffect(() => {
-    // The view says whether there is a rule; a stale view may still be wrong, hence the 404 below.
-    if (!hasRuleAtOpen) {
-      setSaved(null);
-      return;
-    }
-    api.get<ListAutomation>(`/lists/${list.id}/automation`).then(
-      (rule) => {
-        setSaved(rule);
-        setActions(rule.actions);
+    api.get<ListAutomations>(rulesPath).then(
+      (loaded) => {
+        knownSignature.current = rulesSignature(loaded.rules);
+        setRules(loaded.rules);
+        setLimits(loaded.limits);
       },
-      (e) => (e instanceof ApiError && e.status === 404 ? setSaved(null) : setLoadError(errorMessage(e))),
+      (e) => setLoadError(errorMessage(e)),
     );
-  }, [list.id, hasRuleAtOpen]);
+  }, [rulesPath]);
 
-  const isChangedByOthers = saved !== undefined && list.has_automation !== (saved !== null);
+  useEffect(
+    () =>
+      subscribe((event) => {
+        if (event.type !== "resync" && !(event.type === "list.updated" && event.list_id === list.id)) return;
+        api.get<ListAutomations>(rulesPath).then(
+          (current) => {
+            if (rulesSignature(current.rules) !== knownSignature.current) setIsChangedByOthers(true);
+            setLimits(current.limits);
+          },
+          () => {},
+        );
+      }),
+    [subscribe, list.id, rulesPath],
+  );
 
-  const setFlags = (hasAutomation: boolean) =>
-    setView((current) => ({ ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, has_automation: hasAutomation, automation_paused: false } : item)) }));
+  // The saved rules are what the board view's flags for the list say; the view learns of our own
+  // changes here, and of other people's by its own live updates.
+  useEffect(() => {
+    if (!rules) return;
+    const hasAutomation = rules.length > 0;
+    const isPaused = rules.some((rule) => rule.paused);
+    setView((current) => {
+      const shown = current.lists.find((item) => item.id === list.id);
+      if (!shown || (Boolean(shown.has_automation) === hasAutomation && Boolean(shown.automation_paused) === isPaused)) return current;
+      return { ...current, lists: current.lists.map((item) => (item.id === list.id ? { ...item, has_automation: hasAutomation, automation_paused: isPaused } : item)) };
+    });
+  }, [rules, list.id, setView]);
 
-  const save = () =>
+  const dropEdits = (ruleId: string) =>
+    setEdits((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== ruleId)));
+
+  const saveRule = (rule: AutomationRule) =>
     run(async () => {
-      await api.put<ListAutomation>(`/lists/${list.id}/automation`, automationRequest(actions));
-      setFlags(true);
-      onClose();
+      let saved: AutomationRule;
+      try {
+        saved = await api.put<AutomationRule>(`/automations/${rule.id}`, automationRequest(edits[rule.id] ?? rule.actions));
+      } catch (e) {
+        // Somebody else removed it meanwhile: it is gone here too, and the error says so.
+        if (e instanceof ApiError && e.status === 404) {
+          commitRules((rules ?? []).filter((item) => item.id !== rule.id));
+          dropEdits(rule.id);
+        }
+        throw e;
+      }
+      commitRules((rules ?? []).map((item) => (item.id === rule.id ? saved : item)));
+      dropEdits(rule.id);
     });
 
-  const remove = async () => {
+  const saveNewRule = (newRule: NewRule) =>
+    run(async () => {
+      const saved = await api.post<AutomationRule>(rulesPath, automationRequest(newRule.actions));
+      commitRules([...(rules ?? []), saved]);
+      setNewRules((current) => current.filter((item) => item.key !== newRule.key));
+    });
+
+  const removeRule = async (rule: AutomationRule) => {
     const isConfirmed = await confirm({
-      title: "Remove automation?",
-      message: `Cards added to “${list.title}” will not be changed any more.`,
-      confirmLabel: "Remove automation",
+      title: "Remove rule?",
+      message: `Cards added to “${list.title}” will not be changed by this rule any more.`,
+      confirmLabel: "Remove rule",
       danger: true,
     });
     if (!isConfirmed) return;
     await run(async () => {
-      await api.delete(`/lists/${list.id}/automation`);
-      setFlags(false);
-      onClose();
+      try {
+        await api.delete(`/automations/${rule.id}`);
+      } catch (e) {
+        // Somebody else removed it first: it is gone, as it should be.
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      }
+      commitRules((rules ?? []).filter((item) => item.id !== rule.id));
+      dropEdits(rule.id);
     });
   };
 
-  const change = (index: number, changed: AutomationAction) => setActions((current) => current.map((action, i) => (i === index ? changed : action)));
-  const swap = (index: number, other: number) =>
-    setActions((current) => current.map((action, i) => (i === index ? current[other] : i === other ? current[index] : action)));
+  const moveRule = (index: number, offset: number) =>
+    run(async () => {
+      const reordered = [...(rules ?? [])];
+      reordered.splice(index + offset, 0, ...reordered.splice(index, 1));
+      await api.put(`${rulesPath}/order`, automationOrderRequest(reordered.map((rule) => rule.id)));
+      commitRules(reordered);
+    });
+
+  const addRule = () => {
+    newRuleCount.current += 1;
+    setNewRules((current) => [...current, { key: `new-${newRuleCount.current}`, actions: [] }]);
+  };
 
   const otherLists = view.lists.filter((candidate) => candidate.id !== list.id && !candidate.archived);
-  const archiveIndex = actions.findIndex((action) => action.kind === "archive");
-  const isArchiveBeforeEnd = archiveIndex >= 0 && archiveIndex < actions.length - 1;
+  const ruleCount = (rules?.length ?? 0) + newRules.length;
+  const isRuleLimitReached = limits !== undefined && ruleCount >= limits.rules;
   const title = `When a card is added to “${list.title}”`;
+  const common = { lists: otherLists, maxActions: limits?.actions_per_rule ?? 0, myUserId: user?.id ?? "", isBusy };
 
   return (
     <Dialog title={title} onClose={onClose} className="automation-dialog">
       <DialogHeader title={title} onClose={onClose} />
       <div className="dialog-body stack">
-        {saved === undefined && !loadError && <p className="hint">Loading…</p>}
+        {rules === undefined && !loadError && <p className="hint">Loading…</p>}
         <FormError message={loadError} role="alert" />
         {isChangedByOthers && (
           <p className="hint" role="status">
-            This list's automation was changed by someone else. Saving replaces it with what is shown here.
+            The rules of this list were changed by someone else. Close the dialog and open it again to see them; saving a rule here replaces that rule with what is shown.
           </p>
         )}
-        {saved && <p className="hint">Set up by {saved.set_by.name}.</p>}
-        {saved?.paused && (
-          <p className="form-error" role="status">
-            {saved.set_by.name} {saved.paused_reason === "inactive" ? "is deactivated" : "can no longer edit this board"}, so this does not run. Saving makes it run as you.
-          </p>
-        )}
-        {saved !== undefined && (
+        {rules !== undefined && (
           <>
-            {actions.length === 0 && <p className="hint">No actions yet. They run from top to bottom.</p>}
-            <ol className="automation-actions">
-              {actions.map((action, index) => (
-                <li key={index} className="automation-row">
-                  <span className="automation-kind">{ACTION_KINDS.find((candidate) => candidate.kind === action.kind)?.title}</span>
-                  <ActionParameter position={index + 1} action={action} lists={otherLists} onChange={(changed) => change(index, changed)} myUserId={user?.id ?? ""} />
-                  <span className="automation-row-buttons">
-                    <button className="icon-button" disabled={index === 0} onClick={() => swap(index, index - 1)} aria-label={`Move up, action ${index + 1}`} title="Move up">
-                      <Icon name="up" size={14} />
-                    </button>
-                    <button className="icon-button" disabled={index === actions.length - 1} onClick={() => swap(index, index + 1)} aria-label={`Move down, action ${index + 1}`} title="Move down">
-                      <Icon name="down" size={14} />
-                    </button>
-                    <button className="icon-button" onClick={() => setActions((current) => current.filter((_, i) => i !== index))} aria-label={`Remove action ${index + 1}`} title="Remove action">
-                      <Icon name="close" size={14} />
-                    </button>
-                  </span>
-                </li>
-              ))}
-            </ol>
-            <Popover button="Add action" buttonClassName="button" title="Add action">
-              {(close) => (
-                <div className="menu">
-                  {ACTION_KINDS.map(({ kind, title: kindTitle }) => (
-                    <button
-                      key={kind}
-                      className="menu-item"
-                      onClick={() => {
-                        close();
-                        setActions((current) => [...current, emptyAction(kind)]);
-                      }}
-                    >
-                      {kindTitle}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </Popover>
-            {isArchiveBeforeEnd && <p className="hint">The steps after “Archive the card” do not run: list it last.</p>}
-            <p className="hint">Cards that this automation moves or copies do not trigger the automation of their list, and neither does moving a card within its list or restoring it from the archive.</p>
+            {ruleCount === 0 && <p className="hint">No rules yet.</p>}
+            {ruleCount > 1 && <p className="hint">The rules run from top to bottom. A rule that moves or archives the card ends the run: the rules after it do not run.</p>}
+            {rules.map((rule, index) => (
+              <AutomationRuleEditor
+                key={rule.id}
+                number={index + 1}
+                saved={rule}
+                actions={edits[rule.id] ?? rule.actions}
+                onChange={(actions) => setEdits((current) => ({ ...current, [rule.id]: actions }))}
+                onSave={() => void saveRule(rule)}
+                onRemove={() => void removeRule(rule)}
+                onMoveUp={index > 0 ? () => void moveRule(index, -1) : undefined}
+                onMoveDown={index < rules.length - 1 ? () => void moveRule(index, 1) : undefined}
+                {...common}
+              />
+            ))}
+            {newRules.map((newRule, index) => (
+              <AutomationRuleEditor
+                key={newRule.key}
+                number={rules.length + index + 1}
+                actions={newRule.actions}
+                onChange={(actions) => setNewRules((current) => current.map((item) => (item.key === newRule.key ? { ...item, actions } : item)))}
+                onSave={() => void saveNewRule(newRule)}
+                onRemove={() => setNewRules((current) => current.filter((item) => item.key !== newRule.key))}
+                {...common}
+              />
+            ))}
+            <div>
+              <button className="button" disabled={isBusy || isRuleLimitReached} onClick={addRule}>
+                Add rule
+              </button>
+              {limits && isRuleLimitReached && <span className="hint"> A list may have {limits.rules} {limits.rules === 1 ? "rule" : "rules"}; an instance admin can allow more.</span>}
+            </div>
+            <p className="hint">Cards that a rule moves or copies do not trigger the rules of their list, and neither does moving a card within its list or restoring it from the archive.</p>
           </>
         )}
         <FormError message={error} role="alert" />
         <div className="dialog-footer">
-          {saved && (
-            <button className="button danger automation-remove" disabled={isBusy} onClick={() => void remove()}>
-              Remove automation
-            </button>
-          )}
           <button className="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="button primary" disabled={isBusy || saved === undefined || actions.length === 0 || !actions.every(isComplete)} onClick={() => void save()}>
-            Save
+            Close
           </button>
         </div>
       </div>
     </Dialog>
   );
-}
-
-interface ActionParameterProps {
-  /** The number of the action in the list, so that the pickers of different rows have different names. */
-  position: number;
-  action: AutomationAction;
-  /** The lists a move or copy may go to. */
-  lists: List[];
-  onChange: (action: AutomationAction) => void;
-  myUserId: string;
-}
-
-/** The picker of the one field an action's kind takes. */
-function ActionParameter({ position, action, lists, onChange, myUserId }: ActionParameterProps) {
-  const { view } = useBoard();
-  switch (action.kind) {
-    case "move":
-    case "copy":
-      return (
-        <>
-          <select aria-label={`List, action ${position}`} value={action.list_id ?? ""} onChange={(e) => onChange({ ...action, list_id: e.target.value })}>
-            <option value="">Choose a list…</option>
-            {lists.map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.title}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label={`Placement, action ${position}`}
-            value={action.placement ?? "bottom"}
-            onChange={(e) => onChange({ ...action, placement: e.target.value as "top" | "bottom" })}
-          >
-            <option value="bottom">At the bottom</option>
-            <option value="top">At the top</option>
-          </select>
-        </>
-      );
-    case "add_label":
-    case "remove_label":
-      return (
-        <select aria-label={`Label, action ${position}`} value={action.label_id ?? ""} onChange={(e) => onChange({ ...action, label_id: e.target.value })}>
-          <option value="">Choose a label…</option>
-          {view.labels.map((label) => (
-            <option key={label.id} value={label.id}>
-              {label.name || label.color}
-            </option>
-          ))}
-        </select>
-      );
-    case "add_member":
-      return (
-        <>
-          <select aria-label={`Member, action ${position}`} value={action.user_id ?? ""} onChange={(e) => onChange({ ...action, user_id: e.target.value })}>
-            <option value="">Choose a member…</option>
-            {view.members.map((member) => (
-              <option key={member.user_id} value={member.user_id}>
-                {member.name}
-              </option>
-            ))}
-          </select>
-          <button className="button" onClick={() => onChange({ ...action, user_id: myUserId })} disabled={!view.members.some((member) => member.user_id === myUserId)}>
-            Join
-          </button>
-        </>
-      );
-    case "set_due":
-      return (
-        <label className="automation-days">
-          <input
-            type="number"
-            min={0}
-            max={365}
-            aria-label="Days from now"
-            value={action.days ?? ""}
-            onChange={(e) => onChange({ ...action, days: e.target.value === "" ? undefined : Number(e.target.value) })}
-          />
-          days from now
-        </label>
-      );
-    case "set_marker":
-      return (
-        <Popover button={action.marker || "Choose…"} buttonClassName="button" title="Marker">
-          {(close) => (
-            <EmojiPicker
-              onPick={(emoji) => {
-                close();
-                onChange({ ...action, marker: emoji });
-              }}
-            />
-          )}
-        </Popover>
-      );
-    default:
-      return null;
-  }
 }

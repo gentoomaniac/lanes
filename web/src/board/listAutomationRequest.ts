@@ -1,7 +1,7 @@
 // The kinds of action of a list automation and the body of the request that saves them; see
 // "List automation" in docs/design.md. With the .ts extension on imports: the node test runner
 // imports this file.
-import type { AutomationAction, AutomationActionKind } from "../types.ts";
+import type { AutomationAction, AutomationActionKind, AutomationRule } from "../types.ts";
 
 /** The field of an action that a kind takes (the server refuses any other); null for no parameter. */
 type Parameter = "list_id" | "label_id" | "user_id" | "days" | "marker" | null;
@@ -44,7 +44,7 @@ export function isComplete(action: AutomationAction): boolean {
   return Boolean(action[parameter]);
 }
 
-/** The body of PUT /lists/{id}/automation: each action with the one field of its kind, and the placement of a move or copy. */
+/** The body of POST /lists/{id}/automations and PUT /automations/{id}: each action with the one field of its kind, and the placement of a move or copy. */
 export function automationRequest(actions: AutomationAction[]): { actions: AutomationAction[] } {
   return {
     actions: actions.map((action) => {
@@ -54,4 +54,14 @@ export function automationRequest(actions: AutomationAction[]): { actions: Autom
       return request;
     }),
   };
+}
+
+/** The body of PUT /lists/{id}/automations/order. */
+export function automationOrderRequest(ruleIds: string[]): { rule_ids: string[] } {
+  return { rule_ids: ruleIds };
+}
+
+/** What of the rules a live update has to change for the dialog to say that somebody else changed them. */
+export function rulesSignature(rules: AutomationRule[]): string {
+  return JSON.stringify(rules.map((rule) => [rule.id, rule.set_by.id, rule.actions]));
 }

@@ -60,7 +60,7 @@ func TestAutomationStopsWhenItsOwnerLosesTheRight(t *testing.T) {
 			if f.runOf(id(created)) != nil {
 				t.Fatal("a skipped run records nothing")
 			}
-			if rule := f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil); rule["paused"] != true || rule["paused_reason"] != c.reason {
+			if rule := f.ruleOf(f.owner, f.todo); rule["paused"] != true || rule["paused_reason"] != c.reason {
 				t.Fatalf("the rule says it is paused: %v", rule)
 			}
 

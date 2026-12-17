@@ -157,6 +157,7 @@ func TestAutomationRunsAgainstChangesOfTheRuleAndItsOwner(t *testing.T) {
 	t.Parallel()
 	f := newAutomationFixture(t)
 	f.putRule(f.editor, http.StatusOK, f.todo, f.markerAction("✅"), obj{"kind": "add_member", "user_id": f.editor.id})
+	rulePath := f.firstRulePath(f.todo)
 
 	const arrivals = 6
 	var wg sync.WaitGroup
@@ -171,7 +172,7 @@ func TestAutomationRunsAgainstChangesOfTheRuleAndItsOwner(t *testing.T) {
 		for i := range 4 {
 			// The rule changes hands and the person it runs as is deactivated and back.
 			body := obj{"actions": []obj{f.markerAction("🔥"), {"kind": "add_member", "user_id": f.editor.id}}}
-			statuses <- 1000 + f.owner.do("PUT", f.automationPath(f.todo), body, nil)
+			statuses <- 1000 + f.owner.do("PUT", rulePath, body, nil)
 			statuses <- 2000 + f.owner.do("PATCH", "/api/admin/users/"+f.editor.id, obj{"deactivated": i%2 == 0}, nil)
 		}
 	})

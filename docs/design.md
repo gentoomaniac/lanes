@@ -201,7 +201,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/boards/{id}/labels`, `PATCH/DELETE /api/labels/{id}` | labels |
 | `POST /api/boards/{id}/lists` | `{title}` (appended) |
 | `PATCH /api/lists/{id}` | `{title, archived, is_done}` |
-| `GET/POST /api/lists/{id}/automations`, `PUT /api/lists/{id}/automations/order`, `PUT/DELETE /api/automations/{id}` | the rules of a list: what runs when a card is added to the list, see "List automation" (`GET/PUT/DELETE /api/lists/{id}/automation` still act on the first rule until the dialog moves over) |
+| `GET/POST /api/lists/{id}/automations`, `PUT /api/lists/{id}/automations/order`, `PUT/DELETE /api/automations/{id}` | the rules of a list: what runs when a card is added to the list, see "List automation" |
 | `DELETE /api/lists/{id}` | delete for good with its cards (member role; only archived lists, else 409) |
 | `POST /api/lists/{id}/move` | `{index}` |
 | `POST /api/lists/{id}/cards` | `{title}` (appended), or `{template_id, title?}`: a copy of a template card of the same board, see "Templates" |
@@ -3235,10 +3235,11 @@ names the file.
      complete;
   9. archive the card;
   10. set the marker (one emoji), 11. clear the marker.
-- **The dialog loads the rule once**, when it opens. If another editor adds or removes the rule while
-  it is open (the list's `has_automation` flips by a live update), the dialog keeps the user's edits and
-  shows the hint "This list's automation was changed by someone else"; saving then simply replaces the
-  rule (`PUT` is an upsert, the last writer wins, as for other settings).
+- **The dialog loads the rules once**, when it opens. If another editor adds, changes or removes a rule
+  while it is open (a `list.updated` event of another tab; the dialog fetches the rules again and compares
+  them with the ones it showed), it keeps the user's edits and shows a hint that the rules were changed by
+  someone else and that the dialog has to be opened again to see them; saving a rule then replaces that
+  rule (`PUT` is a replace, the last writer wins, as for other settings).
 - **Marker.** A card has an optional emoji, `cards.marker`. It is set by hand (card dialog, "Marker" quick
   action) or by an automation. It shows in front of the title on the card front, in the card dialog's
   header and in "Linked cards" of the cards linked to it, next to the existing done tick. A ✅ on cards that
@@ -3501,7 +3502,6 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
 | `PUT /api/automations/{id}` | Editors, not bots. `{actions}` replaces that rule's actions (delete and insert in one transaction under the board lock) and makes the caller its `set_by`; the same checks; `404` for a rule that is not there. |
 | `DELETE /api/automations/{id}` | Editors (also bots, the only write they may make: taking a rule away adds no standing behaviour); `204`; `404` for a rule that is not there. Sends `list.updated`. |
 | `PUT /api/lists/{id}/automations/order` | Editors, not bots (`403`): the order decides which rules run before one that moves or archives the card, and a bot's change would outlive its token. `{rule_ids}` must be exactly the list's rules (`400` otherwise); the list's empty rules are deleted first; the positions are set in one statement. Answers like `GET`. Sends `list.updated`. |
-| `GET/PUT/DELETE /api/lists/{id}/automation` | The routes of 0.7.0, kept until the dialog uses the ones above: they act on the first rule of the list by position (`PUT` makes the rule when there is none; `DELETE` removes the first rule). |
 
 | `PATCH /api/cards/{id}` | gains `marker` (an emoji or `null`). Validated with `emoji.Canonical` (`pkg/emoji/emoji.go`: exactly one emoji of the bundled list, stored in its canonical form), `400` otherwise. Not an activity entry, like the cover colour. |
 | `GET /api/boards/{id}` | each list gains `has_automation` and `automation_paused` (plain booleans, `false` when none, for everyone who can see the board; the reason is only in the rule `GET` for editors), filled for all lists of the view in one query (like `attachBotBadges`; fields with `db:"-"`, as `list.Watching`, `pkg/api/boards.go`); `patchList` answers with them too, or a rename would drop the bolt in the client. Cards carry `marker`, in the board view, the card detail and the archive, which share `queryCards`. |
@@ -3526,12 +3526,12 @@ stay in step. `PUT` and `DELETE` need a `write` token (mutations, `admitToken`).
   dialog) is a path in `components/Icon.tsx`, not a file made by `make icons`, which only renders the app icons.
 - **Dialog** `ListAutomationDialog.tsx` (`web/src/board/`, on `components/Dialog.tsx`): title
   "When a card is added to «list»", the rows, "Add action" (a menu of the eleven kinds), each row with the
-  pickers its kind needs (list select for move and copy, the board's labels, the board's members with "Join"
-  for yourself, a number of days, the `web/src/emoji` picker for the marker), up and down, remove; "Save",
-  "Remove automation". A line says "Set up by <name>" and a warning when `paused` ("Anna can no longer
-  edit this board, so this does not run. Saving makes it run as you."); a line explains that cards the
-  automation moves or copies trigger nothing. In-app confirm for "Remove automation" (`useConfirm`), no
-  native dialogs. Viewers and readers see no menu entry.
+  pickers its kind needs (list select, and a select "At the bottom / At the top" for move and copy, the board's labels, the board's members with "Join"
+  for yourself, a number of days, the `web/src/emoji` picker for the marker), up and down, remove; per rule
+  "Save rule" and "Remove rule", and "Add rule" for the list (see "Follow-ups", B, "UI"). A line says "Set up
+  by <name>" and a warning when `paused` ("Anna can no longer edit this board, so this rule does not run.
+  Saving makes it run as you."); a line explains that cards the automation moves or copies trigger nothing.
+  In-app confirm for "Remove rule" (`useConfirm`), no native dialogs. Viewers and readers see no menu entry.
 - **List header**: a bolt next to the done mark when `has_automation`, with the title "Automation: runs when
   a card is added" and a warning colour when `automation_paused`.
 - **Marker.** `CardFront.tsx`: the emoji in front of the title. Card dialog: in the header, and a "Marker"
@@ -3602,9 +3602,9 @@ has none). The import runs no trigger (decision 1).
   for `update_card` with `marker` and the lists' `has_automation` flag and the final list and rule notice of `move_card`; `PUT` as a bot is `403`.
 - **Frontend unit tests** for the dialog's request building (like `createBoardRequest.test.ts`), and **an
   e2e step** `automation.mjs` in `web/e2e/steps/` after `cards.cardLinks` (needs the board and cards of the
-  earlier steps; the marker itself is checked inside an existing `cards` step, in commit 2): set up a rule "add a label, set the marker ✅, move to the second list", add a card to the
-  first list, see it in the second list with the label and the marker on its front, see the marker in
-  "Linked cards" of a card linked to it, see the run in the activity panel, then remove the rule. It waits
+  earlier steps; the marker itself is checked inside an existing `cards` step, in commit 2): set up two rules (since the follow-ups: "move to the second list" and, moved up with the order
+  arrow, "add a label, set the marker ✅"), add a card to the first list, see it in the second list with the label and the marker on its front, see the marker in
+  "Linked cards" of a card linked to it, see the run in the activity panel, then remove the rules. It waits
   for outcomes, no sleeps.
 
 **11. Commit plan.** Atomic; each commit passes `make check` on its own and carries its docs:
@@ -3629,9 +3629,9 @@ Commits 1 and 2 are useful alone (the marker works without automation), so they 
 
 ### Follow-ups (planned)
 
-Decided by the user on 2026-12-17 (on the board), after 0.7.0 shipped. **Built so far:** A, the two settings
-and the backend of several rules (B, except the dialog); the sections above describe them. **Still planned:**
-the dialog for several rules and the template copy (C). Where a follow-up changes a sentence above, the build
+Decided by the user on 2026-12-17 (on the board), after 0.7.0 shipped. **Built so far:** A, the two settings,
+several rules with their dialog (B); the sections above describe them. **Still planned:** the template copy
+(C). Where a follow-up changes a sentence above, the build
 commit changes it (the list in C and the commit plan say which). Every claim about existing code names the file.
 
 The user's words: **2** "let the move specify it, default: bottom"; **4** confirmed; **6** "template boards
@@ -3675,7 +3675,7 @@ calls `recordActivity` with `ActorID: setBy`; nothing changes there.
   top of "Done"" only for top (older entries have no `placement` and read as before).
 - **MCP**: unchanged (no rule tools).
 
-#### B. Server settings for the limits, and several rules per list (decision 8; built, except the dialog)
+#### B. Server settings for the limits, and several rules per list (decision 8; built)
 
 **Which limits become settings.** Two keys of the `server_settings` table, defined in
 `pkg/api/setting_defs.go` (`scalarSettings` reads, validates and stores each; `readSetting` gives the
@@ -3757,11 +3757,10 @@ one is `SELECT l.board_id FROM list_automations a JOIN lists l ON l.id = a.list_
 save transaction is `inTxPlanned` with `Users` = the caller and the added people and `Boards` = the board,
 as `putListAutomation` has it; the count of rules and the list's copy actions (the other rules' plus this
 rule's, at most `AutomationCopiesPerList`) are read under the board lock. `pkg/api/openapi_operations.go`
-gets the descriptors (`openapi_internal_test.go` fails without them). The old routes stay as a facade on
-the first rule by position (`getFirstAutomationRule` and its two siblings in
-`pkg/api/list_automation_routes.go`) until the commit that moves the dialog over removes them: the web app
-is the one client and the feature is a day old (open point below). What is built differs from the table
-in three places: `DELETE` is open to bots (as `DELETE /lists/{id}/automation` always was; it only takes
+gets the descriptors (`openapi_internal_test.go` fails without them). The three routes of 0.7.0
+(`/api/lists/{id}/automation`) are gone, not kept as aliases: they were a facade on the first rule by
+position until the dialog moved over, and the web app is the one client (open point below). What is built
+differs from the table in three places: `DELETE` is open to bots (as `DELETE /lists/{id}/automation` always was; it only takes
 standing behaviour away), `PUT .../order` is closed to bots and answers with the listing of `GET`, and a rule that is not there
 is a `404` for `PUT` and `DELETE` both before and under the lock.
 
@@ -3805,14 +3804,18 @@ paused (the dialog says which). The query groups with `bool_or`.
   default), at most 3 copies, at most 10 run entries. Stored rows per board: at most `ListsPerBoard` times
   that, which is why a template copy counts them (C).
 
-**UI.** `ListAutomationDialog.tsx` shows the list's rules one under the other, each with its "Set up by"
-line, its paused warning, its actions and its own "Save" and "Remove rule". "Add rule" (disabled at
-`limits.rules`, with the reason) appends an empty rule that is stored by its first Save (`POST`); up and
-down arrows per rule call the order route. The title stays "When a card is added to «list»", and a hint says
-that rules run top to bottom and that the rules after one that moves or archives the card do not run. The
-per-rule state (unsaved edits, the "changed by someone else" hint) keys on the rule id; a rule that appears
-or vanishes by a live update shows the hint and is not merged into the edits. "Add action" is disabled at
-`limits.actions_per_rule`. The bolt of the list header is unchanged. **MCP**: `has_automation` stays one
+**UI (built).** `ListAutomationDialog.tsx` (`web/src/board/`) loads `GET /lists/{id}/automations` and shows the
+list's rules one under the other, each an `AutomationRuleEditor.tsx` with its "Set up by" line, its paused
+warning, its actions and its own "Save rule" and "Remove rule" (the confirm says "Remove rule?"; a `404` on
+the remove counts as removed). "Add rule" (disabled at `limits.rules`, with the reason) appends an empty
+rule that is stored by its first save (`POST`), and up and down arrows per saved rule call the order route
+with the saved rules in their new order. The title stays "When a card is added to «list»", and a hint
+says that rules run top to bottom and that the rules after one that moves or archives the card do not run.
+Unsaved edits of a saved rule are kept by rule id, new rules by a key; a rule that appears or vanishes by a
+live update shows the hint and is not merged into the edits. "Add action" is replaced by a note at
+`limits.actions_per_rule`. The dialog sets the list's `has_automation` and `automation_paused` flags in
+the board view after its own changes. The footer is one "Close" button: every rule saves for itself.
+The bolt of the list header is unchanged. **MCP**: `has_automation` stays one
 flag (`pkg/mcp/boards.go`, `pkg/mcp/apitypes.go`), `docs/mcp.md` still says a list with it runs a rule, and
 there is no tool to read or save rules, so nothing else changes.
 
@@ -3918,7 +3921,7 @@ Atomic; each passes `make check` and carries its docs. The newest migration is `
    (next to the old three, which now act on the first rule by position so the app keeps working), the flags,
    the run order and its entries, the locks, the copy allowance over the rules, OpenAPI, the tests of B and D.
    The dialog is untouched; with the default of one rule everything looks as before.
-4. **Dialog with several rules** and the removal of the three old routes with their descriptors and tests:
+4. **Dialog with several rules (built)** and the removal of the three old routes with their descriptors and tests:
    `ListAutomationDialog.tsx`, the request builder, `automation.css`, the e2e step; "Interface" here.
 5. **Template boards copy their rules**: `copyTemplateBoard`, `requireTemplateFits`, the flipped tests, the
    "Templates" text, the "Board from a template" row and decision 6. It comes last so that it is written
@@ -3956,8 +3959,7 @@ and may still be changed on the board.
    mapped to the new board's lists and labels; actions that name other people are dropped; see "Follow-ups", C.
 7. **No MCP tools to save rules** in 0.7.0. Default: none, only the marker and a read flag.
 8. **One rule per list** (one trigger). Default: yes; it is also what "leave out everything else" asks for.
-   *Changed 2026-12-17 (user: "make it server settings and set this as a default"; built, the dialog still
-   shows one rule):* rules per list (default 1) and actions per rule (default 10) are admin server settings,
+   *Changed 2026-12-17 (user: "make it server settings and set this as a default"; built):* rules per list (default 1) and actions per rule (default 10) are admin server settings,
    so a list may hold several rules, run in order; copy actions stay fixed at 3 per list; see "Follow-ups", B.
 9. **Copy semantics** are those of a template card copy (no members, dates, comments, attachments).
    Default: yes; a copy that keeps the due date and members is a later option.

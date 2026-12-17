@@ -271,26 +271,6 @@ func TestAddingARuleDeletesTheListsEmptyRulesFirst(t *testing.T) {
 	}
 }
 
-func TestTheOldAutomationRoutesActOnTheFirstRule(t *testing.T) {
-	t.Parallel()
-	f := newAutomationFixture(t)
-	f.allowRules(2)
-	first := id(f.addRule(f.owner, f.todo, f.markerAction("✅")))
-	second := id(f.addRule(f.owner, f.todo, f.markerAction("🔥")))
-
-	if got := f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil); id(got) != first {
-		t.Fatalf("GET: %v", got)
-	}
-	f.putRule(f.editor, http.StatusOK, f.todo, f.markerAction("🎉"))
-	if got := f.rulesOf(f.owner, f.todo); id(got[0]) != first || got[0]["set_by"].(obj)["id"] != f.editor.id || id(got[1]) != second || got[1]["set_by"].(obj)["id"] != f.owner.id {
-		t.Fatalf("PUT replaces the first and leaves the other: %v", got)
-	}
-	f.owner.expectStatus(http.StatusNoContent, "DELETE", f.automationPath(f.todo), nil)
-	if got := f.ruleIDs(f.todo); !slices.Equal(got, []string{second}) {
-		t.Fatalf("DELETE removes the first: %v", got)
-	}
-}
-
 func TestEachRuleRunsAsItsOwnSetterInOrder(t *testing.T) {
 	t.Parallel()
 	f := newAutomationFixture(t)

@@ -186,13 +186,20 @@ export interface AutomationAction {
   placement?: "top" | "bottom";
 }
 
-/** What GET /lists/{id}/automation answers. */
-export interface ListAutomation {
+/** A rule of a list's automation, as GET /lists/{id}/automations answers. */
+export interface AutomationRule {
+  id: string;
   set_by: { id: string; name: string; avatar_color: string; avatar_url: string | null; bot: boolean };
   paused: boolean;
   /** Only given to editors. */
   paused_reason?: "inactive" | "not_editor";
   actions: AutomationAction[];
+}
+
+/** What GET /lists/{id}/automations answers: the rules in the order they run, and what may be saved. */
+export interface ListAutomations {
+  rules: AutomationRule[];
+  limits: { rules: number; actions_per_rule: number; copies: number };
 }
 
 /** Answer of GET /api/admin/link-previews/cache. */

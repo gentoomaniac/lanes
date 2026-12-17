@@ -99,7 +99,7 @@ func TestBoardFromATemplateGetsNoAutomations(t *testing.T) {
 		if l["has_automation"] != false {
 			t.Fatalf("a list of the new board has a rule: %v", l)
 		}
-		f.owner.expect(http.StatusNotFound, "GET", f.automationPath(id(l)), nil)
+		f.expectNoRule(id(l))
 	}
 }
 
