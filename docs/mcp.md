@@ -16,6 +16,12 @@ To give an agent its own identity (its comments and cards name it, and it sees o
 added to), make a bot on the Applications settings page or a team's Settings page and create the token there; see
 "Bots" in [development.md](development.md#api).
 
+Use one bot per agent or concern, not one account for all of them. An agent sees everything its
+account sees: with a shared account, every agent has to be a member of every board any of them
+works on, so each one reads the cards, comments and notifications meant for the others, and
+may act on them. Its own bot keeps an agent to its own boards, and its comments and changes
+show who made them.
+
 ## 2. Connect an agent
 
 **Streamable HTTP** (`/mcp` on your Lanes address; nothing to install):
