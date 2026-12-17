@@ -4,6 +4,7 @@ import { api, errorMessage } from "../../api";
 import { BoardTiles } from "../../components/BoardTiles";
 import { FormError } from "../../components/FormError";
 import { MemberIdentity } from "../../components/MemberIdentity";
+import { useOverviewReload } from "../../board/liveUpdates";
 import { BotsSection } from "../../components/BotsSection";
 import { useConfirm } from "../../components/Confirm";
 import { CreateBoardDialog } from "../../components/CreateBoardDialog";
@@ -95,6 +96,7 @@ export function TeamBoardsPage() {
     );
   }, [team.id, setError]);
   useEffect(loadBoards, [loadBoards]);
+  useOverviewReload("boards", loadBoards);
 
   return (
     <section className="home-section">

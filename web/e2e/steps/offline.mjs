@@ -316,7 +316,8 @@ export const reconnect = defineStep("reconnect", "reconnect: the page that faile
     // Kept: a read loop must not start, which has no moment to wait for; the app's retry delay is a few seconds.
     await sleep(5000);
     const reads = await page.evaluate(() => window.boardReads);
-    if (reads !== 1) problems.push(`reconnect: ${kind} made the page read the boards ${reads} times, not once`);
+    // Twice is the page's own read and the one the live stream makes when it first opens; a loop would be many more.
+    if (reads < 1 || reads > 2) problems.push(`reconnect: ${kind} made the page read the boards ${reads} times, not once or twice`);
   }
   // A 401 whose check of /me meets the web server's error page leaves the login unknown: the user stays.
   await page.goto(`${baseUrl}/settings/profile`);

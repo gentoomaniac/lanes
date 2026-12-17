@@ -2,13 +2,16 @@ import { Link } from "react-router";
 import { api } from "../api";
 import type { ArchivedBoard } from "../types";
 import { useAction } from "../useAction";
-import { useLoad } from "../useLoad";
+import type { Load } from "../useLoad";
 import { useConfirm } from "./Confirm";
 import { FormError } from "./FormError";
 
-/** The closed boards of the user, to open, restore or (for the owner) delete for good. */
-export function ArchivedBoards({ onRestored }: { onRestored: () => void }) {
-  const { data: boards, setData: setBoards, error: loadError } = useLoad<ArchivedBoard[]>("/boards/archived");
+/**
+ * The closed boards of the user, to open, restore or (for the owner) delete for good. The page
+ * owns the load, so that its live updates can reload the list too.
+ */
+export function ArchivedBoards({ archive, onRestored }: { archive: Load<ArchivedBoard[] | null>; onRestored: () => void }) {
+  const { data: boards, setData: setBoards, error: loadError } = archive;
   const { run: attempt, error: actionError } = useAction();
   const error = actionError || loadError;
   const confirm = useConfirm();

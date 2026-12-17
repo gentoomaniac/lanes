@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetState
 import { api, errorMessage } from "./api";
 import { newestRequestGuard } from "./newestRequest";
 
-interface Load<Data> {
+export interface Load<Data> {
   data: Data;
   setData: Dispatch<SetStateAction<Data>>;
   /** Shown by the sites that show it; the data of an earlier answer is kept. */

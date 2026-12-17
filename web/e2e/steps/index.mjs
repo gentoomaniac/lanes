@@ -65,6 +65,7 @@ export const steps = [
   inbox.inbox,
   liveUpdates.liveUpdates,
   liveUpdates.liveStreamRetry,
+  liveUpdates.liveOverviewBoards,
   chat.chat,
   chat.chatHiddenCard,
   chat.chatImage,
