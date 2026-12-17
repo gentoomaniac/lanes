@@ -21,8 +21,9 @@ func newReadTokenFixture(tools *toolSession) readTokenFixture {
 }
 
 // TestAReadTokenReadsWithEveryReadToolAndChangesNothing: over /mcp, every tool that says it is
-// read-only works with a read token and every other one is refused for the token's scope. The
-// tables must name every tool, so a new tool cannot be added without this check.
+// read-only works with a read token, as does every resource, and every other tool is refused
+// for the token's scope. The tables must name every tool, so a new tool cannot be added without
+// this check.
 func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 	s := newStack(t)
 	ada := s.register("ada")
@@ -76,6 +77,9 @@ func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 	}
 	for name, args := range reads {
 		tools.call(name, args)
+	}
+	for _, uri := range []string{"lanes://boards", "lanes://board/" + fixture.board, "lanes://card/" + fixture.card} {
+		tools.resource(uri)
 	}
 	for name, args := range writes {
 		if failure := tools.fails(name, args); !strings.Contains(failure, "read scope") {

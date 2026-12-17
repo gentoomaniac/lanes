@@ -1300,6 +1300,20 @@ the API calls of that tool, counts against the token's rate limit, and runs unde
   boards and cards.
 - **Tools only.** Search, due cards, notifications and everything that writes are not
   resources: they take arguments or have effects.
+- **Built as planned, with these differences found in the code** (`pkg/mcp/resources.go`):
+  the SDK matches a template but hands the handler only the URI, so the handler cuts the
+  variable out itself (`resourceVariable`: one segment, no query or fragment, percent-decoded,
+  then checked against the id, slug or reference pattern). A result is marked
+  `CacheScope: "private"`, because the SDK's default is `public` and a resource is the reader's
+  own view. Over streamable HTTP a not-found arrives as HTTP 400 with the JSON-RPC error
+  (wrapped by the client); both transports carry "Resource not found". A card that is over the
+  cap with no comments and no description left (huge checklists) is a plain error naming the
+  tool, as is a board with no cards left. A board is budgeted before it is serialized (each
+  card is marshalled once and cards are dropped from the list ends until the sizes fit), so a
+  huge board costs one pass over its cards and one over the whole, not one per cut; the cut
+  loop checks the request's context and only handles what the budget missed. The boards list
+  goes through the same cap and drops boards from the end. The API caps a description at 65536
+  characters (256 KiB of 4-byte characters at most), so a card mostly reaches the cap through comments.
 
 #### Prompts
 
