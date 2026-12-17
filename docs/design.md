@@ -91,7 +91,7 @@ board_visits(user_id, board_id, visited_at, pk(user_id,board_id))
 lists(id, board_id, title, position, archived, is_done)
 list_automations(list_id pk, set_by, updated_at)   -- the rule of a list and whose rights it runs with, see "List automation"
 list_automation_actions(id, list_id, position, kind, target_list_id NULL, label_id NULL, user_id NULL, days NULL,
-                        marker NULL)               -- its actions in order; unique (list_id, position)
+                        marker NULL, placement NULL)   -- its actions in order; unique (list_id, position)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
       start_at, cover_color, cover_attachment_id NULL, marker NULL, archived, is_template, created_by, created_at, updated_at)
 labels(id, board_id, name, color)
@@ -3225,8 +3225,9 @@ names the file.
   list of actions. A list that has actions shows a small bolt in its header, like the done mark and the
   watch eye (`web/src/board/ListColumn.tsx`).
 - **Actions**, run top to bottom (the order is the user's, with up and down buttons per row):
-  1. move the card to the end of a list of this board;
-  2. copy the card to the end of a list of this board (the copy is what a template card copy is: title,
+  1. move the card to the top or the bottom of a list of this board (the user's choice per action, the
+     bottom by default);
+  2. copy the card to the top or the bottom of a list of this board (the copy is what a template card copy is: title,
      description, cover colour, labels, unchecked checklists; see "Templates");
   3. add a label, 4. remove a label;
   5. add a member (any member of the board; the dialog's "Join" button picks the person who is editing);
@@ -3272,7 +3273,7 @@ looked at (`createCard`, `moveCard`, `leaveArchivedList`, `copyCardTo` (where th
 it triggers. Like `notify_guard_internal_test.go` it checks syntax only, and its doc comment says what it
 misses: SQL assembled from parts, and a statement in a helper that is not named.
 
-**2. Data model** (migrations 00047 and 00048; the last one now is 00046).
+**2. Data model** (migrations 00047, 00048 and 00049).
 
 ```
 -- 00047_card_marker.sql
@@ -3289,8 +3290,11 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
                  user_id NULL -> users ON DELETE CASCADE,          -- add_member
                  days integer NULL CHECK (days BETWEEN 0 AND 365), -- set_due
                  marker text NULL CHECK (octet_length(marker) <= 64), -- set_marker
+                 placement text NULL CHECK (placement IN ('top', 'bottom')), -- move, copy; 00049,
+                                                                             -- list_automation_actions_placement_value_check
                  unique (list_id, position),
-                 CHECK (...exactly the columns of its kind are set...))
+                 CHECK (...exactly the columns of its kind are set...),
+                 CHECK ((kind IN ('move', 'copy')) = (placement IS NOT NULL)))  -- list_automation_actions_placement_check
 ```
 
 - **One rule per list, one trigger.** The rule is the header row plus its ordered actions. A table of
@@ -3305,8 +3309,9 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
   of `linkedCard` (`pkg/api/links.go`, omitted for a hidden card like `done`) and of the template copies:
   `copyTemplateCard` and `copyTemplateBoard` copy it like `cover_color`, because it is a plain mark of the
   card. The workspace cards (calendar and table views) have their own query and do not get it in 0.7.0.
-- Migration 00047's Down drops the column; 00048's drops the two tables (`TestMigrationsRollBackAndForward`
-  compares the schema, see "Architecture").
+- Migration 00047's Down drops the column; 00048's drops the two tables; 00049's drops its CHECK and the
+  column, after setting `'bottom'` on the existing moves and copies in the Up (`TestMigrationsRollBackAndForward`
+  compares the schema, see "Architecture"; `pkg/db/list_automation_test.go` seeds rows first).
 
 **3. Rights: whose identity the actions run with.**
 
@@ -3384,15 +3389,17 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
   board, `LabelsPerCard`), `addMemberToCard` (from `addCardMember`: retired bot, `MembersPerCard`,
   `autoWatch`, the `card_member_added` entry with `Direct`), and `copyCardTo` (the insert half of
   `copyTemplateCard`, `pkg/api/templates.go`, without the "is a template" condition; `copyTemplateCard`
-  calls it). Moves use `moveTo(ctx, tx, "cards", "list_id", target, card, math.MaxInt32)`, the call
-  `leaveArchivedList` already makes for "end of the list". Archive, due date, complete and marker are single
+  calls it). Moves use `moveTo(ctx, tx, "cards", "list_id", target, card, index)` with `math.MaxInt32` for the
+  bottom, the call `leaveArchivedList` already makes for "end of the list", and `0` for the top. Archive, due date, complete and marker are single
   `UPDATE cards` statements that set `updated_at = now()` like `patchCard` (`pkg/api/cards.go`). A copy takes its number with `takeCardNumber`, its position with
-  `nextPosition` and runs `refreshCardLinks`, like `createCard`.
+  `nextPosition` (bottom) or `firstPosition` (top, `pkg/api/position.go`: the minimum position of the list's cards, archived ones included, minus
+  one step, like `nextPosition` the other way) and runs `refreshCardLinks`, like `createCard`.
 
 **Order of the steps.** They run top to bottom against the card as the earlier steps left it. **Archive
   ends the run**: the steps below it are recorded as skipped ("the card is archived"), and the dialog asks
   for it to be listed last. A rule may hold **at most one move** (two would only mean that the later one
-  wins; `PUT` answers `400`); copies and everything else may repeat.
+  wins; `PUT` answers `400`); copies and everything else may repeat. **Where a move or copy puts the card** is the
+  action's `placement`, `top` or `bottom`.
 
 **5. Safety: loops and amplification.**
 
@@ -3475,8 +3482,8 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
 
 | Method & path | Notes |
 |---------------|-------|
-| `GET /api/lists/{id}/automation` | Members (viewer or more; readers get `403`, the rule names people). `{set_by: {id, name, avatar_color, avatar_url, bot}, paused: boolean, paused_reason?: "inactive" \| "not_editor", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?}]}`; `paused_reason` only for editors; `404` when the list has none. |
-| `PUT /api/lists/{id}/automation` | Editors. `{actions: [...]}` replaces the rule (delete and insert in one transaction under the board lock) and makes the caller `set_by`; `403` for a bot; at most 10 actions, at most 3 copies and one move, at least one (`DELETE` removes it), each validated as in decision 3 (`400` with the reason); a target that is the list itself or an archived list is a `400`. Plan: `Users` = the caller and the added people, `Boards` = the board. Sends `list.updated`. |
+| `GET /api/lists/{id}/automation` | Members (viewer or more; readers get `403`, the rule names people). `{set_by: {id, name, avatar_color, avatar_url, bot}, paused: boolean, paused_reason?: "inactive" \| "not_editor", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?, placement?}]}` (`placement` always for move and copy); `paused_reason` only for editors; `404` when the list has none. |
+| `PUT /api/lists/{id}/automation` | Editors. `{actions: [...]}` replaces the rule (delete and insert in one transaction under the board lock) and makes the caller `set_by`; `403` for a bot; at most 10 actions, at most 3 copies and one move, at least one (`DELETE` removes it), each validated as in decision 3 (`400` with the reason; a move or copy may carry `placement`, `top` or `bottom`, and a missing one is `bottom`, any other kind with `placement` is `400`); a target that is the list itself or an archived list is a `400`. Plan: `Users` = the caller and the added people, `Boards` = the board. Sends `list.updated`. |
 | `DELETE /api/lists/{id}/automation` | Editors; `204`, also when there is none. Sends `list.updated`. |
 | `PATCH /api/cards/{id}` | gains `marker` (an emoji or `null`). Validated with `emoji.Canonical` (`pkg/emoji/emoji.go`: exactly one emoji of the bundled list, stored in its canonical form), `400` otherwise. Not an activity entry, like the cover colour. |
 | `GET /api/boards/{id}` | each list gains `has_automation` and `automation_paused` (plain booleans, `false` when none, for everyone who can see the board; the reason is only in the rule `GET` for editors), filled for all lists of the view in one query (like `attachBotBadges`; fields with `db:"-"`, as `list.Watching`, `pkg/api/boards.go`); `patchList` answers with them too, or a rename would drop the bolt in the client. Cards carry `marker`, in the board view, the card detail and the archive, which share `queryCards`. |
@@ -3542,8 +3549,8 @@ has none). The import runs no trigger (decision 1).
   range), who may read (viewer yes, reader `403`) and write (viewer `403`, editor ok), `set_by` becomes the
   saver, the `paused` values, the cascade when a label or an archived target list is deleted, the
   `list.updated` event, `has_automation` in the board view and in `patchList`'s answer.
-- **Each action**, as a table over the kinds: move (position at the end, `card_moved` entry plus the run
-  entry), copy (title, labels, checklists, number, position of the copy), add and remove label, add member
+- **Each action**, as a table over the kinds: move (position at the top or the end, `card_moved` entry plus the run
+  entry), copy (title, labels, checklists, number, position of the copy at the top or the end), add and remove label, add member
   (the member gets one notification, the setter none, `autoWatch`), set due (N days), clear due, complete
   due (skipped when there is no due date), archive, set and clear marker. The run entry lists the steps in
   order; steps after a move still apply to the card; steps after archive are skipped with the reason; a
@@ -3604,9 +3611,9 @@ Commits 1 and 2 are useful alone (the marker works without automation), so they 
 
 ### Follow-ups (planned)
 
-Decided by the user on 2026-12-17 (on the board), after 0.7.0 shipped. **Planned, not built**: the sections
-above still describe the code as it is; where a follow-up changes a sentence there, the build commit
-changes it (the list in C and the commit plan say which). Every claim about existing code names the file.
+Decided by the user on 2026-12-17 (on the board), after 0.7.0 shipped. **Planned, not built** (A is built, its
+sections above describe it): the sections above still describe the code as it is; where a follow-up changes a
+sentence there, the build commit changes it (the list in C and the commit plan say which). Every claim about existing code names the file.
 
 The user's words: **2** "let the move specify it, default: bottom"; **4** confirmed; **6** "template boards
 should copy the rules otherwise they'd be incomplete templates"; **8** "make it server settings and set this
@@ -3616,33 +3623,37 @@ a rule can only be replaced as a whole, so there is no "last editor of one actio
 (decision 8) it is the setter of that rule. `runListAutomation` (`pkg/api/list_automation_run.go`) already
 calls `recordActivity` with `ActorID: setBy`; nothing changes there.
 
-#### A. Position of a move and a copy (decision 2)
+#### A. Position of a move and a copy (decision 2; built)
 
 - **Schema** (migration `00049_automation_placement.sql`): `list_automation_actions.placement text NULL
-  CHECK (placement IN ('top', 'bottom'))` and a table CHECK named `list_automation_actions_placement_check`,
+  CHECK (placement IN ('top', 'bottom'))` (named `list_automation_actions_placement_value_check`: an inline
+  column CHECK would be given the name `list_automation_actions_placement_check` by Postgres, which the plan
+  wants for the next one) and a table CHECK named `list_automation_actions_placement_check`,
   `(kind IN ('move', 'copy')) = (placement IS NOT NULL)`, next to the kind CHECK of `00048` (which counts only the parameter columns, so the new column
   stays out of its `num_nonnulls`). The migration adds the column, sets `'bottom'` on the existing move and
   copy rows (what they do today), then adds the CHECK. Down drops the CHECK and the column. It is called
   `placement`, not `position`: `position` already is the order of the actions in this table and the sort key
   of every list and card in the code.
-- **API**: `automationAction` (`pkg/api/list_automation.go`) gains the field `placement`
-  (`json:"placement,omitempty" enum:"top,bottom"`) for move and copy. On `PUT` it may be left out and
-  means `bottom`; the answer and `GET` always carry it for move and copy. `automationParameter` stays the
-  map of the one *required* field; `hasOnly` gets the exception that move and copy may also carry
-  `placement` (on any other kind it is `400`, "action N: only move and copy take placement"; an unknown
-  value is `400`). `readListAutomation` and the run select the new column (both read with
-  `pgx.RowToStructByPos`, so the SELECT and the struct change together). The OpenAPI text is the struct tag.
+- **API**: `automationAction` (`pkg/api/list_automation.go`) has the field `placement`
+  (`json:"placement,omitempty" enum:"top,bottom"`, a `*string` like the other optional fields) for move and
+  copy. On `PUT` it may be left out and means `bottom`; the answer and `GET` always carry it for move and
+  copy. `automationParameter` stays the map of the one *required* field and `hasOnly` is untouched: the
+  placement is checked beside it in `checkedAutomationActions` (on any other kind it is `400`, "action N:
+  only move and copy take placement"; an unknown value is `400`). `readListAutomation` and the run select
+  the new column (both read with `pgx.RowToStructByPos`, so the SELECT and the struct change together). The
+  OpenAPI text is the struct tag.
 - **Run**: `moveCardInAutomation` calls `moveTo(..., index)` with `0` for top and `math.MaxInt32` for
   bottom (`moveTo`, `pkg/api/position.go`, clamps the index; index 0 gives `siblings[0].position -
-  positionStep`, before the first open card). `copyCardTo` (`pkg/api/templates.go`) picks the position
-  itself with `nextPosition` (the end), so it takes the placement, and a new helper `firstPosition` next to
-  `nextPosition` (`coalesce(min(position), 0) - positionStep`, archived cards included like
-  `nextPosition`) serves "top". Its other caller, `copyTemplateCard`, passes bottom. The `card_moved` entry
-  and the run entry stay as they are: the step carries the action's fields, so `placement` is in its data.
-- **UI**: the row of a move or copy gets a second select "At the bottom / At the top" after the list select
+  positionStep`, before the first open card). `copyCardTo` (`pkg/api/templates.go`) takes the placement and
+  picks its position with `nextPosition` (the end) or the new `firstPosition` next to it
+  (`coalesce(min(position), 0) - positionStep`, archived cards included like `nextPosition`). Its other
+  caller, `copyTemplateCard`, passes bottom. The `card_moved` entry and the run entry stay as they are: the
+  step carries the action's fields, so `placement` is in the run entry's data.
+- **UI**: the row of a move or copy has a second select "At the bottom / At the top" after the list select
   (`ListAutomationDialog.tsx`, `listAutomationRequest.ts`, `AutomationAction` in `web/src/types.ts`); a new
-  row starts at bottom. `describeChange.ts` says "moved the card to the top of «Done»" only for top (older
-  entries have no `placement` and read as before).
+  row starts at bottom, and the request always sends it for these two kinds. The menu entries read "Move the
+  card to" and "Copy the card to". The run entry's text (`automationSteps.ts`) says "moved the card to the
+  top of "Done"" only for top (older entries have no `placement` and read as before).
 - **MCP**: unchanged (no rule tools).
 
 #### B. Server settings for the limits, and several rules per list (decision 8)
@@ -3874,7 +3885,7 @@ after `pointCopiedRefsToCopies`. It needs the old-to-new pairs `lists` and `labe
 
 Atomic; each passes `make check` and carries its docs. The newest migration is `00048`.
 
-1. **Placement** (`00049_automation_placement.sql`): schema, API, run, `firstPosition`, the dialog's select,
+1. **Placement (built)** (`00049_automation_placement.sql`): schema, API, run, `firstPosition`, the dialog's select,
    the activity text, tests; "How it works" 4 and 8, decision 2.
 2. **Actions per rule as a server setting**: the key in `serverSettings`, `settingsPatch`, `settingDefs`,
    `scalarSettings`, the General tab; `budgets.Counts.AutomationActionsPerList` removed and
@@ -3907,7 +3918,7 @@ and may still be changed on the board.
 1. **Restoring a card from the archive** does not trigger (decision 1). Default: no. The alternative,
    "restore triggers", would make a rule that archives re-archive restored cards.
 2. **Move and copy go to the end of the target list.** Default: the end. *Changed 2026-12-17 (user: "let
-   the move specify it, default: bottom"; planned):* each move and copy has a position, top or bottom,
+   the move specify it, default: bottom"; built):* each move and copy has a placement, top or bottom,
    default bottom; see "Follow-ups", A.
 3. **"N days from now"** keeps the time of day of the run, cut to the minute, in UTC like all dates in the API. Default: that;
    a fixed time or business days are out of scope.

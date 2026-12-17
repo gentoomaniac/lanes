@@ -26,7 +26,7 @@ export const automation = defineStep(
     await addAction("Set the marker");
     await clickText(`${lastRow} button`, "Choose…");
     await page.click('.popover .emoji-button[title="check mark button"]');
-    await addAction("Move the card to the end of");
+    await addAction("Move the card to");
     const doingId = await page.$$eval(`${lastRow} select option`, (options) => options.find((option) => option.textContent === "Doing")?.value);
     await page.select(`${lastRow} select`, doingId);
     await shot("05i-list-automation-dialog");

@@ -176,14 +176,24 @@ function ActionParameter({ position, action, lists, onChange, myUserId }: Action
     case "move":
     case "copy":
       return (
-        <select aria-label={`List, action ${position}`} value={action.list_id ?? ""} onChange={(e) => onChange({ ...action, list_id: e.target.value })}>
-          <option value="">Choose a list…</option>
-          {lists.map((candidate) => (
-            <option key={candidate.id} value={candidate.id}>
-              {candidate.title}
-            </option>
-          ))}
-        </select>
+        <>
+          <select aria-label={`List, action ${position}`} value={action.list_id ?? ""} onChange={(e) => onChange({ ...action, list_id: e.target.value })}>
+            <option value="">Choose a list…</option>
+            {lists.map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.title}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={`Placement, action ${position}`}
+            value={action.placement ?? "bottom"}
+            onChange={(e) => onChange({ ...action, placement: e.target.value as "top" | "bottom" })}
+          >
+            <option value="bottom">At the bottom</option>
+            <option value="top">At the top</option>
+          </select>
+        </>
       );
     case "add_label":
     case "remove_label":
