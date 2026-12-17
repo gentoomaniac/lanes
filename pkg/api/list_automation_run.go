@@ -121,7 +121,7 @@ func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (
 		return automationRun{}, nil
 	}
 	rows, err := tx.Query(ctx,
-		`SELECT kind, target_list_id, label_id, user_id, days, marker
+		`SELECT kind, target_list_id, label_id, user_id, days, marker, placement
 		 FROM list_automation_actions WHERE list_id = $1 ORDER BY position`, in.listID)
 	if err != nil {
 		return automationRun{}, err
@@ -189,7 +189,7 @@ func (s *Server) runAutomationAction(ctx context.Context, tx pgx.Tx, card *autom
 		if step.Kind == automationCopy {
 			return s.copyCardInAutomation(ctx, tx, card, step)
 		}
-		return moveCardInAutomation(ctx, tx, card, *step.ListID)
+		return moveCardInAutomation(ctx, tx, card, *step.ListID, *step.Placement)
 	case automationAddLabel:
 		return skipOnRefusal(step, s.addLabelToCard(ctx, tx, card.boardID, card.cardID, *step.LabelID))
 	case automationRemoveLabel:
@@ -244,11 +244,15 @@ func openListSkipReason(ctx context.Context, tx pgx.Tx, boardID, listID string) 
 	return "", nil
 }
 
-// moveCardInAutomation puts the card at the end of the list. The move is a change of its own
-// that notifies the watchers of the list, as a person's move does, by the person whose rights
-// the rule runs with.
-func moveCardInAutomation(ctx context.Context, tx pgx.Tx, card *automationCard, toListID string) error {
-	if _, _, err := moveTo(ctx, tx, "cards", "list_id", toListID, card.cardID, math.MaxInt32); err != nil {
+// moveCardInAutomation puts the card at the top or the end of the list. The move is a change of
+// its own that notifies the watchers of the list, as a person's move does, by the person whose
+// rights the rule runs with.
+func moveCardInAutomation(ctx context.Context, tx pgx.Tx, card *automationCard, toListID, placement string) error {
+	index := math.MaxInt32
+	if placement == placementTop {
+		index = 0
+	}
+	if _, _, err := moveTo(ctx, tx, "cards", "list_id", toListID, card.cardID, index); err != nil {
 		return err
 	}
 	err := recordActivity(ctx, tx, activityEntry{
@@ -259,13 +263,13 @@ func moveCardInAutomation(ctx context.Context, tx pgx.Tx, card *automationCard, 
 	return err
 }
 
-// copyCardInAutomation makes a copy of the card at the end of the list, within the board's
-// limit of open cards.
+// copyCardInAutomation makes a copy of the card at the top or the end of the list, within the
+// board's limit of open cards.
 func (s *Server) copyCardInAutomation(ctx context.Context, tx pgx.Tx, card *automationCard, step *automationStep) error {
 	if err := s.requireRoomForOpenCard(ctx, tx, card.boardID); err != nil {
 		return skipOnRefusal(step, err)
 	}
-	copyID, _, err := copyCardTo(ctx, tx, card.boardID, *step.ListID, card.cardID, "", card.setBy)
+	copyID, _, err := copyCardTo(ctx, tx, card.boardID, *step.ListID, *step.Placement, card.cardID, "", card.setBy)
 	if err != nil {
 		return err
 	}

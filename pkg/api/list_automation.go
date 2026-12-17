@@ -34,6 +34,12 @@ const (
 	maxAutomationDays = 365
 )
 
+// Where a move or copy puts the card in the target list.
+const (
+	placementTop    = "top"
+	placementBottom = "bottom"
+)
+
 // automationParameter is the one field each kind takes; the others must be absent.
 var automationParameter = map[string]string{
 	automationMove:        "list_id",
@@ -57,6 +63,8 @@ type automationAction struct {
 	UserID  *string `json:"user_id,omitempty" doc:"The person add_member adds: a member of the board."`
 	Days    *int    `json:"days,omitempty" doc:"set_due: the due date is this many days (0 to 365) from the moment the rule runs."`
 	Marker  *string `json:"marker,omitempty" doc:"set_marker: one emoji."`
+	// Placement is not the one parameter of its kind: move and copy may carry it besides list_id.
+	Placement *string `json:"placement,omitempty" enum:"top,bottom" doc:"move and copy: where the card goes in the target list. Left out when saving it means bottom; always given when reading."`
 }
 
 // automationSetter is the person whose rights the rule runs with.
@@ -134,7 +142,7 @@ func readListAutomation(ctx context.Context, db querier, boardID, listID string)
 		return listAutomation{}, err
 	}
 	rows, err := db.Query(ctx,
-		`SELECT kind, target_list_id, label_id, user_id, days, marker
+		`SELECT kind, target_list_id, label_id, user_id, days, marker, placement
 		 FROM list_automation_actions WHERE list_id = $1 ORDER BY position`, listID)
 	if err != nil {
 		return listAutomation{}, err
@@ -239,9 +247,9 @@ func (s *Server) putListAutomation(w http.ResponseWriter, r *http.Request, me *u
 		}
 		for position, action := range actions {
 			_, err := tx.Exec(r.Context(),
-				`INSERT INTO list_automation_actions (list_id, position, kind, target_list_id, label_id, user_id, days, marker)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				listID, position, action.Kind, action.ListID, action.LabelID, action.UserID, action.Days, action.Marker)
+				`INSERT INTO list_automation_actions (list_id, position, kind, target_list_id, label_id, user_id, days, marker, placement)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				listID, position, action.Kind, action.ListID, action.LabelID, action.UserID, action.Days, action.Marker, action.Placement)
 			if err != nil {
 				return err
 			}
@@ -283,9 +291,10 @@ func (s *Server) deleteListAutomation(w http.ResponseWriter, r *http.Request, me
 }
 
 // checkedAutomationActions validates what needs no database: the number of actions, the field
-// each kind takes and its value. Ids are returned in the database's spelling, markers in their
-// canonical form. What the board decides (does the label belong to it, is the person a member)
-// is checked under its lock, in requireAutomationTarget.
+// each kind takes and its value; a move or copy without placement goes to the bottom. Ids are
+// returned in the database's spelling, markers in their canonical form. What the board decides
+// (does the label belong to it, is the person a member) is checked under its lock, in
+// requireAutomationTarget.
 func (s *Server) checkedAutomationActions(actions []automationAction) ([]automationAction, error) {
 	if len(actions) == 0 {
 		return nil, badRequest("actions must not be empty; delete the automation to remove it")
@@ -309,6 +318,16 @@ func (s *Server) checkedAutomationActions(actions []automationAction) ([]automat
 			moves++
 		case automationCopy:
 			copies++
+		}
+		isPlaced := action.Kind == automationMove || action.Kind == automationCopy
+		switch {
+		case !isPlaced && action.Placement != nil:
+			return nil, badRequest(fmt.Sprintf("action %d: only move and copy take placement", i+1))
+		case isPlaced && action.Placement == nil:
+			bottom := placementBottom
+			action.Placement = &bottom
+		case isPlaced && *action.Placement != placementTop && *action.Placement != placementBottom:
+			return nil, badRequest(fmt.Sprintf("action %d: placement must be %s or %s", i+1, placementTop, placementBottom))
 		}
 		for _, idField := range []**string{&action.ListID, &action.LabelID, &action.UserID} {
 			if *idField == nil {

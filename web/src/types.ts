@@ -182,6 +182,8 @@ export interface AutomationAction {
   user_id?: string;
   days?: number;
   marker?: string;
+  /** Where a move or copy puts the card in the target list; the server reads a missing one as the bottom. */
+  placement?: "top" | "bottom";
 }
 
 /** What GET /lists/{id}/automation answers. */

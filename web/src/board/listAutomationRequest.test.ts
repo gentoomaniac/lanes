@@ -11,7 +11,24 @@ test("the request carries the field of each kind and nothing else", () => {
     { kind: "archive", list_id: "done" },
     { kind: "set_marker", marker: "✅" },
   ]);
-  assert.deepEqual(request, { actions: [{ kind: "move", list_id: "done" }, { kind: "set_due", days: 2 }, { kind: "archive" }, { kind: "set_marker", marker: "✅" }] });
+  assert.deepEqual(request, {
+    actions: [{ kind: "move", list_id: "done", placement: "bottom" }, { kind: "set_due", days: 2 }, { kind: "archive" }, { kind: "set_marker", marker: "✅" }],
+  });
+});
+
+test("only a move or copy carries its placement, and a new one starts at the bottom", () => {
+  const request = automationRequest([
+    { kind: "move", list_id: "done", placement: "top" },
+    { kind: "copy", list_id: "done" },
+    { kind: "add_label", label_id: "urgent", placement: "top" },
+  ]);
+  assert.deepEqual(request.actions, [
+    { kind: "move", list_id: "done", placement: "top" },
+    { kind: "copy", list_id: "done", placement: "bottom" },
+    { kind: "add_label", label_id: "urgent" },
+  ]);
+  assert.equal(emptyAction("copy").placement, "bottom");
+  assert.equal(emptyAction("archive").placement, undefined);
 });
 
 test("an action is complete when it has its parameter", () => {

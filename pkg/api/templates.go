@@ -73,14 +73,14 @@ func copyTemplateCard(ctx context.Context, tx pgx.Tx, boardID, listID, templateI
 	if !isOpenTemplate {
 		return "", "", badRequest("template_id must be a template card of this board")
 	}
-	return copyCardTo(ctx, tx, boardID, listID, templateID, title, creatorID)
+	return copyCardTo(ctx, tx, boardID, listID, placementBottom, templateID, title, creatorID)
 }
 
-// copyCardTo makes a card at the end of the list from a card of the same board: its title
+// copyCardTo makes a card at the top or the end of the list from a card of the same board: its title
 // (unless one is given), description, cover colour, marker, labels and unchecked checklists.
 // Members, comments, attachments, dates and the template mark are not copied. The caller holds
 // the board locked, has checked what may be copied, and refreshes the links of the new card.
-func copyCardTo(ctx context.Context, tx pgx.Tx, boardID, listID, sourceID, title, creatorID string) (cardID, copiedTitle string, err error) {
+func copyCardTo(ctx context.Context, tx pgx.Tx, boardID, listID, placement, sourceID, title, creatorID string) (cardID, copiedTitle string, err error) {
 	var sourceTitle, description string
 	var coverColor, marker *string
 	err = tx.QueryRow(ctx, `SELECT title, description, cover_color, marker FROM cards WHERE id = $1 AND board_id = $2`, sourceID, boardID).
@@ -91,7 +91,11 @@ func copyCardTo(ctx context.Context, tx pgx.Tx, boardID, listID, sourceID, title
 	if title == "" {
 		title = sourceTitle
 	}
-	position, err := nextPosition(ctx, tx, "cards", "list_id", listID)
+	positionIn := nextPosition
+	if placement == placementTop {
+		positionIn = firstPosition
+	}
+	position, err := positionIn(ctx, tx, "cards", "list_id", listID)
 	if err != nil {
 		return "", "", err
 	}

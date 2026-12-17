@@ -6,6 +6,8 @@ export interface AutomationStep {
   user_id?: string;
   days?: number;
   marker?: string;
+  /** Missing in the entries of the runs before it existed; they went to the bottom. */
+  placement?: "top" | "bottom";
   /** Why the step did not run. */
   skipped?: string;
 }
@@ -14,9 +16,9 @@ export interface AutomationStep {
 export function describeAutomationStep(step: AutomationStep, listName: string, labelName: string, memberName: string): string {
   switch (step.kind) {
     case "move":
-      return `moved the card to "${listName}"`;
+      return `moved the card to ${step.placement === "top" ? "the top of " : ""}"${listName}"`;
     case "copy":
-      return `copied the card to "${listName}"`;
+      return `copied the card to ${step.placement === "top" ? "the top of " : ""}"${listName}"`;
     case "add_label":
       return `added the label "${labelName}"`;
     case "remove_label":

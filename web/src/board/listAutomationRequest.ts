@@ -6,10 +6,13 @@ import type { AutomationAction, AutomationActionKind } from "../types.ts";
 /** The field of an action that a kind takes (the server refuses any other); null for no parameter. */
 type Parameter = "list_id" | "label_id" | "user_id" | "days" | "marker" | null;
 
+/** The kinds whose action also says where in the target list the card goes. */
+const PLACED_KINDS: AutomationActionKind[] = ["move", "copy"];
+
 /** The kinds in the order of the "Add action" menu, with the words the dialog uses. */
 export const ACTION_KINDS: { kind: AutomationActionKind; title: string; parameter: Parameter }[] = [
-  { kind: "move", title: "Move the card to the end of", parameter: "list_id" },
-  { kind: "copy", title: "Copy the card to the end of", parameter: "list_id" },
+  { kind: "move", title: "Move the card to", parameter: "list_id" },
+  { kind: "copy", title: "Copy the card to", parameter: "list_id" },
   { kind: "add_label", title: "Add the label", parameter: "label_id" },
   { kind: "remove_label", title: "Remove the label", parameter: "label_id" },
   { kind: "add_member", title: "Add the member", parameter: "user_id" },
@@ -29,6 +32,7 @@ function parameterOf(kind: AutomationActionKind): Parameter {
 
 /** A new action of the kind, with its parameter empty (the dialog's pickers fill it). */
 export function emptyAction(kind: AutomationActionKind): AutomationAction {
+  if (PLACED_KINDS.includes(kind)) return { kind, placement: "bottom" };
   return parameterOf(kind) === "days" ? { kind, days: 1 } : { kind };
 }
 
@@ -40,12 +44,14 @@ export function isComplete(action: AutomationAction): boolean {
   return Boolean(action[parameter]);
 }
 
-/** The body of PUT /lists/{id}/automation: each action with the one field of its kind. */
+/** The body of PUT /lists/{id}/automation: each action with the one field of its kind, and the placement of a move or copy. */
 export function automationRequest(actions: AutomationAction[]): { actions: AutomationAction[] } {
   return {
     actions: actions.map((action) => {
       const parameter = parameterOf(action.kind);
-      return parameter === null ? { kind: action.kind } : { kind: action.kind, [parameter]: action[parameter] };
+      const request: AutomationAction = parameter === null ? { kind: action.kind } : { kind: action.kind, [parameter]: action[parameter] };
+      if (PLACED_KINDS.includes(action.kind)) request.placement = action.placement ?? "bottom";
+      return request;
     }),
   };
 }
