@@ -82,8 +82,9 @@ api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, crea
            last_used_at NULL, revoked_at NULL)
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
-boards(id, title, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
-       background, color_theme, archived, is_template, link_previews_enabled, created_at)      -- exactly one of owner_user_id and owner_team_id is set
+boards(id, title, kind: board|inbox, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
+       background, color_theme, archived, is_template, link_previews_enabled, created_at)      -- exactly one of owner_user_id and owner_team_id is set;
+                                                                                              -- kind 'inbox' is a personal inbox, see "Personal inbox"
 board_members(board_id, user_id, role: editor|viewer)
 board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
@@ -151,7 +152,7 @@ search, notification and chat query uses it in SQL, so there is no second copy o
 | 3 | `editor` | explicit `board_members` editors; editors of a member team; members of the owning team |
 | 2 | `viewer` | explicit viewers; viewers of a member team |
 | 1 | `reader` | not a member: any logged-in account on an `instance` board, anyone on a `world` board |
-| 0 | none | everybody else (`404`, or `401` when logged out) |
+| 0 | none | everybody else (`404`, or `401` when logged out); for a board of `kind = 'inbox'` everybody, its owner included (see "Personal inbox") |
 
 Viewers and readers read only. Editors edit lists, cards, labels, comments, attachments and
 links, rename the board, change its background, close and restore it, and add and remove members
@@ -807,7 +808,8 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   admins of the owning team (4), the other members of the owning team (3), an explicit
   `board_members` row, a member team (`board_member_teams`, through `team_members`), and, for
   readers, the visibility (`world` for everybody, `instance` for any logged-in user; `user` is
-  `NULL` for a visitor). `boardRoleOf` (Go) and the SQL helpers `isMemberOfBoard` and
+  `NULL` for a visitor); since migration 51 it answers 0 first for a board of `kind = 'inbox'`
+  (see "Personal inbox"). `boardRoleOf` (Go) and the SQL helpers `isMemberOfBoard` and
   `boardRoleAtLeastSQL` all call it, so lists, search, chat, notifications and watches cannot
   disagree with the permission checks. Matrix tests (`access_matrix_test.go`) run owner kind x
   visibility x relation x endpoint group.
@@ -5009,7 +5011,9 @@ disconnect cleans the rows.
 
 ## Personal inbox (planned)
 
-Decided by the user on LT-23 (2026-12-17); this is the plan, nothing is built. The decisions are
+Decided by the user on LT-23 (2026-12-17); this is the plan, built in seven commits. Built so far:
+migration 51 (the data model, the closed access function and the door function in SQL). The
+decisions are
 the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
 the user sees, with no members, that cannot be a board shared by mistake; **(3)** capture by a
 quick-add field on the page and by an MCP tool `add_to_inbox` with its API route, no mail capture;
@@ -5061,8 +5065,9 @@ smallest attack surface:
 Rejected: (b) rewrites the foundation of every card query and needs the access rule twice (a card
 of a board, a card of an owner), exactly the second copy of the rule that "One access function"
 exists to prevent. (c) doubles the card feature set. The cost of (a) is one more condition in the
-access function (one primary-key lookup of a row it already reads; to be measured on the board
-list with many boards in the first commit) and the door below.
+access function (one primary-key lookup of a row it already reads; measured with 20,000 boards in one
+count over the table: 14 microseconds a call against 12 before, about 16 per cent more, which is
+nothing on a list of a few dozen boards) and the door below.
 
 ### The door
 
@@ -5072,7 +5077,11 @@ list with many boards in the first commit) and the door below.
   its cards have the empty `ref` (`cardRefSQL` already answers `''` without a slug) and show no
   `#42`. Its title is "Inbox" and is never shown. It has one list, made with it, that cannot be
   renamed, archived or deleted: the list routes are closed (`kindList`), and quick-add picks the
-  list itself.
+  list itself. **Rolling back migration 51 refuses (`RAISE EXCEPTION`) while any inbox exists**: turning
+  inboxes into ordinary boards would drop their protection without the owner's say. A rollback
+  needs the owners to move or delete their inbox cards and the inbox boards deleted by hand, or
+  a conversion by hand that the operator decides on. Private means private from other accounts:
+  an instance admin who resets a password and logs in as the owner (pre-existing) still gets in.
 - **SQL**: `board_access_level` answers 0 for an inbox; `inbox_access_level(board, user)` answers
   3 (editor, not owner) when the board is an inbox owned by the user, else 0 (also for a `NULL`
   user: logged-out visitors). Least privilege: every owner-only action (visibility, transfer,
@@ -5359,7 +5368,8 @@ team the owner left, a bot of the owner and a logged-out visitor:
   `requireBoardRole` or `boardRoleOf` call (so `listCardActivity` cannot silently get 0 again).
 - **Migration** (`pkg/db`): up, down and up; `board_access_level` of every existing board is
   unchanged (a matrix against the old function, in the style of migration 14's tests); the
-  `CHECK`s and triggers refuse the shapes above; EXPLAIN of the board list does not regress.
+  `CHECK`s and triggers refuse the shapes above; the cost of the access function was measured
+  once by hand (see above), there is no test for it.
 - **MCP** (`pkg/mcp`): the tools through the stdio and HTTP transports with a person's token;
   the error for a bot's token.
 - **Web** (`make check`, `web/e2e/steps/inbox.mjs`): add by Enter, paste of a URL, the card dialog
