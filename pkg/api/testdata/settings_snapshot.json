@@ -27,6 +27,7 @@
     "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
     "oidc_scopes": "openid email",
     "public_url": "https://lanes.example.com",
+    "push_enabled": true,
     "registration_mode": "open",
     "smtp_from_address": "lanes@example.com",
     "smtp_from_name": "Lanes",
@@ -37,6 +38,7 @@
     "smtp_username": "mailer",
     "storage_limit_mb": 50,
     "trello_api_key": "stored-key",
+    "vapid_key_id": "",
     "version": ""
   },
   "audit": [
@@ -288,6 +290,7 @@
     "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
     "oidc_scopes": "openid email",
     "public_url": "https://lanes.example.com",
+    "push_enabled": true,
     "registration_mode": "open",
     "smtp_from_address": "lanes@example.com",
     "smtp_from_name": "Lanes",
@@ -298,6 +301,7 @@
     "smtp_username": "mailer",
     "storage_limit_mb": 50,
     "trello_api_key": "stored-key",
+    "vapid_key_id": "",
     "version": ""
   },
   "initial": {
@@ -328,6 +332,7 @@
     "oidc_redirect_url": "",
     "oidc_scopes": "openid email profile",
     "public_url": "",
+    "push_enabled": false,
     "registration_mode": "invite",
     "smtp_from_address": "",
     "smtp_from_name": "",
@@ -338,6 +343,7 @@
     "smtp_username": "",
     "storage_limit_mb": 0,
     "trello_api_key": "env-key",
+    "vapid_key_id": "",
     "version": ""
   },
   "patched": {
@@ -368,6 +374,7 @@
     "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
     "oidc_scopes": "openid email",
     "public_url": "https://lanes.example.com",
+    "push_enabled": true,
     "registration_mode": "open",
     "smtp_from_address": "lanes@example.com",
     "smtp_from_name": "Lanes",
@@ -378,6 +385,7 @@
     "smtp_username": "mailer",
     "storage_limit_mb": 50,
     "trello_api_key": "stored-key",
+    "vapid_key_id": "",
     "version": ""
   },
   "refused": {
@@ -470,6 +478,7 @@
     "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
     "oidc_scopes": "openid email",
     "public_url": "https://lanes.example.com",
+    "push_enabled": true,
     "registration_mode": "open",
     "smtp_from_address": "lanes@example.com",
     "smtp_from_name": "Lanes",
@@ -480,6 +489,7 @@
     "smtp_username": "mailer",
     "storage_limit_mb": 50,
     "trello_api_key": "stored-key",
+    "vapid_key_id": "",
     "version": ""
   }
 }

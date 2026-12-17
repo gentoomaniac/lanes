@@ -589,6 +589,10 @@ export interface ServerSettings {
   default_color_theme: string;
   /** Days the audit log keeps its entries; 0 keeps them for ever. */
   audit_retention_days: number;
+  /** Whether browsers may get push notifications; false while the public URL is not https. */
+  push_enabled: boolean;
+  /** Names the key of the push subscriptions; empty until the first browser asked for it. */
+  vapid_key_id: string;
   /** The most actions a list automation may have when it is saved. */
   automation_actions_per_rule: number;
   /** The most rules a list's automation may have when a rule is added. */

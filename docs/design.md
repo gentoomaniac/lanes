@@ -241,6 +241,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/notifications?unread=1&reason=&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, `reason` keeps one of mention, added, due, chat, watching; see "Notifications" and "Personal notifications" |
 | `GET /api/notifications/unread-count` | `{unread}`, the badge |
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
+| `GET /api/me/push/config` | session only (not in the OpenAPI document, like all `/api/me/push*` routes): `{enabled, vapid_public_key, key_id}`, the key a browser subscribes with; creates the key pair on first use; `{enabled: false}` while push is off, see "Web Push and mail copies" |
 | `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden}`, see "Browser notifications" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
@@ -248,10 +249,11 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET /api/admin/link-previews/cache` | instance admins: `{entries, image_files, size_bytes}` of the link preview cache |
 | `POST /api/admin/link-previews/cache/cleanup` | `{action: unused\|images\|all}` (instance admins, password confirmed, audited as `link_previews.cleaned`): one batch of at most 500 entries, answers `{handled, is_done}`; the client repeats it until `is_done` and then reads the cache numbers again; see "Link previews" |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, automation_actions_per_rule, default_color_theme, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `version` and `commit` of the build (the settings pages show them next to the web app's own, baked into the bundle at image build time as `VITE_LANES_VERSION` and `VITE_LANES_COMMIT`, and warn when the two differ, so a partial upgrade is visible), see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, automation_actions_per_rule, default_color_theme, push_enabled, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `vapid_key_id` (see "Web Push and mail copies") and `version` and `commit` of the build (the settings pages show them next to the web app's own, baked into the bundle at image build time as `VITE_LANES_VERSION` and `VITE_LANES_COMMIT`, and warn when the two differ, so a partial upgrade is visible), see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot`, the `bot_owner`'s name, `storage_used_bytes` and the own `storage_limit_mb`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password, storage_limit_mb}` (a bot takes only `deactivated` and `storage_limit_mb`: 400 for the others; `storage_limit_mb` is a number of MiB, 0 for unlimited, `null` for the server setting); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
+| `POST /api/admin/push/reset-keys` | instance admins only, password confirmed (sudo), audited as `push.keys_rotated`: replaces the VAPID key pair and deletes every push subscription → `{vapid_key_id}`, see "Web Push and mail copies" |
 | `POST /api/admin/settings/test-mail` | instance admins only: mails a test message to the caller; `502` with the SMTP error when sending fails, see "Email" |
 | `POST /api/admin/users/{id}/reset-link` | instance admins only, while email is on: mails the user a password reset link (sessions stay until it is used); `409` for deactivated users |
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
@@ -3176,7 +3178,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
 exists. Every claim about code names the file it was read in.
 
-**Built so far:** commits 1 (`pkg/webpush`) and 2 (the delivery log and the hub callback).
+**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback) and 3 (the VAPID keys and the push switch).
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3237,7 +3239,7 @@ chat messages; a table test of shared examples pins it to `policy.ts`). Only `br
 left to the worker, which can see windows (below). The one extra user switch is `push_show_text`
 (below).
 
-**VAPID keys (RFC 8292).**
+**VAPID keys (RFC 8292; built, commit 3).**
 - An ECDSA P-256 pair, generated on first use and kept in `server_settings` (`vapid_private_key`,
   `vapid_public_key`) **exactly like `trello_token_key`**: not in `settingDefs`
   (`pkg/api/setting_defs.go`), not a field of the settings API, written by one function that does
@@ -3484,10 +3486,20 @@ manifest is `display: standalone`, see "Installable app"), with the permission a
 Safari tab `PushManager` is missing. The block detects an iPhone or iPad that is not standalone and says
 "On iPhone and iPad, add Lanes to the Home Screen first". HTTPS with a valid certificate as everywhere.
 
-**Server switch.** `push_enabled` (admin, an ordinary setting). Default on when `public_url` starts with
+**Server switch (built, commit 3).** `push_enabled` (admin, an ordinary setting). Default on when `public_url` starts with
 `https://` (browsers refuse a service worker on plain HTTP except on localhost), else off, and it cannot be
 turned on without an `https://` public URL (`400`). The key pair is created the first time it is needed,
 so a fresh database has no rows. While off nothing about push shows to users.
+
+As built (`pkg/api/push.go`, `push_keys.go`): the setting is not a `scalarSetting` but its own
+`settingField` (`pushEnabledSetting`), because its default and its check depend on `public_url`, which the
+same request may change. `PUSH_ENABLED` (`true`, `false` or empty) is the initial value; the stored value
+wins. Push also counts as off while `public_url` is not `https://` (a stored `true` stays stored), so
+`push_enabled` of the settings API and `enabled` of `/api/me/push/config` are false then. The two key rows are
+created, and replaced by "Reset push keys" (`POST /api/admin/push/reset-keys`), under one advisory lock, so
+a pair is never half written; the stored public key must match the private one or reading fails. The
+`/api/me/push*` routes are session only and left out of `openapi.json` (the admin routes are too): only
+the page and its service worker call them.
 
 ### 3. Mail copies
 

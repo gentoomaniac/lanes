@@ -59,6 +59,7 @@ var settingDefs = []settingDef{
 	{settingSMTPFromName, settingPlain},
 	{settingSMTPTLS, settingPlain},
 	{settingPublicURL, settingPlain},
+	{settingPushEnabled, settingPlain},
 
 	{settingOIDCIssuer, settingPlain},
 	{settingOIDCClientID, settingPlain},
@@ -98,7 +99,7 @@ type settingField interface {
 	validate(patch *settingsPatch) error
 	// isSudoChange tells whether the patch changes a setting that needs the password confirmed.
 	isSudoChange(patch *settingsPatch) bool
-	store(ctx context.Context, tx pgx.Tx, patch *settingsPatch, userID string) error
+	store(ctx context.Context, s *Server, tx pgx.Tx, patch *settingsPatch, userID string) error
 }
 
 // scalarSetting defines a setting of type T that has a field in the response and one in the
@@ -134,7 +135,7 @@ func (d scalarSetting[T]) isSudoChange(patch *settingsPatch) bool {
 	return d.requiresSudo && *d.patched(patch) != nil
 }
 
-func (d scalarSetting[T]) store(ctx context.Context, tx pgx.Tx, patch *settingsPatch, userID string) error {
+func (d scalarSetting[T]) store(ctx context.Context, _ *Server, tx pgx.Tx, patch *settingsPatch, userID string) error {
 	if value := *d.patched(patch); value != nil {
 		return setSetting(ctx, tx, d.key, *value, userID)
 	}
@@ -258,4 +259,5 @@ var scalarSettings = []settingField{
 		shown:    func(r *serverSettings) *int { return &r.LinkPreviewImageMaxKB },
 		patched:  func(p *settingsPatch) **int { return &p.LinkPreviewImageMaxKB },
 	},
+	pushEnabledSetting{},
 }

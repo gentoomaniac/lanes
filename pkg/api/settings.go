@@ -51,6 +51,11 @@ type serverSettings struct {
 	AutomationActionsPerRule int `json:"automation_actions_per_rule"`
 	// AutomationRulesPerList is the most rules a list may have when a rule is added.
 	AutomationRulesPerList int `json:"automation_rules_per_list"`
+	// PushEnabled turns Web Push on or off; it is off while the public URL is not https.
+	PushEnabled bool `json:"push_enabled"`
+	// VAPIDKeyID names the key of the push subscriptions, empty until the first browser asks for
+	// it. It is read only; the key itself never leaves the server.
+	VAPIDKeyID string `json:"vapid_key_id"`
 	// DefaultColorTheme is the colour theme of everybody who picked none; empty is Lanes.
 	DefaultColorTheme string `json:"default_color_theme"`
 	// AuditRetentionDays is how long the audit log keeps its rows; 0 keeps them for ever.
@@ -114,6 +119,11 @@ func (s *Server) loadSettings(ctx context.Context, q querier) (serverSettings, e
 	if err != nil {
 		return serverSettings{}, err
 	}
+	if keys, keyErr := readVAPIDKeys(ctx, q); keyErr != nil {
+		return serverSettings{}, keyErr
+	} else if keys != nil {
+		settings.VAPIDKeyID = keys.keyID
+	}
 	google, googleClient, err := s.loadClientProvider(ctx, q, googleProviderID)
 	if err != nil {
 		return serverSettings{}, err
@@ -169,6 +179,7 @@ type settingsPatch struct {
 	LinkPreviewImageMaxKB *int    `json:"link_preview_image_max_kb"`
 	DefaultColorTheme     *string `json:"default_color_theme"`
 	AuditRetentionDays    *int    `json:"audit_retention_days"`
+	PushEnabled           *bool   `json:"push_enabled"`
 
 	AutomationActionsPerRule *int `json:"automation_actions_per_rule"`
 	AutomationRulesPerList   *int `json:"automation_rules_per_list"`
@@ -242,7 +253,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 			}
 		}
 		for _, field := range scalarSettings {
-			if err := field.store(r.Context(), tx, &body, me.ID); err != nil {
+			if err := field.store(r.Context(), s, tx, &body, me.ID); err != nil {
 				return err
 			}
 		}
