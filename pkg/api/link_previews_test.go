@@ -22,13 +22,19 @@ type previewSite struct {
 	status atomic.Int32
 	// gate, when set before the first request, holds every page request until it is closed.
 	gate chan struct{}
+	// hold, when set, holds the page requests that come after it until the channel is closed;
+	// arrived gets a value for each of them.
+	hold    atomic.Pointer[chan struct{}]
+	arrived chan struct{}
+	// running counts the page requests being answered, maxRunning the most at once.
+	running, maxRunning atomic.Int32
 	// photo, when set before the first request, is the picture instead of the small default.
 	photo []byte
 }
 
 func newPreviewSite(t *testing.T, status int) *previewSite {
 	t.Helper()
-	site := &previewSite{}
+	site := &previewSite{arrived: make(chan struct{}, 10)}
 	site.status.Store(int32(status))
 	site.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -43,6 +49,14 @@ func newPreviewSite(t *testing.T, status int) *previewSite {
 			http.NotFound(w, r)
 		default:
 			site.hits.Add(1)
+			running := site.running.Add(1)
+			defer site.running.Add(-1)
+			for max := site.maxRunning.Load(); running > max && !site.maxRunning.CompareAndSwap(max, running); max = site.maxRunning.Load() {
+			}
+			if hold := site.hold.Load(); hold != nil {
+				site.arrived <- struct{}{}
+				<-*hold
+			}
 			if site.gate != nil {
 				<-site.gate
 			}
@@ -381,6 +395,41 @@ func TestFailedRefreshClearsTheOldContent(t *testing.T) {
 	}
 	if got := storedFiles(f.e); got != 0 {
 		t.Errorf("%d files left after the failed refreshes", got)
+	}
+}
+
+func TestOneAddressIsNeverFetchedByTwoWorkersAtOnce(t *testing.T) {
+	t.Parallel()
+	f := newPreviewFixture(t)
+	cardID := f.addCard(f.todo, f.site.URL+"/slow")
+	f.waitForPreviews(cardID, 1)
+	if _, err := f.e.pool.Exec(t.Context(), `UPDATE link_previews SET expires_at = now() - interval '1 minute'`); err != nil {
+		t.Fatal(err)
+	}
+
+	release := make(chan struct{})
+	f.site.hold.Store(&release)
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+cardID, obj{"description": "first"})
+	<-f.site.arrived
+	// The page is being fetched and the preview is still expired, so this asks for it again.
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+cardID, obj{"description": "second"})
+	close(release)
+
+	waitFor(t, "the refreshed preview", func() bool {
+		var isFresh bool
+		f.e.pool.QueryRow(t.Context(), `SELECT bool_and(expires_at > now()) FROM link_previews`).Scan(&isFresh)
+		return isFresh
+	})
+	// The second request runs after the first fetch and finds its result.
+	settle(t, "no second fetch of a fresh preview")
+	if hits := f.site.hits.Load(); hits != 2 {
+		t.Errorf("%d fetches, want the first one and the refresh", hits)
+	}
+	if most := f.site.maxRunning.Load(); most != 1 {
+		t.Errorf("%d fetches of one address at once", most)
+	}
+	if got := storedFiles(f.e); got != 1 {
+		t.Errorf("%d files stored, want the picture", got)
 	}
 }
 
