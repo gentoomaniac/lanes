@@ -82,8 +82,19 @@ func eraseStaleIDTokens(ctx context.Context, q execer) error {
 // succeeded the server stores and uses no ID token (isRPLogoutReconciled): the recorded state may
 // still say "on" for a value the environment turned off, and the sweep worker tries again.
 func (s *Server) reconcileRPLogout(ctx context.Context) {
-	err := s.inTx(withoutAuthentication(ctx), func(tx pgx.Tx) error {
+	// The group admins are locked before the provider lock, like in a settings change: an admin
+	// request of theirs that holds its actor waits for this, and sees the new generation.
+	var flaggedAdminIDs []string
+	plan := func() (txPlan, error) {
+		locks, ids, err := flaggedAdminLocks(ctx, s.db)
+		flaggedAdminIDs = ids
+		return txPlan{Users: locks}, err
+	}
+	err := s.inTxReplanned(withoutAuthentication(ctx), plan, func(tx pgx.Tx) error {
 		if err := lockProviderSettings(ctx, tx, oidcProviderID, true); err != nil {
+			return err
+		}
+		if err := requireSameIDs(ctx, tx, flaggedAdminIDs, flaggedAdminsQuery); err != nil {
 			return err
 		}
 		settings, err := s.loadOIDCSettings(ctx, tx)
@@ -92,6 +103,10 @@ func (s *Server) reconcileRPLogout(ctx context.Context) {
 		}
 		_, err = tx.Exec(ctx, `UPDATE session_oidc_epoch SET epoch = epoch + 1, is_rp_logout_on = $1`, settings.RPLogout)
 		if err != nil {
+			return err
+		}
+		// The environment may have changed the issuer or turned the provider off since.
+		if err := recordAdminConfig(ctx, tx, settings); err != nil {
 			return err
 		}
 		return eraseStaleIDTokens(ctx, tx)
@@ -142,18 +157,41 @@ func (s *Server) sweepStaleIDTokens(ctx context.Context) {
 }
 
 // recordSessionOIDC stores the login of the session just created for the secret. It runs in the
-// login's transaction, so a session and its SSO facts exist together or not at all.
-func (s *Server) recordSessionOIDC(ctx context.Context, tx pgx.Tx, provider providerSettings, claims oidcClaims, sessionSecret string) error {
+// login's transaction, so a session and its SSO facts exist together or not at all. The row is
+// also what makes the session one of the provider for an admin right that a group gave (see
+// groupAdminApplies), so it is written while the groups claim is read as well.
+//
+// isAdminSession says that this login gave or kept the person's admin right from groups (see
+// holdsGroupAdmin): the session then is an admin session of the generation that is current, which
+// ends with the next change that ends group admins.
+func (s *Server) recordSessionOIDC(ctx context.Context, tx pgx.Tx, provider providerSettings, claims oidcClaims, sessionSecret string, isAdminSession bool) error {
 	provider.RPLogout = provider.RPLogout && s.isRPLogoutReconciled.Load()
-	if provider.ID != oidcProviderID || !provider.RPLogout {
+	if provider.ID != oidcProviderID || (!provider.RPLogout && provider.GroupsClaim == "") {
 		return nil
 	}
 	_, err := tx.Exec(ctx,
-		`INSERT INTO session_oidc (session_id, issuer, subject, sid, id_token_iat, id_token, id_token_epoch)
-		 SELECT id, $2, $3, $4, $5, $6::text, CASE WHEN $6::text IS NULL THEN NULL ELSE `+currentIDTokenEpoch+` END
+		`INSERT INTO session_oidc (session_id, issuer, subject, sid, id_token_iat, id_token, id_token_epoch, groups, admin_generation, admin_user_generation)
+		 SELECT id, $2, $3, $4, $5, $6::text, CASE WHEN $6::text IS NULL THEN NULL ELSE `+currentIDTokenEpoch+` END, $7,
+		   CASE WHEN $8 THEN (SELECT generation FROM oidc_admin_config) END,
+		   CASE WHEN $8 THEN (SELECT admin_grant_generation FROM users WHERE id = sessions.user_id) END
 		 FROM sessions WHERE token_hash = $1`,
-		hashToken(sessionSecret), provider.Issuer, claims.Subject, optionalSID(claims), claims.IssuedAt, storedIDToken(provider, claims))
+		hashToken(sessionSecret), provider.Issuer, claims.Subject, optionalSID(claims), claims.IssuedAt, storedIDToken(provider, claims),
+		storedGroups(provider, claims), isAdminSession)
 	return err
+}
+
+// maxStoredGroups is how many of a login's groups are kept with its session: the suggestions of
+// the mapping form, and what keeps an admin when a mapping to instance admin changes.
+const maxStoredGroups = 200
+
+// storedGroups is the groups of the login to keep with its session, nil (NULL) when the claim was
+// not read: the groups claim is off, or the claim could not be used.
+func storedGroups(provider providerSettings, claims oidcClaims) []string {
+	if !provider.syncsGroups() || claims.Groups.Unreadable != "" {
+		return nil
+	}
+	names := claims.Groups.Names
+	return append([]string{}, names[:min(len(names), maxStoredGroups)]...)
 }
 
 // refreshSessionOIDC updates the login of a session that confirmed its identity again with the

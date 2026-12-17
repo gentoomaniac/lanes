@@ -197,7 +197,8 @@ func (s *Server) releaseReservedSlug(w http.ResponseWriter, r *http.Request, me 
 	}
 	slug := strings.ToUpper(r.PathValue("slug"))
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		// A freed name can be taken by a board the person owns, which stays theirs.
+		if err := s.requireLocalAdminTx(r, tx, me, "release a board name"); err != nil {
 			return err
 		}
 		released, err := tx.Exec(r.Context(), `DELETE FROM board_slugs WHERE slug = $1 AND board_id IS NULL`, slug)

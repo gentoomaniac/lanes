@@ -142,7 +142,7 @@ func (s *Server) resetPushKeys(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	var newKeys *vapidKeys
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
 		if err := requireSudoTx(r, tx, me); err != nil {

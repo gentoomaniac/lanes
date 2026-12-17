@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import { useRegistrationInfo } from "../registration";
+import { useSession } from "../session";
 import type { Invite, Team } from "../types";
 import { useAction } from "../useAction";
 import { useLoad } from "../useLoad";
@@ -35,6 +36,9 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
   const [emails, setEmails] = useState("");
   const [mailResult, setMailResult] = useState("");
   const canMail = useRegistrationInfo()?.mail_enabled ?? false;
+  // An admin whose right a group gave invites into the teams they run through a membership only.
+  const isViaSSO = !!useSession().user?.is_admin_via_sso;
+  const invitableTeams = isViaSSO ? teams.filter((team) => team.my_role === "owner" || team.my_role === "admin") : teams;
 
   const create = (event: FormEvent) => {
     event.preventDefault();
@@ -65,7 +69,7 @@ export function InviteLinks({ teamId, teams = [] }: InviteLinksProps) {
             For
             <select value={chosenTeamId} onChange={(e) => setChosenTeamId(e.target.value)}>
               <option value="">Whole server</option>
-              {teams.map((team) => (
+              {invitableTeams.map((team) => (
                 <option key={team.id} value={team.id}>
                   Team {team.name}
                 </option>

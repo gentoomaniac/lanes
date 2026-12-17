@@ -284,12 +284,18 @@ func (s *Server) sendResetLink(w http.ResponseWriter, r *http.Request, me *user)
 	// each other a link would otherwise each hold a share lock on themselves and wait for the
 	// update lock on the other.
 	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate, targetID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
 		err := tx.QueryRow(r.Context(), `SELECT email, name FROM users WHERE id = $1 AND NOT is_bot`, targetID).Scan(&email, &name)
 		if err != nil {
 			return err
+		}
+		// Whoever gets the link chooses the password of the account.
+		if targetID != me.ID {
+			if err := s.requireLocalAdminTx(r, tx, me, "send a password reset link to another person"); err != nil {
+				return err
+			}
 		}
 		token, err = issueResetToken(r.Context(), tx, targetID)
 		return err

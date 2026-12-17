@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import { FormError } from "../components/FormError";
 import type { ServerSettings } from "../types";
 import { useLoad } from "../useLoad";
+import { LOCAL_ADMIN_ONLY, useIsAdminViaSSO } from "./localAdminOnly";
 
 const TLS_MODES = [
   { value: "starttls", label: "STARTTLS (usually port 587)" },
@@ -19,6 +20,7 @@ export function MailSettings() {
 }
 
 function MailForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (settings: ServerSettings) => void }) {
+  const isViaSSO = useIsAdminViaSSO();
   const [host, setHost] = useState(settings.smtp_host);
   const [port, setPort] = useState(String(settings.smtp_port));
   const [tls, setTls] = useState(settings.smtp_tls);
@@ -139,7 +141,9 @@ function MailForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
         <span className="hint">Links in emails start with this address.</span>
       </label>
       <div className="row">
-        <button className="button primary">Save</button>
+        <button className="button primary" disabled={isViaSSO} title={isViaSSO ? LOCAL_ADMIN_ONLY : undefined}>
+          Save
+        </button>
         <button type="button" className="button" disabled={!settings.mail_enabled} onClick={() => void sendTest()}>
           Send test mail to me
         </button>

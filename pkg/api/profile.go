@@ -125,8 +125,13 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 			 WHERE id = $1 RETURNING `+userColumns,
 			me.ID, body.Name, body.Theme, body.AvatarColor, newHash, body.ColorTheme, body.UseBoardThemes, body.ShowBoardBackgrounds,
 			body.ShowLinkPreviews, body.CardsTable))
-		if err != nil || newHash == nil {
+		if err != nil {
 			return err
+		}
+		// The row says only the local admin right; the session's own is what the page shows.
+		updated.IsAdmin, updated.IsAdminViaSSO = me.IsAdmin, me.IsAdminViaSSO
+		if newHash == nil {
+			return nil
 		}
 		if _, err := tx.Exec(r.Context(), `DELETE FROM password_resets WHERE user_id = $1`, me.ID); err != nil {
 			return err

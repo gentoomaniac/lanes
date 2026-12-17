@@ -233,11 +233,37 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		areClientsChanging = areClientsChanging || patch.isChanging()
 	}
 
+	// Emptying the claim, turning the admin switch off, and a change of the issuer or of whether
+	// the provider works take the right from the admins that a sync made or end their sessions as
+	// admin sessions. The admins are locked first (users come before the provider lock, see "Lock
+	// plans of the two writers" in docs/design.md), which also makes what an admin does in
+	// another request wait for the change, and are found again under the lock.
+	isLocalAdminOnlyChange := oidc.isChanging() || areClientsChanging || body.mailPatch.isChanging()
+	isChangingGroupAdmins := oidc.isChanging() || body.mailPatch.PublicURL != nil
+	var flaggedAdminIDs []string
+	plan := func() (txPlan, error) {
+		flaggedAdminIDs = nil
+		if !isChangingGroupAdmins {
+			return txPlan{}, nil
+		}
+		locks, ids, err := flaggedAdminLocks(r.Context(), s.db)
+		flaggedAdminIDs = ids
+		return txPlan{Users: locks}, err
+	}
+
 	var updated serverSettings
-	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+	err := s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
+		// The sign-in settings, and the mail settings that decide where the reset mails of a
+		// local admin go, are what a group-given admin could use to keep control without the
+		// group, so only a local admin changes them. Nor may they shorten the audit log.
+		if isLocalAdminOnlyChange {
+			if err := s.requireLocalAdminTx(r, tx, me, "change the sign-in or mail settings"); err != nil {
+				return err
+			}
+		} else if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
+
 		// Mail settings and the public URL decide where reset mails go, the registration mode who
 		// may join: a stolen admin cookie must not change them without the password.
 		// The OIDC provider decides who gets in, so it needs the password as well, and so does
@@ -258,10 +284,38 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		if err := lockProviderChanges(r.Context(), tx, providerPatches, isPublicURLChanging); err != nil {
 			return err
 		}
+		if isChangingGroupAdmins {
+			if err := requireSameIDs(r.Context(), tx, flaggedAdminIDs, flaggedAdminsQuery); err != nil {
+				return err
+			}
+		}
+		// The right of the admin is decided again under the lock: a change that committed while
+		// this request waited for it may have ended it.
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
+			return err
+		}
 		if isPublicURLChanging {
 			// The redirect address of every provider changed: no pending login fits any more.
 			if _, err := tx.Exec(r.Context(), `DELETE FROM oidc_logins`); err != nil {
 				return err
+			}
+		}
+		if body.AuditRetentionDays != nil {
+			// Compared with the value that stands while the lock of its writers is held (after the
+			// provider locks, like every setting lock), so that no concurrent change makes a
+			// shortening look like a raise.
+			if err := lockSetting(r.Context(), tx, settingAuditRetentionDays); err != nil {
+				return err
+			}
+			days, err := readSetting[int](r.Context(), s, tx, settingAuditRetentionDays)
+			if err != nil {
+				return err
+			}
+			// 0 keeps everything, the longest there is.
+			if *body.AuditRetentionDays != 0 && (days == 0 || *body.AuditRetentionDays < days) {
+				if err := s.requireLocalAdminTx(r, tx, me, "shorten the retention of the audit log"); err != nil {
+					return err
+				}
 			}
 		}
 		for _, field := range scalarSettings {
@@ -296,6 +350,32 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if current.GroupsClaim != "" && body.GroupsClaim != nil && *body.GroupsClaim == "" {
 			if err := endGroupGrants(r.Context(), tx); err != nil {
+				return err
+			}
+			if err := endGroupAdmins(r.Context(), tx, revokedClaimEmptied, nil); err != nil {
+				return err
+			}
+		}
+		if body.GroupsClaim != nil && *body.GroupsClaim != current.GroupsClaim {
+			// Another claim may name other groups: the admin sessions made under the old one end.
+			if err := startAdminGeneration(r.Context(), tx); err != nil {
+				return err
+			}
+		}
+		if current.GroupsGrantAdmin && body.GroupsGrantAdmin != nil && !*body.GroupsGrantAdmin {
+			if err := endGroupAdmins(r.Context(), tx, revokedSwitchOff, nil); err != nil {
+				return err
+			}
+			if err := endAdminTarget(r.Context(), tx); err != nil {
+				return err
+			}
+		}
+		if isChangingGroupAdmins {
+			after, err := s.loadOIDCSettings(r.Context(), tx)
+			if err != nil {
+				return err
+			}
+			if err := recordAdminConfig(r.Context(), tx, after); err != nil {
 				return err
 			}
 		}
@@ -336,6 +416,14 @@ func getSetting[T any](ctx context.Context, q querier, key string, fallback T) (
 	return value, err
 }
 
+// lockSetting takes the lock of the writers of a setting until the end of the transaction. A row
+// lock cannot serialise the first writes of a key that has no row yet, a lock on the key does: the
+// second writer then reads what the first one stored as its old value.
+func lockSetting(ctx context.Context, tx pgx.Tx, key string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('server_setting:' || $1, 0))`, key)
+	return err
+}
+
 // setSetting stores a setting and records the change, with the old and the new value, in the
 // audit log. A setting that was never stored has no old value (null), the default applies then.
 // Storing the value it already has records nothing.
@@ -348,9 +436,7 @@ func setSetting(ctx context.Context, tx pgx.Tx, key string, value any, userID st
 	if err != nil {
 		return err
 	}
-	// A row lock cannot serialise the first writes of a key that has no row yet, a lock on the
-	// key does: the second writer then reads what the first one stored as its old value.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('server_setting:' || $1, 0))`, key); err != nil {
+	if err := lockSetting(ctx, tx, key); err != nil {
 		return err
 	}
 	var oldRaw []byte

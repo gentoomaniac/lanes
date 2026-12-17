@@ -598,10 +598,11 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		if err := s.requireSettingsInForce(r.Context(), tx, settings); err != nil {
 			return err
 		}
-		if err := s.syncGroups(r, tx, settings, claims, userID, plannedSync); err != nil {
+		isAdminSession, err := s.syncGroups(r, tx, settings, claims, userID, plannedSync)
+		if err != nil {
 			return err
 		}
-		if err := s.recordSessionOIDC(r.Context(), tx, settings, claims, token); err != nil {
+		if err := s.recordSessionOIDC(r.Context(), tx, settings, claims, token, isAdminSession); err != nil {
 			return err
 		}
 		s.setSessionCookie(w, token, expires)

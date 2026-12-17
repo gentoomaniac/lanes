@@ -175,21 +175,21 @@ func (s *Server) replaceAvatar(w http.ResponseWriter, r *http.Request, caller *u
 		// inTx retries on a deadlock: nothing may be left over from the failed attempt.
 		oldKey, updated = nil, nil
 		rows, err := tx.Query(r.Context(),
-			`SELECT id, is_admin, deactivated, avatar_key FROM users WHERE id IN ($1, $2) ORDER BY id`,
+			`SELECT id, is_admin, admin_from_groups, deactivated, avatar_key FROM users WHERE id IN ($1, $2) ORDER BY id`,
 			caller.ID, targetID)
 		if err != nil {
 			return err
 		}
-		var isCallerActive, isCallerAdmin, isTargetFound bool
+		var isCallerActive, isCallerAdmin, isCallerFromGroups, isTargetFound bool
 		for rows.Next() {
 			var rowID string
-			var isAdmin, isDeactivated bool
+			var isAdmin, isFromGroups, isDeactivated bool
 			var key *string
-			if err := rows.Scan(&rowID, &isAdmin, &isDeactivated, &key); err != nil {
+			if err := rows.Scan(&rowID, &isAdmin, &isFromGroups, &isDeactivated, &key); err != nil {
 				return err
 			}
 			if rowID == caller.ID {
-				isCallerActive, isCallerAdmin = !isDeactivated, isAdmin
+				isCallerActive, isCallerAdmin, isCallerFromGroups = !isDeactivated, isAdmin, isFromGroups
 			}
 			if rowID == targetID {
 				oldKey, isTargetFound = key, true
@@ -200,6 +200,10 @@ func (s *Server) replaceAvatar(w http.ResponseWriter, r *http.Request, caller *u
 		}
 		if !isTargetFound {
 			return pgx.ErrNoRows
+		}
+		isCallerAdmin, err = s.adminRightApplies(r, tx, caller.ID, isCallerAdmin, isCallerFromGroups)
+		if err != nil {
+			return err
 		}
 		if !isCallerActive || (targetID != caller.ID && !isCallerAdmin) {
 			return errForbidden
@@ -214,8 +218,15 @@ func (s *Server) replaceAvatar(w http.ResponseWriter, r *http.Request, caller *u
 		updated, err = scanUser(tx.QueryRow(r.Context(),
 			`UPDATE users SET avatar_key = $2::text, avatar_updated_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
 			 WHERE id = $1 RETURNING `+userColumns, targetID, newKey))
-		if err != nil || oldKey == nil || newKey != nil || targetID == caller.ID {
+		if err != nil {
 			return err
+		}
+		if targetID == caller.ID {
+			// The caller's own answer shows the right as this session has it.
+			updated.IsAdmin, updated.IsAdminViaSSO = isCallerAdmin, caller.IsAdminViaSSO
+		}
+		if oldKey == nil || newKey != nil || targetID == caller.ID {
+			return nil
 		}
 		return recordAudit(r.Context(), tx, auditEntry{Kind: auditUserAvatarRemoved, TargetType: auditTargetUser, TargetID: targetID})
 	})

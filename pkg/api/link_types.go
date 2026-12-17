@@ -153,7 +153,7 @@ func (s *Server) createLinkType(w http.ResponseWriter, r *http.Request, me *user
 		return err
 	}
 	err := s.inTxPlanned(r.Context(), linkTypePlan(created.BoardID), func(tx pgx.Tx) error {
-		if err := requireAdminForGlobal(r, tx, me, created.BoardID); err != nil {
+		if err := s.requireAdminForGlobal(r, tx, me, created.BoardID); err != nil {
 			return err
 		}
 		err := tx.QueryRow(r.Context(),
@@ -194,7 +194,7 @@ func (s *Server) patchLinkType(w http.ResponseWriter, r *http.Request, me *user)
 	}
 	var updated linkType
 	err = s.inTxPlanned(r.Context(), linkTypePlan(editable.BoardID), func(tx pgx.Tx) error {
-		if err := requireAdminForGlobal(r, tx, me, editable.BoardID); err != nil {
+		if err := s.requireAdminForGlobal(r, tx, me, editable.BoardID); err != nil {
 			return err
 		}
 		if err := lockCardLinks(r.Context(), tx); err != nil {
@@ -256,7 +256,7 @@ func (s *Server) deleteLinkType(w http.ResponseWriter, r *http.Request, me *user
 	moveToID := r.URL.Query().Get("move_to")
 	var deleted linkType
 	err = s.inTxPlanned(r.Context(), linkTypePlan(editable.BoardID), func(tx pgx.Tx) error {
-		if err := requireAdminForGlobal(r, tx, me, editable.BoardID); err != nil {
+		if err := s.requireAdminForGlobal(r, tx, me, editable.BoardID); err != nil {
 			return err
 		}
 		if err := lockCardLinks(r.Context(), tx); err != nil {
@@ -343,11 +343,11 @@ func linkTypePlan(boardID *string) txPlan {
 
 // requireAdminForGlobal re-checks inside the transaction that me is still an active instance
 // admin when the type is global (boardID nil); a board type is checked by linkTypePlan.
-func requireAdminForGlobal(r *http.Request, tx pgx.Tx, me *user, boardID *string) error {
+func (s *Server) requireAdminForGlobal(r *http.Request, tx pgx.Tx, me *user, boardID *string) error {
 	if boardID != nil {
 		return nil
 	}
-	return requireActiveAdminTx(r, tx, me)
+	return s.requireActiveAdminTx(r, tx, me)
 }
 
 // lockCardLinks serialises everything that adds or re-types links, so that two requests cannot

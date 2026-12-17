@@ -96,7 +96,7 @@ func (s *Server) listAdminTeams(w http.ResponseWriter, r *http.Request, me *user
 	}
 	var teams []namedRef
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
 		rows, err := tx.Query(r.Context(), `SELECT id, name FROM teams ORDER BY lower(name)`)
@@ -211,7 +211,7 @@ func (s *Server) listAdminBoards(w http.ResponseWriter, r *http.Request, me *use
 	// One extra row tells whether there is a next page.
 	var boards []adminBoard
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
 		rows, err := tx.Query(r.Context(),
@@ -252,6 +252,17 @@ func logAdminActivity(ctx context.Context, tx pgx.Tx, boardID, adminID string, k
 	_, err = tx.Exec(ctx, `INSERT INTO activity (board_id, user_id, kind, data) VALUES ($1, $2, $3, $4)`,
 		boardID, adminID, kind, payload)
 	return err
+}
+
+// visibilityReach orders the visibilities by how many people may read the board.
+func visibilityReach(visibility string) int {
+	switch visibility {
+	case visibilityWorld:
+		return 2
+	case visibilityInstance:
+		return 1
+	}
+	return 0
 }
 
 // patchAdminBoard archives or restores a board, changes its visibility and transfers it to an
@@ -310,7 +321,12 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		return plan, err
 	}
 	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		// A transfer gives lasting access that the end of a group-given right does not take back.
+		if target != nil {
+			if err := s.requireLocalAdminTx(r, tx, me, "transfer a board"); err != nil {
+				return err
+			}
+		} else if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
 		if err := requireOrdinaryBoard(r.Context(), tx, boardID); err != nil {
@@ -332,6 +348,12 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 			return err
 		}
 		wasVisibility := before.Visibility
+		// Opening a board to more people is lasting access too.
+		if body.Visibility != nil && visibilityReach(*body.Visibility) > visibilityReach(wasVisibility) {
+			if err := s.requireLocalAdminTx(r, tx, me, "open a board to more people"); err != nil {
+				return err
+			}
+		}
 		if target != nil {
 			from, handover, err := transferBoardOwnership(r.Context(), tx, boardID, *target, lockedFor)
 			if err != nil {
@@ -395,7 +417,7 @@ func (s *Server) deleteAdminBoard(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	err = s.deleteBoardAfter(r, boardID, func(tx pgx.Tx) error { return requireActiveAdminTx(r, tx, me) })
+	err = s.deleteBoardAfter(r, boardID, func(tx pgx.Tx) error { return s.requireActiveAdminTx(r, tx, me) })
 	if err != nil {
 		return err
 	}
@@ -417,7 +439,8 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 	var joined adminBoard
 	var hasJoined bool
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		// Joining is a membership that the end of a group-given right does not take back.
+		if err := s.requireLocalAdminTx(r, tx, me, "join a board"); err != nil {
 			return err
 		}
 		if err := requireOrdinaryBoard(r.Context(), tx, boardID); err != nil {

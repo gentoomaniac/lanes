@@ -87,7 +87,7 @@ func TestGroupMappingsRefuseWhatCannotWork(t *testing.T) {
 			t.Fatalf("%s: something was saved: %v", name, got)
 		}
 	}
-	// An admin mapping needs the admin switch of a later commit; without a team it is refused.
+	// A mapping without a team is the one to instance admin, which needs the admin switch.
 	e.admin.expectStatus(http.StatusBadRequest, "PUT", "/api/admin/oidc/group-mappings", obj{"mappings": []obj{{"group": "a"}}})
 	// Exactly 255 bytes and exactly 200 rows are fine.
 	e.setMappings(t, mapping(strings.Repeat("a", 255), team, "member"))

@@ -128,14 +128,26 @@ type groupSyncDiff struct {
 	Unkept []string
 	// ClearedExclusions are the teams whose exclusion goes, the mapping no longer giving the team.
 	ClearedExclusions []string
+	// Admin is adminGranted or adminRevoked when the sync changes the person's instance admin
+	// right, empty otherwise.
+	Admin string
+	// IsAdminExclusionCleared says the person's admin exclusion goes, the mapping no longer
+	// giving the right.
+	IsAdminExclusionCleared bool
 }
+
+// What a sync did with the instance admin right of a person.
+const (
+	adminGranted = "granted"
+	adminRevoked = "revoked"
+)
 
 func (d groupSyncDiff) isEmpty() bool { return reflect.DeepEqual(d, groupSyncDiff{}) }
 
 // hasAuditedChange tells whether a login writes an audit row for the diff: the clearing of an
 // exclusion and of a "kept" mark are bookkeeping.
 func (d groupSyncDiff) hasAuditedChange() bool {
-	return len(d.Added)+len(d.Changed)+len(d.Removed)+len(d.Kept) > 0
+	return len(d.Added)+len(d.Changed)+len(d.Removed)+len(d.Kept) > 0 || d.Admin != ""
 }
 
 // teamIDs are the teams whose rows or exclusions the sync writes.
@@ -171,7 +183,8 @@ type heldMembership struct {
 // computeGroupSync works out what the groups change for the user. userID is empty for a person
 // whose account the login is about to create, who is then a member of joining, the teams the
 // account is made with (an invite's team): ordinary memberships that the sync leaves alone.
-func computeGroupSync(ctx context.Context, q querier, userID string, groups, joining []string) (groupSyncDiff, error) {
+// isAdminGranting is the switch that lets a mapping make instance admins.
+func computeGroupSync(ctx context.Context, q querier, userID string, groups, joining []string, isAdminGranting bool) (groupSyncDiff, error) {
 	if groups == nil {
 		groups = []string{}
 	}
@@ -286,7 +299,39 @@ func computeGroupSync(ctx context.Context, q querier, userID string, groups, joi
 		}
 	}
 	slices.SortFunc(diff.Kept, strings.Compare)
-	return diff, nil
+	return diff, computeAdminSync(ctx, q, userID, groups, isAdminGranting, &diff)
+}
+
+// computeAdminSync adds to the diff what the groups change of the person's instance admin right.
+// Like a membership, a right without the flag (a manual admin) is never touched, and a person who
+// took a group-given right away by hand (the exclusion) does not get it again while a group gives
+// it. Taking the right back is never skipped: the instance keeps a local admin anyway (patchUser).
+func computeAdminSync(ctx context.Context, q querier, userID string, groups []string, isAdminGranting bool, diff *groupSyncDiff) error {
+	var isMapped bool
+	if isAdminGranting {
+		err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oidc_group_mappings WHERE team_id IS NULL AND group_name = ANY($1))`, groups).Scan(&isMapped)
+		if err != nil {
+			return err
+		}
+	}
+	// A person without an account yet is no admin and has no exclusion.
+	var isAdmin, isFromGroups, isExcluded bool
+	if userID != "" {
+		err := q.QueryRow(ctx,
+			`SELECT is_admin, admin_from_groups, EXISTS (SELECT 1 FROM oidc_group_exclusions WHERE user_id = $1 AND team_id IS NULL)
+			 FROM users WHERE id = $1`, userID).Scan(&isAdmin, &isFromGroups, &isExcluded)
+		if err != nil {
+			return err
+		}
+	}
+	switch {
+	case isMapped && !isAdmin && !isExcluded:
+		diff.Admin = adminGranted
+	case !isMapped && isFromGroups:
+		diff.Admin = adminRevoked
+	}
+	diff.IsAdminExclusionCleared = !isMapped && isExcluded
+	return nil
 }
 
 // groupSyncPlan is the diff of a login computed without locks, and the boards that the teams it
@@ -312,7 +357,7 @@ func (s *Server) planGroupSync(ctx context.Context, plan txPlan, settings provid
 	if userID == "" {
 		joining = slices.Collect(maps.Keys(plan.Teams))
 	}
-	diff, err := computeGroupSync(ctx, s.db, userID, claims.Groups.Names, joining)
+	diff, err := computeGroupSync(ctx, s.db, userID, claims.Groups.Names, joining, settings.GroupsGrantAdmin)
 	if err != nil || diff.isEmpty() {
 		return plan, groupSyncPlan{}, err
 	}
@@ -338,18 +383,36 @@ func (s *Server) planGroupSync(ctx context.Context, plan txPlan, settings provid
 // syncGroups applies the group sync in the transaction of a login, after the settings were found
 // in force (the provider lock is held shared, so no mapping changes meanwhile). The diff is
 // worked out again under the locks: a difference from the planned one means something changed
-// since (a mapping, a team, a manual change) and the login plans again.
-func (s *Server) syncGroups(r *http.Request, tx pgx.Tx, settings providerSettings, claims oidcClaims, userID string, planned groupSyncPlan) error {
+// since (a mapping, a team, a manual change) and the login plans again. It returns whether the
+// login's session is an admin session (see holdsGroupAdmin).
+func (s *Server) syncGroups(r *http.Request, tx pgx.Tx, settings providerSettings, claims oidcClaims, userID string, planned groupSyncPlan) (bool, error) {
+	if err := s.applyGroupSync(r, tx, settings, claims, userID, planned); err != nil {
+		return false, err
+	}
+	return holdsGroupAdmin(r.Context(), tx, settings, claims, userID)
+}
+
+// applyGroupSync does the group sync of syncGroups: the teams and the admin right of the person
+// from the claim of the login. An unreadable claim keeps the teams and takes the admin right.
+func (s *Server) applyGroupSync(r *http.Request, tx pgx.Tx, settings providerSettings, claims oidcClaims, userID string, planned groupSyncPlan) error {
 	if !settings.syncsGroups() {
 		return nil
 	}
 	if claims.Groups.Unreadable != "" {
+		// The teams are kept, but an admin right is not: nothing says the person is still in the group.
+		details := map[string]any{"provider": settings.ID, "reason": claims.Groups.Unreadable}
+		isRevoked, err := revokeUnverifiedAdmin(r.Context(), tx, userID)
+		if err != nil {
+			return err
+		}
+		if isRevoked {
+			details["admin"] = adminRevoked
+		}
 		return recordAudit(r.Context(), tx, auditEntry{
-			ActorID: userID, Kind: auditGroupsUnreadable, TargetType: auditTargetUser, TargetID: userID,
-			Details: map[string]any{"provider": settings.ID, "reason": claims.Groups.Unreadable},
+			ActorID: userID, Kind: auditGroupsUnreadable, TargetType: auditTargetUser, TargetID: userID, Details: details,
 		})
 	}
-	diff, err := computeGroupSync(r.Context(), tx, userID, claims.Groups.Names, nil)
+	diff, err := computeGroupSync(r.Context(), tx, userID, claims.Groups.Names, nil, settings.GroupsGrantAdmin)
 	if err != nil {
 		return err
 	}
@@ -388,7 +451,10 @@ func (s *Server) syncGroups(r *http.Request, tx pgx.Tx, settings providerSetting
 		return err
 	}
 	_, err = tx.Exec(r.Context(), `DELETE FROM oidc_group_exclusions WHERE user_id = $1 AND team_id = ANY($2::uuid[])`, userID, nonNil(diff.ClearedExclusions))
-	if err != nil || !diff.hasAuditedChange() {
+	if err != nil {
+		return err
+	}
+	if err := applyAdminSync(r.Context(), tx, userID, diff); err != nil || !diff.hasAuditedChange() {
 		return err
 	}
 	// The group names are not copied into the row: the teams say enough, and a claim can be long.
@@ -409,9 +475,28 @@ func (s *Server) syncGroups(r *http.Request, tx pgx.Tx, settings providerSetting
 		}
 		details["kept"] = kept
 	}
+	if diff.Admin != "" {
+		details["admin"] = diff.Admin
+	}
 	return recordAudit(r.Context(), tx, auditEntry{
 		ActorID: userID, Kind: auditGroupsSynced, TargetType: auditTargetUser, TargetID: userID, Details: details,
 	})
+}
+
+// applyAdminSync writes the change of the instance admin right that the diff holds. The person's
+// row is held by the login's plan (or is the account the login just made).
+func applyAdminSync(ctx context.Context, tx pgx.Tx, userID string, diff groupSyncDiff) error {
+	if diff.Admin != "" {
+		_, err := tx.Exec(ctx, `UPDATE users SET is_admin = $2, admin_from_groups = $2 WHERE id = $1`, userID, diff.Admin == adminGranted)
+		if err != nil {
+			return err
+		}
+	}
+	if diff.IsAdminExclusionCleared {
+		_, err := tx.Exec(ctx, `DELETE FROM oidc_group_exclusions WHERE user_id = $1 AND team_id IS NULL`, userID)
+		return err
+	}
+	return nil
 }
 
 // nonNil gives pgx an empty array for a nil slice.

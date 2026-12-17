@@ -76,7 +76,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avatar_updated_at NULL,
       theme, color_theme, show_link_previews, use_board_themes, show_board_backgrounds, cards_table, is_admin, created_at, must_change_password, deactivated, last_login_at,
       last_active_at, is_bot, bot_owner_user_id NULL, bot_owner_team_id NULL,
-      bot_admin_disabled)   -- bots: see "Bot accounts"
+      bot_admin_disabled, admin_from_groups, admin_grant_generation)   -- bots: see "Bot accounts"; the flag: see "Single logout and group claims"
 sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_until NULL)
 api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, created_at, expires_at NULL,
            last_used_at NULL, revoked_at NULL)
@@ -123,7 +123,8 @@ invites(id, token_hash unique, team_id NULL, created_by, created_at, expires_at,
 external_identities(provider, issuer, subject, user_id, email, created_at, last_login_at)  -- pk (provider, issuer,
         subject), unique (user_id, provider, issuer); see "Login with OIDC"
 oidc_logins(cookie_hash pk, provider, purpose, user_id, session_id NULL, state, nonce, verifier, next_path, invite_hash, expires_at)
-session_oidc(session_id pk -> sessions.id cascade, issuer, subject, sid NULL, id_token_iat, id_token NULL, id_token_epoch NULL)
+session_oidc(session_id pk -> sessions.id cascade, issuer, subject, sid NULL, id_token_iat, id_token NULL, id_token_epoch NULL, groups NULL, admin_generation NULL, admin_user_generation NULL)
+oidc_admin_config(is_only_row, generation, issuer, is_enabled)  -- one row: the generation of admin sessions, see "Single logout and group claims"
 session_oidc_epoch(is_only_row pk, epoch, is_rp_logout_on)  -- one row, see "Single logout and group claims"
         -- the OIDC login of a session, only while oidc_rp_logout is on; see "Single logout and group claims"
 oidc_group_mappings(id pk, group_name, team_id NULL -> teams cascade, role NULL)  -- group -> team role, see "Single logout and group claims"
@@ -268,7 +269,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
 | `GET /api/admin/boards?q=&owner_team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
 | `GET /api/admin/teams` | instance admins only: `[{id, name}]` of all teams, for the boards panel |
-| `GET`/`PUT /api/admin/oidc/group-mappings` | instance admins only (`PUT` needs sudo mode): the groups of the OIDC provider mapped to team roles, `{mappings: [{group, team_id, role}], granted_members}`; `PUT` replaces the whole list and records `oidc.group_mappings_changed`, see "Single logout and group claims" |
+| `GET`/`PUT /api/admin/oidc/group-mappings` | instance admins only (`PUT` needs sudo mode): the groups of the OIDC provider mapped to team roles or, with neither team nor role, to instance admin, `{mappings: [{group, team_id, role}], granted_members, granted_admins}`; `PUT` replaces the whole list and records `oidc.group_mappings_changed`, see "Single logout and group claims" |
 | `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` (`visibility: world` and a transfer need the password confirmed, see "Confirming the password"; 403 `password_required`) / delete / join as editor |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled, default_color_theme, login_providers: [{id, name}]}` for the login and register pages (the instance's colour theme, so even the login page wears it; the providers make the "Sign in with ..." buttons) |
 | `GET /api/auth/oidc/start?provider=&next=&invite=`, `GET /api/auth/oidc/callback` | browser redirects of the OIDC login, see "Login with OIDC"; not in openapi.json; a failure goes to `/login?oidc_error=<code>` |
@@ -1954,9 +1955,9 @@ matching), oidc_identities.go (identities API), oidc_settings.go (settings); the
 
 ### Single logout and group claims (partly built)
 
-**Build status:** commits 1 to 3, 5 and 6 of "Commit plan" are built (test support, discovery
-guard, RP-initiated logout, the team membership functions, the group sync for teams); the
-back-channel logout (4), instance admin from groups (7) and the small follow-up (8) are still planned. Deviations of the build from the
+**Build status:** commits 1 to 3 and 5 to 7 of "Commit plan" are built (test support, discovery
+guard, RP-initiated logout, the team membership functions, the group sync for teams, instance admin
+from groups); the back-channel logout (4) and the small follow-up (8) are still planned. Deviations of the build from the
 plan are marked "(built: ...)" where they apply.
 
 Asked by the user on 2026-12-17 (card LT-113, from the "not built" list above). Both are login
@@ -2565,6 +2566,131 @@ transaction that creates it. Bots never log in and are never touched.
   the claim (`PATCH /api/admin/settings`) and then the table (`PUT`), and asks the password through
   the usual sudo dialog. The suggestions list of the caller's groups (`my-groups`) is commit 8.
 
+**Built (commit 7), where the code differs from or adds to the text above:**
+
+- Migration 00065 adds `users.admin_from_groups` with the CHECK `is_admin OR NOT admin_from_groups`
+  (a flagged right is always a right). The switch is `oidc_groups_grant_admin`, stored like the
+  other provider switches as the text `"true"` or `"false"`, a field of `providerSettings` (a
+  login that read another value is refused), no environment variable.
+- **Rule (a) is in `userColumns`.** The `is_admin` that every scan of `userColumns` returns is
+  `is_admin AND NOT admin_from_groups`, so a reader that knows nothing of group admins fails
+  closed: the password login, the sign-up, the user search and every other body show the local
+  right only. `sessionAuth` reads `is_admin AND admin_from_groups` as one more column and only
+  for such a person asks `groupAdminApplies`. `PATCH /api/me` and the avatar routes answer with
+  the request's own right (`me`, the check inside the avatar transaction), not the row's.
+  `adminUserColumns` reads the stored right and adds `admin_via_sso`. `GET /api/me` and every `user`
+  JSON carry `is_admin_via_sso` (omitted when false), true only for the requester when their admin
+  right comes from a group: the page uses it to leave out what only a local admin may do.
+- **Admin sessions** (review finding: a matching issuer was not enough, any older SSO session of a
+  person would have become an admin session once a later login gave the right). `groupAdminApplies`
+  asks, for the request's session and its user: the switch is on, the provider is enabled
+  (`oidcSettings.isEnabled`), the session's `session_oidc` row has the configured issuer **and
+  `admin_generation` equal to the current generation** (`oidc_admin_config.generation`). The column
+  is written only by the login that, with a readable claim and the switch on, gave or kept the
+  right (`holdsGroupAdmin`: the person has the flag and a group of the claim is mapped to instance
+  admin); every other session has NULL, so a session from before the switch, or made without the
+  group, never is an admin session. The generation goes up (`endGroupAdmins`, `recordAdminConfig`)
+  when the switch goes off, the claim is emptied, the groups mapped to instance admin change in any
+  way (also removed and added again), and when the issuer or whether the provider is enabled
+  differs from what the generation was made for (a settings change, or a start of the server:
+  `reconcileRPLogout` runs `recordAdminConfig`, which also sees a change by the environment).
+  Going away and coming back to a setting therefore never revives a session. After a change that
+  is not an end (a new admin group) the people who keep the right sign in again to have an admin
+  session. The issuer is a parameter read from the settings, not a constant of the schema.
+- `requireActiveAdminTx`, `requireLocalAdminTx`, `requireAdminForGlobal`, `requireInviteManagerTx`
+  and `checkUserPatch` became methods of `Server` for this (rule a, through `adminRightApplies`
+  with the user's id). `checkUserPatch` runs the check for its actor and no longer looks the
+  actor up in `locked.activeAdmins`.
+- **An unreadable claim fails closed for the admin right** (review finding): a login whose claim
+  cannot be read (type, size, overage) takes the person's group-given admin right
+  (`revokeUnverifiedAdmin`; `oidc.groups_unreadable` then has `admin: revoked`) while the teams are
+  kept, and the session is no admin session.
+- **Group-given admins cannot make the right outlast the group** (review findings; the question
+  for the user is "15." in the open questions). The aim: when the provider takes the group away,
+  the person's control of the instance ends. A person who is an admin only through groups
+  (`requireLocalAdminTx`, 403 "only a local admin can ...") may therefore **not**:
+  - grant or remove the admin right of anyone, themselves included (any `is_admin` in `patchUser`);
+  - set the password of any other person (`patchUser`), send them a reset link (`sendResetLink`),
+    or deactivate or reactivate another admin;
+  - change the sign-in settings (the OIDC provider fields, the groups claim, the admin switch, the
+    Google and GitHub fields), replace the group mappings, or change any mail setting or the
+    public URL (a reset mail goes where the settings say, and the public forgot-password flow
+    then hands over the account);
+  - join a board or transfer its ownership through the admin routes, or open a board to more
+    people (visibility members to instance or world, instance to world): lasting access;
+  - create an invite into a team they are not an owner or admin of through a membership (an
+    admin right is no team role for them; listing and revoking invites stays theirs);
+  - release the name of a deleted board (`DELETE /api/admin/board-slugs/{slug}`);
+  - shorten the retention of the audit log (compared with the value that stands under the lock of
+    the setting, taken after the provider locks; raising it is fine).
+
+  They **may** do everything else an admin does: read everything the admin pages show (settings,
+  mappings, users, audit log, boards), change other people's storage limit, deactivate or
+  reactivate people who are no admin, archive a board or narrow its visibility, remove an avatar,
+  and so on. **Known limit, stated honestly:** they can still create accounts (with an initial
+  password they choose, for a person who is no admin: `POST /api/admin/users`) and teamless invites
+  and change the registration mode. Such an account is no admin and has no team or private-board membership, but
+  it keeps what every account has: reading the boards open to the instance or the world, and
+  creating its own boards and teams. It cannot be made an admin by them; it is the price of leaving
+  the admin able to onboard people. Ordinary use of a membership they hold (a team they were added to by hand)
+  stays theirs. Reason for the list: with these a group admin could keep control or erase their
+  traces after the provider took the group away, which sudo does not prevent (it proves who they
+  are, not that the right is theirs to make permanent). This replaces the earlier rule that only
+  forbade the own account.
+- **Stamps of a person's older sessions do not come back** (review finding). `users.admin_grant_generation`
+  goes up in a trigger whenever the person's group-given right ends by whatever path (a login
+  without the group, an unreadable claim, `endGroupAdmins`, a demotion or promotion by hand), a
+  session's stamp records it (`session_oidc.admin_user_generation`), and `groupAdminApplies`
+  compares it, so a later login that gives the right again makes only its own session an admin
+  session.
+- **A server with another provider than the recorded one fails closed** (review finding, rolling
+  changes): both the stamping (`holdsGroupAdmin`) and the check (`groupAdminApplies`) require the
+  issuer and enabled state of the server's own settings to equal those in `oidc_admin_config`, as
+  well as the session's issuer. The start of a server (`reconcileRPLogout`) locks the flagged
+  admins before the provider lock and reads them again under it, like the settings `PATCH`.
+  Changing the groups claim at all (a rename too) starts a new generation.
+- `session_oidc` is written while the groups claim is set too (it was written only while
+  `oidc_rp_logout` was on, which commit 6 did not change): the row is what makes a session one of
+  the provider. It keeps the ID token only while `oidc_rp_logout` is on, as before. It also keeps
+  the first 200 groups of the login (`groups`, migration 00066, written here and not in commit 8
+  as the plan had it: a change of the admin mappings needs them; empty list for a person without
+  groups, NULL when the claim is off or unreadable).
+- The sync reads the person's `is_admin`, `admin_from_groups` and admin exclusion with the rest of
+  the diff (`groupSyncDiff.Admin`, `IsAdminExclusionCleared`), so a change of any of them between
+  the plan and the locks plans the login again. The admin grant needs no lock beyond the person's
+  row, which the login holds.
+- **Manual changes** (`patchUser`, local admins only): any `is_admin` in the body of a flagged
+  target (to true or to false) clears the flag, and a demotion also writes the admin exclusion; the
+  audit row has the change of `admin_from_groups`. **Deviation:** an explicit `is_admin` on a
+  flagged target needs sudo in both directions (the plan named it only for granting), as taking
+  over a group-given right for good is a grant. The last-admin lock set and `loadLockedUsers` count
+  local admins only (rule b).
+- **The settings `PATCH`** that changes anything of the OIDC provider or the public URL (so the
+  emptied claim, the switch off, a changed issuer or client id, a cleared public URL) is planned:
+  it locks the flagged people `FOR NO KEY UPDATE` first (`inTxReplanned`), which also makes an
+  admin request of theirs (it holds the actor `FOR SHARE`) wait for the change, reads them again
+  after the provider lock (`requireSameIDs`, 409 as a stale plan then plans again), runs the
+  admin check again under that lock, and starts a new generation where needed
+  (`recordAdminConfig`). The emptied claim and the switch off also end the right in the same
+  transaction (`endGroupAdmins`, one `user.updated` audit row each with `reason`
+  `groups_claim_emptied` or `admin_switch_off`). **Deviation:** turning the switch off also deletes
+  the mappings to Instance admin (audited as `oidc.group_mappings_changed`) and the admin
+  exclusions, so that the table can be saved while the switch is off (the `PUT` refuses such a row
+  then) and a later switch on gives nothing back by surprise.
+- **The mapping `PUT`** (local admins only, the check repeated under the provider lock) takes the
+  admin target as a row with `team_id` and `role` empty (both or neither) and refuses it while the
+  switch is off (400, read under the provider lock). When the groups mapped to instance admin
+  change in any way it plans the flagged people like the settings `PATCH` does, starts a new
+  generation and takes the right (`reason` `admin_mapping_changed`) from those who have none of
+  the new admin groups among the groups of their stored sessions (`session_oidc.groups`); a person
+  with no stored groups loses it. **Deviation (review finding):** the plan revoked only when the
+  last admin mapping went. The `GET` answer has `granted_admins`.
+- Migration 00065 also sets the right back before it is dropped (its Down clears `is_admin` of
+  everyone with `admin_from_groups`: the older code would take them for permanent admins).
+- Web: the Groups section has the switch with its warning and confirm (the confirm names how
+  many admins lose the right), the target "Instance admin" in the row's team select (disabled
+  while the switch is off) and the Users tab marks group-given admins "admin via SSO".
+
 #### 3. Security analysis
 
 - **Token validation.** A logout token goes through go-oidc's `VerifyLogout` (signature, issuer,
@@ -2720,7 +2846,7 @@ comes, whatever number the plan once named for it.
    (settings only), the mapping `GET/PUT` with its lock plan, the sync with its plan and locks,
    the exclusions and ownership rules in the team handlers, turning off, audit, the page's Groups
    block without the admin target.
-7. Instance admin from groups: a migration with the next free number (`admin_from_groups`),
+7. (Built.) Instance admin from groups: a migration with the next free number (`admin_from_groups`),
    `oidc_groups_grant_admin` (settings only), the admin target (the mapping `PUT` refuses rows
    without a team until then), the two admin rules with every reader of `is_admin` and every
    response body that returns it, the revoke cases, the lock plans of the settings `PATCH`.
@@ -2764,6 +2890,16 @@ for 4, 6 and 7 (they decide who is signed out and who gets rights), Opus for thi
     office-wide logout; the `limited` counter tells if it is too low.
 14. **A switch applies to sessions made after it is turned on** (no row exists for older ones).
     Alternative: none that does not store ID tokens of people for features that are off.
+15. **A group-given admin is no admin for what outlasts the group** (asked 2026-12-18, review of
+    commit 7): no permanent admin rights for anyone, no other person's password or reset link, no
+    deactivating or reactivating another admin, no sign-in or mail settings or group mappings, no
+    joining, taking over or opening up of boards through the admin routes, no team invites unless
+    they are team owner or admin of that team through a membership, no releasing of board names, no
+    shortening of the audit retention; a local admin does these. Default taken. Known limit: they
+    can still create accounts (no admin, no team or private-board membership, but with what every
+    account has: boards open to the instance or the world, their own boards and teams) and
+    teamless invites, and change the registration mode. Alternative: group admins are full admins
+    (simpler; the provider then can make itself permanent through them).
 
 ## Metrics, audit log and board activity
 
@@ -2899,9 +3035,12 @@ log should also contain setting changes, not only board activity".
   - `oidc.linked` (`issuer`, `by`: link, or verified_email when a login linked an account
     without a password), `oidc.unlinked`;
   - `oidc.groups_synced` (a login's group sync changed the person's teams: `added`, `changed`,
-    `removed`, `kept`, by team id; actor and target the person), `oidc.groups_unreadable` (`reason`:
+    `removed`, `kept`, by team id, and `admin`: `granted` or `revoked`; actor and target the person), `oidc.groups_unreadable` (`reason`:
     `type`, `too_many` or `overage`; the sync was skipped), `oidc.group_mappings_changed` (`before`
-    and `after`, the whole list; target the setting `oidc_groups_claim`);
+    and `after`, the whole list; target the setting `oidc_groups_claim`, or `oidc_groups_grant_admin`
+    when turning that switch off removed the mappings to instance admin); a group-given admin right
+    taken away by a switch is a `user.updated` row with `reason` and the change of `is_admin` and
+    `admin_from_groups`;
   - `invite.created` (`team_id`, `expires_in_hours`, `max_uses`, `emails` the count), `invite.claimed`
     (anonymous: the sign-up that follows is its own `account.registered` row, which names the
     invite), `invite.revoked`.

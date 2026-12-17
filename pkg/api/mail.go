@@ -227,7 +227,7 @@ func (s *Server) sendTestMail(w http.ResponseWriter, r *http.Request, me *user) 
 		return err
 	}
 	// me.IsAdmin was read before the body; check again that the caller is still an active admin.
-	if err := s.inTx(r.Context(), func(tx pgx.Tx) error { return requireActiveAdminTx(r, tx, me) }); err != nil {
+	if err := s.inTx(r.Context(), func(tx pgx.Tx) error { return s.requireActiveAdminTx(r, tx, me) }); err != nil {
 		return err
 	}
 	m, err := s.requireMailer(r.Context())

@@ -78,7 +78,7 @@ func (s *Server) cleanLinkPreviewCache(w http.ResponseWriter, r *http.Request, m
 	var handled int
 	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
 		// The request was authenticated before the transaction: the admin may have been demoted since.
-		if err := requireActiveAdminTx(r, tx, me); err != nil {
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
 			return err
 		}
 		if err := requireSudoTx(r, tx, me); err != nil {

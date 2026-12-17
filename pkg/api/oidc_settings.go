@@ -17,6 +17,8 @@ const (
 	settingOIDCRPLogout     = "oidc_rp_logout"
 	settingOIDCGroupsClaim  = "oidc_groups_claim"
 
+	settingOIDCGroupsGrantAdmin = "oidc_groups_grant_admin"
+
 	defaultOIDCName   = "SSO"
 	defaultOIDCScopes = "openid email profile"
 	maxOIDCNameRunes  = 40
@@ -47,6 +49,9 @@ type oidcSettings struct {
 	// It has no environment variable: a value the environment fixes could not be switched off in
 	// the page, and switching it off takes rights away (see "Group claims" in docs/design.md).
 	GroupsClaim string `json:"oidc_groups_claim"`
+	// GroupsGrantAdmin lets a group mapping make people instance admins, in sessions made with
+	// this provider. It has no environment variable either.
+	GroupsGrantAdmin bool `json:"oidc_groups_grant_admin"`
 	// EnvFields names the fields (issuer, client_id, client_secret, name, scopes, rp_logout) that
 	// the environment fixes; the admin page cannot change them.
 	EnvFields []string `json:"oidc_env_fields"`
@@ -82,7 +87,7 @@ func postLogoutURL(publicURL string) string {
 
 func (s *Server) loadOIDCSettings(ctx context.Context, q querier) (oidcSettings, error) {
 	var o oidcSettings
-	var rpLogout string
+	var rpLogout, groupsGrantAdmin string
 	var err error
 	o.EnvFields, err = loadProviderFields(ctx, q, []loadedField{
 		{"issuer", settingOIDCIssuer, &o.Issuer, s.cfg.OIDCIssuer},
@@ -92,11 +97,13 @@ func (s *Server) loadOIDCSettings(ctx context.Context, q querier) (oidcSettings,
 		{"scopes", settingOIDCScopes, &o.Scopes, s.cfg.OIDCScopes},
 		{"rp_logout", settingOIDCRPLogout, &rpLogout, s.cfg.OIDCRPLogout},
 		{"groups_claim", settingOIDCGroupsClaim, &o.GroupsClaim, ""},
+		{"groups_grant_admin", settingOIDCGroupsGrantAdmin, &groupsGrantAdmin, ""},
 	})
 	if err != nil {
 		return oidcSettings{}, err
 	}
 	o.RPLogout = rpLogout == "true"
+	o.GroupsGrantAdmin = groupsGrantAdmin == "true"
 	if o.Name == "" {
 		o.Name = defaultOIDCName
 	}
@@ -117,14 +124,19 @@ type oidcPatch struct {
 	Scopes       *string `json:"oidc_scopes"`
 	RPLogout     *bool   `json:"oidc_rp_logout"`
 	GroupsClaim  *string `json:"oidc_groups_claim"`
+
+	GroupsGrantAdmin *bool `json:"oidc_groups_grant_admin"`
 }
 
 // provider is the patch in the shape every login provider's settings share.
 func (p oidcPatch) provider() providerPatch {
 	// The provider fields are text, the switch is stored as "true" or "false".
-	var rpLogout *string
+	var rpLogout, groupsGrantAdmin *string
 	if p.RPLogout != nil {
 		rpLogout = new(strconv.FormatBool(*p.RPLogout))
+	}
+	if p.GroupsGrantAdmin != nil {
+		groupsGrantAdmin = new(strconv.FormatBool(*p.GroupsGrantAdmin))
 	}
 	return providerPatch{providerID: oidcProviderID, label: "OIDC", fields: []patchedField{
 		{"issuer", settingOIDCIssuer, p.Issuer},
@@ -134,6 +146,7 @@ func (p oidcPatch) provider() providerPatch {
 		{"scopes", settingOIDCScopes, p.Scopes},
 		{"rp_logout", settingOIDCRPLogout, rpLogout},
 		{"groups_claim", settingOIDCGroupsClaim, p.GroupsClaim},
+		{"groups_grant_admin", settingOIDCGroupsGrantAdmin, groupsGrantAdmin},
 	}}
 }
 
