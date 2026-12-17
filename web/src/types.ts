@@ -194,6 +194,8 @@ export interface CardSummary {
   archived: boolean;
   /** New cards of the board can be made as copies of this card. */
   is_template: boolean;
+  /** One emoji in front of the title, set by hand or by a list automation; missing on boards that an earlier build saved for offline reading. */
+  marker?: string | null;
   label_ids: string[];
   member_ids: string[];
   checklist_total: number;
@@ -687,6 +689,8 @@ export interface LinkedCard {
   list_title?: string;
   /** Left out for a hidden card, whose progress the reader must not learn. */
   done?: boolean;
+  /** The card's emoji marker; left out for a hidden card and for a card without one. */
+  marker?: string;
 }
 
 /** A link as seen from one card: `name` is the type's name for this card's end. */

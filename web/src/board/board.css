@@ -375,6 +375,11 @@
   white-space: pre-wrap;
 }
 
+/* The emoji of a card, in front of its title wherever the title is shown. */
+.card-marker {
+  margin-right: 0.3em;
+}
+
 .card-footer {
   display: flex;
   flex-wrap: wrap;

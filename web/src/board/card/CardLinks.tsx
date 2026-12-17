@@ -89,6 +89,7 @@ export function CardLinks({ card }: { card: CardDetail }) {
                   ) : (
                     <>
                       <Link className="link-title" to={{ pathname: `/b/${link.other.board_id}/c/${link.other.id}`, search }}>
+                        {link.other.marker && <span className="card-marker">{link.other.marker}</span>}
                         {link.other.ref && <span className="card-ref">{link.other.ref} </span>}
                         {link.other.title}
                       </Link>
