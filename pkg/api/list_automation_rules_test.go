@@ -74,9 +74,9 @@ func TestAutomationRulesAreAddedReplacedAndRemoved(t *testing.T) {
 	if objOf(t, replaced, "updated_by")["id"] != f.owner.id || objsOf(t, replaced, "actions")[0]["marker"] != "🎉" || id(replaced) != id(first) {
 		t.Fatalf("replacing makes the caller the setter and keeps the place: %v", replaced)
 	}
-	// The first saver stays, and set_by is the deprecated name of updated_by.
-	if objOf(t, replaced, "created_by")["id"] != f.editor.id || objOf(t, replaced, "set_by")["id"] != f.owner.id {
-		t.Fatalf("created_by is who saved it first, set_by who saved it last: %v", replaced)
+	// The first saver stays, and the removed alias set_by is not answered any more.
+	if objOf(t, replaced, "created_by")["id"] != f.editor.id || objOf(t, replaced, "updated_by")["id"] != f.owner.id || replaced["set_by"] != nil {
+		t.Fatalf("created_by is who saved it first, updated_by who saved it last, no set_by: %v", replaced)
 	}
 	stream.next()
 	stream.next()
