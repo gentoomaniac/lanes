@@ -7,14 +7,27 @@ export const reactions = defineStep("reactions", "reactions: a card, a comment a
   const reactCard = await apiSend("POST", `/lists/${lists[0].id}/cards`, { title: "React to me" });
   await apiSend("POST", `/cards/${reactCard.id}/comments`, { body: "A comment to react to" });
   const cardUrl = `${baseUrl}/b/${boardId}/c/${reactCard.id}`;
+  // A bare waitForFunction timeout says only "Waiting failed"; name the user and the chip instead.
+  const waitFor = async (target, description, wait) => {
+    try {
+      await wait;
+    } catch (problem) {
+      throw new Error(`${target === page ? "first" : "second"} user: waiting for ${description} failed: ${problem.message}`, { cause: problem });
+    }
+  };
   const chip = (target, scope, text) =>
-    target.waitForFunction(
-      (scope, text) => [...document.querySelectorAll(`${scope} .reaction-chip`)].some((chip) => chip.textContent.replace(/\s+/g, " ").trim() === text),
-      { timeout: 5000 },
-      scope,
-      text,
+    waitFor(
+      target,
+      `the chip "${text}" in ${scope}`,
+      target.waitForFunction(
+        (scope, text) => [...document.querySelectorAll(`${scope} .reaction-chip`)].some((chip) => chip.textContent.replace(/\s+/g, " ").trim() === text),
+        { timeout: 5000 },
+        scope,
+        text,
+      ),
     );
-  const noChip = (target, scope) => target.waitForFunction((scope) => !document.querySelector(`${scope} .reaction-chip`), { timeout: 5000 }, scope);
+  const noChip = (target, scope) =>
+    waitFor(target, `no chip in ${scope}`, target.waitForFunction((scope) => !document.querySelector(`${scope} .reaction-chip`), { timeout: 5000 }, scope));
   const pickEmoji = async (target, scope, name) => {
     await target.click(`${scope} .reaction-add`);
     await target.waitForSelector(".emoji-picker");
