@@ -6908,10 +6908,13 @@ its one exception.
   `deleteBoardAfter` does (the offline `lanes files` check reports them as orphans otherwise).
   That belongs to the plan of an account delete, which must list the inbox.
 - **Backup and export**: ordinary rows; there is no separate export.
-- **Offline**: the service worker's allowlist keeps `GET /api/cards/{id}` of an inbox card like
-  any card, under the same rules (only on a device where saving is on, deleted at logout);
-  `GET /api/inbox` is not on the list, so the page itself needs the server. A later step could
-  add it.
+- **Offline**: the service worker's allowlist keeps `GET /api/inbox` (the plain open list only; `?archived=true`
+  is dropped like the activity variants, so the archive says "not available offline") and
+  `GET /api/cards/{id}` of an inbox card like any card, under the same rules (only on a device where
+  saving is on). The page asks the network as always and gets the saved copy; it is read-only offline.
+  Safe to keep: the inbox belongs to its owner alone, so the saved answer is the same kind of data as
+  `GET /api/me`: it is deleted with everything else at logout, at a change of user (identity) and by a
+  `401` or `403`, and an answer requested before such a purge is not saved after it (generation).
 
 ### UI
 
@@ -6969,9 +6972,9 @@ its one exception.
   dialog updates the summaries of the page, whose descriptions' beginnings are kept by id; the
   page loads again when the dialog closes, which settles what the summary does not carry. The
   badge is `inbox_count` of `GET /api/me`, kept equal to the open cards by the page.
-  The service worker's allowlist has `inbox` (the shell may be opened offline); the page itself
-  says it needs a connection. Deviation: the board listing has no role, so the "Move to
-  board…" dialog lists every board of the user, and learns the role from `GET /api/boards/{id}`
+  The service worker's allowlist has `inbox` (the shell may be opened offline) and keeps the page's
+  data (see "Offline" above); without a saved copy the page says it is not saved on this device.
+  Deviation: the board listing has no role, so the "Move to board…" dialog lists every board of the user, and learns the role from `GET /api/boards/{id}`
   when one is picked: a board that the user only reads says so and cannot be confirmed, instead
   of being left out of the list. A pasted text that is too long for a title and is no address
   keeps its first 80 characters as the title. e2e: `web/e2e/steps/inbox.mjs` has the six steps of the

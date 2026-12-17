@@ -33,6 +33,7 @@ const JSON_READS = [
   /^\/api\/cards\/[^/]+(\/links|\/activity)?$/,
   /^\/api\/teams(\/[^/]+)?$/,
   /^\/api\/notifications(\/unread-count)?$/,
+  /^\/api\/inbox$/,
 ];
 const IMAGE_READS = [/^\/api\/users\/[^/]+\/avatar$/, /^\/api\/background-photos\/[^/]+$/, /^\/api\/cards\/[^/]+\/link-preview-image$/, /^\/api\/attachments\/[^/]+$/];
 
@@ -113,8 +114,9 @@ function route(event, url, path) {
   if (request.method !== "GET" || path === "/mcp") return null;
   if (path.startsWith("/api/")) {
     // Only the first page of a card's activity as the dialog asks for it is kept: a variant (more or fewer
-    // items, comments only) would outlive the refresh that follows a change of the viewer's role.
-    if (path.endsWith("/activity") && url.search) return null;
+    // items, comments only) would outlive the refresh that follows a change of the viewer's role. The
+    // inbox's archive (?archived=true) is no variant either: only the plain open list is kept.
+    if ((path.endsWith("/activity") || path === "/api/inbox") && url.search) return null;
     if (JSON_READS.some((pattern) => pattern.test(path))) return answerRead(event, DATA_CACHE);
     if (IMAGE_READS.some((pattern) => pattern.test(path))) return answerRead(event, IMAGE_CACHE);
     return null;
