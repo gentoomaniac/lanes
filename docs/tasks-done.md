@@ -491,3 +491,5 @@
 114. **Team-owned automation** (2026-12-17, LT-107/LT-109). Rules and clean-ups on team boards belong to the team, run without a person, act on their own board only; paused ones stay paused at the switch (needs_review). Migrations 00054, 00055.
 
 115. **Mail copies of notifications** (2026-12-17, LT-115). Confirmed address only, a delayed digest of unread notifications, one-click unsubscribe; access rechecked at send. Migrations 00059, 00060.
+
+116. **Link preview requested during its fetch** (2026-12-17, LT-120). Reruns after the fetch instead of being dropped; fixes a flaky test.
