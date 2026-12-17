@@ -17,6 +17,9 @@ interface DueRange {
   to: string;
 }
 
+const TITLE_FILTER_DEBOUNCE_MS = 300;
+const MAX_TITLE_FILTER_LENGTH = 200;
+
 const MAX_SHOWN_NOTE = "Only the first 500 cards are shown; narrow them down with the scope or by showing the cards assigned to you.";
 
 /** The cards of all boards the user is a member of as a table or a calendar. Needs the server, nothing of it is saved for offline reading. */
@@ -28,6 +31,9 @@ export function CardsPage() {
   const scope = params.get("scope") ?? "all";
   const isAssignedOnly = params.get("assigned") === "true";
   const isShowingDone = params.get("done") === "show";
+  const titleFilter = params.get("q") ?? "";
+  // What the field shows right now; the URL (and so the request) follows once typing pauses.
+  const [titleDraft, setTitleDraft] = useState(titleFilter);
 
   const { data: teams } = useLoad<Team[]>("/teams", []);
   const [cards, setCards] = useState<ViewCard[] | null>(null);
@@ -47,6 +53,12 @@ export function CardsPage() {
       { replace: true },
     );
 
+  useEffect(() => {
+    const timer = setTimeout(() => setParam("q", titleDraft.trim() || null), TITLE_FILTER_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- setParam is new on every render; only a changed draft restarts the timer
+  }, [titleDraft]);
+
   // The calendar asks for the days it shows; it reports them after its first render.
   const isWaitingForRange = view === "calendar" && range === null;
   const load = useCallback(async () => {
@@ -54,6 +66,7 @@ export function CardsPage() {
     const query = new URLSearchParams();
     if (scope !== "all") query.set("scope", scope);
     if (isAssignedOnly) query.set("assigned", "true");
+    if (titleFilter) query.set("q", titleFilter);
     if (!isShowingDone) query.set("done", "hide");
     if (view === "calendar" && range) {
       query.set("due_from", range.from);
@@ -69,7 +82,7 @@ export function CardsPage() {
     } catch (e) {
       if (isNewest()) setError(errorMessage(e));
     }
-  }, [scope, isAssignedOnly, isShowingDone, view, range, isWaitingForRange, isOffline, beginRequest]);
+  }, [scope, isAssignedOnly, isShowingDone, titleFilter, view, range, isWaitingForRange, isOffline, beginRequest]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -112,6 +125,14 @@ export function CardsPage() {
           <input type="checkbox" checked={isShowingDone} onChange={(event) => setParam("done", event.target.checked ? "show" : null)} />
           Show done cards
         </label>
+        <input
+          type="search"
+          aria-label="Filter by title"
+          placeholder="Filter by title"
+          maxLength={MAX_TITLE_FILTER_LENGTH}
+          value={titleDraft}
+          onChange={(event) => setTitleDraft(event.target.value)}
+        />
         <span className="spacer" />
         <ViewSwitch
           label="View"

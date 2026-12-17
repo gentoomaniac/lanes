@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -33,6 +34,9 @@ const (
 	scopePersonal   = "personal"
 	scopeTeamPrefix = "team:"
 )
+
+// maxWorkspaceTitleFilterRunes bounds the title filter (q) of the workspace cards.
+const maxWorkspaceTitleFilterRunes = 200
 
 type workspaceLabel struct {
 	Name  string `json:"name"`
@@ -115,6 +119,11 @@ func (s *Server) listWorkspaceCards(w http.ResponseWriter, r *http.Request, me *
 		where += " AND NOT " + cardIsDone("c", "l")
 	default:
 		return badRequest("done is show or hide")
+	}
+	if title := strings.TrimSpace(query.Get("q")); utf8.RuneCountInString(title) > maxWorkspaceTitleFilterRunes {
+		return badRequest(fmt.Sprintf("q is at most %d characters", maxWorkspaceTitleFilterRunes))
+	} else if title != "" {
+		addFilter(`c.title ILIKE '%' || ? || '%'`, escapeLike(title))
 	}
 	if dueFrom, err := optionalTime(query.Get("due_from")); err != nil {
 		return badRequest("due_from must be an RFC 3339 time")
