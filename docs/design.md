@@ -3602,6 +3602,303 @@ has none). The import runs no trigger (decision 1).
 
 Commits 1 and 2 are useful alone (the marker works without automation), so they can land first.
 
+### Follow-ups (planned)
+
+Decided by the user on 2026-12-17 (on the board), after 0.7.0 shipped. **Planned, not built**: the sections
+above still describe the code as it is; where a follow-up changes a sentence there, the build commit
+changes it (the list in C and the commit plan say which). Every claim about existing code names the file.
+
+The user's words: **2** "let the move specify it, default: bottom"; **4** confirmed; **6** "template boards
+should copy the rules otherwise they'd be incomplete templates"; **8** "make it server settings and set this
+as a default". Decision 4 needs no code, only this statement: **the actor of a run entry is `set_by`, and
+`set_by` is whoever saved the rule last** (`putListAutomation` upserts `set_by = me.ID`, and the actions of
+a rule can only be replaced as a whole, so there is no "last editor of one action"). With several rules
+(decision 8) it is the setter of that rule. `runListAutomation` (`pkg/api/list_automation_run.go`) already
+calls `recordActivity` with `ActorID: setBy`; nothing changes there.
+
+#### A. Position of a move and a copy (decision 2)
+
+- **Schema** (migration `00049_automation_placement.sql`): `list_automation_actions.placement text NULL
+  CHECK (placement IN ('top', 'bottom'))` and a table CHECK named `list_automation_actions_placement_check`,
+  `(kind IN ('move', 'copy')) = (placement IS NOT NULL)`, next to the kind CHECK of `00048` (which counts only the parameter columns, so the new column
+  stays out of its `num_nonnulls`). The migration adds the column, sets `'bottom'` on the existing move and
+  copy rows (what they do today), then adds the CHECK. Down drops the CHECK and the column. It is called
+  `placement`, not `position`: `position` already is the order of the actions in this table and the sort key
+  of every list and card in the code.
+- **API**: `automationAction` (`pkg/api/list_automation.go`) gains the field `placement`
+  (`json:"placement,omitempty" enum:"top,bottom"`) for move and copy. On `PUT` it may be left out and
+  means `bottom`; the answer and `GET` always carry it for move and copy. `automationParameter` stays the
+  map of the one *required* field; `hasOnly` gets the exception that move and copy may also carry
+  `placement` (on any other kind it is `400`, "action N: only move and copy take placement"; an unknown
+  value is `400`). `readListAutomation` and the run select the new column (both read with
+  `pgx.RowToStructByPos`, so the SELECT and the struct change together). The OpenAPI text is the struct tag.
+- **Run**: `moveCardInAutomation` calls `moveTo(..., index)` with `0` for top and `math.MaxInt32` for
+  bottom (`moveTo`, `pkg/api/position.go`, clamps the index; index 0 gives `siblings[0].position -
+  positionStep`, before the first open card). `copyCardTo` (`pkg/api/templates.go`) picks the position
+  itself with `nextPosition` (the end), so it takes the placement, and a new helper `firstPosition` next to
+  `nextPosition` (`coalesce(min(position), 0) - positionStep`, archived cards included like
+  `nextPosition`) serves "top". Its other caller, `copyTemplateCard`, passes bottom. The `card_moved` entry
+  and the run entry stay as they are: the step carries the action's fields, so `placement` is in its data.
+- **UI**: the row of a move or copy gets a second select "At the bottom / At the top" after the list select
+  (`ListAutomationDialog.tsx`, `listAutomationRequest.ts`, `AutomationAction` in `web/src/types.ts`); a new
+  row starts at bottom. `describeChange.ts` says "moved the card to the top of «Done»" only for top (older
+  entries have no `placement` and read as before).
+- **MCP**: unchanged (no rule tools).
+
+#### B. Server settings for the limits, and several rules per list (decision 8)
+
+**Which limits become settings.** Two keys of the `server_settings` table, defined in
+`pkg/api/setting_defs.go` (`scalarSettings` reads, validates and stores each; `readSetting` gives the
+default of its row, so a fresh database needs no seed):
+
+| Key | Default | Range | Replaces |
+|-----|---------|-------|----------|
+| `automation_actions_per_rule` | 10 | 1 to 50 | `budgets.Counts.AutomationActionsPerList` (removed; no test sets it) |
+| `automation_rules_per_list` | 1 | 1 to 10 | new |
+
+Each is a field of `serverSettings` and `settingsPatch` (`pkg/api/settings.go`), a row of `settingDefs`
+(`settingPlain`, so the audit log keeps old and new) and a `scalarSetting[int]` with `intBetween(key, 1, max)`
+and no sudo (the link preview settings are the model; they change nobody's access). They show on the General
+tab (`web/src/pages/GeneralTab.tsx`, `web/src/types.ts`) in a group "List automation". No environment
+variables: the user asked for settings with a default, and the default is a constant
+(`defaultAutomationRulesPerList`, `defaultAutomationActionsPerRule`, each with its maximum, as
+`defaultLinkPreviewCacheMB` in `pkg/api/link_previews.go`). `docs/configuration.md` gets a paragraph "List
+automation limits" after "Link previews" with both settings, defaults, ranges and what lowering does
+(below), in the commit that adds each key; it also says what a high setting costs: at the maxima (10 rules of
+50 actions) one card arrival runs roughly 500 to 1,500 statements under the board lock, which holds up every
+other change of that board meanwhile. The settings snapshot (`pkg/api/testdata/settings_snapshot.json`,
+`settings_snapshot_test.go`) and the `GET/PATCH /api/admin/settings` row of "API" in this file change with
+them, and "Content limits" stops listing 10 actions as a constant.
+
+**Copy actions stay fixed.** `AutomationCopiesPerList` (3) stays in `budgets.Counts` and holds **per list,
+all rules together**, which its name already says: it bounds the cards one arrival can make, and that bound
+must not grow with the number of rules. It is no setting: a copy writes a whole card, so the limit is about
+amplification (decision 12), and an admin's two numbers cannot raise it.
+
+**Lowering a setting.** The limits are checked **when a rule is saved**, never when it runs, so lowering
+them stops nothing that exists, and the run reads no setting. Saving a *new* rule in a list that already
+has `automation_rules_per_list` rules is `400`, and so is any save of a rule with more than
+`automation_actions_per_rule` actions (an editor trims an oversized rule before saving it again; deleting it
+always works). The message carries the number.
+
+**Several rules per list: data model** (migration `00050_automation_rules.sql`). Today `list_automations`
+has `list_id` as its primary key and `list_automation_actions.list_id` references it. After:
+
+```
+list_automations(id uuid pk DEFAULT gen_random_uuid(), list_id -> lists ON DELETE CASCADE,
+                 position integer NOT NULL, set_by, updated_at,
+                 UNIQUE (list_id, position) DEFERRABLE)   -- the order the rules run in
+list_automation_actions(id, rule_id -> list_automations(id) ON DELETE CASCADE, position, kind, ...,
+                 UNIQUE (rule_id, position))                                -- replaces list_id
+```
+
+The migration, in this order: add `list_automations.id` (filled by the default for the existing rows) and
+`position` (`DEFAULT 0`, then drop the default); add `list_automation_actions.rule_id`, fill it from the
+rule of the action's `list_id`, set it NOT NULL; drop the `list_id` column of the actions (this also drops
+its foreign key to `list_automations`, which has to go before the primary key it needs, and its
+`UNIQUE (list_id, position)`); drop the primary key of `list_automations` and make `id` the key; add the
+new foreign key and `UNIQUE (rule_id, position)`. **Existing data:** every list's one rule becomes the
+rule at position 0 with its actions, unchanged; nothing is lost and no behaviour changes. The unique is
+`DEFERRABLE` (initially immediate: checked at the end of each statement, so one `UPDATE` can permute the positions) so
+that reordering rules is one `UPDATE` setting all positions. Down keeps the **first rule by position** of
+each list (positions may have gaps, so not "position 0"), drops the others, restores `list_id` on the
+actions and recreates the old constraints under their old names (`list_automations_pkey` on `list_id`,
+`list_automation_actions_list_id_fkey`, `list_automation_actions_list_id_position_key`): lossy by design, like
+other Downs here; `TestMigrationsRollBackAndForward` compares the schema. A rule whose last action vanished
+through a cascade stays as an empty row, as today; it is not a rule (flags, `GET` and the run ignore it) and
+does not count against the limit; creating a rule in that list deletes the list's empty rules first.
+
+**API.** Rules get ids and routes of their own: one request changes one rule and one `set_by`, which keeps
+"whoever saved it last" true per rule (a `PUT` of the whole list would have to decide whose an unchanged
+rule is). The three routes of 0.7.0 are replaced:
+
+| Method & path | Notes |
+|---------------|-------|
+| `GET /api/lists/{id}/automations` | Viewer or more, readers `403`, as today. `{rules: [{id, set_by, paused, paused_reason?, actions}], limits: {rules, actions_per_rule, copies}}` in run order, empty rules left out; `limits` are the two settings and `AutomationCopiesPerList`, so the dialog can disable "Add rule" and "Add action" without a second request. `rules: []` instead of today's `404`. |
+| `POST /api/lists/{id}/automations` | Editors, `peopleOnly`. `{actions}`; creates a rule at the end of the list, the caller is `set_by`; `201` with the rule; `400` over the limits above or for an action (validated by `checkedAutomationActions`, which takes the limit as a parameter instead of reading `s.budgets`). |
+| `PUT /api/automations/{id}` | Editors, `peopleOnly`. `{actions}` replaces that rule's actions; the caller becomes its `set_by`. The rule is checked again under the board lock: gone is `404`. |
+| `DELETE /api/automations/{id}` | Editors; `204`. A rule that does not exist is `404` (`requireRoleFor` finds no row); the dialog treats a `404` on "Remove rule" as already removed. |
+| `PUT /api/lists/{id}/automations/order` | Editors. The list's empty rules (a cascade removed their last action; `GET` hides them, so the client cannot name them) are deleted first, as `POST` does; then `{rule_ids}` must be exactly the remaining rules (`400` otherwise); sets the positions in one statement. |
+
+All send `list.updated` for the list. A rule id is a new object kind for `requireRoleFor`
+(`pkg/api/permissions.go`: the map next to `kindList` holds one `SELECT board_id FROM ...` per kind; the new
+one is `SELECT l.board_id FROM list_automations a JOIN lists l ON l.id = a.list_id WHERE a.id = $1`). The
+save transaction is `inTxPlanned` with `Users` = the caller and the added people and `Boards` = the board,
+as `putListAutomation` has it; the count of rules and the list's copy actions (the other rules' plus this
+rule's, at most `AutomationCopiesPerList`) are read under the board lock. `pkg/api/openapi_operations.go`
+gets the descriptors (`openapi_internal_test.go` fails without them). The old routes are removed in the
+commit that moves the dialog over, not kept as aliases: the web app is the one client and the feature is
+a day old (open point below).
+
+**List flags in the board view** (`attachListAutomations`, `pkg/api/list_automation.go`): `has_automation`
+is true when any rule of the list has an action; `automation_paused` is true when **any** such rule is
+paused (the dialog says which). The query groups with `bool_or`.
+
+**Run order with several rules** (`runListAutomation`):
+
+- The rules run in `position` order, each as its own `set_by`: the setter check (`deactivated` or
+  `board_access_level < roleEditor`) is **per rule**, and a paused rule is skipped silently while the others
+  still run. One `automationCard` (the card as the steps left it) is shared by all rules of the run, so rule
+  2 sees what rule 1 did to labels, dates and the marker. Its `setBy` is reset to each rule's `set_by` before
+  that rule runs (`list_automation_run.go`, where `card` is built): it is the actor of the move, the person
+  of the member add and the `created_by` of a copy.
+- **Each rule that ran records its own `automation_ran` entry**, `ActorID` the `set_by` of that rule (the
+  entry says whose rights ran, decision 4), `rule_id` added to its data beside `list_id` and `steps`; old
+  entries have none and `describeChange.ts` does not need it. An arrival makes at most
+  `automation_rules_per_list` (at most 10) such entries. The `card_moved` entry of a move keeps
+  `automation_list_id` and the `set_by` of its rule as actor.
+- **A rule that moves or archives the card ends the run for the later rules**: they do not run and record
+  nothing. The test is the card's state, not the kind of action: `card.isArchived` or
+  `card.currentListID != in.listID` after a rule. A move that was skipped (its target is archived) leaves
+  the card where it is, so the next rule runs. This keeps "at most one move" simple and safe: each rule
+  holds at most one (`checkedAutomationActions`), and once one moved the card nothing of the list's other
+  rules runs, so "rule 1 moves, rule 2 moves again" or "rule 1 archives, rule 2 edits the archived card as
+  another setter" cannot happen. It is the in-rule "archive ends the run" extended one level.
+- Events are announced once after all rules (`card.announce`).
+- **Locks.** `automationUsersSQL` selects the `set_by` of **every rule of the list** and the `user_id` of every
+  action of them (`list_automations a LEFT JOIN list_automation_actions x ON x.rule_id = a.id WHERE
+  a.list_id = $1`); `automationPlan` locks them `FOR SHARE` and `requireSamePeople` compares the same query
+  under the locks, as now. The worst case is 10 rules of 50 people each, which the two maxima allow; with one
+  rule it is today's query.
+- **Copy allowance** (`takeCopyAllowance`): the pre-read counts the copy actions of **all rules of the list**
+  (`SELECT count(*) FROM list_automation_actions x JOIN list_automations a ON a.id = x.rule_id WHERE
+  a.list_id = $1 AND x.kind = 'copy'`), at most `AutomationCopiesPerList` by the save rule, and charges the sum
+  once with `s.cardCopyStarts.allow(userID, copies)`. `arrival.copiesAllowed` is shared by the run, and
+  `len(card.copies) >= card.copiesAllowed` already counts across steps, so it counts across rules because
+  `card` is shared. A rule that does not run leaves its copies charged but unmade: the accepted overcharge
+  of a card that never arrives.
+- **Work per trigger**: at most rules times actions small statements (10 times 50 at the maxima, 1 times 10 by
+  default), at most 3 copies, at most 10 run entries. Stored rows per board: at most `ListsPerBoard` times
+  that, which is why a template copy counts them (C).
+
+**UI.** `ListAutomationDialog.tsx` shows the list's rules one under the other, each with its "Set up by"
+line, its paused warning, its actions and its own "Save" and "Remove rule". "Add rule" (disabled at
+`limits.rules`, with the reason) appends an empty rule that is stored by its first Save (`POST`); up and
+down arrows per rule call the order route. The title stays "When a card is added to «list»", and a hint says
+that rules run top to bottom and that the rules after one that moves or archives the card do not run. The
+per-rule state (unsaved edits, the "changed by someone else" hint) keys on the rule id; a rule that appears
+or vanishes by a live update shows the hint and is not merged into the edits. "Add action" is disabled at
+`limits.actions_per_rule`. The bolt of the list header is unchanged. **MCP**: `has_automation` stays one
+flag (`pkg/mcp/boards.go`, `pkg/mcp/apitypes.go`), `docs/mcp.md` still says a list with it runs a rule, and
+there is no tool to read or save rules, so nothing else changes.
+
+#### C. Template boards copy their rules (decision 6)
+
+`copyTemplateBoard` (`pkg/api/templates.go`) copies the rules of the template's open lists as its last step,
+after `pointCopiedRefsToCopies`. It needs the old-to-new pairs `lists` and `labels` it already holds as
+`idPairs`; the cards have no part in it.
+
+- **Lock order.** Nothing new is locked. The copy runs in `createBoard`'s `inTxPlanned` (`pkg/api/boards.go`)
+  with the template in `plan.SharedBoards` (FOR SHARE) and the creator locked as the actor
+  (`txPlan.withActor`). Every route that changes a rule locks the template's board FOR UPDATE (as
+  `putListAutomation`), so the rules cannot change during the copy, and the new board and its rows are the
+  transaction's own. The inserted rows reference the creator (`set_by`, and `user_id` of a member action),
+  whom the transaction holds already, and the new lists and labels. A copy that named any other person
+  would need that person's row in the plan before the board (a foreign key takes `KEY SHARE` on the user,
+  see `pkg/api/tx_plan.go`), which is why it does not (see Members).
+- **Id mapping.** In the style of the other kinds (`copyRows`, `INSERT ... SELECT` over
+  `unnest($old::uuid[], $new::uuid[])`): the surviving actions are computed first, the rules are created for
+  them with new ids (`copyRows` returns the pairs, `rules`), and the actions join the `rules` pairs for
+  `rule_id`, the `lists` pairs for `target_list_id` and the `labels` pairs for `label_id`. A rule on an
+  archived list is not copied (the list has no pair), nor is an action whose target list is archived (no
+  pair; it would be skipped at every run). Labels are all copied, so label actions always map. The columns
+  copied are those of `list_automation_actions` including `placement`. A rule left
+  with no action is not created. Positions of rules and actions are kept, gaps included.
+- **`set_by`.** The person who made the board, `creatorID` (the `me.ID` that `insertBoard` passes). They are
+  the new board's **owner** (a personal board: `owner_user_id`, level 4 in `board_access_level`,
+  `pkg/db/migrations/00014_board_ownership.sql`) or **a member of the owning team** (`checkCreateBoard`
+  requires `teamRoleMember`; a team member is level 3, editor, in `board_access_level`). So the creator can
+  always edit the new board and the copied rules are never paused. **A bot as creator** (a bot may create a
+  team board from a template; `checkCreateBoard` only refuses a bot without a team) **gets no rules
+  copied**: a bot cannot save rules (decision 10), and a rule run by a bot would outlive its token.
+- **Members.** `copyTemplateBoard` copies no members (its doc comment; "Templates"): the new board has its
+  owner or its team and nobody else. A member action is therefore **kept only when it names the creator**
+  (a member of the new board by ownership or team) and **dropped for everybody else**, also for people who
+  are in the owning team too: finding them would need their rows in the lock plan, which is not worth it.
+  Dropped steps are not reported; the new board's dialog shows the rule without them.
+- **Paused rules.** "Paused" is not stored: `attachListAutomations` and `readListAutomation` derive it
+  from the setter's state, so there is nothing to carry. A rule whose setter lost their rights on the
+  template is copied and runs, because the new setter, the creator, has them. Default: that.
+- **No run during the copy.** The copy writes cards with its own `INSERT INTO cards ... SELECT` and never
+  calls `createCard`, `moveCard` or `runListAutomation`, and the rules are inserted after the cards.
+  `copyTemplateBoard` is already one of the named sites of the guard test
+  (`pkg/api/card_arrival_guard_internal_test.go`), which stays; a test makes a template whose rule would
+  mark every arriving card and checks that no card of the new board has the marker or a run entry.
+- **Budgets.** What a template copy writes is bounded by `requireTemplateFits` (`TemplateRows` 25,000). Rules
+  and actions of the open lists are rows too, up to 1,000 lists times 10 rules times 50 actions at the
+  maxima, so its row count adds them (one more CTE counting the rules and actions of the open lists) and its
+  message names them ("at most %d cards, checklists, items, labels on cards, automation rules and actions"),
+  and a template over the budget is `400` as now. The limits of decision 8 are **not** checked on a copy: they are
+  about saving, and the copy has what the template has (existing rules keep working after a lowering, and so
+  do their copies). The copies per list are at most 3, as in the template.
+- **Text that says "not copied"** and changes with it (and, in commits 2 and 3, the text that names the old
+  limits: "6. Activity" says "at most 10 steps", and "5. Work per trigger is bounded" names
+  `AutomationActionsPerList` and "one rule per list"): "Templates" in this file (the long bullet of the
+  copy, the sentence about the automations of the lists), the row "Board from a template" in "What counts as
+  added to the list", and decision 6. "Trello import" is unchanged: it has no rules to copy.
+
+#### D. Tests
+
+- **Placement**: migration (the CHECK: a move without placement, a label with placement and a bad value
+  are refused by the database; existing move and copy rows get `bottom`); API (omitted means bottom and
+  shows on `GET`; `400` for `placement` on a label action and for `middle`); run, a table over move and copy
+  times top and bottom (the card is first or last of the target list; an empty list; archived cards in
+  the list); `firstPosition` next to the test of `nextPosition`; the request building in
+  `listAutomationRequest.test.ts`.
+- **Settings**: `settings_test.go` and the snapshot for both keys (default, patch, range `400`, the audit
+  entry with old and new); a save over `automation_actions_per_rule` is `400`; lowering below an existing
+  rule leaves it running, refuses a re-save of the oversized rule and accepts deleting it and saving it
+  trimmed.
+- **Rules**: migration `00050` with data (a list with a rule becomes position 0, actions intact; then the
+  Down), `TestMigrationsRollBackAndForward`; routes (create up to the limit and `400` beyond it, after the
+  limit was raised and lowered; replace; delete; the order route with a wrong id set; `403` for reader,
+  viewer and bot on writes; the `list.updated` event; `rules: []` for a list without rules; 2 copies in
+  one rule and 2 in another is `400`); run (two rules run in order as two setters, with each entry's actor
+  and `rule_id`; rule 1 paused and rule 2 runs; rule 1 moves: rule 2 does not run and has no entry; rule 1
+  archives: same; rule 1's move skipped because the target is archived: rule 2 runs; the copy allowance
+  charges the sum over the rules once, also with a forced stale plan; a copy of rule 1 counts against the
+  same `copiesAllowed` as rule 2's); flags (`has_automation` and `automation_paused` with one of two
+  rules paused); a rule saved by another editor while the list receives a card (`errPlanStale` again,
+  with `-race`).
+- **Templates**: `TestBoardFromATemplateGetsNoAutomations` (`pkg/api/list_automation_paths_test.go`) turns
+  into its opposite: rules are copied with new ids, `set_by` is the creator (for a personal and a team
+  board), the target list and the label of an action are the new board's, an action to an archived list and
+  a rule on an archived list are not copied, a member action for another person is dropped and one for the
+  creator kept, a bot that creates a team board gets no rules, a rule without surviving actions is not
+  created, no rule ran during the copy, a template with too many rule rows is `400`, and a template whose
+  rules exceed the lowered settings still copies.
+- **Frontend**: unit tests of the request building for the new routes; the e2e step `automation.mjs`
+  (`web/e2e/steps/`) gets a second rule and the order arrows.
+
+#### E. Commit plan
+
+Atomic; each passes `make check` and carries its docs. The newest migration is `00048`.
+
+1. **Placement** (`00049_automation_placement.sql`): schema, API, run, `firstPosition`, the dialog's select,
+   the activity text, tests; "How it works" 4 and 8, decision 2.
+2. **Actions per rule as a server setting**: the key in `serverSettings`, `settingsPatch`, `settingDefs`,
+   `scalarSettings`, the General tab; `budgets.Counts.AutomationActionsPerList` removed and
+   `checkedAutomationActions` takes the limit read from the setting; snapshot, tests,
+   `docs/configuration.md`, "Content limits". The default 10 changes nothing visible.
+3. **Several rules per list, backend** (`00050_automation_rules.sql`): the rules setting, the new routes
+   (next to the old three, which now act on the first rule by position so the app keeps working), the flags,
+   the run order and its entries, the locks, the copy allowance over the rules, OpenAPI, the tests of B and D.
+   The dialog is untouched; with the default of one rule everything looks as before.
+4. **Dialog with several rules** and the removal of the three old routes with their descriptors and tests:
+   `ListAutomationDialog.tsx`, the request builder, `automation.css`, the e2e step; "Interface" here.
+5. **Template boards copy their rules**: `copyTemplateBoard`, `requireTemplateFits`, the flipped tests, the
+   "Templates" text, the "Board from a template" row and decision 6. It comes last so that it is written
+   once, against the final tables.
+
+Commits 1 and 2 are independent of each other; 3 needs 2 (the limit parameter of
+`checkedAutomationActions`), and 4 and 5 need 3. Each build commit edits the "How it works" text it changes and takes the
+"planned" mark off its part; when all five are in, this section is folded into the sections above.
+
+**Open points with their defaults** (for `QUESTIONS.md`): the old `/automation` routes are removed, not kept
+(the dialog is the only client); a template copy keeps only the creator's own member actions; a bot that
+creates a template board gets no rules; the maxima of the settings are 10 rules and 50 actions; copy
+actions stay 3 per list across all rules; the column and API field are called `placement`.
+
 ### Decisions
 
 The user's choices for the points that were open when the feature was planned; each took the default below
@@ -3609,17 +3906,25 @@ and may still be changed on the board.
 
 1. **Restoring a card from the archive** does not trigger (decision 1). Default: no. The alternative,
    "restore triggers", would make a rule that archives re-archive restored cards.
-2. **Move and copy go to the end of the target list.** Default: the end. A "top or bottom" choice per
-   action is a small addition if wanted.
+2. **Move and copy go to the end of the target list.** Default: the end. *Changed 2026-12-17 (user: "let
+   the move specify it, default: bottom"; planned):* each move and copy has a position, top or bottom,
+   default bottom; see "Follow-ups", A.
 3. **"N days from now"** keeps the time of day of the run, cut to the minute, in UTC like all dates in the API. Default: that;
    a fixed time or business days are out of scope.
 4. **The run entry's actor is the person whose rights ran** (`set_by`), not the person who moved the card.
-   Default: yes.
+   Default: yes. *Confirmed 2026-12-17.* `set_by` is whoever saved the rule last; with several rules it is
+   the setter of that rule.
 5. **A rule whose setter lost editing rights is paused silently** and the move goes on. Default: yes, shown
    in the list header and the dialog; no notification to the editors.
-6. **Rules are not copied with a template board.** Default: not copied; the marker is.
+6. **Rules are not copied with a template board.** Default: not copied; the marker is. *Changed
+   2026-12-17 (user: "template boards should copy the rules otherwise they'd be incomplete templates";
+   planned):* a template board's rules are copied, run as the person who makes the board, with the targets
+   mapped to the new board's lists and labels; actions that name other people are dropped; see "Follow-ups", C.
 7. **No MCP tools to save rules** in 0.7.0. Default: none, only the marker and a read flag.
 8. **One rule per list** (one trigger). Default: yes; it is also what "leave out everything else" asks for.
+   *Changed 2026-12-17 (user: "make it server settings and set this as a default"; planned):* rules per
+   list (default 1) and actions per rule (default 10) are admin server settings, so a list may hold
+   several rules, run in order; copy actions stay fixed at 3 per list; see "Follow-ups", B.
 9. **Copy semantics** are those of a template card copy (no members, dates, comments, attachments).
    Default: yes; a copy that keeps the due date and members is a later option.
 10. **Bots cannot save rules** (`PUT` is `403` for a bot account), so a rule always runs as a person.
