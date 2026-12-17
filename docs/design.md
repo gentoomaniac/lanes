@@ -3173,7 +3173,10 @@ is open, with the kinds chosen in the user settings. Built on the browser's Noti
 
 Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copies): build what
 "Notifications" and "Browser notifications" list as not built, Web Push first. This section is a
-plan: **nothing in it is built.** Every claim about code names the file it was read in.
+plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
+exists. Every claim about code names the file it was read in.
+
+**Built so far:** commit 1 (`pkg/webpush`).
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3361,7 +3364,7 @@ version), `created_at`, `last_success_at`, `failures int` (consecutive).
   most 4 KiB read, for the log line). TLS verification is the default and not configurable.
 - Only the VAPID header and the encrypted body go out; no cookie or user data.
 
-**Library or standard library.** Decision: **`pkg/webpush` on the standard library** (about 200 lines
+**Library or standard library (built, commit 1).** Decision: **`pkg/webpush` on the standard library** (about 200 lines
 and tests), not `github.com/SherClockHolmes/webpush-go`. Checked on 2026-12-17: the library is not
 archived, its last release is v1.4.0 (2025-01-02), the last commit April 2026, 461 stars; it needs
 `golang-jwt/jwt/v5` and `golang.org/x/crypto`. It is fine; the reasons against are ours: (1) the work is
