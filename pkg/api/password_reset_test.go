@@ -16,15 +16,25 @@ import (
 
 const resetLinkPrefix = "https://lanes.example.com/reset-password?token="
 
-// resetTokenIn returns the token of the reset link in a mail.
-func resetTokenIn(t *testing.T, message mailtest.Received) string {
+// findResetToken returns the token of the reset link in a mail, if it holds one.
+func findResetToken(t *testing.T, message mailtest.Received) (string, bool) {
 	t.Helper()
 	_, rest, found := strings.Cut(message.Text(t), resetLinkPrefix)
 	if !found {
-		t.Fatalf("no reset link in %q", message.Text(t))
+		return "", false
 	}
 	token, _, _ := strings.Cut(rest, "\n")
-	return strings.TrimSpace(token)
+	return strings.TrimSpace(token), true
+}
+
+// resetTokenIn returns the token of the reset link in a mail.
+func resetTokenIn(t *testing.T, message mailtest.Received) string {
+	t.Helper()
+	token, found := findResetToken(t, message)
+	if !found {
+		t.Fatalf("no reset link in %q", message.Text(t))
+	}
+	return token
 }
 
 // forgot asks for a reset mail as a logged-out visitor.
@@ -44,9 +54,8 @@ func (m mailEnv) requestResetToken(email string) string {
 	waitForState(m.t, "a reset mail", func() (bool, any) {
 		messages := m.smtp.Messages()
 		for _, message := range messages[before:] {
-			if _, rest, found := strings.Cut(message.Text(m.t), resetLinkPrefix); found {
-				token, _, _ = strings.Cut(rest, "\n")
-				token = strings.TrimSpace(token)
+			if found, ok := findResetToken(m.t, message); ok {
+				token = found
 				return true, nil
 			}
 		}
