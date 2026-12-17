@@ -55,14 +55,16 @@ deleted. A picture or icon over `link_preview_image_max_kb` (5120 KiB by default
 tab) is not stored; the preview then shows without it. The pictures belong to nobody's storage
 quota. One board gets at most 100 new fetches per hour.
 
-**List automation limits.** A list's automation ("Automation…" in the list menu) may have at most
-`automation_actions_per_rule` actions (default 10, 1 to 50; General tab of the server settings, no
-password confirmation). Of these at most 3 may be copies and one a move; those two are fixed. The limit
-is checked when a rule is saved, never when it runs: lowering it stops nothing that exists, but a rule
-that is longer than the new limit cannot be saved again until it is trimmed (removing it always works).
-A high value costs time: every card that arrives in the list runs all its actions inside one
-transaction that holds the board locked, so at 50 actions a single arrival can take several hundred
-statements during which nobody else changes that board.
+**List automation limits.** A list may have at most `automation_rules_per_list` rules (default 1,
+1 to 10), run top to bottom when a card is added to the list, and each rule at most
+`automation_actions_per_rule` actions (default 10, 1 to 50). Both are on the General tab of the server
+settings and need no password confirmation. A rule has at most one move, and the rules of a list have at
+most 3 copies together; those two are fixed. The limits are checked when a rule is saved, never when it
+runs: lowering one stops nothing that exists, but a new rule in a list that has enough rules is refused
+and so is saving a rule that is longer than the new limit again, until it is trimmed (removing a rule
+always works). A high value costs time: every card that arrives in the list runs all its rules inside
+one transaction that holds the board locked, so at the maxima (10 rules of 50 actions) a single arrival
+can take 500 to 1,500 statements, during which nobody else changes that board.
 
 The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the
 "Email" tab of the server settings (with a "Send test mail" button), and the stored values win.

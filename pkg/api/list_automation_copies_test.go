@@ -133,7 +133,8 @@ func TestAutomationMakesNoMoreCopiesThanWerePaidFor(t *testing.T) {
 	go func() { statuses <- f.editor.do("POST", "/api/lists/"+f.todo+"/cards", obj{"title": "Raced"}, nil) }()
 	waitForLockWaits(t, f.e, 1)
 	_, err := lock.Exec(t.Context(),
-		`INSERT INTO list_automation_actions (list_id, position, kind, target_list_id, placement) VALUES ($1, 1, 'copy', $2, 'bottom'), ($1, 2, 'copy', $2, 'bottom')`, f.todo, f.done)
+		`INSERT INTO list_automation_actions (rule_id, position, kind, target_list_id, placement)
+		 SELECT a.id, v.position, 'copy', $2, 'bottom' FROM list_automations a, (VALUES (1), (2)) AS v(position) WHERE a.list_id = $1`, f.todo, f.done)
 	if err != nil {
 		t.Fatal(err)
 	}

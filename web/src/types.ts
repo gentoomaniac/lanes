@@ -550,6 +550,8 @@ export interface ServerSettings {
   audit_retention_days: number;
   /** The most actions a list automation may have when it is saved. */
   automation_actions_per_rule: number;
+  /** The most rules a list's automation may have when a rule is added. */
+  automation_rules_per_list: number;
   smtp_host: string;
   smtp_port: number;
   smtp_tls: string;
