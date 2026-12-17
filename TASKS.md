@@ -11,7 +11,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    token and a scratch repo and project (a user task on the board); building waits for it.
 2. **SSO single logout and group claims** (LT-113; user 2026-12-17: build the design doc's "not
    built" items, except syncs to other services); then MCP resources, prompts and bot scopes
-   (LT-111). Removing the deprecated `set_by` (LT-117) waits for the release after 0.9.0.
+   (LT-111).
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
