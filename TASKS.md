@@ -11,7 +11,8 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    token and a scratch repo and project (a user task on the board); building waits for it.
 2. **Team-owned automation** (LT-107 comments, user decision 2026-12-17): on team boards, arrival
    rules and clean-ups belong to the team and keep running when their creator leaves; they act
-   only within the team's boards. Plan in progress.
+   only within the team's boards. Plan: "Team-owned automation" in docs/design.md "List
+   automation"; decisions with defaults on LT-109.
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
