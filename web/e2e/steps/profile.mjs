@@ -161,7 +161,10 @@ export const boardThemes = defineStep("board-themes", "board themes: a board's t
     );
   const boardThemePath = `/boards/${new URL(boardUrl).pathname.split("/")[2]}`;
   const EMBER_TOPBAR = "rgb(58, 33, 24)";
-  const boardBackgroundImage = () => page.$eval(".board-page", (el) => getComputedStyle(el).backgroundImage);
+  const boardBackgroundImage = async () => {
+    await page.waitForSelector(".board-page");
+    return page.$eval(".board-page", (el) => getComputedStyle(el).backgroundImage);
+  };
   const ownBoardBackground = await boardBackgroundImage();
   // Setting it through the API reaches the open board with the live refetch, no reload.
   await patchApi(boardThemePath, { color_theme: "ember" });
