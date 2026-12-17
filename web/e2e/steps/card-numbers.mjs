@@ -56,6 +56,9 @@ export const cardNumbers = defineStep(
     await page.keyboard.press("Enter");
     const draft = await page.$eval('textarea[aria-label="Description"]', (field) => field.value);
     check(draft === `Waits for #${slug}-3 `, `the editor shows the picked card as #${slug}-3: ${draft}`);
+    // The picker puts the caret behind the token in an animation frame; text typed before that lands in front of it.
+    // Its frame callback is queued first, so this one runs after it.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     await page.keyboard.type("and #hello");
     await page.waitForSelector(".card-token-picker .card-picker-empty");
     await page.keyboard.press("Escape"); // closes the picker; the text stays
