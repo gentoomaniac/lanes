@@ -21,7 +21,7 @@ var answerLoaders = []string{
 // `tx`: the handlers that change nothing, and the loaders that build on each other.
 var readOnlyCallers = []string{
 	"getCard", "getTeam", "getBoard", "getChatMessage", "listCardLinks", "listComments", "listChatMembers",
-	"archivedCards", "loadCardDetail", "loadComment", "loadBoardMember", "loadBoardTeam", "cardComments",
+	"archivedCards", "loadCardDetail", "loadComment", "loadBoardMember", "loadBoardTeam", "cardComments", "getInbox",
 }
 
 // TestMutationsAnswerFromTheirTransaction keeps the answer of a change inside the transaction

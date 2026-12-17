@@ -104,7 +104,7 @@ var doorRoutes = map[string]bool{
 // inbox never has, probed with a made-up id.
 var objectPrefixes = map[string]string{
 	"boards": "board", "lists": "list", "cards": "card", "comments": "comment", "checklists": "checklist",
-	"checklist-items": "item", "attachments": "attachment",
+	"checklist-items": "item", "attachments": "attachment", "inbox": "card",
 	"labels": "", "automations": "", "card-links": "", "link-types": "", "background-photos": "",
 }
 
@@ -113,6 +113,7 @@ var objectPrefixes = map[string]string{
 var unaddressedRoutes = map[string]bool{
 	"GET /api/boards": true, "POST /api/boards": true, "GET /api/boards/archived": true,
 	"GET /api/link-types": true, "POST /api/link-types": true,
+	"GET /api/inbox": true, "POST /api/inbox/cards": true,
 }
 
 // unrelatedPrefixes are the first path segments whose routes have nothing to do with an inbox:

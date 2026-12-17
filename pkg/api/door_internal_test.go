@@ -18,6 +18,7 @@ var doorFunctions = []string{
 	"createChecklistItem", "patchChecklistItem", "deleteChecklistItem",
 	"uploadAttachment", "downloadAttachment", "deleteAttachment",
 	"listCardActivity", "streamEvents",
+	"getInbox", "createInboxCard",
 }
 
 // doorChecks answer for the owner of an inbox; closedChecks are blind to inboxes.

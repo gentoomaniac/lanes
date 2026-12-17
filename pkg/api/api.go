@@ -327,6 +327,7 @@ func (s *Server) registerRoutes() {
 	s.registerLinkPreviewDismissalRoutes()
 	s.registerLinkPreviewAdminRoutes()
 	s.registerSearchRoutes()
+	s.registerInboxRoutes()
 	s.registerEventRoutes()
 	s.registerBoardAccessRoutes()
 	s.registerRefRoutes()
