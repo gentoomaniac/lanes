@@ -81,3 +81,27 @@ func TestCreateBoardHintsItsOwners(t *testing.T) {
 		t.Fatalf("a team board hints %v, want the team's members", got)
 	}
 }
+
+func TestTrelloImportHintsTheOwnersOfTheNewBoard(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada, bob, cy := e.register("ada"), e.register("bob"), e.register("cy")
+	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": bob.id, "role": "member"})
+	next := e.boardEventsListener()
+	export := trelloFixture(t, "board.json")
+
+	if status, _, _ := ada.importTrelloFile(export, nil); status != http.StatusCreated {
+		t.Fatalf("import: status %d", status)
+	}
+	if got := next.hintedUsers("overview.gain", 1); !got[ada.id] || len(got) != 1 {
+		t.Fatalf("an imported board hints %v, want only the importer", got)
+	}
+
+	if status, _, _ := ada.importTrelloFile(export, obj{"owner_team_id": team}); status != http.StatusCreated {
+		t.Fatalf("team import: status %d", status)
+	}
+	if got := next.hintedUsers("overview.gain", 2); !got[ada.id] || !got[bob.id] || got[cy.id] {
+		t.Fatalf("an imported team board hints %v, want the team's members", got)
+	}
+}

@@ -2,6 +2,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,6 +52,11 @@ type Server struct {
 	// workers joins the background goroutines at shutdown.
 	workers *workers
 	hub     *hub
+	// maxOverviewKnown is how many boards an overview stream follows; testOverviewTicks and
+	// testOverviewQueried are hooks of tests, see Options.
+	maxOverviewKnown    int
+	testOverviewTicks   func() <-chan time.Time
+	testOverviewQueried func(userID string)
 	// metrics are the Prometheus series served at /metrics, see metrics.go.
 	metrics    *metrics
 	statsCache statsCache
@@ -198,6 +204,15 @@ type Options struct {
 	// AfterLogoutCommit runs after a logout has committed and before its answer is built, so that
 	// a test can change the settings in between.
 	AfterLogoutCommit func()
+	// OverviewTicks replaces the timer that flushes an overview stream: it is called once for each
+	// stream and returns the channel whose values trigger its flushes, so that a test decides when
+	// they happen. Nil: a flush every overviewWindow.
+	OverviewTicks func() <-chan time.Time
+	// OverviewQueried is called with the user whenever an overview stream loads the boards its
+	// user knows, so that a test can count the queries. OverviewKnownCap is how many boards a
+	// stream follows (0: the default).
+	OverviewQueried  func(userID string)
+	OverviewKnownCap int
 }
 
 // NewWithOptions is New with the settings that only tests change.
@@ -289,6 +304,8 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	}
 	s.loginByUnknownEmail.maxKeys = lim.LoginUnknownEmailKeys
 	s.afterLogoutCommit = opts.AfterLogoutCommit
+	s.testOverviewTicks, s.testOverviewQueried = opts.OverviewTicks, opts.OverviewQueried
+	s.maxOverviewKnown = cmp.Or(opts.OverviewKnownCap, defaultMaxOverviewKnown)
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
 	s.push = newPushDeliverer(s, opts.PushForTests)
 	if !opts.NoWorkers || opts.PushForTests != nil {

@@ -728,6 +728,12 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		if updated, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
 			return err
 		}
+		if body.Visibility != nil && *body.Visibility != before.Visibility {
+			// Widened, the board joins the recent boards of those who visited it.
+			if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, overviewAudience{VisitedBoardID: boardID}); err != nil {
+				return err
+			}
+		}
 		if err := notify(r, tx, event{BoardID: boardID, Type: eventBoardUpdated}); err != nil {
 			return err
 		}

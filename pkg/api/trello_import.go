@@ -603,6 +603,9 @@ func (j *trelloImportJob) importBoard(ctx context.Context, board *importBoardSta
 		if err := unstageFiles(ctx, tx, j.id, files); err != nil { // the board owns the files now
 			return err
 		}
+		if err := emitOverviewHints(ctx, tx, eventOverviewGain, importedBoardAudience(j.userID, board.TeamID, plan.BoardMemberIDs)); err != nil {
+			return err
+		}
 		if board.TeamID != nil || len(plan.BoardMemberIDs) > 0 {
 			return sendChatEvent(ctx, tx, "", chatEvent{Type: eventChannelsChanged})
 		}

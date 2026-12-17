@@ -255,7 +255,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/notification-mail/unsubscribe?token=`, `POST /api/notification-mail/unsubscribe?token=` | no login, cookie or CSRF header (the token in the link of a mail is the only authority; not in the OpenAPI document): `GET` answers `303` to the app page `/unsubscribe?token=` and changes nothing; `POST` (the one-click `List-Unsubscribe=One-Click` of RFC 8058, or the page's button) turns that user's mail copies off → `200`, `400` for a token that is forged, of another version or for another address, `429` per client address (120 an hour), see "Web Push and mail copies" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
-| `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
+| `GET /api/me/events?board=&overview=` | the SSE stream of a tab: chat events and notifications and, with `board`, that board's change events and, with `overview=boards\|cards` (`400` for another value), `overview` frames that tell the home, team boards or cards page to refetch, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET /api/admin/link-previews/cache` | instance admins: `{entries, image_files, size_bytes}` of the link preview cache |
 | `POST /api/admin/link-previews/cache/cleanup` | `{action: unused\|images\|all}` (instance admins, password confirmed, audited as `link_previews.cleaned`): one batch of at most 500 entries, answers `{handled, is_done}`; the client repeats it until `is_done` and then reads the cache numbers again; see "Link previews" |
@@ -517,7 +517,8 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
 - **Receiving.** Each server process keeps one dedicated connection that `LISTEN`s on
   `board_events`, `chat_events`, `user_events` and `notification_events`, and fans events out in process to the open
   streams they are for (`hub`, which indexes them by board and by user, so an event touches only
-  its streams). A stream that falls 32 events behind is dropped, so a slow client cannot block
+  its streams; the overview streams are reached through an index of the boards they know and through
+  the user's own streams, see "Live board overview and cards page"). A stream that falls 32 events behind is dropped, so a slow client cannot block
   the others; a dropped stream sends nothing more, not even what was queued for it. Every frame
   must be written within 10s, or the stream ends: a reader that stopped reading cannot hold its
   handler (which also runs the session check). If the LISTEN connection breaks, all streams are
@@ -532,9 +533,12 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   review of the ownership change). The board needs at least the `reader` role (`401`/`404` as for the
   board itself, a malformed id is a `404`), checked before the stream starts. The old
   `GET /api/boards/{id}/events` and `GET /api/chat/events` are gone (there were no other clients).
-  Notifications go through this stream too (frames named `notification`).
+  Notifications go through this stream too (frames named `notification`). With `?overview=boards`
+  or `?overview=cards` the stream also follows an overview topic.
 - **Wire format.** `text/event-stream`; the first line `: connected` is sent once LISTEN is active,
-  then one frame per event, named after its kind: `event: board`, `event: chat` or `event: notification`, then
+  then one frame per event, named after its kind: `event: board`, `event: chat`, `event: notification` or
+  `event: overview` (`{"topic": "boards"|"cards"}` and nothing else, plus `"suspended": true` when the
+  user knows too many boards to follow), then
   `data: <payload>`. A `: ping` comment follows every 25s. Before each board event the server
   checks the subscriber's access to the board again; if it is gone the stream ends without
   sending it; the only frame the subscriber gets then is `event: access` with
@@ -584,7 +588,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
 ### Live board overview and cards page
 
 For LT-123 (user report 2026-12-17: the board overview does not update by itself, and the cards
-page presumably neither). Built so far: the hint a board creation sends (`overview.gain`). Before this, the home page (`HomePage`, `GET /api/boards`),
+page presumably neither). Built so far: the hints for the other ways to gain a board, the stream's `?overview=` topic with the hub, the flush and the frame. Before this, the home page (`HomePage`, `GET /api/boards`),
 the team boards page (`TeamBoardsPage`, the same answer) and the cards page (`CardsPage`,
 `GET /api/me/cards`) fetched when they opened and after the user's own changes. Live before: the
 board page (`?board=` on the tab's stream), the inbox (it follows its inbox board with
@@ -646,7 +650,8 @@ needed caps and an overflow check for the boards nobody knew. It was replaced by
   member added (that user), team added to a board (that team's members), ownership transfer
   (the new owner, or the new owner team's members; the old owner stays an editor and knows the
   board), board created (the creator, or the team's members for a team board), the admin
-  joining a board (the admin), a visibility change (the users who visited the board, from
+  joining a board (the admin), a Trello import (the importer or the team's members, and the people
+  mapped onto the board), a visibility change (the users who visited the board, from
   `board_visits`, since a widened board joins their recent row), a visit (the visitor: the row
   of a board they opened in another tab changed their recent boards; the write is already throttled to once
   a minute per board) and a user added to a team (that user, for the team's boards).

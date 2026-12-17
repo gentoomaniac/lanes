@@ -26,6 +26,9 @@ type subscriber struct {
 	// last looked, which lets the hub leave the events of other channels (typing) out of the queue.
 	readableChannels map[string]bool
 	readableMu       sync.Mutex
+	// overview is the state of the stream's overview topic, nil for a stream without one. The hub
+	// reads and writes it under h.mu.
+	overview *overviewState
 	// done is closed when the hub drops the stream: it fell behind, its user was revoked or the
 	// connection to Postgres was lost. Events still queued must not be sent after that.
 	done chan struct{}
@@ -76,6 +79,9 @@ type hub struct {
 	byOwner subscriberSets
 	// byBoard holds the streams that follow a board.
 	byBoard subscriberSets
+	// byKnown holds the overview streams by each board they know, so that a board's event finds
+	// them without looking at the others.
+	byKnown subscriberSets
 	count   int
 
 	// listening is closed once LISTEN is active for the first time, so that a stream is only
@@ -90,15 +96,18 @@ type hub struct {
 }
 
 func newHub() *hub {
-	return &hub{byOwner: make(subscriberSets), byBoard: make(subscriberSets), listening: make(chan struct{})}
+	return &hub{byOwner: make(subscriberSets), byBoard: make(subscriberSets), byKnown: make(subscriberSets), listening: make(chan struct{})}
 }
 
-// subscribe registers a stream for the user (opened with the token, if any) and the board (empty
-// for none), unless that is over one of the caps.
-func (h *hub) subscribe(userID, tokenID, boardID string) (*subscriber, error) {
+// subscribe registers a stream for the user (opened with the token, if any), the board (empty
+// for none) and the overview topic (overviewNone for none), unless that is over one of the caps.
+func (h *hub) subscribe(userID, tokenID, boardID string, topic overviewTopic) (*subscriber, error) {
 	sub := &subscriber{
 		userID: userID, tokenID: tokenID, boardID: boardID,
 		events: make(chan any, subscriberBuffer), done: make(chan struct{}),
+	}
+	if topic != overviewNone {
+		sub.overview = &overviewState{topic: topic}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -139,6 +148,7 @@ func (h *hub) remove(sub *subscriber) {
 	if sub.boardID != "" {
 		h.byBoard.remove(sub.boardID, sub)
 	}
+	h.unindexKnown(sub)
 	close(sub.done)
 }
 
@@ -181,8 +191,21 @@ func (h *hub) send(sub *subscriber, e any) {
 func (h *hub) publish(e event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if e.UserID != "" {
+		// A hint for one user: only their overview streams.
+		for sub := range h.byOwner[e.UserID] {
+			if sub.overview != nil {
+				sub.overview.mark(e)
+			}
+		}
+		return
+	}
 	for sub := range h.byBoard[e.BoardID] {
 		h.send(sub, e)
+	}
+	// The overview streams that know the board; the others never hear of it.
+	for sub := range h.byKnown[e.BoardID] {
+		sub.overview.mark(e)
 	}
 }
 

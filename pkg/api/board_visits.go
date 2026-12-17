@@ -50,7 +50,11 @@ func (s *Server) recordBoardVisit(ctx context.Context, me *user, boardID string)
 			 (SELECT user_id, board_id FROM board_visits WHERE user_id = $1
 			  ORDER BY visited_at DESC OFFSET $2 FOR UPDATE SKIP LOCKED)`,
 			me.ID, boardVisitsKept)
-		return err
+		if err != nil {
+			return err
+		}
+		// The recent boards of the visitor's other tabs changed; nobody else's did.
+		return emitOverviewHints(ctx, tx, eventOverviewGain, overviewAudience{UserIDs: []string{me.ID}})
 	})
 	if err != nil {
 		log.Warn().Err(err).Str("user", me.ID).Msg("recording a board visit failed")

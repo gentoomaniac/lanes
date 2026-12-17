@@ -108,6 +108,16 @@ func emitOverviewHints(ctx context.Context, tx pgx.Tx, typ eventType, who overvi
 	return err
 }
 
+// importedBoardAudience is who gets the board of a Trello import: its owner (the importer, or the
+// team's members) and the people the import mapped onto it as members.
+func importedBoardAudience(importerID string, teamID *string, memberIDs []string) overviewAudience {
+	who := overviewAudience{UserIDs: append([]string{importerID}, memberIDs...)}
+	if teamID != nil {
+		who.TeamID = *teamID
+	}
+	return who
+}
+
 func emptyAsNull(id string) any {
 	if id == "" {
 		return nil
