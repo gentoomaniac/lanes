@@ -19,10 +19,15 @@ function upsert(messages: ChatMessage[], message: ChatMessage, append: boolean):
 
 /** Messages of a channel, newest at the bottom; older ones load when scrolling up. */
 export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; onOpenThread: (message: ChatMessage) => void }) {
-  const { messages, hasMore, error, refresh, loadOlder, update, markRequest: markHistoryRequest } = useMessageHistory(`/chat/channels/${channel.id}/messages`);
-  const [members, setMembers] = useState<ChatMember[]>([]);
   // Events for one message can overlap; the answer to the older fetch must not replace the newer.
   const beginMessageRequest = useMemo(newestRequestPerKeyGuard, [channel.id]);
+  // A history page that was requested before a message was fetched on its own would replace
+  // that message with older data.
+  const { messages, hasMore, error, refresh, loadOlder, update, markRequest: markHistoryRequest } = useMessageHistory(
+    `/chat/channels/${channel.id}/messages`,
+    beginMessageRequest.since,
+  );
+  const [members, setMembers] = useState<ChatMember[]>([]);
   // The answer to a reaction is stale if the message or the whole history was fetched again since.
   const markMessageRequest = (messageId: string) => {
     const isMessageCurrent = beginMessageRequest.mark(messageId);

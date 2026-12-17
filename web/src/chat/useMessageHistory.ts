@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../api";
 import { newestRequestGuard } from "../newestRequest";
 import { withNewestPage, withOlderPage, type BackwardPages } from "../olderKept";
+import { keepChanged } from "./keepChanged";
 import type { ChatMessage, MessagePage } from "./types";
 
 /**
@@ -10,8 +11,12 @@ import type { ChatMessage, MessagePage } from "./types";
  * loaded, except after a resync: events were missed then, so older pages may hold messages that
  * were edited or deleted meanwhile, and only the newest page is taken. `messages` is null until
  * the first page is there.
+ *
+ * `watchMessages` notes the moment a fetch of the page begins and returns a function telling
+ * whether a message was fetched on its own since: such a message stays as it is when the page
+ * arrives, because its data is newer than the page's.
  */
-export function useMessageHistory(path: string) {
+export function useMessageHistory(path: string, watchMessages?: () => (id: string) => boolean) {
   const [history, setHistory] = useState<BackwardPages<ChatMessage> | null>(null);
   const [error, setError] = useState("");
   // Tells a load of older messages that the path switched meanwhile.
@@ -21,14 +26,20 @@ export function useMessageHistory(path: string) {
   // only the newest request may apply its answer.
   const beginRequest = useMemo(newestRequestGuard, []);
 
+  const watchMessagesRef = useRef(watchMessages);
+  watchMessagesRef.current = watchMessages;
+
   const refresh = useCallback(async (isResync = false) => {
     const isNewest = beginRequest();
+    const isMessageChanged = watchMessagesRef.current?.() ?? (() => false);
     try {
       const page = await api.get<MessagePage>(path);
       if (!isNewest()) return;
       setError("");
-      const newest = { items: page.messages, hasOlder: page.has_more };
-      setHistory((current) => (isResync ? newest : withNewestPage(current, newest)));
+      setHistory((current) => {
+        const newest = { items: keepChanged(page.messages, current?.items ?? [], isMessageChanged), hasOlder: page.has_more };
+        return isResync ? newest : withNewestPage(current, newest);
+      });
     } catch (problem) {
       if (isNewest()) setError(errorMessage(problem));
     }

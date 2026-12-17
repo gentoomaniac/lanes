@@ -2008,7 +2008,11 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
   scroll position is kept), `ThreadView` shows a message with its replies (both read their pages
   through `useMessageHistory`: a refetch keeps the older pages the user loaded, except after a
   resync, where events were missed and older pages may hold edited or deleted messages, so only
-  the newest page is kept; only the newest request applies its answer), `MessageItem` has
+  the newest page is kept; only the newest request applies its answer; `ChannelView` also
+  passes the per-message guard's `since`, so a message it fetched on its own (an event) after
+  the page was requested stays as it is instead of being replaced by the page's older copy,
+  `keepChanged`; the page's own request is not outdated by those fetches, so a resync still
+  catches missed events), `MessageItem` has
   reply, edit and delete (own messages), `MessageScroller` adds the day separators.
 - **Composer.** A contenteditable element, because a textarea cannot hold chips. `#` opens
   `CardPicker` (search through `/api/search`, so only cards of boards the user belongs to),

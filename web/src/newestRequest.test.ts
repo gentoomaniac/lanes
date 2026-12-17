@@ -49,3 +49,15 @@ test("a newer request outdates older ones of its key only", () => {
   assert.equal(secondOfA(), true);
   assert.equal(firstOfB(), true);
 });
+
+test("since tells per key whether a request began after it was noted", () => {
+  const begin = newestRequestPerKeyGuard();
+  begin("a");
+  const hasBegunSince = begin.since();
+  assert.equal(hasBegunSince("a"), false);
+  begin("b");
+  assert.equal(hasBegunSince("b"), true);
+  assert.equal(hasBegunSince("a"), false);
+  begin("a");
+  assert.equal(hasBegunSince("a"), true);
+});
