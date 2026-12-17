@@ -3,32 +3,18 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-The refactorings from the code-quality review (2026-12-16, user: "Start 1)"); the reviewers'
-reports with every location are in `~/.cache/trello-work/code-review/` (api-a-k.md, api-l-z.md,
-go-other.md, web.md). No visible change for users.
-
-1. **Shared helpers in the backend.** One "end all access" helper (password reset, sign out
-   everywhere); one user column list; one LIKE escaper; `pageLimit`/`parseID`/`userIDOf` used
-   everywhere; one `insertIdentity`; one settings table instead of six places per setting;
-   `isUniqueViolation`, deactivated/password checks and the session cookie read shared.
-2. **Test infrastructure.** One `newEnv(t, opts...)`; shared helpers (createList, createCard,
-   waitFor, mustExec, fixtures) in helpers_test.go; typed accessors for decoded JSON; consistent
-   test file names.
-3. **Web hooks and component splits.** `useAction` + `<FormError>`, `useLoad`,
-   `useRefreshOnEvent`, `patchBoard` in the board context; split BoardSettings, CardModal and the
-   board context (UI state apart from board data).
-4. **Split the e2e suite.** smoke.mjs into step modules with a shared context and step
-   filtering; outcome-based waits instead of fixed sleeps; scoped expected errors; one helper
-   module for smoke, ci-smoke and readme-shots.
-5. **Split long handlers and mixed files.** patchUser, deleteTeam, createBoard, patchCard,
-   login; oidc.go, link_previews.go, events.go and auth.go by concern; one pagination scheme
-   where the API allows it.
-6. **Card numbers and board slugs** (user, 2026-12-16: after the refactorings; part of 0.6.0,
-   no 0.5.1). Board slugs
-   (changeable, old ones stay aliases, found only by members), card numbers per board,
-   references made with the `#` completion in descriptions, comments and chat, numbers on the
-   card face, in search, routes and MCP. Plan: "Card numbers and board slugs" in docs/design.md.
-   Sol review: slug lookups, reference resolution and their access checks.
+1. **Release 0.6.0.** Version bump through a PR, tag v0.6.0, push to both remotes, then ask
+   the `puppet` session to deploy it. Waits for the user's OK (question on the board).
+2. **Flaky e2e steps.** `notifications` (waits for a read entry) and `reconnect` (waits for
+   the settings page) each timed out once in a full run and passed alone; logs in
+   `~/.cache/trello-work/merge-logs/*-flake-1.checks`. Outcome-based waits, no load runs.
+3. **Follow-ups from the refactoring reviews** (board card "Follow-ups from the refactoring
+   reviews").
+4. **List automation: "when a card is added to this list"** (user, 2026-12-17; 0.7.0). Actions:
+   move, copy, labels, members, due date, archive, and an emoji marker that linked cards show.
+   Nothing else from Trello's automation (user: "leave out everything else"). The plan gets a
+   Sol or Opus review before work starts.
+5. **Release 0.7.0** after the list automation.
 
 ## Later
 
@@ -41,4 +27,5 @@ go-other.md, web.md). No visible change for users.
   labels, due dates and descriptions over the GraphQL API, outbound only; members and comments
   stay internal; mirroring a non-public board asks for confirmation. Later: issues and comments
   back from GitHub. Same sync engine as linked Trello boards.
-- Personal inbox, automation rules
+- **Personal inbox** (first feature list, 2026-12-14): a private place for quick ideas, mails
+  or links as cards, moved onto a board later. Not planned; ask the user whether and how first.
