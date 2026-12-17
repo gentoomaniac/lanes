@@ -13,10 +13,11 @@ import (
 // Running the automation of a list: see "List automation" in docs/design.md, which also says why
 // every check here is made again at run time.
 
-// automationUsersSQL selects the people a rule involves: whose rights it runs with and whom it
-// adds to cards. A transaction that may run the rule locks them, see automationPlan.
+// automationUsersSQL selects the people the rules of a list involve: whose rights they run with
+// and whom they add to cards. A transaction that may run the rule locks them, see automationPlan.
 const automationUsersSQL = `SELECT set_by::text FROM list_automations WHERE list_id = $1
-	UNION SELECT user_id::text FROM list_automation_actions WHERE list_id = $1 AND user_id IS NOT NULL`
+	UNION SELECT x.user_id::text FROM list_automation_actions x JOIN list_automations a ON a.id = x.rule_id
+	WHERE a.list_id = $1 AND x.user_id IS NOT NULL`
 
 // Why a step was skipped, as the run entry records it.
 const (
@@ -78,78 +79,102 @@ func (s *Server) automationPlan(ctx context.Context, boardID, listID string) (pl
 
 // takeCopyAllowance charges the user's hourly allowance of cards made from copies for the
 // copies a card that arrives in the list is likely to make, and says how many copies the arrival
-// may make: the rule's copy actions, or none when the allowance is used up. It is taken once,
-// before the transaction: the transaction's plan and callback can run again. A charge for a card
-// that then does not arrive (it moved or was archived meanwhile, the owner of the rule lost
-// their rights) is not given back; it is only against the user's own allowance.
+// may make: the copy actions of all the list's rules, or none when the allowance is used up. It
+// is taken once, before the transaction: the transaction's plan and callback can run again. A
+// charge for a card that then does not arrive (it moved or was archived meanwhile, the owner of
+// a rule lost their rights) is not given back; it is only against the user's own allowance. The
+// copies of rules that are paused are counted too, which charges conservatively: whether a rule
+// runs is only known under the lock.
 func (s *Server) takeCopyAllowance(ctx context.Context, userID, listID string) (copiesAllowed int, err error) {
 	var copies int
-	err = s.db.QueryRow(ctx, `SELECT count(*) FROM list_automation_actions WHERE list_id = $1 AND kind = $2`, listID, automationCopy).Scan(&copies)
+	err = s.db.QueryRow(ctx,
+		`SELECT count(*) FROM list_automation_actions x JOIN list_automations a ON a.id = x.rule_id
+		 WHERE a.list_id = $1 AND x.kind = $2`, listID, automationCopy).Scan(&copies)
 	if err != nil || copies == 0 || !s.cardCopyStarts.allow(userID, copies) {
 		return 0, err
 	}
 	return copies, nil
 }
 
-// runListAutomation runs the rule of the list the card arrived in, as part of the transaction of
-// the change that brought it, so that all of it commits or none. The rule runs with the rights
-// of the person who saved it: a rule whose owner is deactivated or no editor any more is
-// skipped, and the request goes on; so is a card that is archived or a template. Actions that
-// cannot run (a list was archived, a member left, a budget is full) are skipped one by one and
-// recorded as such. The actions never call the handlers of the arrival, so nothing they do
-// triggers a rule.
+// runListAutomation runs the rules of the list the card arrived in, in their order, as part of
+// the transaction of the change that brought it, so that all of it commits or none. Each rule
+// runs with the rights of the person who saved it: a rule whose owner is deactivated or no editor
+// any more is skipped, and the other rules and the request go on; so is a card that is archived or
+// a template. A rule that moves or archives the card ends the run: the rules after it do not run.
+// Actions that cannot run (a list was archived, a member left, a budget is full) are skipped one
+// by one and recorded as such. The actions never call the handlers of the arrival, so nothing
+// they do triggers a rule.
 //
-// The caller holds the board and the people of the rule locked (automationPlan).
+// The caller holds the board and the people of the rules locked (automationPlan).
 func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (automationRun, error) {
-	var setBy string
-	var isSetterPaused bool
-	err := tx.QueryRow(ctx,
-		`SELECT a.set_by, u.deactivated OR board_access_level($2, a.set_by) < $3
-		 FROM list_automations a JOIN users u ON u.id = a.set_by WHERE a.list_id = $1`,
-		in.listID, in.boardID, int(roleEditor)).Scan(&setBy, &isSetterPaused)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return automationRun{}, nil
-	}
+	rows, err := tx.Query(ctx,
+		`SELECT a.id, a.set_by, u.deactivated OR board_access_level($2, a.set_by) < $3
+		 FROM list_automations a JOIN users u ON u.id = a.set_by WHERE a.list_id = $1 ORDER BY a.position`,
+		in.listID, in.boardID, int(roleEditor))
 	if err != nil {
+		return automationRun{}, err
+	}
+	type ruleToRun struct {
+		id, setBy string
+		isPaused  bool
+	}
+	rules, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (rule ruleToRun, err error) {
+		err = row.Scan(&rule.id, &rule.setBy, &rule.isPaused)
+		return rule, err
+	})
+	if err != nil || len(rules) == 0 {
 		return automationRun{}, err
 	}
 	var isWork bool
 	if err := tx.QueryRow(ctx, `SELECT NOT archived AND NOT is_template FROM cards WHERE id = $1`, in.cardID).Scan(&isWork); err != nil {
 		return automationRun{}, err
 	}
-	if isSetterPaused || !isWork {
+	if !isWork {
 		return automationRun{}, nil
 	}
-	rows, err := tx.Query(ctx,
-		`SELECT kind, target_list_id, label_id, user_id, days, marker, placement
-		 FROM list_automation_actions WHERE list_id = $1 ORDER BY position`, in.listID)
+	ruleIDs := make([]string, len(rules))
+	for i, rule := range rules {
+		ruleIDs[i] = rule.id
+	}
+	actionsOf, err := readAutomationActions(ctx, tx, ruleIDs)
 	if err != nil {
 		return automationRun{}, err
 	}
-	actions, err := pgx.CollectRows(rows, pgx.RowToStructByPos[automationAction])
-	if err != nil || len(actions) == 0 {
-		return automationRun{}, err
-	}
 
-	card := automationCard{arrival: in, setBy: setBy, currentListID: in.listID}
-	steps := make([]automationStep, len(actions))
-	for i, action := range actions {
-		steps[i].automationAction = action
-		if card.isArchived {
-			steps[i].Skipped = skippedCardArchived
+	// One card for all rules: a rule sees what the ones before it did.
+	card := automationCard{arrival: in, currentListID: in.listID}
+	isRan := false
+	for _, rule := range rules {
+		actions := actionsOf[rule.id]
+		if rule.isPaused || len(actions) == 0 {
 			continue
 		}
-		if err := s.runAutomationAction(ctx, tx, &card, &steps[i]); err != nil {
+		card.setBy = rule.setBy
+		steps := make([]automationStep, len(actions))
+		for i, action := range actions {
+			steps[i].automationAction = action
+			if card.isArchived {
+				steps[i].Skipped = skippedCardArchived
+				continue
+			}
+			if err := s.runAutomationAction(ctx, tx, &card, &steps[i]); err != nil {
+				return automationRun{}, err
+			}
+		}
+		isRan = true
+		err = recordActivity(ctx, tx, activityEntry{
+			BoardID: &in.boardID, CardID: &in.cardID, ActorID: rule.setBy, Kind: activityAutomationRan,
+			Data: map[string]any{"list_id": in.listID, "rule_id": rule.id, "steps": steps},
+		})
+		if err != nil {
 			return automationRun{}, err
 		}
+		if card.isArchived || card.currentListID != in.listID {
+			break
+		}
 	}
-
-	err = recordActivity(ctx, tx, activityEntry{
-		BoardID: &in.boardID, CardID: &in.cardID, ActorID: setBy, Kind: activityAutomationRan,
-		Data: map[string]any{"list_id": in.listID, "steps": steps},
-	})
-	if err != nil {
-		return automationRun{}, err
+	if !isRan {
+		return automationRun{}, nil
 	}
 	if err := card.announce(ctx, tx); err != nil {
 		return automationRun{}, err
@@ -160,8 +185,9 @@ func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (
 // automationCard is the card a run works on as the earlier steps left it.
 type automationCard struct {
 	arrival
+	// setBy is the person whose rights the rule that runs now has; each rule sets it.
 	setBy string
-	// currentListID is the list the card is in now; listID (the arrival's) is the list of the rule.
+	// currentListID is the list the card is in now; listID (the arrival's) is the list of the rules.
 	currentListID string
 	isArchived    bool
 	copies        []copiedCard

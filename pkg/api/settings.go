@@ -24,6 +24,7 @@ const (
 	settingLinkPreviewImageMaxKB = "link_preview_image_max_kb"
 
 	settingAutomationActionsPerRule = "automation_actions_per_rule"
+	settingAutomationRulesPerList   = "automation_rules_per_list"
 )
 
 // serverSettings is what GET/PATCH /api/admin/settings answer. A new setting is a field here and
@@ -48,6 +49,8 @@ type serverSettings struct {
 	// AutomationActionsPerRule is the most actions a list automation may have when it is saved;
 	// rules saved earlier keep running, see "List automation" in docs/design.md.
 	AutomationActionsPerRule int `json:"automation_actions_per_rule"`
+	// AutomationRulesPerList is the most rules a list may have when a rule is added.
+	AutomationRulesPerList int `json:"automation_rules_per_list"`
 	// DefaultColorTheme is the colour theme of everybody who picked none; empty is Lanes.
 	DefaultColorTheme string `json:"default_color_theme"`
 	// AuditRetentionDays is how long the audit log keeps its rows; 0 keeps them for ever.
@@ -168,6 +171,7 @@ type settingsPatch struct {
 	AuditRetentionDays    *int    `json:"audit_retention_days"`
 
 	AutomationActionsPerRule *int `json:"automation_actions_per_rule"`
+	AutomationRulesPerList   *int `json:"automation_rules_per_list"`
 	mailPatch
 	oidcPatch
 	googlePatch

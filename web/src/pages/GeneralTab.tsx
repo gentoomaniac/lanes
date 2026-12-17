@@ -92,6 +92,14 @@ export function GeneralTab() {
       <p className="hint">Older entries are deleted every hour. Changing this needs your password again.</p>
       <h2>List automation</h2>
       <MegabytesForm
+        label="Rules per list (1 to 10)"
+        min={1}
+        max={10}
+        key={settings.automation_rules_per_list}
+        megabytes={settings.automation_rules_per_list}
+        onSave={(rules) => save({ automation_rules_per_list: rules })}
+      />
+      <MegabytesForm
         label="Actions per rule (1 to 50)"
         min={1}
         max={50}
@@ -99,7 +107,7 @@ export function GeneralTab() {
         megabytes={settings.automation_actions_per_rule}
         onSave={(actions) => save({ automation_actions_per_rule: actions })}
       />
-      <p className="hint">The most actions a rule may have when it is saved. Rules that are longer keep running; they have to be trimmed to be saved again.</p>
+      <p className="hint">What a list's automation may have when it is saved. Rules over a lowered limit keep running; a rule that is too long has to be trimmed to be saved again.</p>
       <h2>Integrations</h2>
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       <FormError message={error} />

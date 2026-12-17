@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -36,6 +35,9 @@ const (
 	// The setting automation_actions_per_rule: its default and its largest value.
 	defaultAutomationActionsPerRule = 10
 	maxAutomationActionsPerRule     = 50
+	// The same for automation_rules_per_list.
+	defaultAutomationRulesPerList = 1
+	maxAutomationRulesPerList     = 10
 )
 
 // Where a move or copy puts the card in the target list.
@@ -80,7 +82,9 @@ type automationSetter struct {
 	Bot         bool    `json:"bot"`
 }
 
-type listAutomation struct {
+// automationRule is one rule of a list: its actions and whose rights they run with.
+type automationRule struct {
+	ID     string           `json:"id"`
 	SetBy  automationSetter `json:"set_by"`
 	Paused bool             `json:"paused" doc:"The rule does not run: its owner is deactivated or can no longer edit the board. Saving it again makes the caller its owner."`
 	// PausedReason is only given to editors; everybody else sees the paused flag.
@@ -88,14 +92,26 @@ type listAutomation struct {
 	Actions      []automationAction `json:"actions"`
 }
 
-type putListAutomationRequest struct {
-	Actions []automationAction `json:"actions" doc:"The rule's actions in the order they run: at least one, at most the server setting automation_actions_per_rule (10 by default), at most one move and 3 copies."`
+// automationLimits are what the dialog needs to know to offer only what can be saved.
+type automationLimits struct {
+	Rules          int `json:"rules" doc:"The most rules a list may have (the server setting automation_rules_per_list)."`
+	ActionsPerRule int `json:"actions_per_rule" doc:"The most actions a rule may have when it is saved (the server setting automation_actions_per_rule)."`
+	Copies         int `json:"copies" doc:"The most copy actions the rules of a list may have together."`
 }
 
-func (s *Server) registerListAutomationRoutes() {
-	s.routeAuthed("GET /api/lists/{id}/automation", s.getListAutomation)
-	s.routeAuthed("PUT /api/lists/{id}/automation", peopleOnly(s.putListAutomation))
-	s.routeAuthed("DELETE /api/lists/{id}/automation", s.deleteListAutomation)
+// listAutomations are the rules of a list in the order they run, without the rules that have no
+// actions left.
+type listAutomations struct {
+	Rules  []automationRule `json:"rules"`
+	Limits automationLimits `json:"limits"`
+}
+
+type saveAutomationRequest struct {
+	Actions []automationAction `json:"actions" doc:"The rule's actions in the order they run: at least one, at most the server setting automation_actions_per_rule (10 by default), at most one move, and at most 3 copies in all rules of the list together."`
+}
+
+type automationOrderRequest struct {
+	RuleIDs []string `json:"rule_ids" doc:"The ids of all rules of the list in the order they are to run."`
 }
 
 // attachListAutomations sets the automation flags of the lists, which all belong to one board.
@@ -106,9 +122,10 @@ func attachListAutomations(ctx context.Context, db querier, lists []list) error 
 		listIDs[i] = l.ID
 	}
 	rows, err := db.Query(ctx,
-		`SELECT a.list_id, u.deactivated OR board_access_level(l.board_id, a.set_by) < $2
+		`SELECT a.list_id, bool_or(u.deactivated OR board_access_level(l.board_id, a.set_by) < $2)
 		 FROM list_automations a JOIN lists l ON l.id = a.list_id JOIN users u ON u.id = a.set_by
-		 WHERE a.list_id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM list_automation_actions x WHERE x.list_id = a.list_id)`,
+		 WHERE a.list_id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM list_automation_actions x WHERE x.rule_id = a.id)
+		 GROUP BY a.list_id`,
 		listIDs, int(roleEditor))
 	if err != nil {
 		return err
@@ -134,168 +151,78 @@ func attachListAutomations(ctx context.Context, db querier, lists []list) error 
 	return nil
 }
 
-// readListAutomation returns the list's rule, 404 when it has none.
-func readListAutomation(ctx context.Context, db querier, boardID, listID string) (listAutomation, error) {
-	var rule listAutomation
-	var isDeactivated bool
-	err := db.QueryRow(ctx,
-		`SELECT u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, u.deactivated
-		 FROM list_automations a JOIN users u ON u.id = a.set_by WHERE a.list_id = $1`, listID).
-		Scan(&rule.SetBy.ID, &rule.SetBy.Name, &rule.SetBy.AvatarColor, &rule.SetBy.AvatarURL, &rule.SetBy.Bot, &isDeactivated)
-	if err != nil {
-		return listAutomation{}, err
-	}
+// readAutomationRules returns the rules of the list in the order they run, leaving out those
+// without actions: they are no rules.
+func readAutomationRules(ctx context.Context, db querier, boardID, listID string) ([]automationRule, error) {
 	rows, err := db.Query(ctx,
-		`SELECT kind, target_list_id, label_id, user_id, days, marker, placement
-		 FROM list_automation_actions WHERE list_id = $1 ORDER BY position`, listID)
+		`SELECT a.id, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, u.deactivated, board_access_level($2, a.set_by) < $3
+		 FROM list_automations a JOIN users u ON u.id = a.set_by
+		 WHERE a.list_id = $1 AND EXISTS (SELECT 1 FROM list_automation_actions x WHERE x.rule_id = a.id)
+		 ORDER BY a.position`, listID, boardID, int(roleEditor))
 	if err != nil {
-		return listAutomation{}, err
+		return nil, err
 	}
-	if rule.Actions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[automationAction]); err != nil {
-		return listAutomation{}, err
-	}
-	if len(rule.Actions) == 0 {
-		return listAutomation{}, errNotFound
-	}
-	setterRole, err := boardRoleOf(ctx, db, rule.SetBy.ID, boardID)
-	if err != nil {
-		return listAutomation{}, err
-	}
-	switch {
-	case isDeactivated:
-		rule.Paused, rule.PausedReason = true, "inactive"
-	case setterRole < roleEditor:
-		rule.Paused, rule.PausedReason = true, "not_editor"
-	}
-	return rule, nil
-}
-
-// withoutPausedReason keeps what only editors may know out of the rule.
-func (rule listAutomation) withoutPausedReason() listAutomation {
-	rule.PausedReason = ""
-	return rule
-}
-
-func (s *Server) getListAutomation(w http.ResponseWriter, r *http.Request, me *user) error {
-	listID, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
-	// The rule names people, so readers of a public board do not get it.
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleViewer)
-	if err != nil {
-		return err
-	}
-	rule, err := readListAutomation(r.Context(), s.db, boardID, listID)
-	if err != nil {
-		return err
-	}
-	role, err := boardRoleOf(r.Context(), s.db, me.ID, boardID)
-	if err != nil {
-		return err
-	}
-	if role < roleEditor {
-		rule = rule.withoutPausedReason()
-	}
-	writeJSON(w, http.StatusOK, rule)
-	return nil
-}
-
-func (s *Server) putListAutomation(w http.ResponseWriter, r *http.Request, me *user) error {
-	listID, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleEditor)
-	if err != nil {
-		return err
-	}
-	var body putListAutomationRequest
-	if err := readJSON(r, &body); err != nil {
-		return err
-	}
-	actionsPerRule, err := readSetting[int](r.Context(), s, s.db, settingAutomationActionsPerRule)
-	if err != nil {
-		return err
-	}
-	actions, err := s.checkedAutomationActions(body.Actions, actionsPerRule)
-	if err != nil {
-		return err
-	}
-	// The added people are locked like the target of addCardMember: the insert and the retired
-	// bot check need the row stable.
-	users := rowLocks{}
-	for _, action := range actions {
-		if action.UserID != nil {
-			users.raise(*action.UserID, lockShare)
-		}
-	}
-	var saved listAutomation
-	err = s.inTxPlanned(r.Context(), txPlan{Users: users, Boards: []string{boardID}}, func(tx pgx.Tx) error {
-		var isListThere bool
-		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM lists WHERE id = $1)`, listID).Scan(&isListThere); err != nil {
-			return err
-		}
-		if !isListThere {
-			return errNotFound
-		}
-		for i, action := range actions {
-			if err := requireAutomationTarget(r.Context(), tx, boardID, listID, i, action); err != nil {
-				return err
-			}
-		}
-		_, err := tx.Exec(r.Context(),
-			`INSERT INTO list_automations (list_id, set_by) VALUES ($1, $2)
-			 ON CONFLICT (list_id) DO UPDATE SET set_by = excluded.set_by, updated_at = now()`, listID, me.ID)
+	defer rows.Close()
+	rules := []automationRule{}
+	ruleIDs := []string{}
+	for rows.Next() {
+		var rule automationRule
+		var isDeactivated, isNotEditor bool
+		err := rows.Scan(&rule.ID, &rule.SetBy.ID, &rule.SetBy.Name, &rule.SetBy.AvatarColor, &rule.SetBy.AvatarURL, &rule.SetBy.Bot, &isDeactivated, &isNotEditor)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if _, err := tx.Exec(r.Context(), `DELETE FROM list_automation_actions WHERE list_id = $1`, listID); err != nil {
-			return err
+		switch {
+		case isDeactivated:
+			rule.Paused, rule.PausedReason = true, "inactive"
+		case isNotEditor:
+			rule.Paused, rule.PausedReason = true, "not_editor"
 		}
-		for position, action := range actions {
-			_, err := tx.Exec(r.Context(),
-				`INSERT INTO list_automation_actions (list_id, position, kind, target_list_id, label_id, user_id, days, marker, placement)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-				listID, position, action.Kind, action.ListID, action.LabelID, action.UserID, action.Days, action.Marker, action.Placement)
-			if err != nil {
-				return err
-			}
-		}
-		if err := notify(r, tx, event{BoardID: boardID, Type: eventListUpdated, ListID: listID}); err != nil {
-			return err
-		}
-		saved, err = readListAutomation(r.Context(), tx, boardID, listID)
-		return err
-	})
-	if err != nil {
-		return err
+		rules = append(rules, rule)
+		ruleIDs = append(ruleIDs, rule.ID)
 	}
-	writeJSON(w, http.StatusOK, saved)
-	return nil
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	actions, err := readAutomationActions(ctx, db, ruleIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rules {
+		rules[i].Actions = actions[rules[i].ID]
+	}
+	return rules, nil
 }
 
-func (s *Server) deleteListAutomation(w http.ResponseWriter, r *http.Request, me *user) error {
-	listID, err := pathID(r, "id")
+// readAutomationActions returns the actions of the rules in the order they run, by rule id.
+func readAutomationActions(ctx context.Context, db querier, ruleIDs []string) (map[string][]automationAction, error) {
+	rows, err := db.Query(ctx,
+		`SELECT rule_id, kind, target_list_id, label_id, user_id, days, marker, placement
+		 FROM list_automation_actions WHERE rule_id = ANY($1::uuid[]) ORDER BY rule_id, position`, ruleIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleEditor)
-	if err != nil {
-		return err
-	}
-	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(r.Context(), `DELETE FROM list_automations WHERE list_id = $1`, listID)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
+	defer rows.Close()
+	actions := map[string][]automationAction{}
+	for rows.Next() {
+		var ruleID string
+		var a automationAction
+		if err := rows.Scan(&ruleID, &a.Kind, &a.ListID, &a.LabelID, &a.UserID, &a.Days, &a.Marker, &a.Placement); err != nil {
+			return nil, err
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: eventListUpdated, ListID: listID})
-	})
-	if err != nil {
-		return err
+		actions[ruleID] = append(actions[ruleID], a)
 	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	return actions, rows.Err()
+}
+
+// readAutomationLimits reads the two settings and adds the fixed number of copies.
+func (s *Server) readAutomationLimits(ctx context.Context, q querier) (automationLimits, error) {
+	rules, err := readSetting[int](ctx, s, q, settingAutomationRulesPerList)
+	if err != nil {
+		return automationLimits{}, err
+	}
+	actionsPerRule, err := readSetting[int](ctx, s, q, settingAutomationActionsPerRule)
+	return automationLimits{Rules: rules, ActionsPerRule: actionsPerRule, Copies: s.budgets.AutomationCopiesPerList}, err
 }
 
 // checkedAutomationActions validates what needs no database: the number of actions (at most
@@ -306,7 +233,7 @@ func (s *Server) deleteListAutomation(w http.ResponseWriter, r *http.Request, me
 // requireAutomationTarget.
 func (s *Server) checkedAutomationActions(actions []automationAction, actionsPerRule int) ([]automationAction, error) {
 	if len(actions) == 0 {
-		return nil, badRequest("actions must not be empty; delete the automation to remove it")
+		return nil, badRequest("actions must not be empty; delete the rule to remove it")
 	}
 	if len(actions) > actionsPerRule {
 		return nil, badRequest(fmt.Sprintf("at most %d actions are allowed here", actionsPerRule))

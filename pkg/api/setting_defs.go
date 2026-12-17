@@ -49,6 +49,7 @@ var settingDefs = []settingDef{
 	{settingColorTheme, settingPlain},
 	{settingAuditRetentionDays, settingPlain},
 	{settingAutomationActionsPerRule, settingPlain},
+	{settingAutomationRulesPerList, settingPlain},
 
 	{settingSMTPHost, settingPlain},
 	{settingSMTPPort, settingPlain},
@@ -242,6 +243,13 @@ var scalarSettings = []settingField{
 		check:    intBetween(settingAutomationActionsPerRule, 1, maxAutomationActionsPerRule),
 		shown:    func(r *serverSettings) *int { return &r.AutomationActionsPerRule },
 		patched:  func(p *settingsPatch) **int { return &p.AutomationActionsPerRule },
+	},
+	scalarSetting[int]{
+		key:      settingAutomationRulesPerList,
+		fallback: func(*Server) int { return defaultAutomationRulesPerList },
+		check:    intBetween(settingAutomationRulesPerList, 1, maxAutomationRulesPerList),
+		shown:    func(r *serverSettings) *int { return &r.AutomationRulesPerList },
+		patched:  func(p *settingsPatch) **int { return &p.AutomationRulesPerList },
 	},
 	scalarSetting[int]{
 		key:      settingLinkPreviewImageMaxKB,
