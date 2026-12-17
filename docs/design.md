@@ -230,7 +230,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/boards/{id}/background-photos` | the photo library of the board's owner (editor), newest first |
 | `GET/DELETE /api/background-photos/{id}` | download / delete (library managers; 409 while a board uses it) |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
-| `GET /api/inbox?archived=` | my personal inbox, see "Personal inbox": `{board_id, list_id, cards, archived_count}`, the open cards newest first (the archived ones with `archived=true`); `board_id` and `list_id` are null until the first add, and a read makes nothing. People only (`403` for a bot) |
+| `GET /api/inbox?archived=` | my personal inbox, see "Personal inbox": `{board_id, list_id, cards, archived_count}`, the open cards newest first, each with a `description_excerpt` of 200 characters (the archived ones with `archived=true`); a card's detail has `board_kind` (`board` or `inbox`); `board_id` and `list_id` are null until the first add, and a read makes nothing. People only (`403` for a bot) |
 | `POST /api/inbox/cards/{id}/move` | `{list_id, placement?: top\|bottom}` moves a card out of my inbox into a list of a board where I am an editor or owner: the only way a card changes boards; it keeps its text, checklists, comments, files and history and takes the board's next number; `200` with the card; `409` for an archived card; see "Moving a card out of the inbox" |
 | `POST /api/inbox/cards` | `{title, description?, placement?: top\|bottom}` adds a card to my inbox, which it makes on first use; `201` with the card as `POST /api/lists/{id}/cards`; people only, write scope |
 | `GET /api/refs/{ref}?board_id=` | resolves `LT` or `LT-42` (or a bare `42` with `board_id`) to board and card, members only; see "Card numbers and board slugs" |
@@ -5019,7 +5019,7 @@ disconnect cleans the rows.
 Decided by the user on LT-23 (2026-12-17); this is the plan, built in seven commits. Built so far:
 migration 51 (the data model, the closed access function and the door function in SQL), the
 door in Go, capture (`GET /api/inbox`, `POST /api/inbox/cards`, `ensureInbox`) and the move out
-(`POST /api/inbox/cards/{id}/move`). The decisions are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
+(`POST /api/inbox/cards/{id}/move`) and the MCP tools. The decisions are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
 the user sees, with no members, that cannot be a board shared by mistake; **(3)** capture by a
 quick-add field on the page and by an MCP tool `add_to_inbox` with its API route, no mail capture;
 **(4)** "Move to board…": the user picks a board and a list where they are editor; the card keeps
@@ -5229,7 +5229,14 @@ is false), `tx_plan.go` (locks any board row), `events.go:notifyTeamBoards` (tea
   `search_cards`, `list_due_cards`, `get_board` and `list_boards` never show the inbox (closed).
   docs/mcp.md: the table gets the rows, and "Moving cards between boards is not offered, because
   the API does not" says that only the inbox moves out. The server instructions name the inbox
-  once.
+  once. **Built** (`pkg/mcp/inbox.go`): `add_to_inbox` and `list_inbox`, whose paging is over the
+  one answer of `GET /api/inbox` (limit 20, at most 100, and offset). The listing gained
+  `description_excerpt` (the first 200 characters), because the card summary has only
+  `has_description` and the page needs the first line as well. `GET /api/cards/{id}` gained
+  `board_kind` (`board` or `inbox`): `get_card` tells an inbox card by it alone, not by a missing
+  slug, and then leaves out the board view and the links (`board` is "Inbox", `list` is empty);
+  `update_card` with labels or members and `move_card` on an inbox card are tool errors that say
+  so; the other fields, `add_comment` and the checklist tools work.
 - No capture by mail, no browser extension or share target (a later idea; the API route is what
   they would call).
 

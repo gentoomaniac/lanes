@@ -45,13 +45,16 @@ const instructions = `Lanes is a Trello-like board tool. Boards hold lists, list
 Start with list_boards, then get_board to see lists and cards. Boards and lists can be named by
 title instead of id, boards also by slug (like LT). Cards are addressed by id or by reference like LT-42 (from
 get_board or search_cards). Write #LT-42 in a description, comment or chat message to link a card.
-Descriptions and comments are Markdown. Dates are RFC 3339 (2026-12-31T17:00:00Z) or YYYY-MM-DD.`
+Descriptions and comments are Markdown. Dates are RFC 3339 (2026-12-31T17:00:00Z) or YYYY-MM-DD.
+Your personal inbox (add_to_inbox, list_inbox) is a private list of cards that is no board: its cards are not in
+get_board or search_cards, and have no labels, members or links.`
 
 // NewServer returns the MCP server with all Lanes tools.
 func NewServer(clients ClientSource) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "lanes"}, &mcp.ServerOptions{Instructions: instructions})
 	registerBoardTools(server, clients)
 	registerCardTools(server, clients)
+	registerInboxTools(server, clients)
 	registerListTools(server, clients)
 	registerChecklistTools(server, clients)
 	registerLinkTools(server, clients)

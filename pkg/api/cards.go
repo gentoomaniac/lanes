@@ -145,6 +145,7 @@ func markTitleLinks(cards []cardSummary) {
 type cardDetail struct {
 	cardSummary
 	BoardID     string       `json:"board_id"`
+	BoardKind   string       `json:"board_kind" enum:"board,inbox" doc:"inbox for a card of the caller's personal inbox, which has no labels, members, links or reactions and no board to read."`
 	Description string       `json:"description" doc:"Markdown."`
 	CreatedBy   *string      `json:"created_by"`
 	CreatedAt   time.Time    `json:"created_at"`
@@ -324,8 +325,9 @@ func loadCardDetail(ctx context.Context, db querier, me *user, cardID string) (c
 	}
 	card := cardDetail{cardSummary: summaries[0]}
 	err = db.QueryRow(ctx,
-		`SELECT board_id, description, created_by, created_at FROM cards WHERE id = $1`, cardID).
-		Scan(&card.BoardID, &card.Description, &card.CreatedBy, &card.CreatedAt)
+		`SELECT c.board_id, b.kind, c.description, c.created_by, c.created_at
+		 FROM cards c JOIN boards b ON b.id = c.board_id WHERE c.id = $1`, cardID).
+		Scan(&card.BoardID, &card.BoardKind, &card.Description, &card.CreatedBy, &card.CreatedAt)
 	if err != nil {
 		return cardDetail{}, err
 	}

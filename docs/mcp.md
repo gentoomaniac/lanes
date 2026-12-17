@@ -82,6 +82,7 @@ the tools, `#LT-42` becomes a link to that card. Errors come back as tool errors
 | `update_card` | Title, description, due date, labels and members (add/remove), archive, mark as a template, set or clear the card's emoji `marker` (an empty string clears it) |
 | `move_card` | To another list of the same board, at the top, bottom or an index; the answer names the list the card is in now and says `automation_ran` when an automation of the list ran and may have changed the card |
 | `add_comment` | Comment on a card |
+| `add_to_inbox`, `list_inbox` | Your personal inbox, a private list of cards that only you see: add a card (the title is stored as it is, a pasted address too) and list the cards, newest first (id, title, due date, the first 200 characters of the description; paged with `limit` and `offset`). The card is read and changed with `get_card` (`board` is "Inbox", no list or links), `update_card` (not labels or members), `add_comment` and the checklist tools; `move_card`, `link_cards` and `react` do not apply. The inbox is no board: `list_boards`, `get_board`, `search_cards` and `list_due_cards` never show it. A bot has no inbox, and a read-only token only lists |
 | `react` | Add or remove your emoji reaction on a card, a comment or a chat message (`get_card` shows the reactions) |
 | `create_list`, `rename_list`, `archive_list` | List management |
 | `add_checklist`, `set_checklist_item` | Checklists; check, uncheck or add an item |

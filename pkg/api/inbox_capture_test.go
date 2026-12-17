@@ -79,6 +79,27 @@ func TestCardsAreAddedOnTopByDefault(t *testing.T) {
 	}
 }
 
+func TestTheListingCarriesAnExcerptAndACardItsBoardKind(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada := e.register("ada")
+	long := strings.Repeat("word ", 100)
+	card := addToInbox(ada, obj{"title": "with text", "description": long})
+	addToInbox(ada, obj{"title": "without"})
+	cards := objsOf(t, ada.expect(http.StatusOK, "GET", "/api/inbox", nil), "cards")
+	if cards[0]["description_excerpt"] != "" || cards[1]["description_excerpt"] != long[:200] {
+		t.Errorf("excerpts %q and %q", cards[0]["description_excerpt"], cards[1]["description_excerpt"])
+	}
+
+	if kind := ada.expect(http.StatusOK, "GET", "/api/cards/"+card, nil)["board_kind"]; kind != "inbox" {
+		t.Errorf("board_kind of an inbox card: %v", kind)
+	}
+	ordinary := createCard(ada, createList(ada, createBoard(ada, obj{"title": "Plans"}), "To do"), "ordinary")
+	if kind := ada.expect(http.StatusOK, "GET", "/api/cards/"+ordinary, nil)["board_kind"]; kind != "board" {
+		t.Errorf("board_kind of a card of a board: %v", kind)
+	}
+}
+
 func TestInboxesAreEachPersons(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
