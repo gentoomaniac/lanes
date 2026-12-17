@@ -2,13 +2,13 @@ import { formatAgo } from "../chat/time";
 import { Avatar, botLabel } from "../components/Avatar";
 import { AutomationAvatar } from "../components/AutomationAvatar";
 import { Icon } from "../components/Icon";
-import { describe } from "./describe";
+import { describe, isAutomationEntry } from "./describe";
 import type { NotificationEntry } from "./types";
 
 /** One entry of the bell's panel or of the notifications page: who did what, where, and when. */
 export function NotificationEntryRow({ entry, onOpen, onMarkRead }: { entry: NotificationEntry; onOpen: () => void; onMarkRead: () => void }) {
   const { action, subject, suffix } = describe(entry);
-  const isAutomation = !entry.actor && typeof entry.data.automation_list_id === "string";
+  const isAutomation = isAutomationEntry(entry);
   return (
     <li className={`notification-entry ${entry.is_read ? "" : "unread"}`}>
       <button className="notification-main" onClick={onOpen}>

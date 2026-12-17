@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BoardMember, Label, List } from "../../types.ts";
-import { automationActorLabel, describeChange } from "./describeChange.ts";
+import { automationActorLabel, automationAuthorsMeta, describeChange } from "./describeChange.ts";
 
 const view = {
   lists: [
@@ -58,6 +58,23 @@ test("the summary of a clean-up and a card it archived say which clean-up and ho
   const archived = { kind: "card_archived", user_id: "anna", data: { automation_list_id: "done", days: 30 } };
   assert.equal(describeChange(archived, view), 'archived this card (clean-up of "Done", after 30 days)');
   assert.equal(describeChange({ kind: "card_archived", user_id: "anna", data: {} }, view), "archived this card");
+});
+
+test("the entries of a team's automation read without a second mention of the list, and name who set it up", () => {
+  const data = { automation_list_id: "todo", to_list_id: "done", from_list_id: "todo", user_id: "bob", set_up_by: { id: "a", name: "Anna" }, changed_by: { id: "b", name: "Ben" } };
+  assert.equal(describeChange({ kind: "card_member_added", user_id: null, data }, view), "added Bob to this card");
+  assert.equal(describeChange({ kind: "card_member_added", user_id: "anna", data }, view), 'added Bob to this card (automation of "To do")');
+  assert.equal(automationAuthorsMeta({ user_id: null, data }), "set up by Anna, last changed by Ben");
+  const same = { ...data, changed_by: { id: "a", name: "Anna" } };
+  assert.equal(automationAuthorsMeta({ user_id: null, data: same }), "set up by Anna");
+  assert.equal(automationAuthorsMeta({ user_id: "anna", data }), null);
+  assert.equal(automationAuthorsMeta({ user_id: null, data: { automation_list_id: "todo" } }), null);
+});
+
+test("a change of the automation of a list is told by who made it", () => {
+  const changed = { kind: "automation_changed", user_id: "anna", data: { list_id: "todo", rule_id: "r1", removed: false } };
+  assert.equal(describeChange(changed, view), 'changed the automation of "To do"');
+  assert.equal(describeChange({ ...changed, data: { list_id: "done", cleanup: true, removed: true } }, view), 'removed the clean-up of "Done"');
 });
 
 test("a change with no user that names a list is the automation of that list", () => {

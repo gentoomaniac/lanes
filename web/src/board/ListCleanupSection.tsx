@@ -5,7 +5,7 @@ import { FormError } from "../components/FormError";
 import type { List, ListCleanup } from "../types";
 import { useAction } from "../useAction";
 import { useBoard } from "./BoardContext";
-import { personalAuthorsLine } from "./automationAuthors";
+import { authorsLine, automationOwnerOf, pausedLine } from "./automationAuthors";
 import {
   cleanupDaysOf,
   cleanupFlags,
@@ -24,7 +24,7 @@ const PREVIEW_DELAY_MS = 300;
 
 /** The clean-up of a list: archive the cards that have been in it for N days, see "List automation" in docs/design.md. */
 export function ListCleanupSection({ list }: { list: List }) {
-  const { setView, subscribe } = useBoard();
+  const { view, setView, subscribe } = useBoard();
   const confirm = useConfirm();
   const { run, error, isBusy } = useAction();
   const path = `/lists/${list.id}/cleanup`;
@@ -124,7 +124,11 @@ export function ListCleanupSection({ list }: { list: List }) {
     <section className="automation-cleanup" aria-label="Clean-up">
       <div className="automation-rule-header">
         <h3>Clean-up</h3>
-        {cleanup && <span className="hint">{personalAuthorsLine(cleanup.created_by, cleanup.updated_by)}</span>}
+        {cleanup && (
+          <span className="hint">
+            {authorsLine(cleanup.created_by, cleanup.updated_by, automationOwnerOf(view), new Set(view.members.map((member) => member.user_id)))}
+          </span>
+        )}
       </div>
       {loadError && <FormError message={loadError} role="alert" />}
       {isChangedByOthers && (
@@ -132,9 +136,9 @@ export function ListCleanupSection({ list }: { list: List }) {
           The clean-up of this list was changed by someone else. Close the dialog and open it again to see it; saving here replaces it with what is shown.
         </p>
       )}
-      {cleanup?.paused && (
+      {cleanup && pausedLine("clean-up", cleanup, cleanup.updated_by) && (
         <p className="form-error" role="status">
-          {cleanup.updated_by.name} {cleanup.paused_reason === "inactive" ? "is deactivated" : "can no longer edit this board"}, so this clean-up does not run. Saving makes it run as you.
+          {pausedLine("clean-up", cleanup, cleanup.updated_by)}
         </p>
       )}
       {cleanup !== undefined && (

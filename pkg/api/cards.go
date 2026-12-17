@@ -276,7 +276,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		_, err = s.runListAutomation(r.Context(), tx, arrival{boardID: boardID, listID: listID, cardID: cardID, copiesAllowed: copiesAllowed})
+		_, err = s.runListAutomation(r.Context(), tx, arrival{boardID: boardID, listID: listID, cardID: cardID, triggeredBy: me.ID, copiesAllowed: copiesAllowed})
 		if err != nil {
 			return err
 		}
@@ -732,7 +732,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 			if err != nil {
 				return err
 			}
-			run, err := s.runListAutomation(r.Context(), tx, arrival{boardID: boardID, listID: listID, cardID: cardID, copiesAllowed: copiesAllowed})
+			run, err := s.runListAutomation(r.Context(), tx, arrival{boardID: boardID, listID: listID, cardID: cardID, triggeredBy: me.ID, copiesAllowed: copiesAllowed})
 			if err != nil {
 				return err
 			}

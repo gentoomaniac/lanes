@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { Avatar } from "../components/Avatar";
+import { AutomationAvatar } from "../components/AutomationAvatar";
 import { SidePanel } from "../components/SidePanel";
 import type { ArchiveKind, ArchivedCard, ArchivedList } from "../types";
 import { boardSettingsPath } from "../pages/settings/sections";
 import { ArchiveActions, cardCountLabel, useArchived, useOpenCard } from "./archive";
 import { useBoard } from "./BoardContext";
 import { useBoardPanels } from "./BoardPanels";
+import { cleanupArchiverLabel } from "./automationAuthors";
 import { formatDateTime } from "./dates";
 import "./archive.css";
 
@@ -75,10 +77,13 @@ function ArchiveResults({ kind, query }: { kind: ArchiveKind; query: string }) {
 
 function ArchivedCardItem({ card, onGone }: { card: ArchivedCard; onGone: (id: string) => void }) {
   const openCard = useOpenCard();
+  const { view } = useBoard();
   const by = card.archived_by;
+  const cleanup = cleanupArchiverLabel(card.archived_by_cleanup_list_id, view);
   return (
     <>
       {by && <Avatar name={by.name} color={by.avatar_color} url={by.avatar_url} size="sm" bot={by.bot} />}
+      {cleanup && <AutomationAvatar size="sm" title={cleanup} />}
       <div className="archive-item-main">
         <button className="archive-item-title" onClick={() => openCard(card.id)}>
           {card.title}
@@ -86,6 +91,7 @@ function ArchivedCardItem({ card, onGone }: { card: ArchivedCard; onGone: (id: s
         <p className="archive-item-meta">
           from <strong>{card.list_title}</strong>
           {by && <> · archived by {by.name}</>}
+          {cleanup && <> · archived by {cleanup}</>}
           <br />
           {formatDateTime(card.archived_at)}
         </p>

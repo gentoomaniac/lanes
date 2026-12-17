@@ -206,16 +206,24 @@ func (s *Server) saveAutomationRule(r *http.Request, me *user, boardID, listID, 
 		if err != nil {
 			return err
 		}
-		saved, err = automationRuleWithID(rules, ruleID)
-		return err
+		if saved, err = automationRuleWithID(rules, ruleID); err != nil {
+			return err
+		}
+		kinds := make([]string, len(saved.Actions))
+		for i, action := range saved.Actions {
+			kinds[i] = action.Kind
+		}
+		return recordAutomationChange(ctx, tx, me.ID, automationChange{
+			boardID: boardID, listID: listID, ruleID: ruleID, createdBy: saved.CreatedBy.ID, updatedBy: saved.UpdatedBy.ID, kinds: kinds,
+		})
 	})
 	return saved, err
 }
 
-// replaceAutomationRule makes the person the rule's last saver and removes its actions, which the
-// caller writes again. A rule that is gone is a 404.
+// replaceAutomationRule makes the person the rule's last saver, clears the review flag (a save is
+// the review) and removes its actions, which the caller writes again. A rule that is gone is a 404.
 func replaceAutomationRule(ctx context.Context, tx pgx.Tx, ruleID, updatedByID string) error {
-	tag, err := tx.Exec(ctx, `UPDATE list_automations SET updated_by = $2, updated_at = now() WHERE id = $1`, ruleID, updatedByID)
+	tag, err := tx.Exec(ctx, `UPDATE list_automations SET updated_by = $2, needs_review = false, updated_at = now() WHERE id = $1`, ruleID, updatedByID)
 	if err != nil {
 		return err
 	}
@@ -260,6 +268,9 @@ func (s *Server) deleteAutomationRule(w http.ResponseWriter, r *http.Request, me
 			return errNotFound
 		}
 		if err != nil {
+			return err
+		}
+		if err := recordAutomationChange(r.Context(), tx, me.ID, automationChange{boardID: boardID, listID: listID, ruleID: ruleID, isRemoved: true}); err != nil {
 			return err
 		}
 		return notify(r, tx, event{BoardID: boardID, Type: eventListUpdated, ListID: listID})

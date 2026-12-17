@@ -88,9 +88,9 @@ type automationRule struct {
 	CreatedBy automationPerson `json:"created_by" doc:"The person who saved the rule first."`
 	UpdatedBy automationPerson `json:"updated_by" doc:"The person who saved the rule last, whose rights it runs with."`
 	SetBy     automationPerson `json:"set_by" doc:"Deprecated: the same as updated_by, and removed in a later release."`
-	Paused    bool             `json:"paused" doc:"The rule does not run: its owner is deactivated or can no longer edit the board. Saving it again makes the caller its owner."`
+	Paused    bool             `json:"paused" doc:"The rule does not run. On a personal board: its last saver is deactivated or can no longer edit the board, and saving it again makes the caller its owner. On a team board a rule is never paused for a person, only while it needs review (paused_reason needs_review)."`
 	// PausedReason is only given to editors; everybody else sees the paused flag.
-	PausedReason string             `json:"paused_reason,omitempty" enum:"inactive,not_editor"`
+	PausedReason string             `json:"paused_reason,omitempty" enum:"inactive,not_editor,needs_review" doc:"inactive: the last saver is deactivated. not_editor: they can no longer edit the board. needs_review: the rule was paused when the board became the team's; saving it starts it again."`
 	Actions      []automationAction `json:"actions"`
 }
 
@@ -124,8 +124,8 @@ func attachListAutomations(ctx context.Context, db querier, lists []list) error 
 		listIDs[i] = l.ID
 	}
 	rows, err := db.Query(ctx,
-		`SELECT a.list_id, bool_or(u.deactivated OR board_access_level(l.board_id, a.updated_by) < $2)
-		 FROM list_automations a JOIN lists l ON l.id = a.list_id JOIN users u ON u.id = a.updated_by
+		`SELECT a.list_id, bool_or(`+automationPausedSQL("a", "b", "u", "$2")+`)
+		 FROM list_automations a JOIN lists l ON l.id = a.list_id JOIN boards b ON b.id = l.board_id JOIN users u ON u.id = a.updated_by
 		 WHERE a.list_id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM list_automation_actions x WHERE x.rule_id = a.id)
 		 GROUP BY a.list_id`,
 		listIDs, int(roleEditor))
@@ -158,8 +158,8 @@ func attachListAutomations(ctx context.Context, db querier, lists []list) error 
 func readAutomationRules(ctx context.Context, db querier, boardID, listID string) ([]automationRule, error) {
 	rows, err := db.Query(ctx,
 		`SELECT a.id, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, u.deactivated, board_access_level($2, a.updated_by) < $3,
-		        c.id, c.name, c.avatar_color, `+avatarURLColumn("c.")+`, c.is_bot
-		 FROM list_automations a JOIN users u ON u.id = a.updated_by JOIN users c ON c.id = a.created_by
+		        c.id, c.name, c.avatar_color, `+avatarURLColumn("c.")+`, c.is_bot, b.owner_team_id IS NOT NULL, a.needs_review
+		 FROM list_automations a JOIN boards b ON b.id = $2 JOIN users u ON u.id = a.updated_by JOIN users c ON c.id = a.created_by
 		 WHERE a.list_id = $1 AND EXISTS (SELECT 1 FROM list_automation_actions x WHERE x.rule_id = a.id)
 		 ORDER BY a.position`, listID, boardID, int(roleEditor))
 	if err != nil {
@@ -170,19 +170,15 @@ func readAutomationRules(ctx context.Context, db querier, boardID, listID string
 	ruleIDs := []string{}
 	for rows.Next() {
 		var rule automationRule
-		var isDeactivated, isNotEditor bool
+		var isDeactivated, isNotEditor, isTeamOwned, needsReview bool
 		err := rows.Scan(&rule.ID, &rule.UpdatedBy.ID, &rule.UpdatedBy.Name, &rule.UpdatedBy.AvatarColor, &rule.UpdatedBy.AvatarURL, &rule.UpdatedBy.Bot, &isDeactivated, &isNotEditor,
-			&rule.CreatedBy.ID, &rule.CreatedBy.Name, &rule.CreatedBy.AvatarColor, &rule.CreatedBy.AvatarURL, &rule.CreatedBy.Bot)
+			&rule.CreatedBy.ID, &rule.CreatedBy.Name, &rule.CreatedBy.AvatarColor, &rule.CreatedBy.AvatarURL, &rule.CreatedBy.Bot, &isTeamOwned, &needsReview)
 		if err != nil {
 			return nil, err
 		}
 		rule.SetBy = rule.UpdatedBy
-		switch {
-		case isDeactivated:
-			rule.Paused, rule.PausedReason = true, "inactive"
-		case isNotEditor:
-			rule.Paused, rule.PausedReason = true, "not_editor"
-		}
+		rule.PausedReason = pausedReason(isTeamOwned, needsReview, isDeactivated, isNotEditor)
+		rule.Paused = rule.PausedReason != ""
 		rules = append(rules, rule)
 		ruleIDs = append(ruleIDs, rule.ID)
 	}

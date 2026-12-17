@@ -29,9 +29,9 @@ type listCleanup struct {
 	CreatedBy automationPerson `json:"created_by" doc:"The person who saved the clean-up first."`
 	UpdatedBy automationPerson `json:"updated_by" doc:"The person who saved the clean-up last, whose rights it runs with."`
 	SetBy     automationPerson `json:"set_by" doc:"Deprecated: the same as updated_by, and removed in a later release."`
-	Paused    bool             `json:"paused" doc:"The clean-up does not run: its owner is deactivated or can no longer edit the board. Saving it again makes the caller its owner."`
+	Paused    bool             `json:"paused" doc:"The clean-up does not run. On a personal board: its last saver is deactivated or can no longer edit the board, and saving it again makes the caller its owner. On a team board it is never paused for a person, only while it needs review (paused_reason needs_review)."`
 	// PausedReason is only given to editors; everybody else sees the paused flag.
-	PausedReason string `json:"paused_reason,omitempty" enum:"inactive,not_editor"`
+	PausedReason string `json:"paused_reason,omitempty" enum:"inactive,not_editor,needs_review" doc:"inactive: the last saver is deactivated. not_editor: they can no longer edit the board. needs_review: the clean-up was paused when the board became the team's; saving it starts it again."`
 }
 
 // listCleanupAnswer is what the clean-up routes answer with.
@@ -56,8 +56,8 @@ func attachListCleanups(ctx context.Context, db querier, lists []list) error {
 		listIDs[i] = l.ID
 	}
 	rows, err := db.Query(ctx,
-		`SELECT k.list_id, k.days, u.deactivated OR board_access_level(l.board_id, k.updated_by) < $2
-		 FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN users u ON u.id = k.updated_by
+		`SELECT k.list_id, k.days, `+automationPausedSQL("k", "b", "u", "$2")+`
+		 FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN boards b ON b.id = l.board_id JOIN users u ON u.id = k.updated_by
 		 WHERE k.list_id = ANY($1::uuid[])`, listIDs, int(roleEditor))
 	if err != nil {
 		return err
@@ -91,14 +91,16 @@ func attachListCleanups(ctx context.Context, db querier, lists []list) error {
 // readListCleanup returns the clean-up of the list, nil when it has none.
 func readListCleanup(ctx context.Context, db querier, boardID, listID string) (*listCleanup, error) {
 	var cleanup listCleanup
-	var isDeactivated, isNotEditor bool
+	var isDeactivated, isNotEditor, isTeamOwned, needsReview bool
 	err := db.QueryRow(ctx,
 		`SELECT k.condition, k.days, k.action, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, u.deactivated,
-		        board_access_level($2, k.updated_by) < $3, c.id, c.name, c.avatar_color, `+avatarURLColumn("c.")+`, c.is_bot
-		 FROM list_cleanups k JOIN users u ON u.id = k.updated_by JOIN users c ON c.id = k.created_by WHERE k.list_id = $1`, listID, boardID, int(roleEditor)).
+		        board_access_level($2, k.updated_by) < $3, c.id, c.name, c.avatar_color, `+avatarURLColumn("c.")+`, c.is_bot,
+		        b.owner_team_id IS NOT NULL, k.needs_review
+		 FROM list_cleanups k JOIN boards b ON b.id = $2 JOIN users u ON u.id = k.updated_by JOIN users c ON c.id = k.created_by
+		 WHERE k.list_id = $1`, listID, boardID, int(roleEditor)).
 		Scan(&cleanup.Condition, &cleanup.Days, &cleanup.Action, &cleanup.UpdatedBy.ID, &cleanup.UpdatedBy.Name, &cleanup.UpdatedBy.AvatarColor,
 			&cleanup.UpdatedBy.AvatarURL, &cleanup.UpdatedBy.Bot, &isDeactivated, &isNotEditor,
-			&cleanup.CreatedBy.ID, &cleanup.CreatedBy.Name, &cleanup.CreatedBy.AvatarColor, &cleanup.CreatedBy.AvatarURL, &cleanup.CreatedBy.Bot)
+			&cleanup.CreatedBy.ID, &cleanup.CreatedBy.Name, &cleanup.CreatedBy.AvatarColor, &cleanup.CreatedBy.AvatarURL, &cleanup.CreatedBy.Bot, &isTeamOwned, &needsReview)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -106,12 +108,8 @@ func readListCleanup(ctx context.Context, db querier, boardID, listID string) (*
 		return nil, err
 	}
 	cleanup.SetBy = cleanup.UpdatedBy
-	switch {
-	case isDeactivated:
-		cleanup.Paused, cleanup.PausedReason = true, "inactive"
-	case isNotEditor:
-		cleanup.Paused, cleanup.PausedReason = true, "not_editor"
-	}
+	cleanup.PausedReason = pausedReason(isTeamOwned, needsReview, isDeactivated, isNotEditor)
+	cleanup.Paused = cleanup.PausedReason != ""
 	return &cleanup, nil
 }
 
