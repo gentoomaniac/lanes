@@ -25,6 +25,7 @@ const (
 	truncationNoteBytes = 512
 
 	boardsURI        = "lanes://boards"
+	inboxURI         = "lanes://inbox"
 	boardURIPrefix   = "lanes://board/"
 	cardURIPrefix    = "lanes://card/"
 	boardURITemplate = boardURIPrefix + "{board}"
@@ -39,6 +40,11 @@ type truncation struct {
 
 type boardsResource struct {
 	listBoardsOut
+	truncation
+}
+
+type inboxResource struct {
+	listInboxOut
 	truncation
 }
 
@@ -57,6 +63,10 @@ func registerResources(server *mcp.Server, clients ClientSource) {
 		URI: boardsURI, Name: "boards", MIMEType: resourceMIMEType,
 		Description: "The boards you can see: id, slug, title, visibility, team, whether it is a template. The same as list_boards. Read this to find boards.",
 	}, resourceHandler(clients, readBoards))
+	server.AddResource(&mcp.Resource{
+		URI: inboxURI, Name: "inbox", MIMEType: resourceMIMEType,
+		Description: "Your personal inbox, a private list of cards that only you see, newest first. The same as list_inbox. A bot has no inbox.",
+	}, resourceHandler(clients, readInbox))
 	server.AddResourceTemplate(&mcp.ResourceTemplate{
 		URITemplate: boardURITemplate, Name: "board", MIMEType: resourceMIMEType,
 		Description: "One board: its lists with their cards, labels and members. The same as get_board. {board} is the board's id or slug (LT), not its title.",
@@ -134,6 +144,18 @@ func (b *boardsResource) dropBoards(int) bool {
 	b.More = true
 	b.Truncated, b.Note = true, "boards were left out to fit the size limit; list_boards pages through them"
 	return true
+}
+
+func readInbox(ctx context.Context, c *Client, _ string) ([]byte, error) {
+	out, err := listInbox(ctx, c, listInboxIn{Limit: maxInboxPage})
+	if err != nil {
+		return nil, err
+	}
+	resource := inboxResource{listInboxOut: out}
+	if out.Total > len(out.Cards) {
+		resource.Truncated, resource.Note = true, fmt.Sprintf("only the newest %d cards are listed; list_inbox with an offset reads the rest", maxInboxPage)
+	}
+	return json.Marshal(resource)
 }
 
 func readBoard(ctx context.Context, c *Client, uri string) ([]byte, error) {

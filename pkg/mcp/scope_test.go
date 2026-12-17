@@ -78,7 +78,7 @@ func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 	for name, args := range reads {
 		tools.call(name, args)
 	}
-	for _, uri := range []string{"lanes://boards", "lanes://board/" + fixture.board, "lanes://card/" + fixture.card} {
+	for _, uri := range []string{"lanes://boards", "lanes://inbox", "lanes://board/" + fixture.board, "lanes://card/" + fixture.card} {
 		tools.resource(uri)
 	}
 	for name, args := range writes {
