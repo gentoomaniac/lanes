@@ -3,18 +3,13 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-1. **Release 0.6.0.** Version bump through a PR, tag v0.6.0, push to both remotes, then ask
-   the `puppet` session to deploy it. Waits for the user's OK (question on the board).
-2. **Flaky e2e steps.** `notifications` (waits for a read entry) and `reconnect` (waits for
-   the settings page) each timed out once in a full run and passed alone; logs in
-   `~/.cache/trello-work/merge-logs/*-flake-1.checks`. Outcome-based waits, no load runs.
-3. **Follow-ups from the refactoring reviews** (board card "Follow-ups from the refactoring
-   reviews").
-4. **List automation: "when a card is added to this list"** (user, 2026-12-17; 0.7.0). Actions:
-   move, copy, labels, members, due date, archive, and an emoji marker that linked cards show.
-   Nothing else from Trello's automation (user: "leave out everything else"). The plan gets a
-   Sol or Opus review before work starts.
-5. **Release 0.7.0** after the list automation.
+0.6.0 and 0.7.0 are released (2026-12-17). What is left are small items from the reviews:
+
+1. **List automation polish.** The rule dialog reloads (and drops unsaved edits) when another
+   editor adds or removes the list's rule meanwhile; the label, member and list selects of each
+   row share one `aria-label`; card tiles on the board apply a reaction answer without the
+   newer-refetch guard (see "Reactions" in docs/design.md); the chat history resync is not
+   marked against reaction answers either.
 
 ## Later
 
