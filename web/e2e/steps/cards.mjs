@@ -53,6 +53,36 @@ export const dragCard = defineStep("drag-card", "drag a card to another list", [
   await shot("03-after-drag");
 });
 
+export const dragEdgeScroll = defineStep("drag-edge-scroll", "drag a card to a list that is off screen on a phone", ["drag-card"], async (ctx) => {
+  const { api, apiSend, page, problems, switchViewport, waitForApi } = ctx;
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await page.waitForSelector(".card-front");
+  const card = await page.$(".list-cards .card-front");
+  const box = await card.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  // The long press starts the drag; the card shows it with the class.
+  await page.touchscreen.touchStart(x, y);
+  await page.waitForSelector(".card-front.dragging");
+  await page.touchscreen.touchMove(x + 5, y + 5);
+  await page.touchscreen.touchMove(385, y);
+  // The board scrolls on its own while the finger rests at the edge, until the third list is in view.
+  await page.waitForFunction(() => document.querySelectorAll(".list-cards")[2].getBoundingClientRect().left < 200);
+  const done = await (await page.$$(".list-cards"))[2].boundingBox();
+  await page.touchscreen.touchMove(done.x + done.width / 2, done.y + 20);
+  await page.waitForSelector(".list-cards.drop-target");
+  const moved = waitForApi("POST", "/cards/");
+  await page.touchscreen.touchEnd();
+  await moved;
+  const view = await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`);
+  const doneList = view.lists.find((list) => list.title === "Done");
+  const movedCard = view.cards.find((candidate) => candidate.list_id === doneList.id);
+  if (!movedCard) problems.push("drag edge scroll: the card was not moved to the list that was off screen");
+  else await apiSend("POST", `/cards/${movedCard.id}/move`, { list_id: view.lists.find((list) => list.title === "To do").id, index: 0 }); // later steps expect it there
+  await switchViewport({ width: 1280, height: 800 });
+  await page.waitForSelector(".card-front");
+});
+
 export const cardDetail = defineStep("card-detail", "open the card detail", ["drag-card"], async (ctx) => {
   const { page, problems } = ctx;
   await page.click(".card-front");
