@@ -169,8 +169,8 @@ func (s *Server) receiveAttachment(r *http.Request, me *user, boardID, cardID st
 		}
 		err = tx.QueryRow(r.Context(),
 			`INSERT INTO attachments (board_id, card_id, filename, content_type, size_bytes, storage_key, uploaded_by, is_draft)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+attachmentColumns,
-			boardID, cardID, upload.Filename, upload.ContentType, upload.Size, upload.Key, me.ID, isDraft).
+			 SELECT c.board_id, c.id, $2, $3, $4, $5, $6, $7 FROM cards c WHERE c.id = $1 RETURNING `+attachmentColumns,
+			cardID, upload.Filename, upload.ContentType, upload.Size, upload.Key, me.ID, isDraft).
 			Scan(&created.ID, &created.CardID, &created.CommentID, &created.Filename, &created.ContentType, &created.SizeBytes, &created.UploadedBy, &created.CreatedAt, &created.IsDeleted)
 		if err != nil || isDraft {
 			return err
