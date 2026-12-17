@@ -1488,14 +1488,28 @@ Asked by the user on 2026-12-15.
   logged; unmatched paths (404 from the mux) are neither, which keeps junk paths out of the
   labels. The instance counts scan users, boards, cards and attachments, so they are cached for
   30 seconds. The user counts (here and in the Overview tab) are people only: bots are service
-  accounts and are listed separately in the Users tab. Not built yet: logins and failed logins, notifications and mail sent, active users
-  over 7 and 30 days.
-  The admin "Overview" tab of the server settings (built) shows a few numbers from
+  accounts and are listed separately in the Users tab.
+  The admin "Overview" tab of the server settings (built) shows numbers from
   `GET /api/admin/overview` (instance admins only, 403 for others, not documented in the
-  OpenAPI like the other admin routes): active and deactivated people (bots not counted), boards, cards, files
-  stored (attachments, background photos, link preview cache), database size, uptime and the
-  version. It reads the database on each call, not the 30 second cache of `/metrics`. Active
-  users over 7 and 30 days and the mail status wait for their metrics.
+  OpenAPI like the other admin routes): active and deactivated people (bots not counted), people
+  seen in 7 and 30 days, boards, cards, files stored (attachments, background photos, link
+  preview cache), database size, uptime and the version, and over the last 24 hours and 7 days
+  the successful and failed logins, the notifications created, and the push and mail deliveries
+  by outcome. It reads the database on each call, not the 30 second cache of `/metrics`.
+  - **Admin numbers** (asked by the user on 2026-12-17, LT-114). Aggregates only: no per-person
+    list, and nothing a failed login typed (the username and password are never stored, the audit
+    row of a failed login keeps only a fixed reason and the account's id when the address is
+    known). No new table: logins come from the audit log (`auth.login`, `auth.login_failed`, and
+    `auth.oidc_failed` of the login purpose; refusals by the rate limit are not counted), so they
+    reach back as far as the audit retention setting (365 days by default; under 7 days the
+    7-day count is short). Notifications come from `notifications` and deliveries from
+    `notification_deliveries`, both cleaned up after 90 days. The counter
+    `lanes_logins_total{method,outcome}` counts attempts in the process (`password`, `oidc`).
+  - **Active people** are the non-deactivated, non-bot users with `users.last_active_at` inside
+    the window. That column already existed: any authenticated request (cookie or API token)
+    writes it, at most once per 5 minutes per person and process. The gauge
+    `lanes_users_seen{window}` and the Overview fields `users_seen_7d` and `users_seen_30d` read
+    it (the gauge through the 30 second cache).
 - **Instance audit log.** Built, see "Instance audit log" below.
 - **Board activity view.** A board shows its activity (the `activity` table from
   notifications): who did what, newest first, paged, filterable by card
