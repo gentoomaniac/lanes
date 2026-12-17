@@ -89,3 +89,23 @@ func TestMetricsShowTheRequestsAndTheInstance(t *testing.T) {
 		t.Error("a board id leaked into a label")
 	}
 }
+
+func TestMetricsCountPasswordLogins(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, withConfig(config.Config{MetricsToken: "s3cret", MaxUploadMB: 1, RegistrationMode: config.RegistrationOpen}))
+	e.register("ada")
+	e.login("ada")
+	anonymous := e.newClient()
+	anonymous.expect(http.StatusUnauthorized, "POST", "/api/auth/login", obj{"email": "ada@example.com", "password": "wrong-password"})
+	anonymous.expect(http.StatusUnauthorized, "POST", "/api/auth/login", obj{"email": "nobody@example.com", "password": "wrong-password"})
+
+	_, body := scrape(t, e, "Bearer s3cret")
+	for _, series := range []string{`lanes_logins_total{method="password",outcome="success"} 1`, `lanes_logins_total{method="password",outcome="failure"} 2`} {
+		if !strings.Contains(body, series) {
+			t.Errorf("no %q in the exposition", series)
+		}
+	}
+	if strings.Contains(body, "ada@example.com") || strings.Contains(body, "wrong-password") {
+		t.Error("what was typed leaked into the exposition")
+	}
+}

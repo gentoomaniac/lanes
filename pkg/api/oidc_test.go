@@ -150,7 +150,7 @@ func newOIDCEnv(t *testing.T) *oidcEnv {
 	idp := newFakeIdP(t)
 	e := newEnv(t, withConfig(config.Config{
 		RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test", OIDCIssuer: idp.server.URL, OIDCClientID: fakeClientID,
-		OIDCClientSecret: fakeClientSecret, OIDCName: "Test ID",
+		OIDCClientSecret: fakeClientSecret, OIDCName: "Test ID", MetricsToken: "s3cret",
 	}))
 	return &oidcEnv{env: e, idp: idp}
 }
@@ -961,5 +961,22 @@ func TestSettingsChangesTakeProviderLocksBeforeSettingLocks(t *testing.T) {
 	var deadlocks int
 	if err := e.pool.QueryRow(ctx, `SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`).Scan(&deadlocks); err != nil || deadlocks != 0 {
 		t.Errorf("the database detected %d deadlocks (%v)", deadlocks, err)
+	}
+}
+
+func TestOIDCLoginsAreCounted(t *testing.T) {
+	t.Parallel()
+	e := newOIDCEnv(t)
+	e.register("admin")
+	b := e.browser()
+	e.expectSignedIn(t, b, e.signIn(t, b, loginOptions{}))
+	other := e.browser()
+	e.expectRefused(t, other, e.signIn(t, other, loginOptions{claims: map[string]any{"aud": "someone-else"}}), "failed")
+
+	_, body := scrape(t, e.env, "Bearer s3cret")
+	for _, series := range []string{`lanes_logins_total{method="oidc",outcome="success"} 1`, `lanes_logins_total{method="oidc",outcome="failure"} 1`} {
+		if !strings.Contains(body, series) {
+			t.Errorf("no %q in the exposition", series)
+		}
 	}
 }

@@ -37,6 +37,8 @@ type metrics struct {
 	jobRuns  *prometheus.CounterVec
 	// deliveries counts the notifications sent outside the app, by channel and outcome.
 	deliveries *prometheus.CounterVec
+	// logins counts the sign-in attempts that reached a check, by method and outcome.
+	logins *prometheus.CounterVec
 }
 
 func newMetrics(cfg config.Config) *metrics {
@@ -58,13 +60,16 @@ func newMetrics(cfg config.Config) *metrics {
 		deliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lanes_notification_deliveries_total", Help: "Notifications sent outside the app by channel (push, mail) and outcome (sent, failed, dropped).",
 		}, []string{"channel", "outcome"}),
+		logins: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "lanes_logins_total", Help: "Sign-in attempts by method (password, oidc) and outcome (success, failure); attempts refused by a rate limit are not counted.",
+		}, []string{"method", "outcome"}),
 	}
 	buildInfo := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "lanes_build_info", Help: "The running build; the value is always 1.",
 	}, []string{"version", "commit"})
 	buildInfo.WithLabelValues(cfg.BuildVersion, cfg.BuildCommit).Set(1)
 	m.registry.MustRegister(
-		m.requests, m.duration, m.inFlight, m.jobRuns, m.deliveries, buildInfo,
+		m.requests, m.duration, m.inFlight, m.jobRuns, m.deliveries, m.logins, buildInfo,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
@@ -74,6 +79,11 @@ func newMetrics(cfg config.Config) *metrics {
 // jobRan counts one run of a background job.
 func (m *metrics) jobRan(job, result string) {
 	m.jobRuns.WithLabelValues(job, result).Inc()
+}
+
+// loginRan counts one sign-in attempt.
+func (m *metrics) loginRan(method, outcome string) {
+	m.logins.WithLabelValues(method, outcome).Inc()
 }
 
 // resultOf is the result label of a job that either worked or failed.
