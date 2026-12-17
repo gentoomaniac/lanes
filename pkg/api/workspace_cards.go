@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,6 +14,19 @@ import (
 // maxWorkspaceCards bounds one answer of the workspace views; a person with more cards than this
 // narrows them down by scope, assignment or date range. A variable so that a test can lower it.
 var maxWorkspaceCards = 500
+
+// workspaceQueryTimeout bounds the queries of the workspace views, which filter and sort over
+// every card of the user's boards; a slow one answers "busy" instead of holding a connection.
+// A variable so that a test can lower it.
+var workspaceQueryTimeout = 5 * time.Second
+
+// busyOnTimeout turns an expired workspaceQueryTimeout into the usual "busy, try again".
+func busyOnTimeout(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errBusy
+	}
+	return err
+}
 
 const (
 	scopeAll        = "all"
@@ -33,16 +48,18 @@ type workspaceMember struct {
 
 // workspaceCard is an open card of the workspace views (table and calendar over several boards).
 type workspaceCard struct {
-	ID             string            `json:"id"`
-	Title          string            `json:"title"`
-	Number         int               `json:"number"`
-	Ref            string            `json:"ref"`
-	BoardID        string            `json:"board_id"`
-	BoardTitle     string            `json:"board_title"`
-	ListID         string            `json:"list_id"`
-	ListTitle      string            `json:"list_title"`
-	DueAt          *time.Time        `json:"due_at"`
-	DueComplete    bool              `json:"due_complete"`
+	ID          string     `json:"id"`
+	Title       string     `json:"title"`
+	Number      int        `json:"number"`
+	Ref         string     `json:"ref"`
+	BoardID     string     `json:"board_id"`
+	BoardTitle  string     `json:"board_title"`
+	ListID      string     `json:"list_id"`
+	ListTitle   string     `json:"list_title"`
+	DueAt       *time.Time `json:"due_at"`
+	DueComplete bool       `json:"due_complete"`
+	// IsDone: the card counts as done (due date completed or in a done list, see cardIsDone).
+	IsDone         bool              `json:"is_done"`
 	UpdatedAt      time.Time         `json:"updated_at"`
 	ChecklistTotal int               `json:"checklist_total"`
 	ChecklistDone  int               `json:"checklist_done"`
@@ -92,6 +109,13 @@ func (s *Server) listWorkspaceCards(w http.ResponseWriter, r *http.Request, me *
 	if query.Get("assigned") == "true" {
 		where += " AND EXISTS (SELECT 1 FROM card_members mine WHERE mine.card_id = c.id AND mine.user_id = $1)"
 	}
+	switch done := query.Get("done"); done {
+	case "", "show":
+	case "hide":
+		where += " AND NOT " + cardIsDone("c", "l")
+	default:
+		return badRequest("done is show or hide")
+	}
 	if dueFrom, err := optionalTime(query.Get("due_from")); err != nil {
 		return badRequest("due_from must be an RFC 3339 time")
 	} else if dueFrom != nil {
@@ -104,8 +128,10 @@ func (s *Server) listWorkspaceCards(w http.ResponseWriter, r *http.Request, me *
 	}
 	args = append(args, maxWorkspaceCards+1)
 
-	rows, err := s.db.Query(r.Context(), `
-		SELECT c.id, c.title, c.number, `+cardRefSQL("c")+`, b.id, b.title, l.id, l.title, c.due_at, c.due_complete, c.updated_at,
+	ctx, cancel := context.WithTimeout(r.Context(), workspaceQueryTimeout)
+	defer cancel()
+	rows, err := s.db.Query(ctx, `
+		SELECT c.id, c.title, c.number, `+cardRefSQL("c")+`, b.id, b.title, l.id, l.title, c.due_at, c.due_complete, `+cardIsDone("c", "l")+`, c.updated_at,
 		       (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
 		         WHERE cl.card_id = c.id),
 		       (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
@@ -124,11 +150,11 @@ func (s *Server) listWorkspaceCards(w http.ResponseWriter, r *http.Request, me *
 		ORDER BY c.due_at IS NULL, c.due_at, c.updated_at DESC, c.id
 		LIMIT $%d`, len(args)), args...)
 	if err != nil {
-		return err
+		return busyOnTimeout(err)
 	}
 	cards, err := pgx.CollectRows(rows, pgx.RowToStructByPos[workspaceCard])
 	if err != nil {
-		return err
+		return busyOnTimeout(err)
 	}
 	page := workspaceCardPage{Cards: cards, Truncated: len(cards) > maxWorkspaceCards}
 	if page.Truncated {

@@ -27,6 +27,7 @@ export function CardsPage() {
   const view: WorkspaceView = params.get("view") === "calendar" ? "calendar" : "table";
   const scope = params.get("scope") ?? "all";
   const isAssignedOnly = params.get("assigned") === "true";
+  const isShowingDone = params.get("done") === "show";
 
   const { data: teams } = useLoad<Team[]>("/teams", []);
   const [cards, setCards] = useState<ViewCard[] | null>(null);
@@ -53,6 +54,7 @@ export function CardsPage() {
     const query = new URLSearchParams();
     if (scope !== "all") query.set("scope", scope);
     if (isAssignedOnly) query.set("assigned", "true");
+    if (!isShowingDone) query.set("done", "hide");
     if (view === "calendar" && range) {
       query.set("due_from", range.from);
       query.set("due_to", range.to);
@@ -67,7 +69,7 @@ export function CardsPage() {
     } catch (e) {
       if (isNewest()) setError(errorMessage(e));
     }
-  }, [scope, isAssignedOnly, view, range, isWaitingForRange, isOffline, beginRequest]);
+  }, [scope, isAssignedOnly, isShowingDone, view, range, isWaitingForRange, isOffline, beginRequest]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -105,6 +107,10 @@ export function CardsPage() {
         <label className="picker-row">
           <input type="checkbox" checked={isAssignedOnly} onChange={(event) => setParam("assigned", event.target.checked ? "true" : null)} />
           Only cards assigned to me
+        </label>
+        <label className="picker-row">
+          <input type="checkbox" checked={isShowingDone} onChange={(event) => setParam("done", event.target.checked ? "show" : null)} />
+          Show done cards
         </label>
         <span className="spacer" />
         <ViewSwitch

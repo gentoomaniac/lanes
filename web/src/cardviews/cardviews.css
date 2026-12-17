@@ -234,6 +234,15 @@
   border-left-color: var(--warning);
 }
 
+.card-table-row-done .card-table-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.card-table-row-done {
+  opacity: 0.7;
+}
+
 .calendar-card.due-done {
   border-left-color: var(--success);
   text-decoration: line-through;

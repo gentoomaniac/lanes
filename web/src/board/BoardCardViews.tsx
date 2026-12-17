@@ -8,16 +8,18 @@ import type { ViewCard } from "../cardviews/viewCard";
 import { useBoard, useBoardDisplay } from "./BoardContext";
 
 function toViewCard(card: CardSummary, view: BoardView, canEdit: boolean): ViewCard {
+  const list = view.lists.find((candidate) => candidate.id === card.list_id);
   return {
     id: card.id,
     boardId: view.board.id,
     boardTitle: view.board.title,
-    listTitle: view.lists.find((list) => list.id === card.list_id)?.title ?? "",
+    listTitle: list?.title ?? "",
     title: card.title,
     number: card.number,
     ref: card.ref,
     dueAt: card.due_at,
     dueComplete: card.due_complete,
+    isDone: card.due_complete || (list?.is_done ?? false),
     labels: view.labels.filter((label) => card.label_ids.includes(label.id)),
     members: view.members.filter((member) => card.member_ids.includes(member.user_id)),
     checklistTotal: card.checklist_total,
