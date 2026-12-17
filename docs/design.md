@@ -1196,7 +1196,7 @@ contract. Plan, in three steps:
      members by name; outputs are compact. API errors become tool errors with the API's message.
    - Limits of the API show through: moving a card to another board is not possible, the board
      view carries `has_description` instead of a description excerpt, and boards have no
-     description to set. Not built: MCP resources and prompts (planned below). Scopes stay read
+     description to set. MCP resources and prompts are built (below). Scopes stay read
      and write (see the decision below).
    - Hardening: each tool call has a 30 s deadline; `/mcp` bodies are capped at 1 MiB (nginx
      4 MB, streamed) and requests time out after 60 s, the body read included (an absolute read
@@ -1210,7 +1210,7 @@ contract. Plan, in three steps:
      only trusted proxies' `X-Forwarded-For` counts) as their remote address, in a context value
      the `/mcp` handler sets; token request logs and limits see the caller, not an empty address.
 
-### MCP resources, prompts and token scopes (planned)
+### MCP resources, prompts and token scopes
 
 Card LT-111. The user asked on 2026-12-17 to build what this document lists as "not built",
 except syncs. Of the old list ("MCP resources and prompts, bot accounts and scopes") the bot
