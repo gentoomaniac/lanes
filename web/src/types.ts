@@ -554,10 +554,29 @@ export interface InviteInfo {
   team_name: string | null;
 }
 
+export interface WindowCounts {
+  last_24h: number;
+  last_7d: number;
+}
+
+export interface DeliveryCounts {
+  sent: WindowCounts;
+  failed: WindowCounts;
+  dropped: WindowCounts;
+}
+
 /** GET /admin/overview: a few numbers about the instance. */
 export interface AdminOverview {
   active_users: number;
   deactivated_users: number;
+  /** Active people who made a request in the window. */
+  users_seen_7d: number;
+  users_seen_30d: number;
+  logins_succeeded: WindowCounts;
+  logins_failed: WindowCounts;
+  notifications_created: WindowCounts;
+  push: DeliveryCounts;
+  mail: DeliveryCounts;
   boards: number;
   cards: number;
   /** Attachments, background photos and the link preview cache. */
