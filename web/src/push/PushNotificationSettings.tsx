@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { api } from "../api";
 import { FormError } from "../components/FormError";
 import { useConfirm } from "../components/Confirm";
-import type { NotificationSettings } from "../notifications/types";
+import type { NotificationSettings, SwitchKey } from "../notifications/types";
 import { useAction } from "../useAction";
 import { useLoad } from "../useLoad";
 import type { PushState } from "./pushLogic";
@@ -21,7 +21,7 @@ interface Device {
 interface Props {
   settings: NotificationSettings | null;
   /** Saves the change and shows a failure itself. */
-  change: (key: keyof NotificationSettings, value: boolean) => Promise<unknown>;
+  change: (key: SwitchKey, value: boolean) => Promise<unknown>;
 }
 
 /** The "Push notifications" block of the Notifications fieldset: this browser, the account's devices and the text switch. */

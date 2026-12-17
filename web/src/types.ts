@@ -593,6 +593,8 @@ export interface ServerSettings {
   push_enabled: boolean;
   /** Host suffixes of push services besides Google, Mozilla, Apple and Microsoft, comma separated. */
   push_extra_hosts: string;
+  /** Whether people may get mail copies of their notifications (the digests); they need mail set up too. */
+  notification_mail_enabled: boolean;
   /** Names the key of the push subscriptions; empty until the first browser asked for it. */
   vapid_key_id: string;
   /** The most actions a list automation may have when it is saved. */
@@ -607,6 +609,8 @@ export interface ServerSettings {
   smtp_password_set: boolean;
   smtp_from_address: string;
   smtp_from_name: string;
+  /** The Reply-To of every mail; empty sets none. */
+  smtp_reply_to: string;
   /** Base of the links in emails. */
   public_url: string;
   mail_enabled: boolean;

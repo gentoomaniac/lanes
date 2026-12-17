@@ -217,7 +217,7 @@ export const browserNotifications = defineStep("browser-notifications", "browser
   await other.close();
 });
 
-export const pushNotifications = defineStep("push-notifications", "push notifications: no block while the server has push off, the worker shows a push for the user", ["browser-notifications"], async (ctx) => {
+export const pushNotifications = defineStep("push-notifications", "push notifications and mail copies: no blocks while the server has them off, the worker shows a push for the user", ["browser-notifications"], async (ctx) => {
   const { browser, openSettingsPage, page, problems } = ctx;
   const startUrl = page.url();
   // The e2e server's public URL is plain http: push cannot be on, and nothing about it shows.
@@ -228,6 +228,10 @@ export const pushNotifications = defineStep("push-notifications", "push notifica
   // Kept: the block loads the config after the page is up; this is the time a wrong block would take to show.
   await new Promise((resolve) => setTimeout(resolve, 1000));
   if (await page.$("#push-notification-settings")) problems.push("push: the settings show the push block while push is off");
+  // The e2e server has no SMTP host either: mail copies are not available, and their block stays away.
+  const mailSettings = await page.evaluate(() => fetch("/api/me/notification-settings").then((response) => response.json()));
+  if (mailSettings.mail_available !== false || mailSettings.mail_notifications !== false || mailSettings.mail_confirmed !== false) problems.push(`mail copies: the settings say ${JSON.stringify(mailSettings)}`);
+  if (await page.$("#mail-copies-settings")) problems.push("mail copies: the settings show the block while mail is off");
   const turnedOn = await page.evaluate(() =>
     fetch("/api/admin/settings", { method: "PATCH", headers: { "X-Requested-With": "lanes", "Content-Type": "application/json" }, body: JSON.stringify({ push_enabled: true }) }).then((response) => response.status),
   );

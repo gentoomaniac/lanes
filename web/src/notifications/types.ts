@@ -56,4 +56,21 @@ export interface NotificationSettings {
   browser_only_hidden: boolean;
   /** Whether push notifications carry the text; off, they only say that there is a new notification. */
   push_show_text: boolean;
+  /** Mail copies: unread notifications by mail, in one digest. Off until the user turns them on. */
+  mail_notifications: boolean;
+  mail_mentions: boolean;
+  mail_added: boolean;
+  mail_due_soon: boolean;
+  mail_card_updates: boolean;
+  /** How long after a notification, and between two mails, the digest waits: 5, 10, 30 or 60. */
+  mail_digest_minutes: number;
+  /** The address of the account was confirmed by the link of a mail. */
+  mail_confirmed: boolean;
+  /** The mail server refused the address for good, which turned the copies off. */
+  mail_refused: boolean;
+  /** Mail is set up and the admin has not turned the digests off. */
+  mail_available: boolean;
 }
+
+/** The names of the on/off switches among the notification settings. */
+export type SwitchKey = { [Key in keyof NotificationSettings]: NotificationSettings[Key] extends boolean ? Key : never }[keyof NotificationSettings];
