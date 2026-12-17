@@ -82,6 +82,11 @@ type hub struct {
 	// reported as open when it can receive events.
 	listening     chan struct{}
 	listeningOnce sync.Once
+
+	// onNotification, when set before listen starts, gets every notification event the streams
+	// get: the senders that deliver outside the app (push) hang here instead of listening again.
+	// It must not block.
+	onNotification func(notificationEvent)
 }
 
 func newHub() *hub {
@@ -282,6 +287,9 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 				continue
 			}
 			h.publishNotification(e)
+			if h.onNotification != nil {
+				h.onNotification(e)
+			}
 			continue
 		}
 		if n.Channel == chatNotifyChannel {

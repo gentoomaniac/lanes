@@ -104,6 +104,24 @@ func TestCleanupDeletesNotificationsOlderThanNinetyDays(t *testing.T) {
 	}
 }
 
+func TestCleanupDeletesDeliveryLogRowsOlderThanNinetyDays(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	bob := e.register("bob")
+	if _, err := e.pool.Exec(t.Context(),
+		`INSERT INTO notification_deliveries (user_id, channel, outcome, created_at)
+		 VALUES ($1, 'push', 'sent', now() - interval '89 days'), ($1, 'push', 'sent', now() - interval '91 days')`, bob.id); err != nil {
+		t.Fatal(err)
+	}
+
+	e.runJobs()
+
+	var left int
+	if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM notification_deliveries`).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("%d delivery rows left (%v), want 1", left, err)
+	}
+}
+
 func TestDueSoonRemindsOncePerDueDateEvenWhenItComesBack(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
