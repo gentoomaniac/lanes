@@ -79,6 +79,8 @@ func (o *overviewState) mark(e event) {
 	case o.isSuspended:
 	case e.Type == eventOverviewGain:
 		o.isStale = true
+	case e.Type == eventTeamChanged:
+		o.isDirty = true
 	case o.topic.reactsTo(e.Type):
 		o.isDirty = true
 		o.isStale = o.isStale || changesAccess(e.Type)

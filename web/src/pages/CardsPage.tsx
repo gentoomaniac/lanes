@@ -37,8 +37,8 @@ export function CardsPage() {
   // What the title field shows right now; the URL (and so the request) follows once typing pauses.
   const [titleDraft, setTitleDraft] = useState(filters.title);
 
-  const { data: teams } = useLoad<Team[]>("/teams", []);
-  const { data: labelChoices } = useLoad<WorkspaceLabel[]>("/me/labels", []);
+  const { data: teams, reload: reloadTeams } = useLoad<Team[]>("/teams", []);
+  const { data: labelChoices, reload: reloadLabels } = useLoad<WorkspaceLabel[]>("/me/labels", []);
   const [cards, setCards] = useState<ViewCard[] | null>(null);
   const [isTruncated, setIsTruncated] = useState(false);
   const [range, setRange] = useState<DueRange | null>(null);
@@ -90,8 +90,12 @@ export function CardsPage() {
   useEffect(() => {
     void load();
   }, [load]);
-  // The reload is the page's own, so a live update keeps the scope, filter and calendar range.
-  useOverviewReload("cards", load);
+  // The reload is the page's own, so a live update keeps the scope, filter and calendar range; the team and label lists follow too.
+  useOverviewReload("cards", () => {
+    void load();
+    void reloadTeams();
+    void reloadLabels();
+  });
 
   // Cards loaded before the connection dropped stay readable but cannot be dragged.
   // A card marked done here leaves the list at once when done cards are hidden.

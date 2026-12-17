@@ -212,6 +212,12 @@ func TestOverviewFramesCoverEveryWayToGainABoard(t *testing.T) {
 			f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/teams", obj{"team_id": team, "role": "viewer"})
 			return boardID
 		},
+		"the user is added to a team that owns boards": func(f overviewFixture) string {
+			team := id(f.ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+			boardID := createBoard(f.ada, obj{"title": "Roadmap", "owner_team_id": team})
+			f.ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": f.bob.id, "role": "member"})
+			return boardID
+		},
 		"the board is transferred to the user": func(f overviewFixture) string {
 			boardID := createBoard(f.ada, obj{"title": "Roadmap"})
 			f.ada.expect(http.StatusOK, "POST", "/api/boards/"+boardID+"/transfer", obj{"user_id": f.bob.id})
