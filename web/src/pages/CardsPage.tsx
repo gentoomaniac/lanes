@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
+import { colorValue } from "../board/colors";
 import { CardCalendar } from "../cardviews/CardCalendar";
 import { CardTable } from "../cardviews/CardTable";
 import { ViewSwitch } from "../cardviews/ViewSwitch";
-import { fromWorkspaceCard, type ViewCard, type WorkspaceCardPage } from "../cardviews/viewCard";
+import { fromWorkspaceCard, type ViewCard, type WorkspaceCardPage, type WorkspaceLabel } from "../cardviews/viewCard";
 import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
 import type { Team } from "../types";
 import { useLoad } from "../useLoad";
+import { hasActiveFilters, isLabelChosen, toggleLabel, useCardsFilters } from "./cardsFilters";
 import "../cardviews/cardviews.css";
 
 type WorkspaceView = "table" | "calendar";
@@ -30,12 +32,13 @@ export function CardsPage() {
   const view: WorkspaceView = params.get("view") === "calendar" ? "calendar" : "table";
   const scope = params.get("scope") ?? "all";
   const isAssignedOnly = params.get("assigned") === "true";
-  const isShowingDone = params.get("done") === "show";
-  const titleFilter = params.get("q") ?? "";
+  const { filters, query: filterString } = useCardsFilters(params);
+  const { isShowingDone, title: titleFilter } = filters;
   // What the field shows right now; the URL (and so the request) follows once typing pauses.
   const [titleDraft, setTitleDraft] = useState(titleFilter);
 
   const { data: teams } = useLoad<Team[]>("/teams", []);
+  const { data: labelChoices } = useLoad<WorkspaceLabel[]>("/me/labels", []);
   const [cards, setCards] = useState<ViewCard[] | null>(null);
   const [isTruncated, setIsTruncated] = useState(false);
   const [range, setRange] = useState<DueRange | null>(null);
@@ -63,11 +66,9 @@ export function CardsPage() {
   const isWaitingForRange = view === "calendar" && range === null;
   const load = useCallback(async () => {
     if (isWaitingForRange || isOffline) return;
-    const query = new URLSearchParams();
+    const query = new URLSearchParams(filterString);
     if (scope !== "all") query.set("scope", scope);
     if (isAssignedOnly) query.set("assigned", "true");
-    if (titleFilter) query.set("q", titleFilter);
-    if (!isShowingDone) query.set("done", "hide");
     if (view === "calendar" && range) {
       query.set("due_from", range.from);
       query.set("due_to", range.to);
@@ -82,13 +83,40 @@ export function CardsPage() {
     } catch (e) {
       if (isNewest()) setError(errorMessage(e));
     }
-  }, [scope, isAssignedOnly, isShowingDone, titleFilter, view, range, isWaitingForRange, isOffline, beginRequest]);
+  }, [scope, isAssignedOnly, filterString, view, range, isWaitingForRange, isOffline, beginRequest]);
   useEffect(() => {
     void load();
   }, [load]);
 
   // Cards loaded before the connection dropped stay readable but cannot be dragged.
   const shownCards = useMemo(() => cards && cards.map((card) => ({ ...card, canEdit: card.canEdit && !isOffline })), [cards, isOffline]);
+
+
+  const setLabels = (labels: string[]) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete("labels");
+        for (const name of labels) next.append("labels", name);
+        return next;
+      },
+      { replace: true },
+    );
+
+  const clearFilters = () => {
+    setTitleDraft("");
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete("q");
+        next.delete("labels");
+        next.set("done", "show");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+  const isEmptyByFilters = shownCards !== null && shownCards.length === 0 && hasActiveFilters(filters);
 
   const openCard = (card: ViewCard) => navigate(`/b/${card.boardId}/c/${card.id}`);
 
@@ -133,6 +161,21 @@ export function CardsPage() {
           value={titleDraft}
           onChange={(event) => setTitleDraft(event.target.value)}
         />
+        {labelChoices.length > 0 && (
+          <details className="cards-label-filter">
+            <summary>{filters.labels.length > 0 ? `Labels (${filters.labels.length})` : "Labels"}</summary>
+            <div className="cards-label-choices">
+              {labelChoices.map((label) => (
+                <label key={label.name} className="picker-row">
+                  <input type="checkbox" checked={isLabelChosen(filters.labels, label.name)} onChange={() => setLabels(toggleLabel(filters.labels, label.name))} />
+                  <span className="label-chip" style={{ background: colorValue(label.color) }}>
+                    {label.name}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
         <span className="spacer" />
         <ViewSwitch
           label="View"
@@ -152,9 +195,17 @@ export function CardsPage() {
       {isOffline && <p className="cards-page-note">Cards across boards are not available offline. Open a board to read its saved copy.</p>}
       {error && <p className="form-error cards-page-note">{error}</p>}
       {isTruncated && <p className="cards-page-note">{MAX_SHOWN_NOTE}</p>}
+      {isEmptyByFilters && (
+        <p className="cardviews-empty">
+          No cards match the filters.{" "}
+          <button className="link-button" onClick={clearFilters}>
+            Clear filters
+          </button>
+        </p>
+      )}
       <div className="cardviews-panel">
         {view === "table" ? (
-          shownCards === null ? <p className="cardviews-empty">{isOffline ? "" : "Loading…"}</p> : <CardTable cards={shownCards} showBoard onOpen={openCard} />
+          isEmptyByFilters ? null : shownCards === null ? <p className="cardviews-empty">{isOffline ? "" : "Loading…"}</p> : <CardTable cards={shownCards} showBoard onOpen={openCard} />
         ) : (
           // Shown before the cards arrive: the calendar reports the days it needs, which starts the load.
           <CardCalendar cards={shownCards ?? []} showBoard onOpen={openCard} onMoveDue={(card, dueAt) => void moveDue(card, dueAt)} onRangeChange={setRange} />

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gentoomaniac/lanes/pkg/budgets"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -35,8 +36,14 @@ const (
 	scopeTeamPrefix = "team:"
 )
 
-// maxWorkspaceTitleFilterRunes bounds the title filter (q) of the workspace cards.
-const maxWorkspaceTitleFilterRunes = 200
+const (
+	// maxWorkspaceTitleFilterRunes bounds the title filter (q) of the workspace cards.
+	maxWorkspaceTitleFilterRunes = 200
+	// maxWorkspaceLabelFilters bounds the label names (labels) of one workspace cards request.
+	maxWorkspaceLabelFilters = 20
+	// maxWorkspaceLabelNames bounds the label names offered to the label filter.
+	maxWorkspaceLabelNames = 500
+)
 
 type workspaceLabel struct {
 	Name  string `json:"name"`
@@ -125,6 +132,24 @@ func (s *Server) listWorkspaceCards(w http.ResponseWriter, r *http.Request, me *
 	} else if title != "" {
 		addFilter(`c.title ILIKE '%' || ? || '%'`, escapeLike(title))
 	}
+	// A label name can hold a comma, so the names come as a repeated parameter.
+	// The raw values are bounded before any work, blank ones included.
+	if len(query["labels"]) > maxWorkspaceLabelFilters {
+		return badRequest(fmt.Sprintf("labels holds at most %d names", maxWorkspaceLabelFilters))
+	}
+	var labelNames []string
+	for _, name := range query["labels"] {
+		if utf8.RuneCountInString(name) > budgets.TitleChars {
+			return badRequest(fmt.Sprintf("a label name is at most %d characters", budgets.TitleChars))
+		}
+		if name = strings.TrimSpace(name); name != "" {
+			labelNames = append(labelNames, name)
+		}
+	}
+	if len(labelNames) > 0 {
+		addFilter(`EXISTS (SELECT 1 FROM card_labels cl JOIN labels lb ON lb.id = cl.label_id
+		         WHERE cl.card_id = c.id AND lower(lb.name) IN (SELECT lower(name) FROM unnest(?::text[]) AS name))`, labelNames)
+	}
 	if dueFrom, err := optionalTime(query.Get("due_from")); err != nil {
 		return badRequest("due_from must be an RFC 3339 time")
 	} else if dueFrom != nil {
@@ -180,4 +205,28 @@ func optionalTime(value string) (*time.Time, error) {
 	}
 	parsed, err := time.Parse(time.RFC3339, value)
 	return &parsed, err
+}
+
+// listWorkspaceLabels returns the distinct label names (one per name, ignoring case, with the
+// color of one of them) of the boards the user is a member of, the choices of the label filter.
+// It uses the access rule of listWorkspaceCards, so no label of a foreign board shows up.
+func (s *Server) listWorkspaceLabels(w http.ResponseWriter, r *http.Request, me *user) error {
+	ctx, cancel := context.WithTimeout(r.Context(), workspaceQueryTimeout)
+	defer cancel()
+	rows, err := s.db.Query(ctx, `
+		SELECT name, color FROM (
+		  SELECT DISTINCT ON (lower(lb.name)) lb.name, lb.color
+		  FROM labels lb JOIN boards b ON b.id = lb.board_id
+		  WHERE lb.name <> '' AND NOT b.archived AND `+isMemberOfBoard+`
+		  ORDER BY lower(lb.name), lb.color, lb.id
+		) AS names ORDER BY lower(name) LIMIT $2`, me.ID, maxWorkspaceLabelNames)
+	if err != nil {
+		return busyOnTimeout(err)
+	}
+	labels, err := pgx.CollectRows(rows, pgx.RowToStructByPos[workspaceLabel])
+	if err != nil {
+		return busyOnTimeout(err)
+	}
+	writeJSON(w, http.StatusOK, labels)
+	return nil
 }
