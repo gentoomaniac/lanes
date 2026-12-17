@@ -589,7 +589,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
 ### Live board overview and cards page
 
 For LT-123 (user report 2026-12-17: the board overview does not update by itself, and the cards
-page presumably neither). Built so far: the server side, and the client's follower and hook (`followOverview`, `useOverviewReload`). Before this, the home page (`HomePage`, `GET /api/boards`),
+page presumably neither). Built so far: the server side, the client's follower and hook, and the home page and the team boards page with them. Before this, the home page (`HomePage`, `GET /api/boards`),
 the team boards page (`TeamBoardsPage`, the same answer) and the cards page (`CardsPage`,
 `GET /api/me/cards`) fetched when they opened and after the user's own changes. Live before: the
 board page (`?board=` on the tab's stream), the inbox (it follows its inbox board with

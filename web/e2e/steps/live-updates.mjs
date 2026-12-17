@@ -59,6 +59,40 @@ export const liveStreamRetry = defineStep("live-stream-retry", "live updates: a 
   await otherPage.setRequestInterception(false);
 });
 
+export const liveOverviewBoards = defineStep("live-overview-boards", "live overview: the home page of the second user gains, renames and loses a board without a reload", ["live-updates"], async (ctx) => {
+  const { apiSend, otherPage, problems } = ctx;
+  const olive = await apiSend("GET", "/me", undefined, otherPage);
+  await otherPage.goto(`${baseUrl}/`);
+  await otherPage.waitForSelector(".tile");
+  // The page is not reloaded: this marker would be gone.
+  await otherPage.evaluate(() => {
+    window.lanesNotReloaded = true;
+  });
+  const tileShown = (title, isShown) => [...document.querySelectorAll(".tile-title")].some((tile) => tile.textContent.includes(title)) === isShown;
+  const expectTile = async (title, isShown, what) => {
+    try {
+      await otherPage.waitForFunction(tileShown, { timeout: 10000 }, title, isShown);
+    } catch (error) {
+      problems.push(`live overview: the home page did not ${what} (${error.message})`);
+    }
+  };
+
+  const board = await apiSend("POST", "/boards", { title: "Tile alpha" });
+  await apiSend("POST", `/boards/${board.id}/members`, { user_id: olive.id, role: "viewer" });
+  await expectTile("Tile alpha", true, "gain the board");
+  await apiSend("PATCH", `/boards/${board.id}`, { title: "Tile omega" });
+  await expectTile("Tile omega", true, "show the rename");
+  await apiSend("DELETE", `/boards/${board.id}/members/${olive.id}`);
+  await expectTile("Tile omega", false, "lose the board");
+  if (!(await otherPage.evaluate(() => window.lanesNotReloaded))) problems.push("live overview: the home page was reloaded instead of updating itself");
+
+  await apiSend("PATCH", `/boards/${board.id}`, { archived: true });
+  await apiSend("DELETE", `/boards/${board.id}`);
+  // Later steps expect the second user on the board.
+  await otherPage.goto(`${baseUrl}/b/${ctx.boardId}`);
+  await otherPage.waitForSelector(".card-front");
+});
+
 // Browsers allow six HTTP/1.1 connections per host. Each tab holds one live stream, so five
   // tabs leave one connection for everything else.
 export const fiveTabs = defineStep("five-tabs", "five tabs in one browser: requests still get through", ["chat-hidden-card"], async (ctx) => {

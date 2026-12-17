@@ -4,7 +4,8 @@ import { ArchivedBoards } from "../components/ArchivedBoards";
 import { BoardTiles } from "../components/BoardTiles";
 import { CreateBoardDialog } from "../components/CreateBoardDialog";
 import { Icon } from "../components/Icon";
-import type { BoardGroups } from "../types";
+import { useOverviewReload } from "../board/liveUpdates";
+import type { ArchivedBoard, BoardGroups } from "../types";
 import { useLoad } from "../useLoad";
 import { teamPath } from "./settings/sections";
 import "./home.css";
@@ -23,6 +24,12 @@ export function HomePage() {
   const notice = (useLocation().state as { notice?: string } | null)?.notice;
   const { data: groups, error, reload: load } = useLoad<BoardGroups>("/boards");
   const [isArchiveShown, setIsArchiveShown] = useState(false);
+  const archive = useLoad<ArchivedBoard[]>(isArchiveShown ? "/boards/archived" : null);
+  const reloadArchive = archive.reload;
+  useOverviewReload("boards", () => {
+    void load();
+    void reloadArchive();
+  });
   /** Set while the create dialog is open: the preselected team, null for personal. */
   const [createForTeam, setCreateForTeam] = useState<{ id: string | null } | null>(null);
 
@@ -69,7 +76,7 @@ export function HomePage() {
       ))}
       <Section title="Archived boards">
         {isArchiveShown ? (
-          <ArchivedBoards onRestored={load} />
+          <ArchivedBoards archive={archive} onRestored={load} />
         ) : (
           <button className="button" onClick={() => setIsArchiveShown(true)}>
             Show archived boards
