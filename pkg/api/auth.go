@@ -278,6 +278,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	})
 	countsAsFailedAttempt = !outcome.passwordMatched
 	if outcome.failure != "" {
+		s.metrics.loginRan("password", "failure")
 		// Nothing of what was typed is kept, and an unknown address is written like a known one.
 		s.auditRefusal(r.Context(), auditEntry{
 			Kind: auditLoginFailed, TargetType: targetTypeOf(outcome.failedUserID, auditTargetUser), TargetID: outcome.failedUserID,
@@ -287,6 +288,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	if err != nil {
 		return err
 	}
+	s.metrics.loginRan("password", "success")
 	s.setSessionCookie(w, outcome.token, outcome.expires)
 	writeJSON(w, http.StatusOK, outcome.user)
 	return nil

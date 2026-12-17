@@ -153,6 +153,9 @@ func withQuery(path, name, value string) string {
 func (s *Server) failOIDCLogin(w http.ResponseWriter, r *http.Request, providerID, purpose, next string, failure oidcFailure) {
 	// Refusals by the rate limit are not recorded: whoever floods the limit would flood the log.
 	if failure != oidcLimited {
+		if purpose == purposeLogin {
+			s.metrics.loginRan("oidc", "failure")
+		}
 		s.auditRefusal(r.Context(), auditEntry{Kind: auditOIDCFailed, Details: map[string]any{"provider": providerID, "purpose": purpose, "reason": string(failure)}})
 	}
 	if purpose == purposeLogin {
@@ -545,6 +548,9 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 	}
 	if err != nil {
 		return err
+	}
+	if pending.purpose == purposeLogin {
+		s.metrics.loginRan("oidc", "success")
 	}
 	next := pending.nextPath
 	if pending.purpose == purposeLink {
