@@ -3,13 +3,11 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-0.6.0 and 0.7.0 are released (2026-12-17). What is left are small items from the reviews:
+0.6.0 and 0.7.0 are released (2026-12-17). Open:
 
-1. **Chat messages lost during a history load.** A message that arrives by event (or is the
-   user's own send) while a history page is being fetched (first load, resync, path change) is
-   missing from that page and dropped when it lands; `update` also does nothing while the history
-   is still null. Pre-existing; keep messages newer than the page's newest that arrived meanwhile,
-   and register the own send (review of `claude/automation-polish`, 2026-12-17).
+1. **List automation follow-ups** (user answers on LT-101, 2026-12-17): position choice for move
+   and copy, several rules per list with admin settings for rules per list and actions per rule,
+   template boards copy their rules. Plan: "Follow-ups" in docs/design.md "List automation".
 
 ## Later
 
