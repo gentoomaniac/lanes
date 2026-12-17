@@ -4511,7 +4511,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan and was built commit by commit (section 7); the paragraphs "As built" say where the code differs
 from it. Every claim about code names the file it was read in.
 
-**Built:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push (LT-116). Commits 7 (the message headers, the recipient error and `smtp_reply_to`), 8 (the address confirmation), 9 (the digest, the unsubscribe link and the settings API) and 10 (the page and the admin card): the mail copies (LT-115). Not built: the Overview numbers of "notifications and mail sent" (LT-114); the counter `lanes_notification_deliveries_total` and the log table exist.
+**Built:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push (LT-116). Commits 7 (the message headers, the recipient error and `smtp_reply_to`), 8 (the address confirmation), 9 (the digest, the unsubscribe link and the settings API) and 10 (the page and the admin card): the mail copies (LT-115). Not built: the Overview numbers of "notifications and mail sent" (LT-114); the counter `lanes_notification_deliveries_total` and the log table exist. Not built: the daily summary mail (LT-126, planned in "Daily summary mail" below).
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -5248,6 +5248,675 @@ Commits 1 to 6 are LT-116 and 7 to 10 LT-115; they share only commit 2, so push 
     page's `PUT` answer `410` so the browser unsubscribes itself. The alternative, no tombstone, lets the
     device come back at its next page load.
 
+## Daily summary mail (planned)
+
+Asked for by the user on 2026-12-18 (card LT-126): "Add an option for a daily summary email", and the same
+day: the summary "should be configurable, if so boards or only specific ones etc" (speech to text turned
+"summary" into "Sunday"; the plan also offers a weekly summary on a chosen day, Sunday by default). The
+defaults below were taken on the card; this section is the plan, nothing is built yet. Every claim about
+existing code names the file it was read in.
+
+**The idea.** A second, separate mail next to the mail copies: once a day (or on weekdays, or once a week)
+at an hour the user picks, in the user's time zone, one mail lists what needs attention: overdue cards,
+cards that are due soon, cards assigned to the user that changed since the last summary, and the unread
+notifications, from all of the user's boards or only the ones they pick. It is a **pull** of the current
+state (queries at send time), not a delivery of `notifications` rows, so it needs no fan-out, marks nothing
+read and does not touch `mailed_at`. It reuses the mail machinery of "Mail copies" (address confirmation,
+`pkg/mail`, `routeLinkToken`, the delivery log, the refusal rule, the layout) and adds a schedule, five
+queries and one template.
+
+**Not in this plan:** a "send me one now" button (it would need its own budget, open question 8), summaries
+for bots or teams, a second summary per person, per-board hours, push or chat variants, other languages than
+English.
+
+### 1. Data model (two migrations; numbers are the next free ones when built, 00063 and 00064 are taken by the unmerged OIDC work)
+
+**Migration A, schedule** (commit 2). Columns of `users`, like the `mail_*` ones:
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `daily_summary` | `boolean NOT NULL DEFAULT false` | the switch, off by default |
+| `daily_summary_hour` | `smallint NOT NULL DEFAULT 7 CHECK (0..23)` | the local hour, whole hours only |
+| `daily_summary_frequency` | `text NOT NULL DEFAULT 'daily' CHECK (IN ('daily','weekdays','weekly'))` | every day, Monday to Friday, or once a week |
+| `daily_summary_weekday` | `smallint NOT NULL DEFAULT 7 CHECK (1..7)` | ISO weekday of the weekly summary (7 = Sunday); ignored otherwise |
+| `daily_summary_time_zone` | `text` | IANA name, null until the switch is first turned on |
+| `daily_summary_last_at` | `timestamptz` | when the last summary was **claimed** (section 4) |
+| `daily_summary_last_date` | `date` | the **local** date of that claim, the "one per local day" guard |
+| `daily_summary_retry_at` | `timestamptz` | no attempt before this (the wait after a failed mail) |
+
+Plus `CREATE INDEX users_daily_summary_idx ON users (id) WHERE daily_summary` (the job scans only users who
+have it on), and the delivery log: **the channel `CHECK` of `notification_deliveries` is inline**
+(`pkg/db/migrations/00056`, line 7, so its name is `notification_deliveries_channel_check`); the migration
+drops it and adds one that also allows `'summary'` (summaries must not eat the 24-a-day cap of the digests,
+which counts `'mail'` rows). The failure counters are **shared with the mail copies**
+(`notification_mail_refusals`, `notification_mail_first_refusal_at`, `notification_mail_refused_at`): they
+describe the address, not the feature (section 8). No new key: `mail_link_key` signs a second token scope
+(section 6).
+
+**Migration B, what goes in the mail** (commit 3), columns of `users`:
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `daily_summary_all_boards` | `boolean NOT NULL DEFAULT true` | true: all my boards; false: only the boards in `daily_summary_boards` |
+| `daily_summary_assigned_only` | `boolean NOT NULL DEFAULT true` | true: only cards assigned to me; false: all cards of the chosen boards |
+| `daily_summary_overdue`, `_due`, `_soon`, `_changed`, `_notifications` | `boolean NOT NULL DEFAULT true` | one switch per section |
+| `daily_summary_soon_days` | `smallint NOT NULL DEFAULT 7 CHECK (1..14)` | the length of the "due soon" range in days |
+
+and one table, `daily_summary_boards (user_id uuid REFERENCES users ON DELETE CASCADE, board_id uuid
+REFERENCES boards ON DELETE CASCADE, PRIMARY KEY (user_id, board_id))` plus an index on `board_id` for the
+cascade. A selection of at most **100 boards** (checked in the same transaction that writes it). The rows
+mean something only while `daily_summary_all_boards` is false; they are kept when it is switched back, so
+the choice is not lost.
+
+**Time zone: users have none today.** No column, no setting; the only zone logic is the browser's own
+display of due dates (`web/src/board/dates.ts`), and decision 20 of "List automation" says days are 24-hour
+periods of the server clock. The summary needs one, so it stores its own, `daily_summary_time_zone`, and
+adds no profile-wide zone (open question 2). The page sends the browser's zone
+(`Intl.DateTimeFormat().resolvedOptions().timeZone`) when the switch is turned on, and shows a "your browser
+says X" offer when it later differs (travel, a moved laptop). **Validation: the database computes with the
+zone, so the database validates it** on save: the name must pass `daily_summary_zone_ok` (below, so
+`AT TIME ZONE` accepts it) **and** be a real region name: at most 64 characters and found in
+`pg_timezone_names`, **minus** `Factory`, `posixrules`, the `posix/` and `right/` prefixes and the
+sign-inverted `Etc/GMT+N` and `Etc/GMT-N` (a person who types "Etc/GMT+5" gets UTC-5 and expects the
+opposite; the view lists them and `AT TIME ZONE` accepts them, so the view alone is not the rule). That
+refuses `""`, fixed offsets like `+02:00`, POSIX specs (no DST rules, they would drift silently) and typos,
+with `400`. Browsers send region names, which pass. The mail's date
+wording needs the zone in Go too: the binary imports `time/tzdata`, so a container without zoneinfo works;
+a name Go still cannot load falls back to UTC for the wording only (and logs a warning).
+
+**A stored zone that stops being valid** (a Postgres upgrade drops or renames a name; rare, but it must not
+take the job down): one bad value makes `AT TIME ZONE` raise an error, and that error would fail the claim
+statement for **every** user. The scan therefore never evaluates the zone before it knows it is valid, with
+a helper `daily_summary_zone_ok(text)` (plpgsql, `PERFORM now() AT TIME ZONE $1` with `EXCEPTION WHEN OTHERS
+THEN RETURN false`; **`STABLE` and left `PARALLEL UNSAFE`**, because the `EXCEPTION` block opens a
+subtransaction, which a parallel worker cannot; **never `IMMUTABLE`**, the answer depends on the installed
+tzdata) used as `CASE WHEN daily_summary_zone_ok(zone) THEN <the zone-dependent conditions> ELSE false END`.
+**The `CASE` is needed:** a guard written as one more `AND` is not safe, the planner may evaluate the other
+conditions first (verified on Postgres 17, section 12: it raised `time zone "Mars/Olympus" not recognized`;
+the `CASE` form returned no rows and no error). **Only the zone-dependent conditions go inside it** (points
+2 to 4 of section 3: the local date, the hour window, the weekday). Point 1 of section 3 (the switch,
+confirmed address, not deactivated, not a bot, `retry_at`) and the 12-hour rule are plain top-level `AND`s,
+so the partial index `users_daily_summary_idx` narrows the scan to the users who have the switch on before
+the helper runs; with everything inside the `CASE` the planner cannot use it (measured in review on 200,000
+users: 532 ms per claim that way, 32 ms split). Looking the name up in `pg_timezone_names` in the scan is
+not an option either (about 9 ms per lookup, measured). The user with an invalid zone is **paused**: never
+due, nothing logged. `GET /api/me/notification-settings` answers `daily_summary_zone_valid` from the same
+helper (no view lookup), and the page shows "Your saved time zone is
+no longer known, pick one" with the browser's zone offered; saving a valid zone ends the pause.
+
+### 2. Settings API
+
+`GET/PATCH /api/me/notification-settings` (`pkg/api/notifications.go`, the `fields()` pattern) gets the
+fields `daily_summary`, `daily_summary_hour` (0 to 23), `daily_summary_frequency`, `daily_summary_weekday`
+(1 to 7), `daily_summary_time_zone`, `daily_summary_all_boards`, `daily_summary_boards` (an array of board
+ids, replacing the stored set), `daily_summary_assigned_only`, `daily_summary_overdue`, `daily_summary_due`,
+`daily_summary_soon`, `daily_summary_soon_days` (1 to 14), `daily_summary_changed`,
+`daily_summary_notifications`, and the read-only `daily_summary_available` (mail is set up and the admin
+switch is on) and `daily_summary_zone_valid`. `mail_confirmed` and `mail_refused` are the existing
+read-only fields and describe the same address. `PATCH` rules, written like `validateMail`
+(`pkg/api/notification_mail.go`):
+
+- **Validation (`400`):** hour, weekday, frequency, soon days and zone as above; `daily_summary_boards` at
+  most 100 ids, duplicates ignored, **each a board the user is a member of** (`isMemberOfBoard`,
+  `pkg/api/permissions.go`, the rule of `GET /api/me/cards`), else `400` (a board the user cannot see is not
+  distinguishable from one that does not exist); **at least one of the five section switches stays on**.
+  Saving "only these boards" with an empty list is allowed (the page warns, section 10; nothing is sent
+  while it is empty).
+- **Session only, like the `mail_*` fields.** The route stays open to tokens (watch settings), but a patch
+  that turns `daily_summary` on or changes any other `daily_summary_*` field is refused with
+  `errTokenNotAllowed` (`authOf(r.Context()).usesToken()`); **a token may still turn the summary off**.
+- **Turning it on** needs the feature to be available (`400` while `daily_summary_available` is false), a
+  valid zone (in the patch or stored; `400` if neither) and a **confirmed address**. The confirmation flow
+  differs from the copies in one way: **the other fields of the request are stored, with the switch left
+  off**, then the confirmation is mailed and the answer is `409 {confirmation_sent: true}` (the copies store
+  nothing; here the hour, frequency, zone, boards and sections the person just chose would be lost, and
+  storing them with the switch off is harmless). The link,
+  `/settings/preferences?confirm-mail=<token>&for=summary`, carries the purpose in the **query string**
+  instead of a column: the confirmation row and its table stay as they are, the token's meaning is unchanged
+  (it confirms an address and nothing else), and `for` only tells the page which switch to turn on after the
+  confirmation, which the page does with a plain `PATCH {daily_summary: true}` of the person's own session.
+  A forged `for` can at worst make the page turn on the other of the user's own switches. Same budgets as
+  the copies (one shared counter: 3 confirmation mails a day, 50 mails an hour). **One confirmed address
+  serves both features.**
+- Turning it on from off clears the refusal message the way turning copies on does and resets
+  `daily_summary_retry_at`; it leaves `daily_summary_last_*` alone (a summary already sent on the same local
+  day still counts, so toggling the switch cannot make a second one).
+- **The confirmation mail says what it is for.** `templates.NotificationMailConfirmation`
+  (`pkg/mail/templates/mails.go`) talks about "a copy of your Lanes notifications" and mail copies. It gets
+  a purpose parameter choosing between two sets of strings: the summary's has the subject "Confirm your
+  address for your Lanes summary", the intro "You asked for a summary of your Lanes cards by mail. Use this
+  button within 24 hours to confirm that this address is yours", and the small print "You got this mail
+  because someone turned on the summary email for the Lanes account with this address". The link, the
+  button, the 24 hours and the outro stay.
+- Changing the hour, frequency, weekday or zone takes effect at the next tick; `daily_summary_last_date`
+  still blocks a second summary on the same local date.
+- **Until commit 7** `daily_summary_available` is false, so turning the switch on is refused with `400`
+  (the settings can be saved, nothing can be turned on).
+
+### 3. When a user is due (the schedule)
+
+**One predicate decides, in SQL, with the clock as a parameter.** The database owns the zone rules
+(section 1), so the schedule is written once, in the query that claims users (section 4), and tests pass a
+fake `$1 = now`. With `local = $1 AT TIME ZONE daily_summary_time_zone` (a wall-clock `timestamp`), a user
+is due when all of these hold. **Point 1 and the 12-hour rule of point 3 are plain `AND`s; point 2, the
+local-date rule of point 3 and point 4 sit inside `CASE WHEN daily_summary_zone_ok(...) THEN ... ELSE false
+END`** (section 1 says why the split):
+
+1. `daily_summary`, `mail_confirmed` (`notification_mail_confirmed_email = email`), `NOT deactivated`,
+   `NOT is_bot`, and `daily_summary_retry_at` is null or past.
+2. **The hour has come and has not run out:** minutes since local midnight are `>= hour * 60` and
+   `< hour * 60 + 360`. Comparing **wall-clock fields** instead of building an instant for "today at 07:00"
+   is what makes DST harmless:
+   - *Spring forward* (the hour does not exist, 02:00 to 03:00 skipped): the wall clock jumps from 01:59 to
+     03:00 and `180 >= 120`, so a user who chose 02:00 gets the summary at 03:00 local, once.
+   - *Fall back* (01:00 to 02:00 happens twice): the wall clock passes 01:00 twice; the first claim sets
+     `daily_summary_last_date`, the second pass finds it equal to today and sends nothing.
+   - Zones with 30 or 45 minute offsets or a 30 minute DST change need no case of their own.
+   - A calendar day that does not exist in a zone (Pacific/Apia skipped 30 December 2011) has no local date
+     to match; nothing is sent that "day".
+3. **At most one per local day:** `daily_summary_last_date IS NULL OR daily_summary_last_date <
+   local::date`, **and at least 12 hours since the last claim** (`daily_summary_last_at IS NULL OR
+   daily_summary_last_at <= $1 - interval '12 hours'`, outside the `CASE`). The 12-hour rule is kept for one case `last_date` does not cover: moving the zone **east**
+   (say from UTC-8 to UTC+13) makes the local date jump forward, so the 07:00 of the next local date can
+   come 3 hours after a summary; moving west is already blocked by `last_date`. Regular summaries are 23 to
+   25 hours apart, so the rule never delays one, with **one known cost**: a user who moves the hour from
+   23:00 to 00:00 right after a 23:00 summary loses the 00:00 one (1 hour after, inside the 12) and gets the
+   next day's; the same for any change that lands a summary within 12 hours of the last one. Documented as a
+   limitation (open question 16).
+4. **The day, by frequency**, from the local weekday at send time (`extract(isodow from local)`):
+   - `daily`: any day;
+   - `weekdays`: `isodow <= 5`; the Monday summary after a weekend works without help, "changed since the
+     last summary" reaches back to Friday and "overdue" holds what fell due on Saturday;
+   - `weekly`: `isodow = daily_summary_weekday`. **No ISO-week bookkeeping is needed:** one local day per
+     week is due and `last_date < local::date` allows one summary per local day, so at most one per week
+     follows by construction. Everything of points 2 and 3 holds unchanged: the same wall-clock window, the
+     same DST behavior (a Sunday 02:00 summary on the spring-forward Sunday goes out at 03:00), the same
+     catch-up. What a week-based guard would add (blocking a second summary in the same ISO week after the
+     person changes the weekday) is not wanted: switching from daily to weekly on a Tuesday should not delay
+     the first Sunday summary by a week.
+
+**Catching up is bounded.** The window of point 2 is 6 hours **and ends at local midnight**: it never wraps
+into the next day, because that day has its own summary. So hour 22 has a 2 hour window (22:00 to 23:59) and
+hour 23 has 1 hour; a server that was down until 00:30 loses that day's summary for hours 22 and 23 (measured
+in section 12: back at 23:30 sends, back after midnight does not). For hour 7 a server that was down from
+06:00 to 09:00 sends at 09:00 and one that comes back at 14:00 sends nothing for that day. For `weekly` the
+same window applies on the chosen weekday only: a Sunday outage past the window loses that week's summary
+and the next is a week later (open question 5). **Nothing is replayed for earlier days.** Turning the
+switch on inside the window (say at 08:30 with 07:00 chosen) sends one at the next tick, which doubles as
+the proof that it works; outside the window the first one comes at the next due day.
+
+### 4. The job and multi-server safety
+
+`dailySummarizer.run` (`pkg/api/daily_summary.go`) is started as the worker "daily summaries" in
+`pkg/api/api.go` beside "mail digests" (`s.workers.start`), records its runs in `lanes_job_runs_total`
+(`Server.runDailySummaries`, like `runMailDigests`) and ticks **every minute**. One tick:
+
+1. Reads the admin switch `daily_summary_enabled` (section 8) and `loadMailer`; if either says no, nothing
+   happens and nothing is claimed, so the window can still catch up when mail comes back. `loadMailer`
+   returns nil while `public_url` is unset (mail needs host, from address and `public_url`, see "Email"), so
+   **an unset `public_url` idles the job** too: links could not be built.
+2. **Claims one user at a time**, up to **200 users per tick**, with one statement that is also the lock:
+
+   ```sql
+   UPDATE users u
+      SET daily_summary_last_at = $1, daily_summary_last_date = <local date>
+     FROM (SELECT id, daily_summary_last_at AS prev_at, daily_summary_last_date AS prev_date
+             FROM users WHERE <the predicate of section 3> ORDER BY id LIMIT 1
+              FOR UPDATE SKIP LOCKED) due
+    WHERE u.id = due.id AND <the predicate again>
+RETURNING u.id, u.daily_summary_time_zone, due.prev_at, due.prev_date, ...
+   ```
+
+   **The claim is the "sent" mark.** Setting `last_at` and `last_date` before anything is built means two
+   servers cannot both pick a user: the second finds the predicate false or the row locked (`SKIP LOCKED`,
+   harmless where nothing overlaps, and the predicate is re-checked on the locked row version). **One user
+   per claim, handled before the next is claimed**, so a crash or a hung SMTP connection loses **at most the
+   summary in flight**, not a batch. Cost: one statement per user; it scans the partial index in id order
+   and stops at the first match, so it is cheap while many users are due and costs one full scan of the users with the switch on when none is left (measured in review on 200,000
+   such users: 32 ms per claim with the split predicate of section 1). The price of the claim-first rule is
+   deliberate: a crash between the claim and the SMTP acceptance **loses that summary, it never doubles it**
+   (at-most-once; open question 9).
+3. Builds the content (section 5) right before sending, so the access window between query and send is as
+   short as it can be, then sends and logs.
+   - **All sections empty:** nothing is sent and no delivery is logged; the claim stands (the day is used;
+     a card that turns due at 10:00 shows up at the next summary). A debug log line only, no metric.
+   - **Sent:** one `notification_deliveries` row (`summary`, `sent`); the shared refusal counters are reset
+     and **`daily_summary_retry_at` is cleared** (a sent digest clears `notification_mail_retry_at` only).
+   - **A transient failure** (timeout, `4xx`, connection error): the claim is **released**: `last_at` and
+     `last_date` go back to `prev_*` (only while they still equal this claim) and `daily_summary_retry_at =
+     now + 5 minutes`; the next tick tries again while the window is open. A `failed` log row and a warning
+     (user id and reply status, never the address or the text of the reply). **A timeout after the `DATA`
+     command is ambiguous**: the server may have accepted the mail, and the retry then sends a second one.
+     That can double a summary, rarely; accepted, because never retrying loses summaries on every flaky
+     connection, and documented in `configuration.md` (open question 15).
+   - **A permanent refusal** of the recipient (`*mail.RecipientRefusedError`): the same release with a
+     retry in 1 hour, and the shared refusal rule of section 8.
+4. **Per-run limit and bursts:** at most 200 users per tick. Many people pick 07:00 in the same zone, so a
+   tick can find far more than 200 due; the rest stay due and the next ticks (a minute apart) take them,
+   well inside the 6-hour window (the job is one goroutine, so a tick that runs longer than a minute only
+   makes the next one start late). A mail server that throttles with `4xx` replies produces released claims
+   with a 5 minute retry, so a burst spreads itself over the window instead of failing.
+5. **Shutdown:** when the jobs context ends, the mail in flight is aborted (its connection context is
+   cancelled), which counts as a transient failure and **releases that claim** (in rare cases it had been
+   delivered already, the same ambiguity as above); the release runs with `context.WithoutCancel` and a
+   5 second timeout so it still works after the context ended. No further users are claimed.
+
+### 5. Content
+
+Built per user by `buildDailySummary` (`pkg/api/daily_summary_content.go`) in **one read-only transaction at
+`REPEATABLE READ`** (so the sections agree with each other), after reading the user row again (switch still
+on, address still equal to the confirmed one, not deactivated; else nothing is sent and the claim stands).
+Boundaries come from the database in the user's zone: `start_today = date_trunc('day', $now AT TIME ZONE
+tz) AT TIME ZONE tz`, and every later boundary adds `interval 'N days'` to the **local** timestamp before
+converting back, so a 23 or 25 hour day is still one day.
+
+**The boards.** The set is the boards the user is a member of (`isMemberOfBoard`, `pkg/api/permissions.go`,
+the rule `listWorkspaceCards` uses in `pkg/api/workspace_cards.go`: owner, editor or viewer, also through a
+team; boards that are only readable, instance and world, do not count; for instance admins nobody else's
+boards) with the other conditions of that query repeated verbatim, `NOT b.archived AND NOT l.archived AND
+NOT c.archived`; and, when `daily_summary_all_boards` is false, **intersected** with
+`daily_summary_boards`: `AND b.id IN (SELECT board_id FROM daily_summary_boards WHERE user_id = $user)`.
+**A parity test pins the repeated conditions to `GET /api/me/cards`** (section 12) instead of a shared
+function: `isMemberOfBoard` is already the shared part, what remains is three `NOT archived` conditions.
+A selected board the user lost access to is **silently skipped** by the intersection at read time and **not
+pruned**: the row stays, so a temporary loss (the group sync of a team moving someone out and back, a board
+handed over and returned) keeps the selection. `GET` answers only the stored boards that still pass
+`isMemberOfBoard`, so the page never lists one the user cannot see. Rows of deleted boards or users are gone
+by `ON DELETE CASCADE`. **When "only these boards" is on and no board is left in the set, nothing at all is
+sent** (every section, the notifications too, see below), the claim stands, and the page shows the note of
+section 10.
+
+**Done cards are left out** by the existing rule: `NOT cardIsDone("c", "l")` (`pkg/api/links.go`: archived,
+`due_complete` or in a done list). Blocked cards are included; the summary does not mark them.
+
+**Whose cards.** With `daily_summary_assigned_only` (default) the card sections list cards **the user is a
+member of** (the `assigned=true` filter of the workspace cards); with it off, all open cards of the chosen
+boards. A team board with 300 dated cards would bury the mail, hence the default; the 50 cap and "and N
+more" apply either way. Open question 1.
+
+Sections, each only when its switch is on. `N` is `daily_summary_soon_days`:
+
+| Section | Rows (daily, weekdays) | Rows (weekly) | Order | Cap |
+| --- | --- | --- | --- | --- |
+| Overdue | `due_at < $now` | same | oldest due first | 50 |
+| Due today / this week | `$now <= due_at < end_today` | `$now <= due_at < start_today + 7 days` | `due_at` | 50 |
+| Due in the next N days | `end_today <= due_at < end_today + N days` | `start_today + 7 days <= due_at < start_today + (7 + N) days`, titled "Due in the following N days" | `due_at` | 50 |
+| Changed | see below | see below | newest first | 50 |
+| Notifications | unread, readable, in the chosen boards | same | newest first | the count and 10 entries |
+
+- **Overdue vs due today** are disjoint by the clock at send time: a card due at 05:00 is overdue at 07:00,
+  a card due at 17:00 is due today. Undated cards appear only in "Changed". A weekly summary sent on
+  Sunday covers the coming seven local days in "Due this week", and the range after it is the optional
+  extra.
+- **Caps.** Each query asks for 51 rows next to a `count(*) OVER ()`, shows 50 and says "and N more" with a
+  link to the Cards page (`/cards`). The number is exact.
+- **Changed since the last summary** is built from **card activity**, not from `cards.updated_at`.
+  `cards.updated_at` is only written by the `UPDATE cards ... updated_at = now()` statements of
+  `pkg/api/cards.go` (the edit of title, description, due date and so on), `inbox_move.go`,
+  `list_automation_run.go` and `list_cleanup_sweep.go`; **adding or removing a member does not touch it**
+  (`INSERT`/`DELETE ON card_members`, `pkg/api/card_labels_members.go`), and I found no `updated_at` write
+  in the card move path (`moveCard`, `pkg/api/cards.go`), so it would miss exactly the changes a person
+  wants to hear about (commit 6 starts with a test that a move and a member change leave `updated_at`
+  alone, which settles it). The `activity` table (`board_id`, `card_id`, `user_id`, `kind`, `created_at`,
+  migration 00001) has a row for some of those: the kinds of `pkg/api/activity_kinds.go` are card created, moved, archived,
+  restored, member added, due date changed, description edited, checklist item done, attachment added and
+  comment added. **Not covered, because no activity kind exists for them: title edits, label changes,
+  adding a checklist item and removing a member** (a known limitation, section 11; each would need an
+  activity row written by its handler first). The section lists the cards in the scope above that have an
+  `activity` row with `card_id = c.id`, `created_at >` the cut-off, `user_id IS DISTINCT FROM $user` (**the
+  user's own changes do not count**, which also closes the old open question about own edits) and
+  `kind <> 'card_due_soon'` (a reminder is no change). The cut-off is `greatest(prev_at, $now - 7 days)`
+  (`prev_at` as returned by the claim; a released retry returns the same value again); the first summary
+  uses 24 hours for `daily` and `weekdays` and 7 days for `weekly`. Cards already listed in an earlier
+  section of the mail are not repeated. Cost: the lookup runs per candidate card through
+  `activity_card_idx` (`activity (card_id) WHERE card_id IS NOT NULL`, `pkg/db/migrations/00010`, line 54),
+  then filters on `created_at`, `user_id` and `kind`; commit 6 checks the plan on a large fixture and adds
+  an index on `(card_id, created_at)` only if a card with a long history makes it slow.
+- **Notifications.** The count is of unread rows of the user that pass `canReadSQL` (counted up to 1000,
+  shown as "1000+"), **excluding `reasonChat`** (`notificationReasonSQL`, `pkg/api/notifications.go`: a
+  chat *message* has reason `chat` and is left out, a chat *mention* has reason `mention` and **stays**),
+  **ignoring the kind switches of the mail copies and `mailed_at`**: the summary is its own channel. In
+  "only these boards" mode the section is limited to notifications of the chosen boards (`a.board_id` in the
+  set; rows without a board, such as team ones, are left out), so a person who narrowed the summary to
+  three boards is not mailed about the others (open question 10). The 10 newest are loaded through
+  `notificationQuery` + `canReadSQL`, the rows the bell and the digest show. **Nothing is marked read or
+  mailed.**
+- **The wording of a notification line is stripped.** `describeNotification`
+  (`pkg/api/notification_text.go`) quotes data that the card title does not contain: the text of a
+  completed checklist item (`activityChecklistItemDone`), the filename of an attachment
+  (`activityAttachmentAdded`) and chat excerpts (`activityChatMentioned`, `activityChatMessage`), and the
+  digest adds 140-character excerpts. The summary's lines are **actor, action, card reference and title**
+  only: "Anna completed an item on LT-12 Release plan", "Anna attached a file to ...", "Anna mentioned you
+  in the chat of Board X" (no excerpt, no filename, no item text, no comment text). It is a second renderer
+  beside the digest's, in the same file and pinned by the same kind of table test (every activity kind has
+  a line and none contains `data` text). Open question 14.
+- **A card line:** title, board name (the group heading), list name, the due date in the user's zone ("Fri
+  18 Dec, 14:00") and a link. **No description, comment text, checklist text, label names, member names or
+  attachment names.**
+- **Size.** At most 4 x 50 card lines and 10 notification lines, about 210 lines of roughly 300 bytes of
+  HTML each, so a mail is **50 to 100 KB at most**, well under every common limit; titles are cut at 120
+  characters.
+
+### 6. The mail
+
+`templates.DailySummary` in `pkg/mail/templates/mails.go` fills the same `Content` as
+`NotificationDigest`: `Section`s of lines with links, the "Open Lanes" button, the inline logo, the footer;
+text and HTML come from the one layout.
+
+- **Subject:** `Your Lanes summary, Fri 18 Dec: 3 overdue, 2 due today` (weekly: `Your Lanes week, Sun 20
+  Dec: 3 overdue, 2 due this week`); only counts, zero counts left out, **never a title** (subjects show on
+  lock screens). Without due cards: `Your Lanes summary, Fri 18 Dec`.
+- **Body:** a greeting with the user's name, then one section per non-empty list with its count, cards
+  **grouped by board** (the board name as sub-heading, linked to `<public_url>/b/<board>`), each card a link
+  `<public_url>/b/<board>/c/<card>` (the app path the digest uses), then "N unread notifications" with the
+  10 newest and a link to the notifications page. Links are **built from `public_url` and ids only**.
+- **Escaping:** the HTML goes through the layout's `html/template` (card, board and list names are
+  untrusted); the text version strips control characters and line breaks; titles are cut at 120 characters
+  with an ellipsis. No remote images, no tracking pixels.
+- **Footer:** "You get this because the summary email is on in your notification settings", a link to the
+  settings page and the unsubscribe link.
+- **Headers:** `List-Unsubscribe: <https://.../api/notification-mail/unsubscribe-summary?token=..>`,
+  `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, `Auto-Submitted: auto-generated`,
+  `Precedence: bulk`, all from the existing allowlist (`pkg/mail`, CR/LF refused as there); `Reply-To` from
+  `smtp_reply_to` as for every mail.
+- **Unsubscribe: its own token scope (decided), visible in the token.** The copies' token is `base64url(0x01
+  || user id || HMAC-SHA256(mail_link_key, 0x01 || "unsubscribe" || user id || confirmed address))`. The
+  summary token uses **version byte `0x02`**: `base64url(0x02 || user id || HMAC-SHA256(mail_link_key, 0x02
+  || "unsubscribe-summary" || user id || confirmed address))`. Each route accepts **only its own version
+  byte** and rejects the other before any HMAC is computed, so a copies token cannot switch off the summary
+  and a summary token cannot switch off the copies, by construction and by a visible byte. Why separate:
+  someone who clicks Gmail's "Unsubscribe" in the morning summary wants the list to stop and still wants the
+  mentions of the digests, and the reverse; a shared scope would silently kill the other feature, which
+  nobody would notice until a deadline was missed. `routeLinkToken` registers
+  `/api/notification-mail/unsubscribe-summary` (`POST` one-click sets `daily_summary = false` for that user
+  and answers `200`; `GET` answers `303` to `/unsubscribe?token=..&scope=summary` and changes nothing); the
+  `/unsubscribe` page names what it turns off from `scope` and posts to the matching route. Same limiter
+  (`unsubscribeByIP`), no cookie read, no CSRF header, no expiry, no audit entry (the user's own setting).
+
+### 7. Delivery log, metrics and audit
+
+- **Log:** one `notification_deliveries` row per attempt that reached SMTP: `summary` with `sent`, `failed`
+  or `dropped` (the refusal rule giving up); no content, no address. The 90-day cleanup already covers it.
+  Empty summaries are not logged (nothing was delivered).
+- **Metrics:** `lanes_notification_deliveries_total{channel="summary", outcome}` (its help text gets the
+  new channel), `lanes_job_runs_total{job="daily summaries", result}`. No per-user or per-card labels.
+- **Admin Overview numbers:** `pkg/api/admin_numbers.go` switches on the delivery channel (lines 84-91:
+  `channelPush`, `channelMail`, and `default: continue`, so a new channel would be **silently dropped**).
+  Commit 7 adds `channelSummary`, a `Summary` field of the numbers answer next to `Push` and `Mail` and a
+  third row in the Overview table, with a test that a `summary` row is counted.
+- **Logs:** warnings carry the user id and the reply status code; never titles, addresses or reply text.
+- **Audit:** none for the user's own switch (as for mail copies); the admin switch is an ordinary setting
+  and is audited as `setting.changed` already.
+
+### 8. Edge cases
+
+- **Refused address.** Commit 1 moves the digest's refusal rule (the counter update and "third in a row,
+  the first at least 24 hours ago") into one function. A permanent `5xx` for the recipient from either job
+  counts on the shared `notification_mail_refusals`. **Each feature pauses itself on its own column:** the
+  digest sets `notification_mail_retry_at`, the summary `daily_summary_retry_at`. **A single summary refusal
+  does not pause the digests** (nor the reverse); only the **third** refusal in a row (the first at least 24
+  hours ago, counting both jobs) switches off **both `mail_notifications` and `daily_summary`**, sets
+  `notification_mail_refused_at` (the page says why) and logs a `dropped` row. One address, one mailbox: an
+  address refused for one mail is as unreachable for the other, and separate counters would double the
+  strikes against the mail server. A sent mail of either resets the counters. Open question 3.
+- **Deactivated user.** Not due (point 1) and re-read before sending: a user deactivated between the claim
+  and the send gets nothing and no log row; the claim stands. Bots never get one.
+- **The address changes.** `notification_mail_confirmed_email = email` is false at once: not due, the page
+  shows the address as unconfirmed, and the old unsubscribe links stop working (the HMAC covers the
+  address). Turning the summary on again confirms the new address.
+- **Mail turned off by the admin.** Mail not set up (`loadMailer` nil, which includes an unset `public_url`):
+  the job idles and claims nothing. The kill switch is **its own** setting `daily_summary_enabled` (on by
+  default while mail is on), next to `notification_mail_enabled` in the General tab's "Notifications outside
+  the app" card, so an operator can stop the summaries without stopping the mentions or the reverse.
+- **Access lost between the query and the send.** The content is built in one `REPEATABLE READ`
+  transaction right before sending, so the window is one mail handoff to SMTP; a user removed from a board
+  in that window still gets titles that were readable a moment earlier, as a push is checked "milliseconds
+  before sending" and cannot be recalled. Nothing is cached between ticks.
+- **Chosen boards deleted, left, lost or archived:** deleted: gone by cascade; left or lost: skipped at
+  read time and kept (a temporary loss keeps the selection); archived: skipped by the archived condition and
+  kept, and **the picker shows a selected archived board marked "archived"** (loaded from the archived
+  boards listing) so that saving the form does not silently drop it; the person can untick it.
+- **A zone Go cannot load:** wording in UTC and a warning; **a zone the database cannot use:** the user is
+  paused (section 1).
+- **Clock jumps and restarts:** only the database clock (`now()` passed as `$1`) decides, and the state is
+  in `daily_summary_last_*`, so a restart changes nothing.
+
+### 9. Privacy
+
+- Only titles, board and list names, dates, and notification lines in the **stripped wording** of section 5:
+  no descriptions, comments, checklist text, attachment names or chat excerpts. (The digest, by contrast,
+  quotes excerpts the bell shows; the summary is stricter on purpose because it can list many boards at
+  once and is a standing mail.)
+- **Boards the user cannot read contribute nothing:** the card queries use `isMemberOfBoard` and the
+  selection is an intersection, so a board id in `daily_summary_boards` can never widen access; the
+  notification queries use `canReadSQL`; the "N unread notifications" count is the count of readable rows,
+  so it does not reveal that notifications about a lost board exist.
+- No other user's private data: card members are not listed (assignment is a filter, not an output); the
+  actor's display name appears in notification lines as in the bell; personal inbox cards (a private list
+  that is no board) are in no query; another person's change is shown only as "changed" on the user's own
+  assigned cards (or on the chosen boards' cards the user can already read).
+- Mail is the weaker channel (readable by every hop, kept for years); the summary is opt-in, to a confirmed
+  address, and the admin can switch it off.
+- Logs and metrics carry no content (section 7).
+
+### 10. The page
+
+The block "Summary email" sits in the Notifications fieldset of `/settings/preferences` under "Mail copies"
+(`DailySummarySettings.tsx` with `dailySummaryLogic.ts`, next to `MailCopiesSettings.tsx`) and shows only
+while `daily_summary_available`. A compact form that saves at once, like the other blocks (the switch
+first; the rest visible but disabled while it is off):
+
+- **When:** a "Send" select (Every day, Monday to Friday, Once a week) with, for weekly, a weekday select
+  (Sunday default); an hour select of whole hours in the browser's 12 or 24 hour format ("07:00" by
+  default); the time zone as text ("Europe/Berlin"), with "Your browser says X. Use it." only when the
+  browser's zone differs from the saved one, and the paused state of section 1 ("Your saved time zone is no
+  longer known, pick one").
+- **Boards:** "All my boards" or "Only these boards" with a checklist picker of the user's member boards
+  (`GET /api/boards`, filtered to the ones the user is a member of, searchable, at most 100); with an empty
+  selection the note "No board is selected, so no summary is sent"; the count of selected boards is shown;
+  selected archived boards stay in the list marked "archived".
+- **Cards:** "Only cards assigned to me" or "All cards on these boards".
+- **Sections:** five checkboxes (Overdue; Due today, which reads "Due this week" for weekly; Due in the next
+  [1 to 14] days with a number field; Assigned cards that changed; Unread notifications); the last
+  remaining one cannot be unchecked.
+- the address state shared with the copies block (not confirmed: "turning this on first mails a link";
+  refused: why both are off), written once in a shared piece, not twice;
+- turning it on sends `{daily_summary: true, daily_summary_time_zone: <browser zone>}` together with the
+  chosen fields; `409 {confirmation_sent: true}` shows "we mailed a link to ..." and the page keeps showing
+  the stored choices (they were saved with the switch off). The confirmation link is handled by the one
+  existing component, which reads `for` and turns on the matching switch;
+- changes save at once and tell the other tabs through the same channel.
+
+### 11. Docs
+
+- **`docs/configuration.md`:** a `DAILY_SUMMARY_ENABLED` row in the env table (empty is on, `false` off, an
+  initial value, the stored setting wins) and a section "Summary email" after "Mail copies of
+  notifications": what is in it and what can be configured (frequency, hour, zone, boards, cards,
+  sections), that it needs mail and the confirmed address (shared with the copies), **one per local day,
+  a weekly one on the chosen weekday, and the 6-hour catch-up that ends at local midnight (so hours 22 and
+  23 have 2 and 1 hours)**, the 12-hour rule with its cost, no mail when empty, the stripped wording and
+  what the mail never contains, the separate unsubscribe, the shared refusal rule, the kill switch, that a
+  crash loses a summary rather than doubling it, that a timeout after the mail was handed over can double
+  one, and that changing the weekday of a weekly summary in the middle of a week can give two summaries in
+  that week (the guard is one per local day, not per week); the copies section also says that three
+  refusals of the summary switch the copies off too.
+- **`docs/development.md`:** `make mail-preview` writes the summary too (sample data, daily and weekly,
+  with and without empty sections); the schedule tests are SQL tests and run against the throwaway Postgres
+  of `make check`.
+- **`docs/design.md`:** this section turned from planned to built as commits land; the API table row of
+  `/api/me/notification-settings` (new fields, the session-only rule), a row for the new unsubscribe route,
+  the `for` parameter of the confirmation link; "Email" (the list of mails); "Known limitations" (a crash
+  loses the summary in flight, the 12-hour rule, the catch-up end at midnight, and that "Changed" misses
+  title edits, label changes, adding a checklist item and removing a member because the activity log has
+  no kind for them).
+
+### 12. Tests
+
+**Run while planning** (a throwaway `postgres:17` container with a unique name, no published port, removed
+afterwards; the claim statement and the minutes-since-midnight predicate simulated minute by minute in
+plpgsql, one user, 12-hour rule on; results to pin as test expectations, local times of the claims):
+
+| Case | Result |
+| --- | --- |
+| Australia/Lord_Howe, hour 1, 2027-04-02..05 (fall back, 30 min) | 01:00 local each day, once |
+| Australia/Lord_Howe, hour 2, same days | 02:00 each day, once (the repeated half hour sends nothing extra) |
+| Australia/Lord_Howe, hour 2, 2027-10-03 (spring forward 02:00 to 02:30) | the Oct 3 summary at **02:30** local, once |
+| Pacific/Apia, hour 7, 2011-12-28..31 | 28th, 29th, **no 30th**, then the 31st |
+| America/Santiago, hour 0, 2026-09-04..08 (midnight does not exist on the 6th) | the 6th goes out at **01:00** local, the other days at 00:00, once each |
+| America/Santiago, hour 1, same days | 01:00 each day, once |
+| America/Santiago, hours 0 and 23, 2027-04-02..06 (fall back at midnight) | once per day each |
+| Asia/Kathmandu, hour 7 | 07:00 local = 01:15 UTC, once a day |
+| America/New_York, hour 2, 2027-03-14; hour 1, 2027-11-07 | 03:00 local (07:00 UTC) once; the first 01:00 only, once |
+| UTC hour 22 and hour 23, server down 21:00 to 23:30 | both sent at 23:30 |
+| UTC hour 7, server down 06:00 to 14:00 | nothing that day, next day at 07:00 |
+| invalid stored zone, `CASE`-guarded predicate | no rows, **no error**; the `AND`-guarded form raised `time zone "Mars/Olympus" not recognized` |
+| a scan over 20,000 users with the `CASE` guard, one with an invalid zone | no error |
+| a claim over 200,000 users with the switch on (review measurement) | 32 ms with only the zone-dependent conditions in the `CASE`, 532 ms with everything inside it |
+
+The real tests repeat these through the actual claim statement with `$1` as the fake clock, plus:
+
+- **Schedule:** Europe/Berlin (2027-03-28, 2027-10-31), a zone at +14, **hours 22 and 23 with the server
+  back at 23:30 (sent) and at 00:30 (not sent)**, two ticks in the same minute send once, a zone change east
+  within 12 hours cannot send twice, the documented cost (hour 23 changed to hour 0 after a 23:00 summary
+  skips that day), turning on inside the window sends at the next tick; **frequency:** `weekdays` skips
+  Saturday and Sunday **in the user's zone** (a user at +13 who is on Monday while UTC is still Sunday),
+  `weekly` on Sunday sends once on the chosen weekday only, on the spring-forward Sunday (hour 2) and the
+  fall-back Sunday (hour 1), a changed weekday, a switch from daily to weekly on a Tuesday sends the first
+  weekly on the next chosen weekday, a weekly summary lost to an outage is not replayed on Monday;
+  deactivated, bot, unconfirmed, changed address, switch off and a future `retry_at` are never due.
+- **Double-send prevention:** two goroutines claiming at once (and two `Server` instances on one pool) get
+  disjoint users and together every due user once; a crash after the claim (the sender hook fails or
+  panics) is not retried and not doubled and loses only that user; a transient failure releases the claim
+  only while it still equals this claim; shutdown releases the claim in flight with `WithoutCancel`.
+- **Content (with `mailtest`):** each section from fixtures and each switch off; the weekly sections ("due
+  this week" and the following N days) and `soon_days` 1 and 14; **boards:** all my boards vs only these, a
+  selected board the user left (skipped, the row kept and shown again when access returns, other selections
+  intact), a selected archived board kept and shown marked "archived", a deleted board (cascade), an
+  archived board, an empty selection (nothing sent at all, notifications included), the cap of 100 on save,
+  a non-member board id refused on save, parity with `GET /api/me/cards` for the same fixture (the repeated
+  conditions), an instance-readable board that is not "mine", an instance admin sees none of the others'
+  boards; **cards scope:** assigned only vs all; **access at send time:** a user removed from a board
+  between two ticks, a removed team membership; done cards (done list, archived, `due_complete`) absent;
+  the 50 cap and an exact "and N more"; **"changed" from activity:** a move within a board, a member added,
+  a due-date edit and a comment on an assigned card count, the user's own change and a `card_due_soon` row
+  do not, the cut-off `greatest(prev, 7 days ago)`, the first summary's 24 hours (daily) and 7 days
+  (weekly), **the Monday after a Friday summary**, and the test that a move and a member change leave
+  `cards.updated_at` alone; the notification count and the 10 entries, chat messages excluded and chat
+  mentions included, a notification about a lost board not counted; **nothing marked read and `mailed_at`
+  untouched**; empty skip (no mail, no log row, the claim stands); a table test that every activity kind
+  gets a stripped line; **a canary string in a description, a comment, a checklist item, an attachment
+  filename and a chat message appears nowhere in the mail**; titles with `<script>`, quotes, line breaks and
+  5000 characters; links start with `public_url`; the subject has no title; the mail stays under 100 KB
+  with every section at its cap.
+- **Headers and unsubscribe:** `List-Unsubscribe` and `-Post` with the summary route (CR/LF refusal is
+  covered by `pkg/mail`); a version `0x02` token switches off the summary and not the copies, a `0x01` token
+  is rejected by the summary route and the reverse (before any HMAC), forged, other-user and other-address
+  tokens are refused, `POST` with the form body and no header or cookie works, `GET` answers `303` and
+  changes nothing, a cookie is ignored (the digest's unsubscribe tests, parametrized by scope).
+- **Failures:** a refused recipient is released with the 1 hour wait and **does not pause the digests**; two
+  refusals of one job plus one of the other switch both off with `mail_refused`; a timeout counts for
+  nothing; a sent mail clears `daily_summary_retry_at`; the address changing between claim and send sends
+  nothing; the admin switch off, mail not set up and an unset `public_url` claim nothing; a stored invalid
+  zone pauses only that user, `daily_summary_zone_valid` is false, a valid save ends it.
+- **Settings API:** each refused shape (hour 24, weekday 0 and 8, frequency, `soon_days` 0 and 15, all
+  sections off, 101 boards, a board of another user, a zone not in `pg_timezone_names`, an offset zone, no
+  zone on turn-on), tokens refused for turning on and for every other field but allowed to turn off, the
+  `409` flow **storing the chosen fields with the switch off**, the `for=summary` link turning on the
+  summary and not the copies, one confirmation serving both, the shared 3-a-day budget, turning on refused
+  while `daily_summary_available` is false, the Overview row counting a `summary` delivery.
+- **Frontend unit tests:** the block's states (unavailable, off, unconfirmed, refused, paused zone, on), the
+  browser zone sent on turn-on, the weekday select only for weekly, "due today" reading "due this week",
+  the last section cannot be switched off, the board picker (search, 100 cap, empty note), the hour labels
+  in 12 and 24 hour formats, the confirm link turning on the right switch from `for`.
+- **E2E (`make e2e`):** the e2e server has no SMTP host and no mail catcher (`mailtest` is a Go test helper,
+  not part of the e2e server), so, as for the copies, the step checks that the block is absent while mail
+  is off and that a forged `/unsubscribe?scope=summary` link is refused. The real mail path is covered by
+  the Go tests above (open question 11).
+
+### 13. Commits (each passes `make check` alone and can be reverted alone; docs travel with their commit)
+
+The card-access refactor of the first draft is **dropped**: `isMemberOfBoard` is already shared
+(`pkg/api/permissions.go`); what is left in `listWorkspaceCards` is three `NOT ... archived` conditions,
+pinned by a parity test instead.
+
+1. **Share the refusal rule of the mail:** move the digest's refusal counting and "third in a row"
+   switch-off into one function (parameterized by the retry column of the feature) that `mail_digests.go`
+   uses. No behavior change; the digest tests pass unchanged. Docs: none.
+2. **Schedule settings:** migration A, the fields with validation and the session-only rules, `time/tzdata`,
+   the zone helper function and `daily_summary_zone_valid`; `daily_summary_available` answers false until
+   commit 7, so turning the switch on (and with it the confirmation flow) is refused. Tests: API
+   validation, tokens. Docs: the API table row in `design.md`.
+3. **Content settings:** migration B (the columns and `daily_summary_boards`), the fields and the board set
+   (100 cap, membership check, replaced in one transaction), the section rule. Tests: the API shapes.
+   Docs: the API table row.
+4. **The unsubscribe scope:** the version byte `0x02` token, `/api/notification-mail/unsubscribe-summary`,
+   the `scope` of the `/unsubscribe` page, the parametrized tests, the e2e forged-link step. Docs: the
+   unsubscribe description in `design.md`.
+5. **The schedule and the claim:** the predicate with the `CASE` guard, the claim statement (one user), the
+   release; no sender yet (tested against the database). Tests: the full schedule table above, frequencies,
+   windows, double claims, the invalid zone. Docs: the schedule part of this section as built.
+6. **Content and template:** the queries (boards, sections, weekly ranges, activity-based "changed"), the
+   stripped notification wording and its table test, `templates.DailySummary` with its headers, `make
+   mail-preview`; checks the query plan of "changed" on a large fixture. No job yet. Tests: content and
+   escaping with `mailtest`. Docs: `development.md`.
+7. **Turning it on, the job and the admin switch:** the confirmation flow (the `409` that stores the other
+   fields, the link with `for=summary`, the purpose-specific mail text, and the existing confirm component
+   of the page reading `for`, so the page change ships with the commit that starts sending that link),
+   `dailySummarizer.run`, the worker, the delivery log, the metrics, the failure handling through the shared
+   refusal function **extended here to switch off both `mail_notifications` and `daily_summary` on the
+   third refusal** (commit 1 only moved the digest's rule), the shutdown release, `daily_summary_enabled`
+   (setting, PATCH field, the card in the General tab, `DAILY_SUMMARY_ENABLED`), the Overview row of
+   `admin_numbers.go`, `daily_summary_available` becoming real. Tests: the job end to end through
+   `mailtest`, double-send and failure tests, **the cross-job refusal test (two refusals of one job plus one
+   of the other switch both off)**, the confirmation flow and the `for` link. Docs: `configuration.md`
+   (the summary section, and a line in the copies section that refusals of the summary can switch the copies
+   off), `design.md`.
+8. **The page:** the block, its logic, the board picker, unit tests, the e2e step.
+   Docs: the UI paragraph of `design.md`.
+9. **Mark built:** this section from planned to built with an "As built" note where the code differs, the
+   "Email" list and "Known limitations" lines.
+
+Commit 1 is a refactor that stands alone and could merge first. From commit 2 the settings can be saved
+through the API; **turning the switch on is refused until commit 7**, and the page shows nothing until
+commit 8, so no half-finished feature is visible to users.
+
+### 14. Open questions (default taken; the user may still change them)
+
+1. **Whose cards.** Default: cards assigned to the user, with a switch to "all cards on these boards" (the
+   50 cap applies). The alternative is no switch and all cards always.
+2. **Where the time zone lives.** Default: `daily_summary_time_zone`, used by this feature only. The
+   alternative is a profile-wide `time_zone` that later features (due dates, decision 20 of "List
+   automation") could use too; it costs a profile field and its page now.
+3. **Refusals shared with the copies.** Default: one address, shared counters, the third refusal switches
+   off both. The alternative is separate counters and separate switch-offs.
+4. **Unsubscribe scope.** Default: a separate token scope (version byte `0x02`) and route per feature. The
+   alternative is one shared scope that turns off both.
+5. **The catch-up window.** Default: 6 hours after the chosen hour, ending at local midnight, never
+   replaying earlier days (a weekly summary is not moved to the next day).
+6. **"Changed".** Default: from the activity log, excluding the user's own changes and reminders. The
+   alternative is `cards.updated_at`, which misses member changes (and, it seems, moves).
+7. **Admin kill switch.** Default: its own `daily_summary_enabled`. The alternative is to follow
+   `notification_mail_enabled`.
+8. **"Send me one now".** Default: not built; it would need its own budget (the 50 mails an hour).
+9. **A summary lost to a crash.** Default: at-most-once (a crash between the claim and the send loses that
+   summary, never doubles it). The alternative is a lease with retry, which can send twice.
+10. **Notifications in "only these boards" mode.** Default: limited to the chosen boards (rows without a
+    board dropped). The alternative is all of the user's unread notifications regardless of the selection.
+11. **An e2e mail catcher.** Default: none; the Go tests with `mailtest` cover the mail. Adding one means a
+    `mailtest` server started by `make e2e` for the `-tags e2e` binary.
+12. **Whole hours only.** Default: the hour select has no minutes. The predicate already compares minutes
+    since midnight, so minutes would be cheap to add later.
+13. **Sudo for turning it on.** Default: not required, session only (as for the copies, open question 6 of
+    "Web Push and mail copies").
+14. **Wording of notification lines.** Default: the stripped wording (actor, action, card reference and
+    title; no checklist text, filenames, chat or comment excerpts). The alternative is the digest's wording
+    with its excerpts.
+15. **A timeout after `DATA`.** Default: treated as transient, so it is released and retried and can
+    double a summary in rare cases. The alternative is to keep the claim for that one error (a possibly
+    lost summary instead), which needs a typed "delivery unknown" error from `pkg/mail`.
+16. **The 12-hour rule.** Default: kept, with its documented cost (an hour moved across midnight right
+    after a summary loses one). The alternative is dropping it and accepting a second summary within hours
+    after a move of the zone to the east.
 ## Templates
 
 Board and card templates (Lanes card "Board and card templates"; defaults taken, see QUESTIONS.md). A template is
