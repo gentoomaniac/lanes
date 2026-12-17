@@ -17,6 +17,15 @@ const allOn: NotificationSettings = {
   browser_due_soon: true,
   browser_only_hidden: false,
   push_show_text: true,
+  mail_notifications: false,
+  mail_mentions: true,
+  mail_added: true,
+  mail_due_soon: true,
+  mail_card_updates: true,
+  mail_digest_minutes: 10,
+  mail_confirmed: false,
+  mail_refused: false,
+  mail_available: false,
 };
 
 const entry = (fields: Partial<NotificationEntry>) =>

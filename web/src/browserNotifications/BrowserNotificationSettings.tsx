@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { FormError } from "../components/FormError";
-import type { NotificationSettings } from "../notifications/types";
+import type { NotificationSettings, SwitchKey } from "../notifications/types";
 import { canShowNotifications } from "./support";
 
 const HTTPS_DOCS = "https://github.com/gentoomaniac/lanes/blob/main/docs/configuration.md#public-url-and-https";
 
-const KINDS: { key: keyof NotificationSettings; label: string }[] = [
+const KINDS: { key: SwitchKey; label: string }[] = [
   { key: "browser_chat_messages", label: "Every chat message in my channels (also listed under Notifications)" },
   { key: "browser_mentions", label: "Mentions of me" },
   { key: "browser_card_updates", label: "Updates on cards I watch" },
@@ -16,7 +16,7 @@ const KINDS: { key: keyof NotificationSettings; label: string }[] = [
 interface Props {
   settings: NotificationSettings | null;
   /** Saves the change and shows a failure itself. */
-  change: (key: keyof NotificationSettings, value: boolean) => Promise<unknown>;
+  change: (key: SwitchKey, value: boolean) => Promise<unknown>;
 }
 
 /** The desktop notification switches inside the Notifications fieldset of the profile dialog. */

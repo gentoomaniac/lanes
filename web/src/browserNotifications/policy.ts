@@ -1,5 +1,5 @@
 import { describe, entryPath } from "../notifications/describe.ts";
-import type { NotificationEntry, NotificationSettings } from "../notifications/types";
+import type { NotificationEntry, NotificationSettings, SwitchKey } from "../notifications/types";
 
 // What a desktop notification is about and whether the user wants it; see "Browser
 // notifications" in docs/design.md. Pure functions, so that they can be tested without a browser.
@@ -7,7 +7,7 @@ import type { NotificationEntry, NotificationSettings } from "../notifications/t
 export type BrowserKind = "chat_message" | "mention" | "card_update" | "added" | "due_soon";
 
 /** The switch of each kind in the settings. */
-const KIND_SWITCHES: Record<BrowserKind, keyof NotificationSettings> = {
+const KIND_SWITCHES: Record<BrowserKind, SwitchKey> = {
   chat_message: "browser_chat_messages",
   mention: "browser_mentions",
   card_update: "browser_card_updates",

@@ -2997,11 +2997,11 @@ cards you create. Built as part of the activity log task. Defaults taken:
   teams), the same rule as board chat; readers of an instance or world board can't watch it. Losing access drops the watches and stops notifications.
 - **Live.** New notifications go to the tab's one stream, `GET /api/me/events` (built, see
   Live updates), as frames named `notification` next to `board` and `chat`.
-- **Email** copies (per-user setting, off by default; planned, see "Web Push and mail copies") come with the SMTP task. The hook: every
+- **Email** copies (per-user setting, off by default; built, see "Web Push and mail copies"). The hook: every
   new notification is a row of `notifications` plus a `notification_events` payload
   `{user_id, notification_id}`, sent on commit by the one statement in `recordActivity` (and the
-  due-soon job); a mailer can `LISTEN` on that channel (or poll rows with `read_at IS NULL`) and
-  load the entry like the stream does. Nothing mails yet.
+  due-soon job). Push listens for the events; the mail digest polls the rows instead (`mailed_at IS NULL AND
+  read_at IS NULL`), so it loses nothing while the listener is down.
 
 ### Notifications: what was built
 
@@ -3177,16 +3177,17 @@ is open, with the kinds chosen in the user settings. Built on the browser's Noti
   notifications from its tab:** the service worker is its notifier (`isWorkerNotifying`,
   `web/src/push/pushLogic.ts`). Until this page load's repair `PUT` is answered, and whenever push is off,
   the key was reset, the device was removed or the `PUT` fails, the tab keeps showing them.
-- **Not built:** mail copies; planned in "Web Push and mail copies" below.
+- **Mail copies** (built, see "Web Push and mail copies" below) send the unread notifications as one digest
+  to a confirmed address, with the kind switches of their own (`mail_*`).
 
-## Web Push and mail copies (push built, mail planned)
+## Web Push and mail copies (built)
 
 Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copies): build what
-"Notifications" and "Browser notifications" list as not built, Web Push first. This section is a
-plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
-exists. Every claim about code names the file it was read in.
+"Notifications" and "Browser notifications" list as not built, Web Push first. This section was the
+plan and was built commit by commit (section 7); the paragraphs "As built" say where the code differs
+from it. Every claim about code names the file it was read in.
 
-**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push is complete (LT-116). The mail copies (commits 7 to 10, LT-115): commits 7 (the message headers, the recipient error and `smtp_reply_to`), 8 (the address confirmation) and 9 (the digest, the unsubscribe link and the settings API) are built; commit 10 (the page and the admin card) is not.
+**Built:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push (LT-116). Commits 7 (the message headers, the recipient error and `smtp_reply_to`), 8 (the address confirmation), 9 (the digest, the unsubscribe link and the settings API) and 10 (the page and the admin card): the mail copies (LT-115). Not built: the Overview numbers of "notifications and mail sent" (LT-114); the counter `lanes_notification_deliveries_total` and the log table exist.
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3588,7 +3589,7 @@ InlineImages})` over `net/smtp`, the branded layout in `pkg/mail/templates` (a m
 `mails.go` that fills a `Content`), `Server.loadMailer` as the one entry point (`nil` while mail is off:
 host, from address and `public_url` all set), the budget `mailsPerUserPerHour` = 50 for mails a user makes
 the server send (in memory, `pkg/api/ratelimit.go`). The hook is the `notification_events` payload
-described in "Notifications". Nothing mails notifications yet.
+described in "Notifications". Mail copies are built on them (below).
 
 **Verified addresses.** Registration does **not** verify the address (decided 2026-12-16: "if someone
 registers my email first it is not my email"), and no route changes `users.email` (the only
@@ -3752,12 +3753,27 @@ the key is made by `mailLinkKey` (a direct `server_settings` row, `INSERT ... ON
 back, like `tokenCipher`, not in `settingDefs`). The `POST` ignores its body: the token is what counts, and the only
 effect is `UPDATE users SET mail_notifications = false` for that user. `/api/notification-mail/` is not in `openapi.json`.
 
+As built (commit 10; `web/src/notifications/MailCopiesSettings.tsx`, `mailCopiesLogic.ts`, `web/src/pages/UnsubscribePage.tsx`,
+`MailCopiesAdmin.tsx`): the "Mail copies" block sits in the Notifications fieldset of the preferences page
+(`/settings/preferences`) under the push block and shows only while `mail_available`: the switch, the address
+the mails go to with its state (not confirmed: "turning this on first mails a link", refused by the mail
+server: why the copies are off), the four kind switches and the delay. Turning copies on with an
+unconfirmed address answers `409`, which the block shows as "we mailed a link to ...". The same component
+handles the link of the mail (`?confirm-mail=<token>` on the preferences page): it posts the token, **then
+turns the copies on** (the person asked for that when the link was mailed; the server only confirms), and
+removes the parameter from the address. The `/unsubscribe` page (public, outside the app shell, listed in
+`APP_PAGES` of the worker) has a button that `POST`s the token to the unsubscribe route; the page itself
+changes nothing. Admin: the General tab's "Notifications outside the app" card has the digest switch
+(`notification_mail_enabled`), the Email tab has "Reply-To address". `make e2e` checks that the block is
+absent while mail is off (the e2e server has no SMTP host) and that a forged `/unsubscribe` link is refused;
+a real mail is not sent in the browser test.
+
 **Server settings.** The SMTP keys stay. New ordinary settings (`settingDefs` rows and PATCH fields):
 `smtp_reply_to`, `push_enabled`, `push_extra_hosts` (sudo), `notification_mail_enabled` (admin kill switch
 for digests, on by default while mail is on: an operator with a small SMTP quota can turn them off). The
 keys (`vapid_*`, `mail_link_key`) are not settings. The General tab gets a "Notifications outside the app"
 card: **the push part** (on or off, extra hosts with the warning, reset push keys) **lands with push**
-(commits 3 and 4), the mail part (digests on or off, reply-to) with the digest (commit 10).
+(commits 3 and 4), the mail part (digests on or off, reply-to) with commit 10.
 `GET/PATCH /api/admin/settings` carries the four settings and a read-only `vapid_key_id`; changes go to the
 audit log as `setting.changed`.
 

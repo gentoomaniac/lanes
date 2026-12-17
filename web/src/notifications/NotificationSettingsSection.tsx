@@ -2,12 +2,13 @@ import { api } from "../api";
 import { BrowserNotificationSettings } from "../browserNotifications/BrowserNotificationSettings";
 import { SETTINGS_CHANNEL } from "../browserNotifications/support";
 import { PushNotificationSettings } from "../push/PushNotificationSettings";
+import { MailCopiesSettings } from "./MailCopiesSettings";
 import { FormError } from "../components/FormError";
 import { useAction } from "../useAction";
 import { useLoad } from "../useLoad";
-import type { NotificationSettings } from "./types";
+import type { NotificationSettings, SwitchKey } from "./types";
 
-const WATCH_OPTIONS: { key: keyof NotificationSettings; label: string }[] = [
+const WATCH_OPTIONS: { key: SwitchKey; label: string }[] = [
   { key: "watch_created_boards", label: "Watch boards I create" },
   { key: "watch_created_cards", label: "Watch cards I create" },
   { key: "watch_cards_added_to", label: "Watch cards I am added to" },
@@ -19,17 +20,18 @@ export function NotificationSettingsSection() {
   const { run, error: saveError } = useAction();
   const error = saveError || loadError;
 
-  const change = (key: keyof NotificationSettings, value: boolean) =>
-    run(async () => {
-      const saved = await api.patch<NotificationSettings>("/me/notification-settings", { [key]: value });
-      setSettings(saved);
-      // The tab that shows the desktop notifications may be another one.
-      if (typeof BroadcastChannel !== "undefined") {
-        const channel = new BroadcastChannel(SETTINGS_CHANNEL);
-        channel.postMessage(saved);
-        channel.close();
-      }
-    });
+  const saved = (next: NotificationSettings) => {
+    setSettings(next);
+    // The tab that shows the desktop notifications may be another one.
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(SETTINGS_CHANNEL);
+      channel.postMessage(next);
+      channel.close();
+    }
+  };
+
+  const change = (key: SwitchKey, value: boolean) =>
+    run(async () => saved(await api.patch<NotificationSettings>("/me/notification-settings", { [key]: value })));
 
   return (
     <fieldset id="notification-settings">
@@ -42,6 +44,7 @@ export function NotificationSettingsSection() {
         ))}
         <BrowserNotificationSettings settings={settings} change={change} />
         <PushNotificationSettings settings={settings} change={change} />
+        <MailCopiesSettings settings={settings} onSaved={saved} />
         <FormError message={error} />
       </div>
     </fieldset>

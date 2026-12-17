@@ -3,6 +3,7 @@ import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { BrowserNotifier } from "./browserNotifications/BrowserNotifier";
 import { ChatDock } from "./chat/ChatDock";
 import { OidcNotice } from "./components/OidcNotice";
+import { loginReturnPath } from "./loginReturn";
 import { TopBar } from "./components/TopBar";
 import { BoardEntry, CardEntry, CardNumberEntry } from "./board/RefRoutes";
 import { CardModal } from "./board/card/CardModal";
@@ -45,7 +46,7 @@ function RequireLogin() {
   const location = useLocation();
   if (isLoading) return <p className="page-message">Loading…</p>;
   if (isUnreachable) return <p className="page-message">The server can't be reached. This page loads when the connection is back.</p>;
-  if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  if (!user) return <Navigate to="/login" state={{ from: loginReturnPath(location) }} replace />;
   return <Outlet />;
 }
 

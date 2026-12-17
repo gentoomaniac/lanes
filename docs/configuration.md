@@ -143,8 +143,8 @@ board names off a lock screen.
 
 People who turn them on in their profile (Notifications) get their unread notifications by mail, in
 one digest, after a delay of 5, 10, 30 or 60 minutes (the default is 10). It needs mail to be set up
-(the `SMTP_*` settings above) and the digests switched on in the server settings
-(`notification_mail_enabled`, initially `NOTIFICATION_MAIL_ENABLED`); an operator with a small SMTP quota can turn the digests off there.
+(the `SMTP_*` settings above) and the digests switched on
+("Mail copies" under "Notifications outside the app" on the General tab, initially `NOTIFICATION_MAIL_ENABLED`); an operator with a small SMTP quota can turn the digests off there.
 
 - **Only to a confirmed address.** Registration does not verify the address, so turning copies on
   first mails a link to the address of the account (at most 3 a day per person, besides the 50
@@ -156,7 +156,7 @@ one digest, after a delay of 5, 10, 30 or 60 minutes (the default is 10). It nee
   in chat are. Access is checked again for every entry; what a person lost access to is dropped.
   At most 24 digests per person and day. Deactivated accounts and bots get nothing.
 - **Sender.** The sender address and name of the SMTP settings. There is no `Reply-To` unless you
-  set `smtp_reply_to` (`SMTP_REPLY_TO`) next to them. Every digest has `List-Unsubscribe`
+  set "Reply-To address" (`SMTP_REPLY_TO`) on the Email tab. Every digest has `List-Unsubscribe`
   headers (one click, RFC 8058) and a link in its footer; both only turn that person's copies off.
 - **Refused addresses.** When the mail server answers with a permanent error for the address (a 5xx
   reply to `RCPT TO`) in 3 digests in a row, the first at least 24 hours before the third (a full
@@ -314,7 +314,8 @@ browser accepts it; over plain HTTP on another host the setting says it is unava
 
 The web container's nginx logs one line per request: client address, time, method and path,
 status, bytes and user agent. It leaves out the query string and the referrer, because they
-carry secrets: the password reset link (`/reset-password?token=...`) and the invite link
+carry secrets: the password reset link (`/reset-password?token=...`), the links of mail copies
+(`/settings/preferences?confirm-mail=...`, `/unsubscribe?token=...`) and the invite link
 (`/register?invite=...`) hold a secret that anyone reading the logs could use. The path of
 `/api/invites/<secret>` is logged as `/api/invites/REDACTED`. The format is `lanes` in
 `deploy/nginx.conf`. Pages also send `Referrer-Policy: same-origin`, so no other site receives

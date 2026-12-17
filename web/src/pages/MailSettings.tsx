@@ -27,6 +27,7 @@ function MailForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
   const [clearPassword, setClearPassword] = useState(false);
   const [fromAddress, setFromAddress] = useState(settings.smtp_from_address);
   const [fromName, setFromName] = useState(settings.smtp_from_name);
+  const [replyTo, setReplyTo] = useState(settings.smtp_reply_to);
   const [publicUrl, setPublicUrl] = useState(settings.public_url);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -45,6 +46,7 @@ function MailForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
         ...(clearPassword ? { smtp_password: "" } : password ? { smtp_password: password } : {}),
         smtp_from_address: fromAddress,
         smtp_from_name: fromName,
+        smtp_reply_to: replyTo,
         public_url: publicUrl,
       });
       setPassword("");
@@ -125,6 +127,10 @@ function MailForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
         <label>
           Sender name
           <input value={fromName} onChange={(e) => setFromName(e.target.value)} />
+        </label>
+        <label>
+          Reply-To address (optional)
+          <input type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="empty: none" />
         </label>
       </div>
       <label>
