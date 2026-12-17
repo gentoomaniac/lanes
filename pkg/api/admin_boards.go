@@ -332,11 +332,11 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		}
 		wasVisibility := before.Visibility
 		if target != nil {
-			from, err := transferBoardOwnership(r.Context(), tx, boardID, *target, lockedFor)
+			from, handover, err := transferBoardOwnership(r.Context(), tx, boardID, *target, lockedFor)
 			if err != nil {
 				return err
 			}
-			if err := recordBoardTransfer(r.Context(), tx, boardID, from, *target, true); err != nil {
+			if err := recordBoardTransfer(r.Context(), tx, boardID, from, *target, handover, true); err != nil {
 				return err
 			}
 			if !from.equals(*target) {
