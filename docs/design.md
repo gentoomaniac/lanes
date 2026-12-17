@@ -4176,7 +4176,8 @@ second, so boards that are always blocked or failing come after the others and c
   clean-up that was removed or saved with other days, and a setter who lost the right are all seen as they
   are now. The test "still past N days" reads the card's current `list_entered_at`, so a card that left
   and came back is not archived early.
-- **Rights: `set_by`, as for arrival rules.** The setter's account must be active and
+- **Rights: `set_by`, as for arrival rules (personal boards; a team board's clean-up runs as the team and is
+  never paused for a person, see "Team-owned automation").** The setter's account must be active and
   `board_access_level(board, set_by) >= editor` (`roleEditor`, `pkg/api/permissions.go`), team roles and
   visibility counting like everywhere. A clean-up that fails this is **paused**: the sweep skips it
   silently (it would be hourly noise otherwise), the dialog and the list's bolt say so, and an editor
@@ -4378,7 +4379,8 @@ the person who saved it. No environment variable.
    constants. Default taken. Rounds repeat within one run, so a list of 1,000 old cards is emptied in
    20 rounds of one run (seconds), not in 20 hours.
 6. **Rights and log:** as for arrival rules; it runs as `set_by`, pauses silently when `set_by` is not an
-   active editor, and no bots. Default taken. **To confirm: watchers are not notified.** Each archived
+   active editor, and no bots (personal boards; on a team's board it runs as the team, "Team-owned
+   automation"). Default taken. **To confirm: watchers are not notified.** Each archived
    card keeps a `card_archived` entry (the archive lane needs it), but the sweep's entries do not fan out
    to watchers, because the bound on notices would be every overdue card of a run (1,000 per watcher on
    the first save of a full list), not the cap of 50. One `automation_ran` summary per list and round says
@@ -4387,7 +4389,7 @@ the person who saved it. No environment variable.
 8. **Days** are periods of exactly 24 hours of the server clock (`make_interval(hours => 24 * N)`), not calendar days in a user's time
    zone, like "N days from now" in arrival rules (decision 3). Default: that.
 
-### Team-owned automation (planned)
+### Team-owned automation
 
 Asked for by the user on 2026-12-17 (board card LT-107). The user's words: "thinking about teams where a
 member leaves that set up all the automation. this should not cause the teams automation to break. So I'd
@@ -4396,8 +4398,24 @@ created it. It stays on when they leave. The audit log still shows who created i
 edit it." The proposal below (run-time rights, the board moving, the clean-up) was approved by the user
 ("Sounds good, make it so"). **It covers both kinds of automation**: the arrival rules (`list_automations`,
 "How it works") and the clean-up (`list_cleanups`, "Clean-up after N days"; this text names the files and
-functions of the branch `claude/list-cleanup`, which merges first). Every claim about code names the file.
-This subsection is a plan: nothing in it is built.
+functions of the branch `claude/list-cleanup`, which merged first). Every claim about code names the file.
+Built in the five commits of section 9, as planned and reviewed; the text below is that plan, read it as
+the description of the code. **Where the code differs from it:**
+
+- The shared pieces are in `pkg/api/list_automation_team.go`: the pause test as one SQL fragment
+  (`automationPausedSQL`, used by the run, the sweep's hint and selection and the four listings), the
+  actor of a run (`automationActor`) and the record of a change (`recordAutomationChange`).
+- `addMemberToCard` got its extra data and `ExceptUsers` parameters in commit 4, not in commit 1: nothing
+  needed them before. Commit 1 only made an empty actor mean "nobody" there.
+- The migration tests of 00048 to 00050 seed `set_by` on purpose: they stop at versions before 00054.
+- The archive lane's field is `archived_by_cleanup_list_id` (the list whose clean-up archived the card,
+  set when `archived_by` is null for that reason). The clean-up's own audit and activity entries name
+  `cleanup: true` and the days; the rule's name `rule_id` and the kinds of its actions (`action_kinds`).
+- The route that puts the rules in order records no audit entry and no `automation_changed`: it saves
+  nobody's rule (and does not clear `needs_review`).
+- The decisions of this subsection are numbered 21 to 23 in "Decisions" (13 to 20 are the clean-up's).
+- `set_by` is the deprecated alias of `updated_by` in the API for one release; it is removed in the
+  release after the one that brought `updated_by`, and the field's description says so.
 
 **The rule in one sentence.** On a board that a team owns (`boards.owner_team_id` set) automation belongs to
 the team: it runs as the team, not as a person, so nobody's leaving, demotion or deactivation stops it, and
@@ -4553,7 +4571,13 @@ The order stays users, teams, boards, lists and cards (`pkg/api/tx_plan.go`).
 - **Transfer.** `transferPlan` (`pkg/api/board_ownership.go`) holds the actor, the previous and the new owner
   accounts and the teams `FOR SHARE` and the board `FOR UPDATE` before the callback. Writing `updated_by =
   <new owner>` on the board's rules (section 5) takes `KEY SHARE` on the new owner's row through the foreign
-  key, which the plan holds `FOR SHARE` already. No new lock, no new order.
+  key, which the plan holds `FOR SHARE` already. No new lock, no new order. **Built, in addition (review):**
+  a transfer from a person to a team decides which rows are paused from the authors' accounts, so
+  `planTransfer` also locks the distinct `updated_by` users of both tables `FOR SHARE`, in the user part of
+  the plan (before the teams and the board), and `transferBoardOwnership` reads the set again under the board
+  lock (`requireSameIDs`; a changed set is `errPlanStale`) before it flags. A deactivation, which locks the
+  user `FOR UPDATE`, either comes before the flagging or waits for the transfer. A team-to-person or
+  team-to-team transfer and every run of a team's automation still take no author lock.
 - **Team deletion** (`deleteTeam`, `pkg/api/teams.go`) locks the team and its owned and shared boards
   (`teamBoardsQuery`) and deletes the owned boards (`deleteTeamRows`), and the rules with their lists. A run
   that holds a board lock first makes the deletion wait; one that comes after finds no board (an empty plan or
@@ -4808,7 +4832,7 @@ the proof that nothing moved there.
   part only if the earlier steps already make a team board (`profile.mjs` makes a team; whether a board of it
   exists is to be checked then); else the Go tests carry it.
 
-#### 9. Commits (each passes `make check` alone and can be reverted alone)
+#### 9. Commits (each passes `make check` alone and can be reverted alone; built in this order)
 
 1. **Activity without a person.** `recordActivity` takes an empty actor as `NULL`, the recipient filter becomes
    `IS DISTINCT FROM`, `copyCardTo` and `addMemberToCard` map an empty actor, the web shows a `NULL` actor with
@@ -4865,12 +4889,8 @@ to land before the fourth.
     person-to-team transfer. Default: yes (the user's "it stays on" is about running rules, not about waking
     stopped ones). The alternative is to start them all at once.
 
-**Decisions to add to "Decisions" when this is built:** 13. *On a team board automation belongs to the team*
-(user, LT-107, 2026-12-17): it runs as the team, is never paused for a person (only flagged `needs_review` at the switch), outlives its authors and may be
-changed by every board editor; personal boards keep the "last saver" model. 14. *The actor of a team run is
-nobody:* `activity.user_id` is `NULL` and the entry names the list and the two authors (open question 4).
-15. *A board that changes from a team to a person hands its rules to the new owner,* in the transfer's
-transaction; from a person to a team they become the team's with no write.
+**Decisions 21 to 23** below were written for this subsection (the plan numbered them 13 to 15; those numbers
+are the clean-up's).
 
 ### Decisions
 
@@ -4884,27 +4904,31 @@ and may still be changed on the board.
    default bottom; see "Follow-ups", A.
 3. **"N days from now"** keeps the time of day of the run, cut to the minute, in UTC like all dates in the API. Default: that;
    a fixed time or business days are out of scope.
-4. **The run entry's actor is the person whose rights ran** (`set_by`), not the person who moved the card.
+4. **The run entry's actor is the person whose rights ran** (`set_by`, now `updated_by`; personal boards, a
+   team's run has no actor: decision 22), not the person who moved the card.
    Default: yes. *Confirmed 2026-12-17.* `set_by` is whoever saved the rule last; with several rules it is
    the setter of that rule.
-5. **A rule whose setter lost editing rights is paused silently** and the move goes on. Default: yes, shown
+5. **A rule whose setter lost editing rights is paused silently** and the move goes on (personal boards; a
+   team's rule is never paused for a person: decision 21). Default: yes, shown
    in the list header and the dialog; no notification to the editors.
 6. **Rules are not copied with a template board.** Default: not copied; the marker is. *Changed
    2026-12-17 (user: "template boards should copy the rules otherwise they'd be incomplete templates";
    built):* a template board's rules are copied, run as the person who makes the board, with the targets
    mapped to the new board's lists and labels; actions that name other people are dropped; see "Follow-ups", C.
+   On a team's board the copied rules are the team's, "Team-owned automation", 5.
 7. **No MCP tools to save rules** in 0.7.0. Default: none, only the marker and a read flag.
 8. **One rule per list** (one trigger). Default: yes; it is also what "leave out everything else" asks for.
    *Changed 2026-12-17 (user: "make it server settings and set this as a default"; built):* rules per list (default 1) and actions per rule (default 10) are admin server settings,
    so a list may hold several rules, run in order; copy actions stay fixed at 3 per list; see "Follow-ups", B.
 9. **Copy semantics** are those of a template card copy (no members, dates, comments, attachments).
    Default: yes; a copy that keeps the due date and members is a later option.
-10. **Bots cannot save rules** (`PUT` is `403` for a bot account), so a rule always runs as a person.
+10. **Bots cannot save rules** (`PUT` is `403` for a bot account), so a rule is always saved by a person (on a
+    personal board it runs as them, on a team's as the team).
     Default: people only. The alternative, bot-owned rules, would keep running after a token is revoked.
 11. **Archived and template cards do not trigger** (decision 1). Default: no run for either, also when the
     API or MCP moves them.
 12. **Automation copies count against the copy limit** of the triggering user (200 an hour, at most 3 copy
-    actions per rule). Default: yes; with no limit a rule would be a way around "Templates", Copy limits.
+    actions per rule; also for a team's rule, which charges whoever triggers it, never its authors). Default: yes; with no limit a rule would be a way around "Templates", Copy limits.
 
 The clean-up of a list ("Clean-up after N days"; asked for on 2026-12-17) took these defaults for its open
 questions, which the user may still change:
@@ -4918,11 +4942,24 @@ questions, which the user may still change:
     archived right away.
 17. **Range and cadence:** 1 to 365 days, an hourly sweep, at most 50 cards per board per round, all
     constants.
-18. **Rights and log:** as for arrival rules (runs as `set_by`, pauses silently, no bots). **Watchers are not
+18. **Rights and log:** as for arrival rules (runs as `set_by`, pauses silently, no bots; personal boards, on a
+    team's board it runs as the team, decision 21). **Watchers are not
     notified** of the sweep's archives; each card keeps its `card_archived` entry and each list and round
     one `automation_ran` summary. To confirm with the user.
 19. **No exceptions** (labels, due date, a "keep" marker) for now.
 20. **Days** are 24-hour periods of the server clock, not calendar days in a user's time zone.
+
+Team-owned automation (asked for on 2026-12-17, board card LT-107; "Team-owned automation"):
+
+21. **On a team board automation belongs to the team** (user, LT-107, 2026-12-17): it runs as the team, is
+    never paused for a person (only flagged `needs_review` at the switch, until an editor saves it), outlives
+    its authors and may be changed by every board editor; personal boards keep the "last saver" model.
+22. **The actor of a team run is nobody:** `activity.user_id` is `NULL` and the entry names the list and the
+    two authors (their names stored in the entry). The user whose request caused the run is left out of the
+    notifications of it.
+23. **A board that changes from a team to a person hands its rules and clean-ups to the new owner** (`updated_by`),
+    in the transfer's transaction; from a person to a team they become the team's, and the ones that were
+    paused are flagged `needs_review`.
 
 ## Trello import
 
