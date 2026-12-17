@@ -155,6 +155,42 @@ export interface List {
   /** A "Done list": its cards count as done for blocking. */
   is_done: boolean;
   watching: boolean;
+  /** A card added to the list runs a stored rule. Missing on boards that an earlier build saved for offline reading. */
+  has_automation?: boolean;
+  /** The rule does not run because the person whose rights it runs with is deactivated or no editor any more. */
+  automation_paused?: boolean;
+}
+
+export type AutomationActionKind =
+  | "move"
+  | "copy"
+  | "add_label"
+  | "remove_label"
+  | "add_member"
+  | "set_due"
+  | "clear_due"
+  | "complete_due"
+  | "archive"
+  | "set_marker"
+  | "clear_marker";
+
+/** One step of a list's automation; a kind takes one of the fields. */
+export interface AutomationAction {
+  kind: AutomationActionKind;
+  list_id?: string;
+  label_id?: string;
+  user_id?: string;
+  days?: number;
+  marker?: string;
+}
+
+/** What GET /lists/{id}/automation answers. */
+export interface ListAutomation {
+  set_by: { id: string; name: string; avatar_color: string; avatar_url: string | null; bot: boolean };
+  paused: boolean;
+  /** Only given to editors. */
+  paused_reason?: "inactive" | "not_editor";
+  actions: AutomationAction[];
 }
 
 /** Answer of GET /api/admin/link-previews/cache. */

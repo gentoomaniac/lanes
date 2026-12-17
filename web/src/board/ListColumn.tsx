@@ -1,4 +1,5 @@
 import { Draggable, Droppable } from "@hello-pangea/dnd";
+import { useState } from "react";
 import { api, errorMessage } from "../api";
 import { Composer } from "../components/Composer";
 import { Icon } from "../components/Icon";
@@ -8,6 +9,7 @@ import type { CardDetail, CardSummary, List } from "../types";
 import { useBoard, useBoardDisplay } from "./BoardContext";
 import { CardFront } from "./CardFront";
 import { cardsOfList, toSummary, upsertCard } from "./model";
+import { ListAutomationDialog } from "./ListAutomationDialog";
 import { TemplateCardPicker } from "./TemplateCardPicker";
 import { setWatching } from "./watching";
 
@@ -15,6 +17,7 @@ export function ListColumn({ list, index, templateCards }: { list: List; index: 
   const { view, canEdit, canWatch, setView, reload, showError, archiveChanged } = useBoard();
   const { isCardShown, isFiltering } = useBoardDisplay();
   const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
+  const [isAutomationOpen, setIsAutomationOpen] = useState(false);
 
   const rename = async (title: string) => {
     const setTitle = (newTitle: string) =>
@@ -86,6 +89,15 @@ export function ListColumn({ list, index, templateCards }: { list: List; index: 
                   <Icon name="check" size={16} />
                 </span>
               )}
+              {list.has_automation && (
+                <span
+                  className={`list-automation-mark ${list.automation_paused ? "is-paused" : ""}`}
+                  title={list.automation_paused ? "Automation: paused, the person who set it up can no longer edit this board" : "Automation: runs when a card is added"}
+                  aria-label={list.automation_paused ? "Automation, paused" : "Automation"}
+                >
+                  <Icon name="bolt" size={16} />
+                </span>
+              )}
               {list.watching && (
                 <span className="list-watch-mark" title="You are watching this list" aria-label="Watching">
                   <Icon name="eye" size={16} />
@@ -116,6 +128,15 @@ export function ListColumn({ list, index, templateCards }: { list: List; index: 
                             }}
                           >
                             <Icon name="check" /> {list.is_done ? "Remove Done list mark" : "Mark as Done list"}
+                          </button>
+                          <button
+                            className="menu-item"
+                            onClick={() => {
+                              close();
+                              setIsAutomationOpen(true);
+                            }}
+                          >
+                            <Icon name="bolt" /> Automation…
                           </button>
                           <button
                             className="menu-item"
@@ -153,6 +174,7 @@ export function ListColumn({ list, index, templateCards }: { list: List; index: 
               </footer>
             )}
           </section>
+          {isAutomationOpen && <ListAutomationDialog list={list} onClose={() => setIsAutomationOpen(false)} />}
         </div>
       )}
     </Draggable>
