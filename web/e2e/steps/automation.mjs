@@ -1,9 +1,9 @@
-// The automation of a list: a rule that labels, marks and moves the cards added to the list.
+// The automation of a list: two rules that label, mark and move the cards added to the list.
 import { defineStep } from "../runner.mjs";
 
 export const automation = defineStep(
   "automation",
-  "list automation: a rule labels, marks and moves a card added to a list; the activity and the linked cards show it",
+  "list automation: two rules label, mark and move a card added to a list; the activity and the linked cards show it",
   ["card-links"],
   async (ctx) => {
     const { answerConfirm, api, apiSend, boardId, clickText, openBoardSettings, page, problems, shot, waitForApi, waitForText } = ctx;
@@ -12,27 +12,49 @@ export const automation = defineStep(
       await clickText(".popover .menu-item", "Automation…");
       await page.waitForSelector(".automation-dialog");
     };
-    const addAction = async (menuText) => {
-      await clickText(".automation-dialog button", "Add action");
+    // The rules are the sections of the dialog, numbered from 1.
+    const rule = (number) => `section.automation-rule:nth-of-type(${number})`;
+    const addAction = async (number, menuText) => {
+      await clickText(`${rule(number)} button`, "Add action");
       await clickText(".popover .menu-item", menuText);
     };
-    const lastRow = ".automation-row:last-child";
+    const lastRow = (number) => `${rule(number)} .automation-row:last-child`;
+    const saveRule = async (number) => {
+      const saved = waitForApi("POST", "/lists/");
+      await page.click(`${rule(number)} button.primary`);
+      await saved;
+    };
 
-    // The rule of the first list: add a label, set the marker, move the card on to the second list.
+    // Two rules are allowed for the test; the second is added by hand and swapped to the front.
+    await apiSend("PATCH", "/admin/settings", { automation_rules_per_list: 2 });
     await openAutomation("To do");
-    await addAction("Add the label");
-    const labelId = await page.$eval(`${lastRow} select option:not([value=""])`, (option) => option.value);
-    await page.select(`${lastRow} select`, labelId);
-    await addAction("Set the marker");
-    await clickText(`${lastRow} button`, "Choose…");
+
+    // Rule 1 moves the card on to the second list.
+    await clickText(".automation-dialog button", "Add rule");
+    await addAction(1, "Move the card to");
+    const doingId = await page.$$eval(`${lastRow(1)} select option`, (options) => options.find((option) => option.textContent === "Doing")?.value);
+    await page.select(`${lastRow(1)} select`, doingId);
+    await saveRule(1);
+
+    // Rule 2 adds a label and sets the marker; it is moved up to run first.
+    await clickText(".automation-dialog button", "Add rule");
+    await addAction(2, "Add the label");
+    const labelId = await page.$eval(`${lastRow(2)} select option:not([value=""])`, (option) => option.value);
+    await page.select(`${lastRow(2)} select`, labelId);
+    await addAction(2, "Set the marker");
+    await clickText(`${lastRow(2)} button`, "Choose…");
     await page.click('.popover .emoji-button[title="check mark button"]');
-    await addAction("Move the card to");
-    const doingId = await page.$$eval(`${lastRow} select option`, (options) => options.find((option) => option.textContent === "Doing")?.value);
-    await page.select(`${lastRow} select`, doingId);
+    await saveRule(2);
+    const ordered = waitForApi("PUT", "/lists/");
+    await page.click('button[aria-label="Move rule 2 up"]');
+    await ordered;
+    await page.waitForFunction(
+      (selector) => document.querySelector(selector)?.textContent.includes("Add the label"),
+      {},
+      rule(1),
+    );
     await shot("05i-list-automation-dialog");
-    const saved = waitForApi("PUT", "/lists/");
-    await clickText(".automation-dialog button.primary", "Save");
-    await saved;
+    await clickText(".automation-dialog .dialog-footer button", "Close");
     await page.waitForSelector(".automation-dialog", { hidden: true });
     await page.waitForSelector('.list[aria-label="To do"] .list-automation-mark');
 
@@ -70,12 +92,17 @@ export const automation = defineStep(
     await page.keyboard.press("Escape");
     await page.waitForSelector(".side-panel", { hidden: true });
 
-    // Removing the automation takes the bolt away; the card of the test goes with it.
+    // Removing the rules takes the bolt away; the card of the test goes with it.
     await openAutomation("To do");
-    await clickText(".automation-dialog button", "Remove automation");
-    await answerConfirm("Remove automation");
+    for (const remaining of [1, 0]) {
+      await clickText(`${rule(1)} button`, "Remove rule");
+      await answerConfirm("Remove rule");
+      await page.waitForFunction((count) => document.querySelectorAll(".automation-rule").length === count, {}, remaining);
+    }
+    await clickText(".automation-dialog .dialog-footer button", "Close");
     await page.waitForSelector(".automation-dialog", { hidden: true });
     await page.waitForSelector('.list[aria-label="To do"] .list-automation-mark', { hidden: true });
+    await apiSend("PATCH", "/admin/settings", { automation_rules_per_list: 1 });
     await apiSend("PATCH", `/cards/${automatedId}`, { archived: true });
     await apiSend("DELETE", `/cards/${automatedId}`);
     await page.waitForFunction(() => ![...document.querySelectorAll(".card-front")].some((card) => card.textContent.includes("Automated")));

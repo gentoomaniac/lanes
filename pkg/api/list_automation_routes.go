@@ -19,12 +19,6 @@ func (s *Server) registerListAutomationRoutes() {
 	s.routeAuthed("PUT /api/lists/{id}/automations/order", peopleOnly(s.putAutomationOrder))
 	s.routeAuthed("PUT /api/automations/{id}", peopleOnly(s.putAutomationRule))
 	s.routeAuthed("DELETE /api/automations/{id}", s.deleteAutomationRule)
-
-	// The routes of the time of one rule per list, until the dialog uses the ones above: they
-	// act on the first rule of the list.
-	s.routeAuthed("GET /api/lists/{id}/automation", s.getFirstAutomationRule)
-	s.routeAuthed("PUT /api/lists/{id}/automation", peopleOnly(s.putFirstAutomationRule))
-	s.routeAuthed("DELETE /api/lists/{id}/automation", s.deleteFirstAutomationRule)
 }
 
 // withoutPausedReason keeps what only editors may know out of the rule.
@@ -323,78 +317,4 @@ func (s *Server) putAutomationOrder(w http.ResponseWriter, r *http.Request, me *
 		return err
 	}
 	return s.getListAutomations(w, r, me)
-}
-
-// The routes of one rule per list.
-
-// getFirstAutomationRule answers 404 when the list has no rule.
-func (s *Server) getFirstAutomationRule(w http.ResponseWriter, r *http.Request, me *user) error {
-	listID, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
-	rules, _, _, err := s.readableAutomationRules(r, me, listID)
-	if err != nil {
-		return err
-	}
-	if len(rules) == 0 {
-		return errNotFound
-	}
-	writeJSON(w, http.StatusOK, rules[0])
-	return nil
-}
-
-// putFirstAutomationRule replaces the first rule of the list, or makes one.
-func (s *Server) putFirstAutomationRule(w http.ResponseWriter, r *http.Request, me *user) error {
-	listID, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleEditor)
-	if err != nil {
-		return err
-	}
-	var body saveAutomationRequest
-	if err := readJSON(r, &body); err != nil {
-		return err
-	}
-	rules, err := readAutomationRules(r.Context(), s.db, boardID, listID)
-	if err != nil {
-		return err
-	}
-	firstRuleID := ""
-	if len(rules) > 0 {
-		firstRuleID = rules[0].ID
-	}
-	saved, err := s.saveAutomationRule(r, me, boardID, listID, firstRuleID, body.Actions)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, saved)
-	return nil
-}
-
-// deleteFirstAutomationRule removes the first rule of the list; 204 also when there is none.
-func (s *Server) deleteFirstAutomationRule(w http.ResponseWriter, r *http.Request, me *user) error {
-	listID, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindList, listID, roleEditor)
-	if err != nil {
-		return err
-	}
-	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(r.Context(),
-			`DELETE FROM list_automations WHERE id = (SELECT id FROM list_automations WHERE list_id = $1 ORDER BY position LIMIT 1)`, listID)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
-		return notify(r, tx, event{BoardID: boardID, Type: eventListUpdated, ListID: listID})
-	})
-	if err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
 }

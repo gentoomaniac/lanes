@@ -10,7 +10,7 @@ func TestGetBoardSaysWhichListsRunAnAutomation(t *testing.T) {
 	boardID := str(tools.call("create_board", obj{"title": "Work"}), "id")
 	todo := str(tools.call("create_list", obj{"board": boardID, "title": "To do"}), "id")
 	tools.call("create_list", obj{"board": boardID, "title": "Done"})
-	ada.session("PUT", "/api/lists/"+todo+"/automation", obj{"actions": []obj{{"kind": "set_marker", "marker": "✅"}}})
+	ada.session("POST", "/api/lists/"+todo+"/automations", obj{"actions": []obj{{"kind": "set_marker", "marker": "✅"}}})
 
 	lists := list(tools.call("get_board", obj{"board": boardID}), "lists")
 	if lists[0]["has_automation"] != true || lists[1]["has_automation"] != nil {
@@ -27,8 +27,8 @@ func TestMoveAndCreateCardReportWhereAnAutomationSentTheCard(t *testing.T) {
 	todo := str(tools.call("create_list", obj{"board": boardID, "title": "To do"}), "id")
 	doing := str(tools.call("create_list", obj{"board": boardID, "title": "Doing"}), "id")
 	done := str(tools.call("create_list", obj{"board": boardID, "title": "Done"}), "id")
-	ada.session("PUT", "/api/lists/"+doing+"/automation", obj{"actions": []obj{{"kind": "move", "list_id": done}}})
-	ada.session("PUT", "/api/lists/"+todo+"/automation", obj{"actions": []obj{{"kind": "set_marker", "marker": "✅"}}})
+	ada.session("POST", "/api/lists/"+doing+"/automations", obj{"actions": []obj{{"kind": "move", "list_id": done}}})
+	ada.session("POST", "/api/lists/"+todo+"/automations", obj{"actions": []obj{{"kind": "set_marker", "marker": "✅"}}})
 
 	card := str(tools.call("create_card", obj{"board": boardID, "list": "Doing", "title": "Sent on"}), "id")
 	created := tools.call("create_card", obj{"board": boardID, "list": "Doing", "title": "Created in a list with a rule"})

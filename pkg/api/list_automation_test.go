@@ -23,8 +23,28 @@ func newAutomationFixture(t *testing.T, options ...envOption) automationFixture 
 	return f
 }
 
-func (f automationFixture) automationPath(listID string) string {
-	return "/api/lists/" + listID + "/automation"
+// ruleOf returns the first rule of the list as c, which must be allowed to read it.
+func (f automationFixture) ruleOf(c *client, listID string) obj {
+	f.e.t.Helper()
+	rules := f.rulesOf(c, listID)
+	if len(rules) == 0 {
+		f.e.t.Fatalf("list %s has no rule", listID)
+	}
+	return rules[0]
+}
+
+// expectNoRule checks that the list has no rule.
+func (f automationFixture) expectNoRule(listID string) {
+	f.e.t.Helper()
+	if rules := f.rulesOf(f.owner, listID); len(rules) != 0 {
+		f.e.t.Fatalf("list %s has rules: %v", listID, rules)
+	}
+}
+
+// firstRulePath is the path of the first rule of the list.
+func (f automationFixture) firstRulePath(listID string) string {
+	f.e.t.Helper()
+	return "/api/automations/" + id(f.ruleOf(f.owner, listID))
 }
 
 // listInView returns the list as the board view shows it.
@@ -38,9 +58,17 @@ func (f automationFixture) listInView(c *client, listID string) obj {
 	return nil
 }
 
-// putRule saves the actions as c and expects the status.
+// putRule saves the actions as c as the first rule of the list, which it makes when there is
+// none, and expects the status (200 for a rule that is made as well as for one that is replaced).
 func (f automationFixture) putRule(c *client, status int, listID string, actions ...obj) obj {
-	return c.expect(status, "PUT", f.automationPath(listID), obj{"actions": actions})
+	body := obj{"actions": actions}
+	if rules := f.rulesOf(f.owner, listID); len(rules) > 0 {
+		return c.expect(status, "PUT", "/api/automations/"+id(rules[0]), body)
+	}
+	if status == http.StatusOK {
+		status = http.StatusCreated
+	}
+	return c.expect(status, "POST", f.rulesPath(listID), body)
 }
 
 func (f automationFixture) markerAction(marker string) obj {
@@ -52,7 +80,7 @@ func TestAutomationIsSavedReplacedAndDeleted(t *testing.T) {
 	f := newAutomationFixture(t)
 	stream := f.owner.mustOpenStream(f.boardID)
 
-	f.owner.expect(http.StatusNotFound, "GET", f.automationPath(f.todo), nil)
+	f.expectNoRule(f.todo)
 	if flags := f.listInView(f.owner, f.todo); flags["has_automation"] != false || flags["automation_paused"] != false {
 		t.Fatalf("a list without a rule: %v", flags)
 	}
@@ -85,7 +113,7 @@ func TestAutomationIsSavedReplacedAndDeleted(t *testing.T) {
 	}
 
 	f.putRule(f.owner, http.StatusOK, f.todo, f.markerAction("🔥"))
-	replaced := f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil)
+	replaced := f.ruleOf(f.owner, f.todo)
 	if got := objsOf(t, replaced, "actions"); len(got) != 1 || got[0]["marker"] != "🔥" {
 		t.Fatalf("a new rule replaces the old: %v", replaced)
 	}
@@ -97,12 +125,13 @@ func TestAutomationIsSavedReplacedAndDeleted(t *testing.T) {
 	}
 	stream.next()
 
-	f.owner.expectStatus(http.StatusNoContent, "DELETE", f.automationPath(f.todo), nil)
+	rulePath := f.firstRulePath(f.todo)
+	f.owner.expectStatus(http.StatusNoContent, "DELETE", rulePath, nil)
 	if event := stream.next(); event["type"] != "list.updated" {
 		t.Fatalf("removing tells the board: %v", event)
 	}
-	f.owner.expect(http.StatusNotFound, "GET", f.automationPath(f.todo), nil)
-	f.owner.expectStatus(http.StatusNoContent, "DELETE", f.automationPath(f.todo), nil)
+	f.expectNoRule(f.todo)
+	f.owner.expect(http.StatusNotFound, "DELETE", rulePath, nil)
 	stream.expectNoEvent()
 	if flags := f.listInView(f.owner, f.todo); flags["has_automation"] != false {
 		t.Fatalf("the bolt is gone: %v", flags)
@@ -149,10 +178,10 @@ func TestAutomationRefusesWhatCannotRun(t *testing.T) {
 	}
 	for name, actions := range cases {
 		t.Run(name, func(t *testing.T) {
-			f.owner.expect(http.StatusBadRequest, "PUT", f.automationPath(f.todo), obj{"actions": actions})
+			f.owner.expect(http.StatusBadRequest, "POST", f.rulesPath(f.todo), obj{"actions": actions})
 		})
 	}
-	f.owner.expect(http.StatusNotFound, "GET", f.automationPath(f.todo), nil)
+	f.expectNoRule(f.todo)
 
 	f.putRule(f.owner, http.StatusOK, f.todo,
 		obj{"kind": "copy", "list_id": f.done}, obj{"kind": "copy", "list_id": f.done}, obj{"kind": "copy", "list_id": f.done},
@@ -170,9 +199,9 @@ func TestAutomationIsSetByEditorsAndReadByMembers(t *testing.T) {
 
 	f.putRule(viewer, http.StatusForbidden, f.todo, f.markerAction("🔥"))
 	f.putRule(reader, http.StatusForbidden, f.todo, f.markerAction("🔥"))
-	viewer.expectStatus(http.StatusForbidden, "DELETE", f.automationPath(f.todo), nil)
-	viewer.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil)
-	reader.expect(http.StatusForbidden, "GET", f.automationPath(f.todo), nil)
+	viewer.expectStatus(http.StatusForbidden, "DELETE", f.firstRulePath(f.todo), nil)
+	f.ruleOf(viewer, f.todo)
+	reader.expect(http.StatusForbidden, "GET", f.rulesPath(f.todo), nil)
 	if flags := f.listInView(reader, f.todo); flags["has_automation"] != true {
 		t.Fatalf("everybody who sees the board sees the bolt: %v", flags)
 	}
@@ -181,7 +210,7 @@ func TestAutomationIsSetByEditorsAndReadByMembers(t *testing.T) {
 	if setBy := objOf(t, taken, "set_by"); setBy["id"] != f.editor.id || setBy["name"] != "editor" {
 		t.Fatalf("the person who saved it last owns it: %v", setBy)
 	}
-	f.editor.expectStatus(http.StatusNoContent, "DELETE", f.automationPath(f.todo), nil)
+	f.editor.expectStatus(http.StatusNoContent, "DELETE", f.firstRulePath(f.todo), nil)
 }
 
 func TestABotCannotSaveAnAutomationButMayRemoveOne(t *testing.T) {
@@ -191,11 +220,11 @@ func TestABotCannotSaveAnAutomationButMayRemoveOne(t *testing.T) {
 	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": botID, "role": "editor"})
 	f.putRule(f.owner, http.StatusOK, f.todo, f.markerAction("✅"))
 
-	status, _ := f.e.withToken(token, "PUT", f.automationPath(f.todo), obj{"actions": []obj{f.markerAction("🔥")}})
+	status, _ := f.e.withToken(token, "PUT", f.firstRulePath(f.todo), obj{"actions": []obj{f.markerAction("🔥")}})
 	if status != http.StatusForbidden {
 		t.Fatalf("a bot saves a rule: %d", status)
 	}
-	if status, _ := f.e.withToken(token, "DELETE", f.automationPath(f.todo), nil); status != http.StatusNoContent {
+	if status, _ := f.e.withToken(token, "DELETE", f.firstRulePath(f.todo), nil); status != http.StatusNoContent {
 		t.Fatalf("a bot removes a rule: %d", status)
 	}
 }
@@ -209,11 +238,11 @@ func TestAutomationIsPausedWhenItsOwnerCannotEditAnyMore(t *testing.T) {
 
 	check := func(when, reason string) {
 		t.Helper()
-		asEditor := f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil)
+		asEditor := f.ruleOf(f.owner, f.todo)
 		if asEditor["paused"] != true || asEditor["paused_reason"] != reason {
 			t.Fatalf("%s: editors see why: %v", when, asEditor)
 		}
-		asViewer := viewer.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil)
+		asViewer := f.ruleOf(viewer, f.todo)
 		if asViewer["paused"] != true || asViewer["paused_reason"] != nil {
 			t.Fatalf("%s: others only see that it is paused: %v", when, asViewer)
 		}
@@ -225,14 +254,14 @@ func TestAutomationIsPausedWhenItsOwnerCannotEditAnyMore(t *testing.T) {
 	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID+"/members/"+f.editor.id, obj{"role": "viewer"})
 	check("demoted to viewer", "not_editor")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID+"/members/"+f.editor.id, obj{"role": "editor"})
-	if got := f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil); got["paused"] != false {
+	if got := f.ruleOf(f.owner, f.todo); got["paused"] != false {
 		t.Fatalf("an editor again: %v", got)
 	}
 
 	f.owner.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.editor.id, obj{"deactivated": true})
 	check("deactivated", "inactive")
 	f.owner.expect(http.StatusOK, "PATCH", "/api/admin/users/"+f.editor.id, obj{"deactivated": false})
-	if got := f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil); got["paused"] != false {
+	if got := f.ruleOf(f.owner, f.todo); got["paused"] != false {
 		t.Fatalf("reactivated: %v", got)
 	}
 
@@ -254,7 +283,7 @@ func TestAutomationLosesTheActionsWhoseTargetIsDeleted(t *testing.T) {
 
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/labels/"+f.label, nil)
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/lists/"+archived, nil)
-	rule := f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil)
+	rule := f.ruleOf(f.owner, f.todo)
 	if actions := objsOf(t, rule, "actions"); len(actions) != 1 || actions[0]["kind"] != "set_marker" {
 		t.Fatalf("what is left: %v", actions)
 	}
@@ -263,7 +292,7 @@ func TestAutomationLosesTheActionsWhoseTargetIsDeleted(t *testing.T) {
 	f.putRule(f.owner, http.StatusOK, f.todo, obj{"kind": "move", "list_id": f.third})
 	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.third, obj{"archived": true})
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/lists/"+f.third, nil)
-	f.owner.expect(http.StatusNotFound, "GET", f.automationPath(f.todo), nil)
+	f.expectNoRule(f.todo)
 	if flags := f.listInView(f.owner, f.todo); flags["has_automation"] != false {
 		t.Fatalf("no bolt without actions: %v", flags)
 	}

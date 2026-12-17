@@ -13,7 +13,7 @@ func TestAutomationPlacementDefaultsToTheBottomAndIsShown(t *testing.T) {
 		obj{"kind": "move", "list_id": f.done},
 		obj{"kind": "copy", "list_id": f.done, "placement": "top"},
 		obj{"kind": "add_label", "label_id": f.label})
-	got := f.owner.expect(http.StatusOK, "GET", f.automationPath(f.todo), nil)
+	got := f.ruleOf(f.owner, f.todo)
 	for _, rule := range []obj{saved, got} {
 		actions := objsOf(t, rule, "actions")
 		if actions[0]["placement"] != "bottom" || actions[1]["placement"] != "top" || actions[2]["placement"] != nil {
