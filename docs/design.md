@@ -1465,7 +1465,706 @@ matching), oidc_identities.go (identities API), oidc_settings.go (settings); the
   allowlisted OAuth error code (RFC 6749). Never the error text (`oauth2.RetrieveError` holds the
   provider's response body), the body or `error_description`: they can echo codes and tokens.
   Our own refusals (`claimsRefusal`) are logged by their text.
-- **Not built:** single logout, group claims.
+- **Not built yet:** single logout and group claims, planned in the next section.
+
+### Single logout and group claims (planned)
+
+Asked by the user on 2026-12-17 (card LT-113, from the "not built" list above). Both are login
+paths, so this plan gets an Opus review and the build a GPT 6.1 Sol review on top of the Sonnet
+one. Scope: the **generic OIDC provider only**. Google has no group claim and its sign-out is the
+Google account's, and GitHub has no ID token; they keep the plain Lanes logout. Everything below
+is off until an admin switches it on, so an instance that upgrades behaves as before and stores
+nothing new.
+
+**Before commit 4 (back-channel) is built:** the logout-token shapes of the providers in use
+(Keycloak, Authentik, ...) must be checked against a real instance: which of `sid` and `sub` they
+send, whether the ID token carries the same `sid`, the `typ` of header and payload, `exp`, the
+number of tokens per logout. The user is asked which provider they use (board card LT-121).
+
+**Facts checked in the code** (they decide the design):
+
+- A session is `sessions(token_hash, id uuid, user_id, expires_at, sudo_until, ...)`; `id` is
+  stable while the secret rotates when sudo opens, and rows that point at `sessions.id` cascade
+  away with it (`oidc_logins.session_id` does). Nothing records that a session came from SSO,
+  and the ID token is thrown away after the callback (`verifiedOIDCClaims` returns `oidcClaims`
+  only).
+- `POST /api/auth/logout` is `routeOpen`, answers 204, needs the `X-Requested-With: lanes`
+  header (a mutation by a cookie session), and `endSession` deletes only that one session (user
+  locked FOR KEY SHARE first, then the session, then the `auth.logout` audit row). It does
+  **not** drop push subscriptions and revokes no tokens; the web client leaves push itself first
+  (`leavePushForLogout`) and then calls it. Only `endAllAccess` and `endUserSessions` drop the
+  subscriptions, because they end an account's access, not one login.
+- The client secret and the SMTP password are stored in plain text in `server_settings` ("the
+  database is trusted"); nothing is encrypted at rest. Sessions store hashes because a secret
+  that is only ever compared needs no more.
+- Settings of a login provider are read with `loadProviderFields` (the environment wins per
+  field), written with `storeProviderSettings` (drops that provider's pending logins), need sudo
+  (`oidc.isChanging()`), and the callback revalidates them under the shared provider lock
+  (`requireSettingsInForce`, comparing `providerSettings` with `!=`): new fields must stay
+  comparable (strings and bools). A field set by the environment cannot be changed in the page,
+  so an environment variable also cannot be switched off from it.
+- Team roles are `owner`, `admin`, `member` (`team_members.role`). The handlers refuse removing
+  the last owner (`requireAnotherOwner`, 409), need sudo to give admin or owner, and maintain
+  watches, live channels and activity through `dropWatchesWithoutMembership`,
+  `notifyTeamMembersChanged` and `recordActivity`.
+- Instance admin is `users.is_admin`. It is read into `user.IsAdmin` through `userColumns` by
+  `sessionAuth` (`auth.go`, the request's user), and read again in SQL by `requireActiveAdminTx`
+  (`admin_users.go`, `SELECT is_admin AND NOT deactivated`, then `hasSession`), by `patchUserLockSet`
+  and `loadLockedUsers` (the last-active-admin rule of `patchUser`, 409) and by the admin check in
+  `avatars.go`. `userColumns` is also scanned into response bodies: the password login, the
+  sign-up, `PATCH /api/me` and the avatar routes return the row's `is_admin`. An API token never
+  carries admin rights (`u.IsAdmin = false` in the token path of `authenticate`), and `patchUser`
+  needs sudo to grant admin.
+- The global lock order is users, teams, boards, then lists and cards and so on (`tx_plan.go`).
+  The provider's advisory lock (`lockProviderSettings`) comes after the user, **session** and
+  team rows: the callback takes it last (shared), after `createSession`, `lockSession` or
+  `openSudoWindow` (which locks the session row FOR UPDATE and updates it; `reauthenticate`
+  calls `requireSettingsInForce` after it), and a settings change takes it exclusively after its
+  user and session locks and before it writes any setting (each has an advisory lock of its own,
+  `setSetting`). `createSession` also deletes a bounded batch of **expired** sessions with
+  `FOR UPDATE SKIP LOCKED` and keeps those row locks until its transaction commits, which is
+  after it took the provider lock. The order this plan relies on, written out:
+  **users, teams, boards, session rows, provider lock, logout ordering lock (new, below),
+  setting locks**; nothing that holds a later lock may wait for an earlier kind of row.
+- `routeLinkToken` (mail unsubscribe) is the existing pattern for an endpoint that skips the
+  cookie and CSRF-header checks of `serve` and keeps body limit and timeout, request log, client
+  address and a per-address limiter.
+- `oidcDiscovery.get` holds **one mutex for all issuers** while it fetches the discovery
+  document (up to the 10 second timeout) and does **not cache a failure**: every request retries.
+- go-oidc v3.22 has `IDTokenVerifier.VerifyLogout` (`oidc/logout.go`). It checks the signature,
+  `jti` present, `exp` present and not passed, `sub` or `sid` present (strings: a number there is
+  a parse error), `iss`, `aud`, that the `events` member `http://schemas.openid.net/event/backchannel-logout`
+  is present (any non-empty JSON, `null` included) and that `nonce` is absent. It does **not**
+  check `iat`, that `events` holds an object, or `typ`.
+- go-oidc's `RemoteKeySet` refetches the JWKS whenever a signature does not verify with the cached
+  keys, whether the `kid` is unknown or not (`verify` calls `keysFromRemote` after a cache miss and
+  after a failed `Verify`); concurrent calls share one fetch, sequential ones do not. A verifier
+  can be made over any `oidc.KeySet` (`oidc.NewVerifier`).
+- The test fake (`fakeIdP` in `oidc_test.go`) serves discovery, JWKS and a token endpoint that
+  signs ID tokens; `loginOptions.claims` overrides or removes claims, `signToken` signs any
+  claims with any key. It has no `end_session_endpoint`, no logout tokens and no groups yet, but
+  all of that is discovery fields and claims, so it extends cheaply.
+
+#### 1. Single logout
+
+**Data.** New table `session_oidc` (migration 00061), one row per session that an OIDC login of
+the generic provider created, never for Google, GitHub or a link:
+
+```
+session_oidc(session_id uuid pk references sessions(id) on delete cascade,
+             issuer text not null, subject text not null, sid text null,
+             id_token_iat timestamptz not null, id_token text null, groups text[] null)
+index (issuer, sid) where sid is not null; index (issuer, subject)
+```
+
+The row is written in the login transaction right after `createSession`, so a session and its SSO
+facts exist together or not at all, and **only while a feature that needs it is on**: `id_token`
+only while `oidc_rp_logout` is on, `groups` only while `oidc_groups_claim` is set, and the row
+itself only while one of `oidc_rp_logout`, `oidc_backchannel_logout` or `oidc_groups_claim` is on.
+An upgrade with everything off stores nothing new. A feature that is switched on later applies to
+the sessions made after that; older ones log out plainly (stated in the page). The row goes with
+the session: logout, expiry cleanup, sign out everywhere, deactivation and password reset all
+delete the session and the cascade does the rest. `sid`, `subject` and `id_token_iat` (the ID
+token's `iat`) are what the ID token said (`oidcClaims` gets `SessionID` from `sid`; a provider
+may leave it out, then `sid` is NULL and only `sub` can match). The **issuer is stored**, so a
+changed issuer setting never matches or redirects old sessions to the new provider.
+
+A **re-authentication** (`reauth`) of that session updates `sid`, `id_token` (while
+`oidc_rp_logout` is on) and `id_token_iat` of its row when the new ID token has the same issuer
+and subject: the provider may have started a new session of its own (a new `sid`), and a logout
+token for that one must still find this Lanes session. The `link` purpose changes nothing.
+
+**The ID token** is kept in `session_oidc.id_token` only to be sent back as `id_token_hint` at
+logout. Plain text, like the client secret: nothing in Lanes is encrypted at rest today, and a
+key store for one signed, audience-bound token that has long expired is not worth it (a leaked
+database already shows emails and session hashes). A token over 8 KiB is not kept (the logout
+then goes without a hint, with `client_id`). It lives as long as the session (at most 30 days)
+and is never logged, returned by an API or put in an audit row. If encryption at rest is wanted
+later it is one AEAD helper with a server key (`mailLinkKey` is the pattern) and one column.
+
+**RP-initiated logout** (OpenID RP-Initiated Logout 1.0), setting `oidc_rp_logout` (bool,
+default off, env `OIDC_RP_LOGOUT`):
+
+- `POST /api/auth/logout` reads the session's `session_oidc` row inside `endSession`'s
+  transaction (database work only) before it deletes the session. **No discovery or other
+  network work happens inside that transaction.** After the commit, when the row exists, the
+  setting is on and the stored issuer is the configured one, the server looks up the discovered
+  `end_session_endpoint` in the discovery **cache only** (never a fetch: a logout must not wait
+  for the provider; the cache is filled by every login start and the settings page, so it is cold
+  only after a restart, when the logout is plain, a stated limit). With an endpoint the answer is
+  `200 {"end_session_url": "..."}` instead of 204; in every other case it stays 204, so API
+  clients and old pages are unaffected. The Lanes session is deleted and the cookie cleared
+  either way: the local logout never depends on the provider.
+- The server builds the URL: the endpoint (it must parse as http or https, else it is ignored)
+  plus `id_token_hint`, `client_id` and `post_logout_redirect_uri = PUBLIC_URL + "/login"`. The
+  redirect address is a constant, never taken from a request, so there is no open redirect; the
+  provider checks it against the list registered for the client, which the settings page tells
+  the admin to fill in (the exact address, with a copy button). No `state` is sent: the login
+  page has nothing to correlate.
+- `web/src/session.tsx` `logout` takes the URL from the answer and, only when the logout was
+  confirmed (`isEnded`), navigates with `window.location.assign` after the device is cleared. A
+  pending logout that finishes later (`finishPendingLogout`, the offline case) ends the session
+  without a redirect. The page follows only a string that starts with `http://` or `https://`.
+- The ID token is visible in the address of that one navigation (as the specification has it) and
+  in the provider's access log; an auto-submitting POST form would avoid that and is not worth a
+  page.
+
+**Back-channel logout** (OpenID Connect Back-Channel Logout 1.0), setting
+`oidc_backchannel_logout` (bool, default off, env `OIDC_BACKCHANNEL_LOGOUT`). The admin registers
+`PUBLIC_URL/api/auth/oidc/backchannel-logout` at the provider (shown with a copy button, empty
+without a public URL like `oidc_redirect_url`) and, where asked, "session required: yes".
+
+- Route `POST /api/auth/oidc/backchannel-logout`, `application/x-www-form-urlencoded` with
+  `logout_token`. It is registered with a sibling of `routeLinkToken` (same body limit and
+  timeout, request log, client address; no cookie and no CSRF header), because the provider's
+  server calls it: a browser cookie plays no part and the signed token is the only authority. A
+  request that carries a Lanes cookie is treated the same (the cookie is ignored). Body at most
+  16 KiB, `Cache-Control: no-store`, not in `openapi.json` (like the callback). With the setting
+  off or without a public URL the route answers 404, so a probe learns nothing about the
+  configuration.
+- **Limit.** One bucket per client address, 1200 requests per minute, in memory like
+  `oidcByAddress`; beyond it `429` with `Retry-After`. The sender of a real logout is the
+  provider, one address, and an office-wide logout is a burst of one token per session, so the
+  number is generous; if it is ever too small the admin sees the `limited` counter. There is **no
+  global bucket**: a shared one would let anybody block the provider's real logouts by spending
+  it. Everything a flood can still cost is bounded by the key guard below.
+- **A key guard of our own.** go-oidc refetches the JWKS on any failed signature, so a stream of
+  forged tokens from many addresses would make Lanes hammer the provider. The verifier for logout
+  tokens is therefore built over a small `oidc.KeySet` of ours (`oidc.NewVerifier`): it keeps the
+  JWKS from the discovered `jwks_uri` per issuer, looks the header's `kid` up in that cache and
+  verifies with go-jose; an unknown `kid` (or a token without one when the set has several keys)
+  may trigger a refetch **at most once per 30 seconds per issuer**, and a bad signature with a
+  known `kid` never does. The cached set is also refreshed when it is older than the discovery
+  TTL (one hour), whatever the guard says, so a key the provider withdrew does not stay trusted.
+  Keys with `use: enc` are skipped, and a key is tried only when its type fits the token's `alg`
+  (RSA for `RS*` and `PS*`, EC for `ES*`, OKP for `EdDSA`). **Limit, stated:** after a key
+  rotation a token signed with the new `kid` that arrives within 30 seconds of the last fetch is
+  answered 400, and the provider's retry (or the next hourly refresh) is what succeeds. A forged
+  token costs one cache lookup and one signature check. The login's verifier is not changed.
+- **Discovery guard.** `oidcDiscovery.get` gets a lock per issuer instead of the global one and
+  remembers a failure for 30 seconds (the error is returned without a request), so a provider
+  that is down cannot be asked, or the other providers' logins held up, by a flood. The
+  back-channel route uses only the cached provider and the cached failure; it never starts a
+  discovery of its own beyond what that allows. This is its own small commit.
+- **Validation, cheapest first.** A failure is `400 {"error":"invalid_request"}` with no detail,
+  a log line with a fixed reason and a counter, never an audit row: anyone can post garbage, and
+  a row per request would be a way to fill the log.
+  1. The per-address limit.
+  2. `logout_token` present, at most 16 KiB, three dot-separated parts; the unverified payload's
+     `iss` equals the configured issuer (this saves work, it is not the defence against
+     amplification; the key guard is); the protected header's `typ`, **when present**, is
+     `logout+jwt` or `JWT` (compared without case); the payload's `typ`, **when present**, is
+     `Logout` (Keycloak puts it there). Neither is required, because providers differ.
+  3. go-oidc `VerifyLogout` over the key guard, with `ClientID`: signature, `jti`, `exp`, `sub` or
+     `sid` (strings), `iss`, `aud` = our client id, the `events` member present, no `nonce`. A
+     token without `exp` is refused (open question 11).
+  4. What `VerifyLogout` leaves out, checked by us: `iat` present, at most 5 minutes old and 1
+     minute ahead (`oidcMaxAuthAge`, `oidcAuthSkew`); the `events` member is a JSON **object**
+     (not `null`, a string or a number); `jti` at most 255 bytes.
+- **Record every verified token, matched or not.** Table `oidc_logout_tokens(issuer, jti, sid
+  null, sub null, iat, expires_at, primary key (issuer, jti))` with indexes on `(issuer, sid)` and
+  `(issuer, sub)` for the callback's lookup and one on `expires_at` for the cleanup (its own
+  migration 00062, in the back-channel commit). The `INSERT ... ON CONFLICT DO NOTHING` runs in the same transaction as
+  the session delete, so a token is either applied and recorded or neither. It serves two
+  purposes:
+  - **Replay.** A token whose `jti` is known is answered `200` and does nothing (the provider
+    retries when it did not see the answer, and the effect has happened).
+  - **Logout before login.** A logout token can arrive while the login it concerns is still at
+    the callback (the person logged in and out at the provider within the ten minutes Lanes
+    allows for a login, or the token overtook the redirect). With no session to end, the token
+    would be lost, and the login that follows would create a session for a provider session that
+    no longer exists. So the **login callback** (and a re-authentication), under the provider's
+    shared lock (`requireSettingsInForce`) and then a second advisory lock, the **logout ordering
+    lock** of the issuer (`lockLogoutOrdering`, shared by a callback, exclusive by a token
+    transaction, placed right after the provider lock in the order above), looks for a recorded
+    token of the issuer that covers the new ID token and **refuses the login**
+    (`failed`, audited as `auth.oidc_failed` with reason `logged_out`) when one exists. Covers
+    means: the token's `sid` equals the ID token's `sid` (and, when the token has `sub`, it
+    equals the ID token's `sub` too); or the token has no `sid`, its `sub` equals the ID token's
+    and its `iat` is **at or after** the ID token's `iat` (a login whose ID token was issued after
+    the logout is a new login and passes; equal seconds are refused). Both orders are tested.
+  - **Retention.** `expires_at` is the later of `min(exp, iat + 5 minutes) + 1 minute` (the replay
+    window) and the time of receipt plus the login's 10 minutes plus 1 minute (the race window);
+    expired rows are deleted in a bounded batch at each insert, as `createSession` clears expired
+    sessions (no new job). Only signature-checked tokens reach the table, so outsiders cannot fill
+    it.
+- **Which sessions end.** Only sessions with a `session_oidc` row of the configured issuer. With
+  `sid` in the token: those with that `sid` **and, when the token also has `sub`, that
+  `subject`** (a `sid` of another person's session at the provider cannot match by accident). With
+  only `sub`: all of that `subject` whose `id_token_iat` is **not after** the token's `iat` (no
+  skew: a login made after the logout has a later ID token and survives; one the logout concerns
+  has an earlier or equal one). Password sessions of the same account, API tokens and bots are
+  not touched: the provider speaks for its own sessions. A token that matches nothing is answered
+  `200` too (already signed out; an error would tell a caller which `sid`s exist).
+- **Transaction.** Read the matching sessions (`expires_at > now()`) and their users without a
+  lock to plan, then lock in the global order: the users (FOR KEY SHARE in id order, the pattern
+  of `endSession` and `inTxPlanned`); **the matching `sessions` rows FOR UPDATE in `sessions.id`
+  order**, matched again under the lock and filtered by `expires_at > now()` (so it never waits
+  for the expired rows that a login's cleanup holds); and only then the **logout ordering lock**
+  of the issuer exclusively. The session rows come before the ordering lock because
+  `reauthenticate` holds a session row (`openSudoWindow`) when it takes the provider lock and the
+  ordering lock shared, and a login's cleanup holds expired rows until it commits; the other order
+  would deadlock with both. Under the ordering lock the match is made once more: a session that
+  was not locked (a login that committed meanwhile for that `sid` or `sub`) is a stale plan, the
+  transaction rolls back and plans again; it deletes **only the sessions it holds**. After
+  `maxTxAttempts` (3) `inTxReplanned` returns `errPlanStale`; the route then answers **400**
+  (`invalid_request`, as the specification has it for a failure, not the 409 that `errPlanStale`
+  carries elsewhere) and **records nothing**; a provider that retries sends the token again. There is no
+  livelock: only a login whose code exchange finished before the logout can make the plan
+  stale, each such login does it once, and the set of such logins is finite (the ones in flight, at
+  most ten minutes old). A login that
+  holds the ordering lock shared has either committed its session, which this transaction then
+  sees and ends, or reads the recorded token and is refused, so neither order loses the logout.
+  Then, in this transaction: record the token; delete the sessions; one audit row per user
+  `auth.provider_logout {provider, matched_by: sid|sub,
+  sessions: n}` (actor the user); `notifyUserRevoked`. **Push subscriptions** are dropped
+  (`dropPushSubscriptions`, after the delete, the order the push `PUT` race relies on) **only when
+  the user has no session left**: the browser cannot leave push first, a device nobody is signed
+  in on would keep showing notification text, and with the person signed out everywhere the
+  subscriptions belong to nobody; when other sessions remain, those devices keep theirs.
+  `notifyUserRevoked` ends **all** event streams of the user, including those of sessions that
+  were not touched; their pages reopen the stream and authenticate again (`liveEvents.ts` handles
+  `onerror`), so the only cost is a reconnect.
+- **Metric** `lanes_oidc_backchannel_logouts_total{outcome}` with the fixed outcomes `ended`,
+  `unmatched`, `replayed`, `invalid`, `limited`; nothing from the token is a label.
+- **Discovery hints.** The settings page shows what discovery says (`end_session_endpoint`,
+  `backchannel_logout_supported`, `backchannel_logout_session_supported`) next to the switches,
+  so an admin sees that a switch cannot work at that provider. Read through `provider.Claims`; a
+  failed discovery shows nothing.
+
+**Front-channel logout: not built.** It is an iframe that the provider loads in the browser, and
+the request carries only `iss` and `sid`. Lanes' cookie is `SameSite=Lax`, so no Lanes cookie
+arrives in it, which would leave an unauthenticated GET that ends sessions by identifier: a
+logout CSRF. It also fails under third-party cookie and framing restrictions. Back-channel covers
+the need and is signed.
+
+**What is not affected.** API tokens, bot tokens and personal bots (a logout ends a browser
+login, as `endSession` does today). Deactivation and password reset still end everything through
+`endAllAccess` and `endUserSessions`, which cascade to `session_oidc`. Sign out everywhere ends
+the sessions as before and does **not** call the provider (it is a Lanes action). Sessions made
+before the feature, by password, or by Google or GitHub have no row and log out plainly.
+
+#### 2. Group claims
+
+**Reading the claim.** Setting `oidc_groups_claim` (text, empty = feature off; **no environment
+variable**, see "Turning things off"): a top-level claim name of the **ID token** (a claim name can
+contain dots or be a URL, so there is no path syntax). Userinfo is not read: Lanes drops the
+access token after the exchange, and a second request per login is a second failure mode.
+Providers have a switch to put groups into the ID token (Keycloak "add to ID token", Authentik
+scope mapping, Okta claim settings); the admin adds the scope that yields the claim to
+`oidc_scopes`, which the page says. Accepted: an array of strings, or one string (some providers
+send a single group so); nothing is split on commas. Entries over 255 bytes or with control
+characters are dropped. More than 1000 entries, a value of another type, or an overage marker
+is **unreadable**: the sync is skipped for that login, the login goes on, and
+`oidc.groups_unreadable {reason}` is audited. Overage markers: `_claim_names` naming the claim, or
+`hasgroups: true` (both are what Entra ID sends in place of the list for users in many groups).
+An **absent** claim without such a marker counts as an empty set (open question 4): Keycloak
+leaves the claim out for a person without groups, so "keep everything" would let a removal never
+happen.
+
+**What groups map to.** Table `oidc_group_mappings(id, group_name text not null (1..255), team_id
+uuid null references teams on delete cascade, role text null)` with a CHECK that either both
+`team_id` and `role` (`owner`, `admin`, `member`) are set, or both are null (= instance admin,
+allowed from commit 7); unique on `(group_name, team_id)` for team rows and on `(group_name)` for
+the admin row (two partial indexes, no `NULLS NOT DISTINCT`); at most 200 rows. `group_name` is
+the exact string the provider sends: byte for byte, case sensitive, no wildcards, no regular
+expressions, no trimming. Deleting a team deletes its mappings. Several groups for one team give
+the highest role.
+
+**Names, paths or ids.** The only safe thing is to store what the token carries and say so:
+Authentik and Okta send names, Keycloak names or, with "full group path", `/parent/child`, Entra
+ID object ids (GUIDs, stable across renames). A name can be re-created by someone else after a
+rename or deletion, so the page advises ids or full paths where the provider offers them. To
+avoid typing blind, `session_oidc.groups` keeps the first 200 groups (255 bytes each) of the
+session's login and `GET /api/admin/oidc/my-groups` (instance admins; the caller's own current
+session; empty without one) feeds the form's suggestions. Nobody else's groups are ever shown.
+
+**Origin of a grant, and what a manual change does.** Columns and a table (migration 00063 for
+teams, 00064 for admin):
+
+- `team_members.oidc_granted boolean not null default false`: the row was made by a sync;
+  `team_members.oidc_kept boolean not null default false`: a sync wanted to remove it and could not
+  (last owner), see below. `users.admin_from_groups boolean not null default false`.
+- `oidc_group_exclusions(user_id uuid references users on delete cascade, team_id uuid null
+  references teams on delete cascade, created_at)`: a **tombstone**, unique per `(user_id,
+  team_id)` and per `(user_id)` where `team_id` is null (= the admin grant). It says "a person
+  took this group-given right away; do not give it again while the group still gives it".
+
+Exact rules (the sync is the only writer of `oidc_granted` rows; a person's own action takes
+ownership):
+
+- **The sync never changes a membership or an admin right whose flag is false.** A manual member
+  stays a manual member (also when a group would give a higher role); a manual admin stays. A
+  person with **no row and no exclusion** (the default non-member, the default non-admin) is a
+  valid target: the sync adds them or, from commit 7, makes them admin with
+  `admin_from_groups = true`.
+- **A manual change of a group-given right takes ownership.** Changing the role of a flagged
+  member by hand (team role PATCH) clears the flag: the membership is now a manual one at that
+  role and the sync leaves it alone. **Removing** a flagged member by hand, by a team admin or by
+  the person leaving, deletes the row and writes the exclusion `(user, team)`; **demoting** a
+  group-given admin by hand (`patchUser` `is_admin: false`) clears `admin_from_groups` and writes
+  the exclusion `(user, admin)`; **promoting** a group-given admin by hand (`patchUser`
+  `is_admin: true` on a flagged admin) clears `admin_from_groups` too, which makes the right a
+  manual one. All of these happen in the transaction of the manual change. The exclusion has a
+  foreign key to the user, which takes a KEY SHARE lock on the user row, so the team handlers
+  that write it plan the removed (or leaving) user with `lockKeyShare` in `txPlan.Users`, and
+  `patchUser` already locks its target: the order stays users before teams.
+- **The exclusion is honoured, then cleared.** While it exists the sync does not add that team (or
+  grant admin) to that person, whatever the groups say. It is deleted at that person's next sync
+  in which the mapping **no longer gives** that right (the person left the group, the group or
+  the mapping is gone, the claim is empty), so a later re-joining of the group works again; also
+  by cascade with the user or team, and all of them when the claim is emptied or the admin switch
+  turned off (below). Nothing needs to read it except the sync and the two manual paths.
+- **Not tombstoned:** removing or changing a manual (unflagged) membership. The mapping then adds
+  the person again at the next login, which is what a mapping means; to keep someone out the
+  group is removed at the provider or the mapping deleted. Removal by the sync itself writes no
+  exclusion.
+- Re-adding a person by hand, an invite link's team (`claimInvite`) and every other insert create
+  unflagged rows.
+
+**The sync** runs only for the `login` purpose of the generic provider (not link, not
+re-authentication; a deactivated user or a bot is refused before), when `oidc_groups_claim` is
+set, in the login transaction after the user is known and the session created, so a failure
+rolls the whole login back and nothing is half applied:
+
+1. desired = for each mapping whose `group_name` is in the claim: `(team, highest role)`, and
+   admin if an admin mapping matches **and** `oidc_groups_grant_admin` is on;
+2. compare with the person's rows: add a missing membership (flag true) unless an exclusion
+   exists; change the role of a flagged one (up or down); remove a flagged one no longer
+   desired; from commit 7 grant admin to a non-admin without exclusion (flag true) and revoke the
+   admin of a flagged admin no longer desired; delete the exclusions the mapping no longer gives;
+3. **last owner:** removing or demoting a flagged owner when no other owner remains is skipped
+   (the rule of `requireAnotherOwner`) and the row gets `oidc_kept = true`; the skip is audited
+   (`kept: last_owner`) **only when `oidc_kept` was false**, so a team without another owner does
+   not write a row at every login of that person; the flag is cleared when the row is wanted
+   again, changed by hand or removed. The grant stays until another owner exists. (Revoking a
+   group-given admin is never skipped: `patchUser` keeps at least one admin that is not
+   group-given, see "Privilege retention".)
+4. one audit row `oidc.groups_synced` per login that changed or newly kept something, actor and
+   target the person, details `{provider, added: [{team_id, role}], changed: [...], removed:
+   [...], admin: granted|revoked, kept: [...]}`; group names are not copied into it (the teams
+   say enough and a claim can be long). A login that changes nothing writes nothing.
+
+Team activity rows and live notifications come from the same code the team handlers use, so the
+handlers' membership parts (`addTeamMember`, `removeTeamMember`, the last-owner and watch cleanup)
+are first extracted into functions that take a transaction, in a refactor commit of its own.
+Sync changes have no actor in `recordActivity` (an instance rule, not a person, like automation).
+
+**Locks and plan.** The diff in step 2 is computed first without locks and is almost always empty,
+in which case the login takes nothing beyond today's locks. When it is not, the login's plan
+(`inTxReplanned`) adds the changed teams (`lockUpdate`), the boards of teams that lose a member
+(for `dropWatchesWithoutMembership`, `plan.readBoards` like `removeTeamMember`). A change of the
+person's own admin right needs no more than the person's row, which the login holds FOR NO KEY
+UPDATE: group-given admins never count for the last-admin rule (see "Privilege retention"), so
+the admin lock set of `patchUserLockSet` is not taken. The order stays users, teams, boards,
+session rows, and the provider's shared lock last. The diff is computed again under the locks and after
+`requireSettingsInForce`: a difference (a mapping changed meanwhile) is `errPlanStale` and the
+login plans again, so a login never applies a mapping that changed while it ran.
+
+**Settings and the mapping API.** New fields of the generic provider in `oidcSettings`,
+`oidcPatch`, `providerSettings` and `GET/PATCH /api/admin/settings`, each **added in the commit of
+its feature** (no switch exists before what it switches): `oidc_rp_logout` (commit 3),
+`oidc_backchannel_logout` and the read-only `oidc_backchannel_logout_url` (commit 4),
+`oidc_post_logout_url` (commit 3, read only), `oidc_groups_claim` (at most 100 bytes, no spaces
+or controls; commit 6) and `oidc_groups_grant_admin` (commit 7). Names go in `oidc_env_fields`
+where an environment variable exists; changing needs sudo (already the rule for the OIDC fields)
+and drops pending logins (existing `storeProviderSettings` behaviour). **`oidc_groups_claim` and
+`oidc_groups_grant_admin` have no environment variable**: a value the environment fixes cannot be
+switched off from the page, and switching them off revokes rights (below), so they live in the
+settings only. The mappings are `GET/PUT /api/admin/oidc/group-mappings`: `PUT` replaces the whole
+list (`{mappings: [{group, team_id?, role?}]}`, the table of the page as one atomic save),
+instance admins, **sudo**, session only (the `/api/admin/` prefix), validated (team exists, role
+valid, no duplicates, an admin mapping only while `oidc_groups_grant_admin` is on) and audited as
+`oidc.group_mappings_changed {before, after}`.
+
+**Lock plans of the two writers** (the order users, teams, boards, provider lock must hold; the
+callback holds its changed teams `lockUpdate` and then the provider lock shared):
+
+- *The mapping `PUT`.* Its plan locks, before anything else, the actor (share) and every team of
+  the old and the new list (`lockShare`, id order), read first without a lock and compared again
+  under them; when the admin mapping goes away it also plans the users to revoke (below) first,
+  as the order is users then teams. Only then `lockProviderSettings` exclusively, then the
+  writes. Logins in flight finish first and later ones see the new list.
+- *A settings `PATCH` that turns off a right-giving setting* (the admin switch off, or the claim
+  emptied). Before `lockProviderChanges` its plan locks the **users** that it will change
+  (`admin_from_groups` admins, `lockNoKeyUpdate`; no admin count is needed, the last-admin rule
+  ignores them), read first without a lock and compared again under the locks (`requireSameIDs`,
+  a difference is a 409 "try again"). It takes **no team locks**: clearing the `oidc_granted` and
+  `oidc_kept` flags changes no membership and no role, and there is no cycle with a login's sync,
+  which holds its team rows while it waits for the provider's shared lock but writes the
+  `team_members` rows only after `requireSettingsInForce`, so a PATCH that holds the provider
+  lock exclusively never waits for a row the sync holds (a sync that read the old claim finds the
+  settings changed and refuses). The PATCH's own user and session locks
+  come first, as for every settings change. Only then the provider lock, then the writes.
+
+**Turning things off.**
+
+- **Emptying `oidc_groups_claim`** stops syncing and, in the same transaction, sets every
+  `oidc_granted` and `oidc_kept` flag to false (team grants become ordinary manual memberships; a
+  later re-enabling cannot remove them by surprise; the confirm text says how many),
+  **revokes every `admin_from_groups` admin** (an admin right is not converted to a permanent
+  one) and deletes all exclusions.
+- **Turning `oidc_groups_grant_admin` off** revokes every `admin_from_groups` admin and deletes
+  the admin exclusions; from the commit that adds the switch on, an `admin_from_groups` user is
+  an admin only while it is on, so the change holds for every request that starts after the
+  transaction commits and no revoked admin acts later (the rule in "Privilege retention").
+- **Deleting the admin mapping** (a `PUT` without it) revokes every `admin_from_groups` admin in
+  the same transaction.
+- Deleting another mapping or its team, or a person losing the group, takes effect at that
+  person's next login.
+
+**When a group disappears** (removed at the provider, renamed, or the person left it): the next
+login removes the flagged grants, nothing sooner. There is no SCIM or polling and a session lasts
+30 days; this is a stated limit. The mitigation is the back-channel logout (leaving a group
+usually ends sessions at the provider, or can be made to) and sign out everywhere by hand; the
+page states it next to the switch.
+
+**Privilege retention, stated accurately.**
+
+- **Team grants** (memberships and roles) are ordinary rows once made. They persist until the
+  person's **next OIDC login** removes them, they work in password sessions and with API tokens
+  (tokens have the person's team rights like any membership), and nothing ends them at the
+  provider's moment of removal. Back-channel logout shortens this to the time until the person
+  signs in again, and only where the provider sends it.
+- **Instance admin from groups is bound to SSO sessions.** A user with `admin_from_groups` is an
+  admin only while (a) `oidc_groups_grant_admin` is on and (b) the request's **session has a
+  `session_oidc` row of the configured issuer**. A password session of the same person, a session
+  made before the switch, and every API token (which never carries admin rights anyway) see them
+  as an ordinary user. There are **two rules**, each with its readers:
+  - **(a) effective admin of a request**: `is_admin AND NOT deactivated AND (NOT admin_from_groups
+    OR (the switch is on AND the request's session has a session_oidc row whose issuer equals
+    the configured issuer))`. The issuer is a **bound parameter** read from the settings (it can
+    come from `OIDC_ISSUER`, so it is no constant of the schema). `sessionAuth` joins
+    `session_oidc` **only when the user's `admin_from_groups` is true** (a second query on that
+    path, so every other request is as cheap as today). Readers: `sessionAuth` (the request's
+    `user.IsAdmin`, which `requireInstanceAdmin`, the invite and link-type checks and the rest
+    use), `requireActiveAdminTx` (it asks about the request's own session, through the secret that
+    `hasSession` uses, not `users.is_admin` alone) and the admin check in `avatars.go`.
+  - **(b) local admin, for the last-active-admin rule**: `is_admin AND NOT admin_from_groups AND
+    NOT deactivated`. Readers: `patchUserLockSet` and `loadLockedUsers`. `patchUser` refuses
+    demoting or deactivating the last **local** admin (409), so a group-given admin can never be
+    the only admin and the instance always keeps a local one; a group-given admin is not in that
+    lock set, which is why the sync needs no admin locks. **`checkUserPatch` is the exception to
+    watch:** it refuses the actor unless it is in `locked.activeAdmins`, which with rule (b) would
+    answer 403 to every group admin. So the actor is checked by **rule (a) on the request's
+    session** (the `requireActiveAdminTx` check, run first in the transaction), and
+    `activeAdmins` (rule b) stays for the last-admin count only. Locking: the actor is held FOR
+    SHARE by `withActor`, and the settings `PATCH` that switches the admin right off locks the
+    `admin_from_groups` users FOR NO KEY UPDATE, so the two serialize and an actor is never
+    checked against a right that is being revoked. The target's `locked.wasAdmin` stays the raw
+    column: it decides whether granting needs sudo and whether a demotion writes the exclusion.
+  - **Response bodies.** Every response that returns the requester's own row with `userColumns`
+    (the password login and the sign-up in `auth.go`, `GET` and `PATCH /api/me` in `profile.go`,
+    the avatar routes) reports `is_admin` from the request's effective user (rule a), not the
+    column, so a group admin in a password session is shown as an ordinary user and the page
+    offers no admin tabs. The admin user list (`adminUserColumns`) shows the column and adds
+    `admin_via_sso` from the flag, so an admin sees which admins are group-given.
+  A stolen password or password session of a group admin therefore carries no admin rights, an
+  admin removed from the group loses the right at the next login at the latest, and a provider
+  that is switched off or changed ends it at once.
+- The first account is never made by OIDC, so a fresh instance has its local admin first.
+
+**Deactivated users** never log in, so they are never synced: their flagged grants stay as they
+are and apply again with the account. A person without an account yet is synced in the
+transaction that creates it. Bots never log in and are never touched.
+
+#### 3. Security analysis
+
+- **Token validation.** A logout token goes through go-oidc's `VerifyLogout` (signature, issuer,
+  audience, expiry, `jti`, `events` member, no `nonce`) plus our checks (`typ` when present,
+  `iat` window, `events` an object, lengths). An ID token or access token cannot be submitted as a
+  logout token (no `events`, and an ID token has a `nonce` where the login asked for one), and a
+  logout token cannot log anyone in (it has no `nonce`, which the callback compares). The issuer
+  and client id are read from the settings per request, and sessions of another (former) issuer
+  cannot be ended (the stored issuer must equal the configured one).
+- **Amplification and DoS.** The key guard allows one JWKS refetch per 30 seconds per issuer and
+  none for a bad signature with a known `kid`; failed discovery is cached for 30 seconds and no
+  longer holds one mutex for all issuers; a per-address limit with 429 and no shared bucket, so
+  a flood cannot spend a budget the provider needs. The route answers 404 while off. A
+  distributed flood of forged tokens costs Lanes one cache lookup and one signature check each
+  and the provider at most one request per 30 seconds.
+- **Replay and ordering.** `jti` is unique per issuer and recorded in the transaction that
+  applies the token; a stale token is stopped by `exp` and `iat`; a sub-only token cannot end a
+  newer session (`id_token_iat`, no skew); a token that arrives **before** the login it concerns
+  is recorded and refuses that login at the callback under the provider lock. Rows are kept for
+  the replay window and the login window.
+- **Logout CSRF.** `POST /api/auth/logout` keeps the custom header (a cross-site form cannot send
+  it) and the `SameSite=Lax` cookie. The back-channel route has no cookie, and a cross-site form
+  can only submit a token that is valid, and only once. Front-channel, the variant with a logout
+  CSRF, is not built. The provider's own end-session endpoint is the provider's to protect;
+  keeping the ID token on the server until the logout means a third site has no hint to send.
+- **Open redirects.** `post_logout_redirect_uri` is a constant (`PUBLIC_URL/login`); the
+  `end_session_endpoint` comes from the discovery of the configured issuer (an admin decision,
+  scheme checked, followed by the page only as an http or https string); `next` is untouched
+  (`safeNextPath` stays the only way a request influences a redirect).
+- **Who controls the claim.** The claim is whatever the provider signs, so the trust is the one
+  already given for verified emails: whoever can edit **their own** groups at the provider
+  (self-service groups, an attribute people edit that is mapped into the claim, a directory where
+  anybody may create a group with any name) can give themselves the mapped access. Lanes cannot
+  detect that. The defences are choices and words: mappings are exact strings (no pattern that a
+  created group could match), the admin mapping needs its own switch and sudo, every grant and
+  revocation is audited, and the page and configuration.md say "only map groups that only your
+  identity administrators can change, and never a claim built from something people edit
+  themselves".
+- **Privilege escalation and retention.** Instance admin from a claim is the dangerous case: off
+  by default (no mapping to admin can be saved while the switch is off), configurable only in
+  sudo mode (the bar of `patchUser` granting admin), never for the first account, not settable by
+  environment variable, effective only in SSO sessions of the configured issuer and only while the
+  switch is on, and never able to be the last admin; a compromised provider still becomes a
+  compromised instance, which is documented as a trust decision with the recommendation to keep
+  admin local and map teams only. Team owner and admin roles from groups are allowed because the
+  mapping is itself sudo-gated and audited; the handlers' rule "only an owner makes an owner" does
+  not apply to a mapping, which is the admin's own act. The retention of team grants is stated
+  above and in the page.
+- **Lock-out.** A sync cannot remove the last owner of a team (kept, audited once), and the
+  instance always keeps an admin that is not group-given (`patchUser`). The first account is local
+  and a password account is the break-glass path; the confirm text warns SSO-only admins before
+  they enable group admins.
+- **Manual wins, and can say no.** A grant never overwrites a manual membership, a manual change
+  takes ownership, and the exclusion lets a person take a group-given right away for as long as
+  the group still gives it; a removal of a manual row is the only manual act that the mapping
+  re-does at the next login (documented).
+- **Absent claim equals empty.** Removal is fail-closed, an unreadable claim (type, size,
+  overage markers) is skipped. A wrong scope makes every person's first login strip their group
+  grants, which the admin sees at once as `oidc.groups_synced` rows; it is recoverable (the grants
+  return at the next correct login) and cannot touch manual rows or the last owner.
+- **Personal data.** The stored ID token and groups are deleted with the session; they appear in
+  no log, no audit row (team ids only) and no API except the caller's own groups to an instance
+  admin.
+
+#### 4. Settings page, docs, tests
+
+- **Settings page** (`OidcForm` in `OidcSettings.tsx`, generic provider only), blocks added with
+  their commits. "Sign-out": the switch "Sign out at the provider as well" (commit 3), the switch
+  "Accept sign-out notices from the provider" (commit 4), the addresses to register with copy
+  buttons, the discovery hints, and the line that a switch applies to sessions made after it was
+  turned on. "Groups" (commits 6 and 7): the claim name, the admin switch with a warning paragraph
+  and a confirm naming the consequences (including "works in sessions made with SSO only"), and a
+  table of mappings (group input with a datalist of the caller's own groups, target "Instance
+  admin" (disabled while the switch is off) or a team from `GET /api/admin/teams` with a role
+  select, add and remove rows, one Save that asks for the password). Fields fixed by the
+  environment are disabled like the others.
+- **Docs, in the commits that change what they describe.** This section goes from "(planned)" to
+  built at the end and the "Not built" line goes; `docs/configuration.md` gets `OIDC_RP_LOGOUT`
+  and `OIDC_BACKCHANNEL_LOGOUT` in its table (and says that the group settings are in the page
+  only, and why), a "Sign-out" and a "Groups" part under "Single sign-on (OIDC)" with the
+  addresses to register, short recipes (Keycloak: client "Backchannel logout URL", "session
+  required", "Valid post logout redirect URIs", a Group Membership mapper with "Add to ID token";
+  Authentik; Zitadel), the trust warning and the stated limits (groups read at login only; team
+  grants persist until the next SSO login; admin from groups works in SSO sessions only), and the
+  metric in its list; the API table above gets the logout answer, the mapping routes and the new
+  route; "Instance audit log" gets the new kinds (`auth.provider_logout`, `oidc.groups_synced`,
+  `oidc.groups_unreadable`, `oidc.group_mappings_changed`, and `auth.oidc_failed` reason
+  `logged_out`); the schema lines get `session_oidc`, `oidc_logout_tokens`,
+  `oidc_group_mappings`, `oidc_group_exclusions` and the flags.
+- **Tests** (Go, against the fake provider, which gets `end_session_endpoint`,
+  `backchannel_logout_supported`, a counting JWKS endpoint and a `logoutToken(claims, key)` helper
+  on `signToken`).
+  - RP logout: the answer carries the URL with `id_token_hint`, `client_id` and the constant
+    redirect; 204 when off, for password sessions, after an issuer change, with a cold discovery
+    cache, without the discovery field, and without a hint for a token over 8 KiB; the session is
+    gone in every case; no row and no stored token while the switch is off; reauth updates the
+    row.
+  - Back-channel: valid by `sid`; by `sid` and a different `sub` (no match); by `sub` only;
+    sub-only spares a session whose ID token is later than the logout `iat`; password sessions
+    untouched; replay answers 200 with no second effect; forged key, wrong `iss` or `aud`,
+    expired, no `exp`, `iat` too old or ahead, no `events`, `events` as `null` or a string, wrong
+    event, `nonce` present, neither `sid` nor `sub`, a number as `sub`, no `jti`, a header `typ`
+    of `at+jwt` (refused), `logout+jwt`, `JWT` and none (accepted), a payload `typ` other than
+    `Logout` (refused), oversized, wrong content type; a Lanes cookie is ignored; off is 404; 429
+    with `Retry-After`; the JWKS endpoint is fetched at most once per window under a stream of
+    forged tokens with unknown `kid`s and never for a known `kid` with a bad signature; failed
+    discovery is remembered for the window and does not block another issuer; push subscriptions
+    dropped only when no session is left; API tokens and bots untouched; the audit row, the
+    recorded token and the counter.
+  - Ordering and concurrency, interleaved the way the push tests do: a logout token recorded
+    before the callback of its login refuses that login (by `sid`; by `sub` with the ID token
+    older, equal and newer than the logout), and the same after the callback creates the session
+    (the token then ends it); two identical tokens at once end sessions once; a mapping change
+    racing a login applies one list or the other, never a mix; a sync racing a team owner change
+    keeps one owner; the mapping `PUT` racing a login and the settings `PATCH` racing a login and
+    a team change take their locks in the documented order and do not deadlock.
+  - Groups: add, change role both ways, remove; claim absent, empty, unreadable (type, size,
+    `_claim_names`, `hasgroups`), one string; manual member and manual admin never touched; a
+    manual role change pins the row; a manual removal of a group-given member and a manual demotion
+    of a group-given admin write the exclusion, the sync honours it and clears it when the group no
+    longer matches, and a person who rejoins gets the grant again; a default non-admin is made
+    admin by a group and a default non-member added; last owner kept and audited once; admin
+    mapping refused while the switch is off; the admin switch off, the admin mapping deleted and the
+    claim emptied revoke group-given admins and the flags and exclusions as described; a group admin
+    is an ordinary user in a password session, with an API token, in a session made before the
+    switch and while the switch is off; the last-admin rule ignores group-given admins; deactivated
+    user not synced; a new user synced in the transaction that creates it; link and
+    re-authentication do not sync; the invite's team stays manual; audit rows; mapping API sudo and
+    validation; Google and GitHub unaffected.
+  - Web: the type check and a small test of the logout redirect rule.
+
+#### 5. Commit plan
+
+Each commit builds, passes `make check` alone, carries its docs and reverts alone. A setting comes
+with the commit that uses it.
+
+1. Test support: the fake provider's discovery fields, a counting JWKS endpoint, `logoutToken`,
+   `sid` and `groups` in claims (no production code).
+2. Discovery hardening: a lock per issuer and a 30 second cache of failures in `oidcDiscovery`
+   (useful on its own for the login, and what the back-channel route builds on).
+3. RP-initiated logout: `session_oidc` (migration 00061), `oidc_rp_logout` with its env var and
+   page switch, the store at login and the update at re-authentication, the logout answer after
+   the commit, the web redirect, docs.
+4. Back-channel logout: `oidc_backchannel_logout` with env var and switch, `oidc_logout_tokens`
+   (migration 00062), the route and its wrapper, the key guard, validation, limits, the login
+   and re-authentication refusal, push drop, audit kind, metric, docs. The provider token shapes
+   are checked first (see the top).
+5. Refactor: team member add and remove (with the last-owner and watch parts) into transaction
+   functions that the handlers use; no behaviour change.
+6. Group sync for teams: migration 00063 (flags, mappings, exclusions), `oidc_groups_claim`
+   (settings only), the mapping `GET/PUT` with its lock plan, the sync with its plan and locks,
+   the exclusions and ownership rules in the team handlers, turning off, audit, the page's Groups
+   block without the admin target.
+7. Instance admin from groups: migration 00064 (`admin_from_groups`), `oidc_groups_grant_admin`
+   (settings only), the admin target (the CHECK of migration 00063 refuses mapping rows without a
+   team until 00064 relaxes it), the two admin rules with every reader of `is_admin` and every
+   response body that returns it, the revoke cases, the lock plans of the settings `PATCH`.
+8. `my-groups` suggestions and a "via SSO" label on team members (small follow-up).
+
+Order: 1 first; 3 before 4; 2 before 4; 5 before 6; 6 before 7. Reviews: Sonnet for each, GPT 6.1 Sol
+for 4, 6 and 7 (they decide who is signed out and who gets rights), Opus for this plan.
+
+#### 6. Open questions (default taken; the user may still change them)
+
+1. **Everything off by default** (both logouts, the claim empty, admin from groups off), and
+   nothing new is stored while off. Back-channel could default on, since it only acts on a
+   registered, signed token.
+2. **The stored ID token in plain text**, for the life of the session. Alternative: encrypt at
+   rest with a server key.
+3. **Back-channel drops push subscriptions** only when the person has no session left.
+   Alternative: never, as an expired session does.
+4. **An absent groups claim means no groups** (revokes); an overage marker or another type is
+   skipped. Alternative: keep, which makes removal impossible at providers that leave the claim
+   out for a person with no group.
+5. **Manual beats the mapping**, with exclusions for a manual removal or demotion of a
+   group-given right. Alternative: a mapping may raise a manual member's role; rejected because it
+   blurs what may later be removed.
+6. **Admin from groups** only with its own switch (off, settings only), sudo and an explicit
+   mapping, never the first account, never the last admin, and only in SSO sessions. Alternative:
+   not at all, teams only; simpler and safest.
+7. **A back-channel logout ends only the SSO sessions** of the person, not password sessions.
+8. **Only the ID token, top-level claim names, array or string.** Not built: userinfo, nested
+   paths, Zitadel's role object, Entra overage through Graph; an unreadable claim skips the sync
+   and is audited.
+9. **No login gate by group** (only members of a group may sign in); the registration mode still
+   decides who gets an account.
+10. **Generic provider only.** Google and GitHub get neither feature.
+11. **Logout tokens without `exp` are refused** (the specification requires it, go-oidc
+    enforces it). Confirm with the providers in use (card LT-121); one that omits it would need a
+    settings flag, which this plan does not add.
+12. **Removal waits for the next login** (no SCIM, no polling, sessions last 30 days), and team
+    grants stay in password sessions and with tokens until then. Stated limit; back-channel logout
+    is recommended next to the group switch.
+13. **The per-address limit of 1200 a minute** for back-channel requests is a guess for an
+    office-wide logout; the `limited` counter tells if it is too low.
+14. **A switch applies to sessions made after it is turned on** (no row exists for older ones).
+    Alternative: none that does not store ID tokens of people for features that are off.
 
 ## Metrics, audit log and board activity
 
