@@ -60,9 +60,12 @@ const adminPrefix = "/api/admin/"
 // browserPrefix holds the routes only a browser follows (the redirects of single sign-on).
 const browserPrefix = "/api/auth/oidc/"
 
+// pushPrefix holds the routes of the push subscriptions, which only the page and its service worker call.
+const pushPrefix = "/api/me/push"
+
 // isDocumented is false for the routes openapi.json leaves out.
 func isDocumented(pattern string) bool {
-	return !strings.Contains(pattern, " "+adminPrefix) && !strings.Contains(pattern, " "+browserPrefix)
+	return !strings.Contains(pattern, " "+adminPrefix) && !strings.Contains(pattern, " "+browserPrefix) && !strings.Contains(pattern, " "+pushPrefix)
 }
 
 // schemaBuilder turns Go types into JSON schemas; named structs become components.

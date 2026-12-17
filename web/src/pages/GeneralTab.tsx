@@ -9,6 +9,7 @@ import { useSession } from "../session";
 import type { RegistrationMode, ServerSettings } from "../types";
 import { useLoad } from "../useLoad";
 import { LinkPreviewCache } from "./LinkPreviewCache";
+import { PushSettings } from "./PushSettings";
 import "./admin.css";
 
 const MODES: { value: RegistrationMode; label: string; help: string }[] = [
@@ -17,7 +18,7 @@ const MODES: { value: RegistrationMode; label: string; help: string }[] = [
   { value: "admin", label: "Admins only", help: "Only instance admins create accounts; people change the password at their first login." },
 ];
 
-/** Registration, colour theme, uploads, link previews, audit retention and integrations. */
+/** Registration, colour theme, uploads, link previews, audit retention, push notifications and integrations. */
 export function GeneralTab() {
   const { setInstanceColorTheme } = useSession();
   const { data: settings, setData: setSettings, error: loadError } = useLoad<ServerSettings>("/admin/settings");
@@ -110,6 +111,8 @@ export function GeneralTab() {
         onSave={(actions) => save({ automation_actions_per_rule: actions })}
       />
       <p className="hint">What a list's automation may have when it is saved. Rules over a lowered limit keep running; a rule that is too long has to be trimmed to be saved again.</p>
+      <h2>Notifications outside the app</h2>
+      <PushSettings settings={settings} save={save} onKeysReset={(keyId) => setSettings({ ...settings, vapid_key_id: keyId })} />
       <h2>Integrations</h2>
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       <FormError message={error} />

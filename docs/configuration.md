@@ -25,6 +25,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | "Sign in with GitHub" (an OAuth app); see [GitHub](#github). Both and `PUBLIC_URL` are needed |
 | `OIDC_NAME`, `OIDC_SCOPES` | `SSO`, `openid email profile` | Name on the button ("Sign in with ...") and the scopes asked for |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
+| `PUSH_ENABLED` | empty (on when `PUBLIC_URL` is `https://`) | Web Push notifications on (`true`) or off (`false`) until an instance admin stores a choice on the General tab; push is always off without an `https://` public URL. See [Push notifications](#push-notifications) |
 | `METRICS_TOKEN` | empty | Bearer token that opens `GET /metrics` for Prometheus; without it the endpoint answers 404. See [Metrics](#metrics) |
 | `TRUSTED_PROXIES` | empty (the pod sets loopback) | Comma separated IP addresses and CIDR ranges of the reverse proxies in front of Lanes; their `X-Forwarded-For` is believed, so rate limits and logs see the real client; see [Client address](#client-address) |
 | `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
@@ -93,6 +94,32 @@ failed attempts per account and 30 per client address (per /64 for IPv6) in 15 m
 password reset lets a locked-out owner back in at once. Sign-up allows 10 attempts per client
 address and hour. These limits are fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
 below.
+
+## Push notifications
+
+With push on, a browser that was allowed to ("Turn on push notifications in this browser" in the
+profile, Notifications) gets the notifications the user chose for the desktop notifications also
+when Lanes is closed. They are encrypted for the browser (RFC 8291) and sent through the push
+service of the browser maker; that service sees which browser gets a message and when, never the
+text. Users can hide the text of push notifications in their profile, which also keeps card and
+board names off a lock screen.
+
+- **Needs HTTPS.** Browsers allow a service worker over `https://` (and on `localhost`) only, so push
+  is off, and cannot be turned on, while `PUBLIC_URL` is not `https://`. See
+  [Public URL and HTTPS](#public-url-and-https). On iPhone and iPad it works for a web app added to
+  the Home Screen only.
+- **Egress.** The server sends over HTTPS (port 443) to the push services of the browsers: outbound
+  access to `fcm.googleapis.com` (Chrome, Edge, Android), `updates.push.services.mozilla.com`
+  (Firefox), `web.push.apple.com` (Safari) and `*.notify.windows.com` (Edge on Windows). Only
+  these hosts are accepted as subscription addresses. The server connects to public addresses
+  only and follows no redirect.
+- **The keys.** The server makes a key pair (VAPID, RFC 8292) the first time a browser asks for it
+  and keeps it in the database next to the other secrets; it is in your backups and no route
+  returns it. A browser's subscription belongs to that key. "Reset push keys" on the General tab (needs
+  your password) makes a new pair and deletes every subscription, so all devices have to turn push
+  on again; do it only if the database may have leaked.
+- **Ending access ends push.** Signing out everywhere, a password change or reset and the
+  deactivation of an account delete the account's subscriptions.
 
 ## Single sign-on (OIDC)
 
@@ -232,6 +259,8 @@ restart to renew) instead; the two ways exclude each other. Serving TLS gives HT
 then use one connection for all requests and event streams) and makes the session cookie
 `Secure`. The pod and compose setups keep serving plain HTTP behind nginx and are unchanged.
 HTTPS and plain HTTP are not served on the same port.
+
+**Push notifications** need an `https://` `PUBLIC_URL`, see [Push notifications](#push-notifications).
 
 **Desktop notifications** (profile, Notifications) need HTTPS or `localhost`: browsers offer the
 Notification API and Web Locks to secure pages only. A self-signed certificate works once the
