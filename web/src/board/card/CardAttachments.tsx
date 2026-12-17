@@ -5,6 +5,7 @@ import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
 import { useConfirm } from "../../components/Confirm";
 import { deletedFileLabel } from "../../deletedFiles";
+import { formatBytes } from "../../formatBytes";
 import { useLightbox } from "../../components/Lightbox";
 import { isPlainClick, type LightboxImage } from "../../components/lightboxNav";
 
@@ -25,12 +26,6 @@ export function imageFiles(attachments: Attachment[]): Attachment[] {
 }
 
 export const lightboxImagesOf = (images: Attachment[]): LightboxImage[] => images.map((image) => ({ url: `/api/attachments/${image.id}`, name: image.filename }));
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 /**
  * Uploads files to the card and tracks their progress; the dialog also feeds it dropped files.
@@ -153,7 +148,7 @@ export function CardAttachments({ card, setCard, uploads, onChooseFiles, onSetCo
                   {attachment.filename}
                 </a>
                 <span className="hint">
-                  {formatSize(attachment.size_bytes)} · {formatDateTime(attachment.created_at)}
+                  {formatBytes(attachment.size_bytes)} · {formatDateTime(attachment.created_at)}
                   {isCover && " · cover"}
                 </span>
                 {canEdit && (
