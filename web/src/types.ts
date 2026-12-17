@@ -94,6 +94,8 @@ export interface Team {
 export interface Board {
   id: string;
   title: string;
+  /** The board's short name, the LT of LT-42. */
+  slug: string;
   /** Exactly one of the two owner fields is set. */
   owner_user_id: string | null;
   owner_team_id: string | null;
@@ -178,6 +180,9 @@ export interface LinkPreview {
 /** A card as the board view shows it. */
 export interface CardSummary {
   id: string;
+  /** The card's number on its board, and its reference with the board's slug, like LT-42. */
+  number: number;
+  ref: string;
   list_id: string;
   title: string;
   position: number;

@@ -190,7 +190,7 @@ func TestBoardFromTemplateRespectsTheBudgets(t *testing.T) {
 
 	// A template that grew past the budgets (they were lowered since, here: a row added behind the API's back).
 	_, err := e.pool.Exec(t.Context(),
-		`INSERT INTO cards (list_id, board_id, title, position) VALUES ($1, $2, 'three', 9999)`, f.todo, f.boardID)
+		`INSERT INTO cards (list_id, board_id, number, title, position) VALUES ($1, $2, 9999, 'three', 9999)`, f.todo, f.boardID)
 	if err != nil {
 		t.Fatal(err)
 	}

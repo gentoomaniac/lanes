@@ -77,7 +77,7 @@ func TestResetBetweenAuthenticationAndBodyStopsTheWrite(t *testing.T) {
 	userID := insertReturningID(t, pool, `INSERT INTO users (email, name, password_hash) VALUES ('a@example.com', 'a', 'x') RETURNING id`)
 	boardID := insertReturningID(t, pool, `INSERT INTO boards (title, owner_user_id, created_by) VALUES ('b', $1, $1) RETURNING id`, userID)
 	mustExec(t, pool, `INSERT INTO lists (board_id, title, position) VALUES ($1, 'l', 1)`, boardID)
-	cardID := insertReturningID(t, pool, `INSERT INTO cards (list_id, board_id, title, position, created_by) SELECT id, board_id, 'c', 1, $2 FROM lists WHERE board_id = $1 RETURNING id`, boardID, userID)
+	cardID := insertReturningID(t, pool, `INSERT INTO cards (list_id, board_id, number, title, position, created_by) SELECT id, board_id, 1, 'c', 1, $2 FROM lists WHERE board_id = $1 RETURNING id`, boardID, userID)
 	commentID := insertReturningID(t, pool, `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, 'mine') RETURNING id`, cardID, userID)
 	const secret = "session-secret"
 	mustExec(t, pool, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')`, hashToken(secret), userID)

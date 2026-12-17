@@ -43,6 +43,8 @@ export function toReactionCounts(reactions: Reaction[]): ReactionCount[] {
 export function toSummary(detail: CardDetail): CardSummary {
   return {
     id: detail.id,
+    number: detail.number,
+    ref: detail.ref,
     list_id: detail.list_id,
     title: detail.title,
     position: detail.position,

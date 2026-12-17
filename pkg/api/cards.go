@@ -15,7 +15,10 @@ import (
 
 // cardSummary is a card as shown on the board: no description text, no comments.
 type cardSummary struct {
-	ID             string     `json:"id"`
+	ID string `json:"id"`
+	// Number is the card's number on its board, never reused; Ref is it behind the board's slug.
+	Number         int        `json:"number"`
+	Ref            string     `json:"ref" doc:"The board's slug and the card's number, like LT-42."`
 	ListID         string     `json:"list_id"`
 	Title          string     `json:"title"`
 	Position       float64    `json:"position" doc:"Order in the list; use the move endpoint to change it."`
@@ -74,7 +77,7 @@ func queryCards(ctx context.Context, db querier, where string, args ...any) ([]c
 	viewerPlaceholder := "$" + strconv.Itoa(len(args)+1)
 	queryArgs := append(slices.Clone(args), viewerOf(ctx))
 	rows, err := db.Query(ctx,
-		`SELECT c.id, c.list_id, c.title, c.position, c.description <> '', c.due_at, c.due_complete, c.start_at,
+		`SELECT c.id, c.number, `+cardRefSQL+`, c.list_id, c.title, c.position, c.description <> '', c.due_at, c.due_complete, c.start_at,
 		        c.cover_color, c.archived, c.is_template,
 		        coalesce((SELECT array_agg(label_id::text) FROM card_labels WHERE card_id = c.id), '{}'),
 		        coalesce((SELECT array_agg(user_id::text) FROM card_members WHERE card_id = c.id), '{}'),
@@ -235,9 +238,13 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 			if err != nil {
 				return err
 			}
+			number, err := takeCardNumber(r.Context(), tx, boardID)
+			if err != nil {
+				return err
+			}
 			err = tx.QueryRow(r.Context(),
-				`INSERT INTO cards (list_id, board_id, title, position, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-				listID, boardID, title, position, me.ID).Scan(&cardID)
+				`INSERT INTO cards (list_id, board_id, number, title, position, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+				listID, boardID, number, title, position, me.ID).Scan(&cardID)
 			if err != nil {
 				return err
 			}
