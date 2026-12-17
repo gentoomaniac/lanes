@@ -487,3 +487,5 @@
 112. **lanes-web version in the settings** (2026-12-17, user request). The web image carries its version and commit; General and Overview show server and web app builds and warn when they differ.
 
 113. **List clean-up after N days** (2026-12-17, LT-107). Archives cards that have been in a list for N days; hourly sweep as the setter, no watcher notices, confirm before archiving at once. Migrations 00052, 00053.
+
+114. **Team-owned automation** (2026-12-17, LT-107/LT-109). Rules and clean-ups on team boards belong to the team, run without a person, act on their own board only; paused ones stay paused at the switch (needs_review). Migrations 00054, 00055.
