@@ -107,9 +107,8 @@ export const automation = defineStep(
     // saves it, and the list shows the bolt. The sweep itself is covered by the Go tests.
     const cleanupDays = ".automation-cleanup input";
     await openAutomation("To do");
-    await page.waitForSelector(cleanupDays);
-    await page.$eval(cleanupDays, (input) => input.select());
-    await page.type(cleanupDays, "1");
+    // A locator acts on the current input; the dialog renders again once the clean-up is loaded.
+    await page.locator(cleanupDays).fill("1");
     await waitForText(".automation-cleanup .cleanup-preview", "0 cards would be archived right away");
     const savedCleanup = waitForApi("PUT", "/lists/");
     await clickText(".automation-cleanup button", "Save clean-up");

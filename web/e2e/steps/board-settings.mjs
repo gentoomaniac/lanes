@@ -1,6 +1,7 @@
 // Steps of the board settings and of who may do what on a board: background, archive, deleting, people, visibility, templates.
 import { baseUrl, registerThroughForm, sleep, waitUntil } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
+import { TimeoutError } from "puppeteer-core";
 
 export const boardBackgroundArchive = defineStep("board-background-archive", "board settings: background, archive and restore", ["card-links"], async (ctx) => {
   const { api, boardId, clickText, closeBoardSettings, goToBoardSettingsPage, openBoardSettings, page, photoPath, problems, shot, waitForApi } = ctx;
@@ -279,8 +280,16 @@ export const secondUser = defineStep("second-user", "second user: add as viewer,
 export const visibility = defineStep("visibility", "visibility: every change asks, widening needs the title, going public the password too", ["chat"], async (ctx) => {
   const { api, boardId, clickText, closeBoardSettings, expectErrorsDuring, openBoardSettings, page, problems, shot, switchViewport, waitForApi } = ctx;
   const visibilityNow = async () => (await api(`/boards/${boardId}`)).board.visibility;
+  // A reload or refetch after a viewport switch can replace the header and close the popover again,
+  // so the button is clicked until the popover is there.
   const chooseInHeader = async (text) => {
-    await page.click('.board-header [title="Change visibility"]');
+    for (let attempt = 1; attempt <= 3 && !(await page.$(".popover .menu-item")); attempt++) {
+      await page.locator('.board-header [title="Change visibility"]').click();
+      await page.waitForSelector(".popover .menu-item", { timeout: 2000 }).catch((error) => {
+        if (!(error instanceof TimeoutError)) throw error;
+      });
+    }
+    if (!(await page.$(".popover .menu-item"))) throw new Error("the visibility menu did not open after 3 clicks");
     await clickText(".popover .menu-item", text);
     await page.waitForSelector(".confirm-dialog");
   };
