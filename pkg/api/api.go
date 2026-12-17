@@ -112,6 +112,8 @@ type Server struct {
 	avatarSlots    chan struct{}
 	avatarSlotWait time.Duration
 	avatarLimit    *rateLimiter
+	// avatarUploadTimeout is how long a client has to send the whole picture.
+	avatarUploadTimeout time.Duration
 	// typingByUserAndPlace lets one typing event per TypingInterval through for a user and place: the channel itself or one of its threads.
 	typingByUserAndPlace *rateLimiter
 	// typingByUser caps the typing events of one user over all places, so that many threads do not
@@ -248,6 +250,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		avatarSlots:               make(chan struct{}, maxConcurrentAvatarUploads),
 		avatarSlotWait:            avatarSlotWait,
 		avatarLimit:               newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),
+		avatarUploadTimeout:       lim.AvatarUploadTimeout,
 		typingByUserAndPlace:      newRateLimiter(1, lim.TypingInterval),
 		typingByUser:              newAccountRateLimiter(typingEventsPerUserPerSecond, time.Second),
 		trelloQueue:               make(chan *trelloImportJob, maxQueuedTrelloImports),

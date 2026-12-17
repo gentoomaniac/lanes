@@ -38,6 +38,9 @@ type limits struct {
 	// UploadReadTimeout the same for the routes that take files. The clock starts when the
 	// handler does and ends when the body is read; response streams are not affected.
 	BodyReadTimeout, UploadReadTimeout time.Duration
+	// AvatarUploadTimeout is how long a client has to send a whole profile picture; shorter than
+	// UploadReadTimeout, since a stalled sender would otherwise hold a decoding slot.
+	AvatarUploadTimeout time.Duration
 	// FileImportSlots Trello export files (imports and previews) are handled at once, and up to
 	// FileImportQueue more wait FileImportWait for a place; a user has one at a time, starts at
 	// most FileImportsPerUserPerHour, and each must finish within FileImportDeadline.
@@ -74,6 +77,7 @@ func defaultLimits() limits {
 		AnonymousBoardSendTimeout:         30 * time.Second,
 		BodyReadTimeout:                   30 * time.Second,
 		UploadReadTimeout:                 10 * time.Minute,
+		AvatarUploadTimeout:               30 * time.Second,
 		FileImportSlots:                   2,
 		FileImportQueue:                   8,
 		FileImportWait:                    30 * time.Second,

@@ -117,14 +117,15 @@ func TestReplaceAvatarRechecksTheCallerInsideTheTransaction(t *testing.T) {
 
 func TestStalledUploadsDoNotBlockOtherUsers(t *testing.T) {
 	t.Parallel()
-	avatarUploadTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { avatarUploadTimeout = 30 * time.Second })
 	pool := dbtest.New(t)
 	store, err := storage.NewFilesystem(t.TempDir(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(New(t.Context(), pool, config.Config{MaxUploadMB: 1}, store))
+	// The server's own short deadline; a package variable would race with the parallel tests.
+	lim := defaultLimits()
+	lim.AvatarUploadTimeout = 500 * time.Millisecond
+	server := httptest.NewServer(newHandler(t.Context(), pool, config.Config{MaxUploadMB: 1}, store, Options{Limits: lim}))
 	t.Cleanup(server.Close)
 
 	var picture bytes.Buffer
