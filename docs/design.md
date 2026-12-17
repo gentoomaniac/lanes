@@ -243,7 +243,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
 | `GET /api/me/push-subscriptions`, `PUT /api/me/push-subscriptions`, `DELETE /api/me/push-subscriptions/{id}` | session only: the caller's devices `[{id, label, created_at, last_success_at}]` (never endpoint or keys) / save or confirm this browser's subscription `{endpoint, keys: {p256dh, auth}, move?, old_endpoint?}` → `{id}` (idempotent; `400` for an endpoint that is not a push service, `409` `push_endpoint_taken` for another account's endpoint unless `move`, `409` `push_device_limit` at 10 devices, `410` `push_device_removed` for an endpoint removed from another device, `409` while push is off) / remove a device (`404` for another's; `?self=1` writes no tombstone), see "Web Push and mail copies" |
 | `GET /api/me/push/config` | session only (not in the OpenAPI document, like all `/api/me/push*` routes): `{enabled, vapid_public_key, key_id}`, the key a browser subscribes with; creates the key pair on first use; `{enabled: false}` while push is off, see "Web Push and mail copies" |
-| `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden}`, see "Browser notifications" |
+| `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden, push_show_text}`, see "Browser notifications" and "Web Push and mail copies" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
@@ -3179,7 +3179,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
 exists. Every claim about code names the file it was read in.
 
-**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch) and 4 (the subscriptions).
+**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions) and 5 (the sender).
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3388,7 +3388,7 @@ stable job is not worth a dependency). `pkg/webpush` holds:
 Tests: the appendix A bytes, the RFC 8292 JWT example, and a round trip through a decryptor in the test
 (the browser's side).
 
-**The payload.** The push service (Google, Mozilla, Apple, Microsoft) stores ciphertext only. What it sees
+**The payload (built, commit 5).** The push service (Google, Mozilla, Apple, Microsoft) stores ciphertext only. What it sees
 is the endpoint (which browser), size and time; the text is end to end between our server and the
 browser's key. The remaining reader is the device: a lock screen shows the text. The payload is built at
 send time, after the access check, from the **same wording as the desktop notification** (`textOfEntry`
@@ -3414,7 +3414,7 @@ in `policy.ts`, mirrored in Go and pinned by the shared table test):
   feeds the app badge where supported. `reason` and `only_hidden` are what the worker needs to apply the
   desktop notifier's rule.
 
-**The sender.**
+**The sender (built, commit 5).**
 - On an event the deliverer loads the user's master and kind switches and subscriptions in one query, applies
   the `isWanted` mirror (everything but `browser_only_hidden`), checks access, builds the payload once and
   sends it to every subscription of the user.
@@ -3522,6 +3522,34 @@ warning in the settings guard the rest. Removing a device takes the same per-use
 so a PUT racing a removal sees the tombstone. "Reset push keys"
 also deletes the subscriptions and tombstones (`subscriptions_deleted` in the audit details). The
 `/api/me/push*` routes are not in `openapi.json`.
+
+As built (`pkg/api/push_sender.go`, `notification_text.go`): the deliverer is hung on the hub with `hub.onNotification`
+(set by `start`, so servers without workers do not queue) and runs 4 workers named "push sender" in the workers
+registry. One task queue of 1000 holds events and, once a user's browsers are known, the messages to them;
+retries and summaries come back through the same queue from timers (`time.AfterFunc`; the tests
+replace clock and timers with `api.PushTestHooks`, which also gives the fake push service's client and replaces the
+allowlist at send time, as that service is on a loopback address). A full queue is only counted
+(`outcome=dropped` in the counter, not in `notification_deliveries`: the hub's goroutine must not wait for the
+database). For a user without subscription an event costs one indexed query. The checks run in this
+order: subscriptions of a user who is neither deactivated nor a bot, the master switch, `push_enabled`, the
+notification loaded with `newNotificationFrame` (the access check of the bell; an entry already read is not
+pushed), the `isWanted` mirror. The payload has one addition to the plan: `channel_id` (for a chat
+notification, whose `url` is `/`; the page opens the chat as the desktop notification does), and `url` is
+`entryPath` of the page (`/b/<board>/c/<card>`, `/b/<board>`, `/settings/teams/<id>/boards`, `/`). A queued task holds ids only (user, subscription, notification): **before every attempt, retries included,
+everything is read again**, in two parts: `compose` for the recipient (user active and no bot, push on,
+`canReadSQL` through `newNotificationFrame`, not read, the current switches and `push_show_text`) and `loadTarget` for
+one browser (the row still the user's, endpoint allowed, keys, contact), so one bad subscription never stops the others and builds the payload from that, so nothing queued or waiting for a retry outlives a revocation.
+The cost is a handful of queries per attempt. A bucket belongs to one owner: when the subscription moves to another account the next notification replaces it, and the summary
+timer of the old one finds another bucket in its place and does nothing. The token buckets are swept when a new one is made and 256 exist
+(idle ones are full again after a minute), and the VAPID token cache of `pkg/webpush` holds at most 256 origins. A summary push
+("N more notifications", tag `summary`) holds the ids of what was held back (up to 200) and counts again before every attempt
+those still unread, readable and wanted, sending nothing for none; it is scheduled when the bucket of a browser first refuses a notification and
+is sent when one token has come back. A `401` or `403` from a push service logs one warning per hour (the plan's
+"on many subscriptions at once" is simplified to any). An endpoint that the allowlist no longer accepts (an extra
+host was removed) is deleted at send time. `push_show_text` is a column of `users` and a field of
+`GET/PATCH /api/me/notification-settings`; a token may change it (it only hides text). The Go mirror is pinned
+to `policy.ts` by `testdata/notification_wording.json`, which was made from the TypeScript code and is checked
+by both `policy.test.ts` and `notification_text_internal_test.go`.
 
 ### 3. Mail copies
 

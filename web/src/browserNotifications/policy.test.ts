@@ -1,5 +1,6 @@
 // Run with `npm test`.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { NotificationEntry, NotificationSettings } from "../notifications/types.ts";
 import { isWanted, kindOfEntry, textOfEntry } from "./policy.ts";
@@ -15,6 +16,7 @@ const allOn: NotificationSettings = {
   browser_added: true,
   browser_due_soon: true,
   browser_only_hidden: false,
+  push_show_text: true,
 };
 
 const entry = (fields: Partial<NotificationEntry>) =>
@@ -75,4 +77,28 @@ test("words an entry and says where it leads", () => {
   const message = textOfEntry(entry({ kind: "chat_message", reason: "chat", card: null, board: { id: "b1", title: "Work" }, channel_id: "ch1", data: { excerpt: "see you" } }));
   assert.deepEqual(message, { title: "Ada", body: "wrote in the chat of Work “see you”", path: null, channelId: "ch1" });
   assert.equal(textOfEntry(entry({ kind: "card_due_soon", actor: null })).title, "Lanes");
+});
+
+// The server mirrors kindOfEntry, isWanted and textOfEntry for push notifications
+// (pkg/api/notification_text.go) and checks the same examples; the file was made from this code.
+const examples = JSON.parse(readFileSync(new URL("../../../pkg/api/testdata/notification_wording.json", import.meta.url), "utf8"));
+
+test("the wording examples shared with the server are what this code says", () => {
+  for (const example of examples.entries) {
+    const text = textOfEntry(example.entry);
+    assert.equal(kindOfEntry(example.entry), example.kind, example.name);
+    assert.deepEqual({ title: text.title, body: text.body, path: text.path, channel_id: text.channelId }, example.text, example.name);
+  }
+});
+
+test("the switch examples shared with the server are what this code says (for a hidden tab)", () => {
+  const kindSwitches = ["browser_chat_messages", "browser_mentions", "browser_card_updates", "browser_added", "browser_due_soon"];
+  for (const example of examples.wanted) {
+    const settings = {
+      ...allOn,
+      browser_notifications: example.master,
+      ...Object.fromEntries(kindSwitches.map((name) => [name, example.on.includes(name)])),
+    };
+    assert.equal(isWanted(settings, example.kind, true, example.is_chat_mention), example.wanted, JSON.stringify(example));
+  }
 });

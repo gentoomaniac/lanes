@@ -54,4 +54,6 @@ export interface NotificationSettings {
   browser_due_soon: boolean;
   /** Show them only while this tab is hidden. */
   browser_only_hidden: boolean;
+  /** Whether push notifications carry the text; off, they only say that there is a new notification. */
+  push_show_text: boolean;
 }
