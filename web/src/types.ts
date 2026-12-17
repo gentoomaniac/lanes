@@ -827,6 +827,8 @@ export interface MyFile {
   team_id: string | null;
   team_name: string | null;
   can_delete: boolean;
+  /** The file is on a card of the personal inbox: no ids or titles, but the page names it. */
+  in_inbox: boolean;
 }
 
 export interface MyFilesPage {

@@ -6,13 +6,14 @@ import (
 )
 
 // TestAnInboxFileIsListedWithoutItsPlace: the files page names no board or card of the inbox
-// (the access function says the owner cannot read it), and its uploader may still delete the file.
+// (the access function says the owner cannot read it) but says it is in the inbox, and its
+// uploader may still delete the file.
 func TestAnInboxFileIsListedWithoutItsPlace(t *testing.T) {
 	t.Parallel()
 	f := newInboxFixture(t)
 	files := objsOf(t, f.owner.expect(http.StatusOK, "GET", "/api/me/files", nil), "items")
 	if len(files) != 1 || files[0]["id"] != f.attachID || files[0]["is_readable"] != false ||
-		files[0]["board_id"] != nil || files[0]["card_title"] != nil || files[0]["can_delete"] != true {
+		files[0]["board_id"] != nil || files[0]["card_title"] != nil || files[0]["can_delete"] != true || files[0]["in_inbox"] != true {
 		t.Fatalf("files of the owner: %v", files)
 	}
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/me/files/attachment/"+f.attachID, nil)

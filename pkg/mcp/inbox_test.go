@@ -66,6 +66,51 @@ func TestTheInboxToolsOverHTTP(t *testing.T) {
 	inboxWorkflow(t, s.register("ada").connectHTTP())
 }
 
+func TestMoveFromInboxMovesACardToABoard(t *testing.T) {
+	s := newStack(t)
+	ada, bob := s.register("ada"), s.register("bob")
+	tools, bobTools := ada.connect(), bob.connect()
+	boardID := str(tools.call("create_board", obj{"title": "Roadmap"}), "id")
+	tools.call("create_list", obj{"board": boardID, "title": "To do"})
+	tools.call("create_list", obj{"board": boardID, "title": "Doing"})
+	ordinary := tools.call("create_card", obj{"board": boardID, "list": "To do", "title": "On a board"})
+	bobBoard := str(bobTools.call("create_board", obj{"title": "Bob's"}), "id")
+	bobTools.call("create_list", obj{"board": bobBoard, "title": "Only"})
+	tools.call("add_to_inbox", obj{"title": "not yet"})
+	inboxCard := str(tools.call("add_to_inbox", obj{"title": "sort me", "description": "details"}), "id")
+
+	for name, args := range map[string]obj{
+		"a card of a board":   {"card_id": str(ordinary, "id"), "board": "Roadmap", "list": "Doing"},
+		"a board of another":  {"card_id": inboxCard, "board": bobBoard, "list": "Only"},
+		"a list that is none": {"card_id": inboxCard, "board": "Roadmap", "list": "Nowhere"},
+		"a bad position":      {"card_id": inboxCard, "board": "Roadmap", "list": "Doing", "position": "middle"},
+	} {
+		tools.fails("move_from_inbox", args)
+		if total := fmt.Sprint(tools.call("list_inbox", nil)["total"]); total != "2" {
+			t.Fatalf("%s: the inbox holds %s cards after the refusal, want 2", name, total)
+		}
+	}
+
+	moved := tools.call("move_from_inbox", obj{"card_id": inboxCard, "board": "roadmap", "list": "doing", "position": "top"})
+	if str(moved, "board") != "Roadmap" || str(moved, "list") != "Doing" || !strings.Contains(str(moved, "ref"), "-") {
+		t.Fatalf("move_from_inbox: %v", moved)
+	}
+	card := tools.call("get_card", obj{"card_id": inboxCard})
+	if str(card, "board") != "Roadmap" || str(card, "list") != "Doing" || str(card, "description") != "details" {
+		t.Errorf("get_card after the move: %v", card)
+	}
+	if inbox := tools.call("list_inbox", nil); fmt.Sprint(inbox["total"]) != "1" {
+		t.Errorf("list_inbox after the move: %v", inbox)
+	}
+	if failure := tools.fails("move_from_inbox", obj{"card_id": inboxCard, "board": "Roadmap", "list": "To do"}); !strings.Contains(failure, "not in your inbox") {
+		t.Errorf("a second move: %q", failure)
+	}
+	left := str(list(tools.call("list_inbox", nil), "cards")[0], "id")
+	if failure := tools.fails("move_card", obj{"card_id": left, "list": "Doing"}); !strings.Contains(failure, "move_from_inbox") {
+		t.Errorf("move_card on an inbox card: %q", failure)
+	}
+}
+
 // TestInboxCardsAreNotOnTheBoardsTools: the inbox is no board for the tools that list boards,
 // search or look at dates, whatever it holds.
 func TestInboxCardsAreNotOnTheBoardsTools(t *testing.T) {

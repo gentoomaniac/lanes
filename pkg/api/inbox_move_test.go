@@ -96,6 +96,9 @@ func TestACardMovesFromTheInboxToABoardWithEverythingOnIt(t *testing.T) {
 	if got := storedFiles(f.e); got != 1 {
 		t.Errorf("%d files stored, want the one", got)
 	}
+	if files := objsOf(t, f.editor.expect(http.StatusOK, "GET", "/api/me/files", nil), "items"); len(files) != 1 || files[0]["in_inbox"] != false || files[0]["is_readable"] != true || files[0]["board_id"] != f.boardID {
+		t.Errorf("the files page after the move: %v", files)
+	}
 	if resp, body := f.owner.fetch("/api/attachments/" + f.attachmentID); resp.StatusCode != http.StatusOK || string(body) != "note" {
 		t.Errorf("the owner of the board downloads the file: %d %q", resp.StatusCode, body)
 	}

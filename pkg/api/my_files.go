@@ -35,6 +35,7 @@ type myFile struct {
 	TeamID      *string   `json:"team_id" doc:"The team whose photo library holds a board photo, when the user is in that team."`
 	TeamName    *string   `json:"team_name"`
 	CanDelete   bool      `json:"can_delete" doc:"Whether DELETE /api/me/files/{source}/{id} will most likely succeed: the delete rules of the file's own endpoint, or, where the place is not readable, that the user uploaded it."`
+	InInbox     bool      `json:"in_inbox" doc:"The file is on a card of the user's personal inbox: its place is not readable (no ids or titles), but the page can name it."`
 }
 
 type myFilesPage struct {
@@ -68,7 +69,7 @@ func (s *Server) registerMyFileRoutes() {
 
 // myFilesColumns names the columns of myFilesSQL.
 const myFilesColumns = `(source, id, filename, content_type, size_bytes, created_at, kind, is_readable,
-	board_id, board_title, card_id, card_title, channel_id, channel_name, team_id, team_name, can_delete)`
+	board_id, board_title, card_id, card_title, channel_id, channel_name, team_id, team_name, can_delete, in_inbox)`
 
 // myFilesSQL selects the user's ($1) files of the three tables that count toward the quota.
 // A place that the user cannot read gets no ids and titles, and the file is deletable by its
@@ -82,7 +83,8 @@ SELECT 'attachment' AS source, a.id, a.filename, a.content_type, a.size_bytes, a
        CASE WHEN r.role >= %[1]d THEN a.board_id END, CASE WHEN r.role >= %[1]d THEN b.title END,
        CASE WHEN r.role >= %[1]d THEN a.card_id END, CASE WHEN r.role >= %[1]d THEN c.title END,
        NULL::uuid, NULL::text, NULL::uuid, NULL::text,
-       CASE WHEN r.role >= %[1]d THEN r.role >= %[2]d AND (a.comment_id IS NULL OR co.user_id = $1) ELSE true END
+       CASE WHEN r.role >= %[1]d THEN r.role >= %[2]d AND (a.comment_id IS NULL OR co.user_id = $1) ELSE true END,
+       b.kind = 'inbox'
 FROM attachments a
 JOIN boards b ON b.id = a.board_id
 JOIN cards c ON c.id = a.card_id
@@ -95,7 +97,7 @@ SELECT 'chat_file', f.id, f.filename, f.content_type, f.size_bytes, f.created_at
        ch.id IS NOT NULL,
        NULL::uuid, NULL::text, NULL::uuid, NULL::text,
        ch.id, ch.name, NULL::uuid, NULL::text,
-       coalesce(ch.can_write, true)
+       coalesce(ch.can_write, true), false
 FROM chat_files f
 LEFT JOIN LATERAL (%[3]s) ch ON true
 WHERE f.uploaded_by = $1 AND f.deleted_at IS NULL
@@ -104,7 +106,7 @@ SELECT 'background_photo', p.id, p.filename, p.content_type, p.size_bytes, p.cre
        v.manages OR v.needed,
        NULL::uuid, NULL::text, NULL::uuid, NULL::text, NULL::uuid, NULL::text,
        CASE WHEN v.manages OR v.needed THEN tm.team_id END, CASE WHEN v.manages OR v.needed THEN t.name END,
-       v.manages OR NOT v.needed
+       v.manages OR NOT v.needed, false
 FROM background_photos p
 CROSS JOIN LATERAL (SELECT %[4]s AS manages, %[5]s AS needed) v
 LEFT JOIN team_members tm ON tm.team_id = p.owner_team_id AND tm.user_id = $1
@@ -147,7 +149,7 @@ func (s *Server) listMyFiles(w http.ResponseWriter, r *http.Request, me *user) e
 	rows, err := s.db.Query(r.Context(), `
 		SELECT f.source, f.id::text, f.filename, f.content_type, f.size_bytes, f.created_at, f.kind, f.is_readable,
 		       f.board_id::text, f.board_title, f.card_id::text, f.card_title, f.channel_id::text, f.channel_name,
-		       f.team_id::text, f.team_name, f.can_delete
+		       f.team_id::text, f.team_name, f.can_delete, f.in_inbox
 		FROM (`+myFilesSQL+`) AS f`+myFilesColumns+`
 		WHERE $2::`+order.cursorType+` IS NULL OR (f.`+order.column+`, f.id) < ($2::`+order.cursorType+`, $3::uuid)
 		ORDER BY f.`+order.column+` DESC, f.id DESC LIMIT $4`, me.ID, afterValue, afterID, limit+1)
