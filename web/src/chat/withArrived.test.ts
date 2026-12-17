@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { withArrived } from "./withArrived.ts";
+import { withArrived, withReplaced } from "./withArrived.ts";
 
 const message = (id: string, body = id) => ({ id, body });
 const ids = (list: { id: string }[]) => list.map((item) => item.id).join("");
@@ -34,4 +34,9 @@ test("a message that arrived twice is listed once, at its first arrival, with th
 
 test("an arrived message in the list but not in the page follows the page", () => {
   assert.equal(ids(withArrived([message("c")], [message("a"), message("b"), message("c"), message("z")], [message("z")])), "cz");
+});
+
+test("replacements take the place of the messages with their ids and are not added", () => {
+  const result = withReplaced([message("a", "old"), message("b")], [message("a", "first"), message("a", "edited"), message("z")]);
+  assert.deepEqual(result, [message("a", "edited"), message("b")]);
 });
