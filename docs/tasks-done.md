@@ -493,3 +493,5 @@
 115. **Mail copies of notifications** (2026-12-17, LT-115). Confirmed address only, a delayed digest of unread notifications, one-click unsubscribe; access rechecked at send. Migrations 00059, 00060.
 
 116. **Link preview requested during its fetch** (2026-12-17, LT-120). Reruns after the fetch instead of being dropped; fixes a flaky test.
+
+117. **Plan: SSO single logout and group claims** (2026-12-17, LT-113). Approved by Opus after four rounds; build next.
