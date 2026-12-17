@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMatch } from "react-router";
 
 type ArchiveOrigin = "settings" | "lane" | "button";
 
@@ -26,6 +27,14 @@ export function useBoardPanels(): BoardPanelsValue {
 export function BoardPanelsProvider({ children }: { children: ReactNode }) {
   const [archiveOrigin, setArchiveOriginState] = useState<ArchiveOrigin | null>(null);
   const [isActivityOpen, setIsActivityOpen] = useState(false);
+  const isSettingsOpen = useMatch({ path: "/b/:boardId/settings", end: false }) !== null;
+
+  // The settings replace the board, so a panel left open would be waiting there when they close.
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    setArchiveOriginState(null);
+    setIsActivityOpen(false);
+  }, [isSettingsOpen]);
 
   const panels = useMemo<BoardPanelsValue>(
     () => ({
