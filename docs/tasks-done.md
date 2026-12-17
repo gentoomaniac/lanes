@@ -461,3 +461,5 @@
 99. **Split long handlers and mixed files** (2026-12-17, code-quality review area 5). patchUser, deleteTeam, createBoard, patchCard and login split into steps; oidc.go, link_previews.go, events.go and auth.go split by concern (profile endpoints in profile.go); behaviour, messages and lock plans unchanged. Reviewed by Sonnet and Sol.
 
 100. **Split the e2e suite** (2026-12-17, code-quality review area 4). smoke.mjs split into 14 step modules (81 steps) with a runner, `needs` between steps and `E2E_STEPS` filtering; one helper module for smoke, ci-smoke and readme-shots; expected errors scoped to the step that causes them; 67 sleeps replaced by waits for the result (e2e about 15% faster). Reviewed by Sonnet.
+
+101. **Recently viewed boards** (2026-12-17, user ask). The home page shows the last five boards you opened under the starred ones, only boards you can still read; visits are kept per user (at most 20, written at most once a minute). Migration 00043. Reviewed by Sonnet and Sol.
