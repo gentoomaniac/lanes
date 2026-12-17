@@ -86,6 +86,8 @@ export interface BoardTeam {
 
 export interface TeamMember extends Person {
   role: TeamRole;
+  /** The groups of the person's sign-in gave the membership. */
+  via_sso: boolean;
 }
 
 export interface Team {
@@ -839,6 +841,11 @@ export interface GroupMapping {
   group: string;
   team_id: string;
   role: TeamRole | "";
+}
+
+/** The groups of the admin's own SSO session, to suggest group names. */
+export interface MyGroups {
+  groups: string[];
 }
 
 export interface GroupMappings {
