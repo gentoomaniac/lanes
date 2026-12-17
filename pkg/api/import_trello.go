@@ -225,6 +225,9 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 		if imported, err = s.loadBoard(r.Context(), tx, me.ID, plan.BoardID); err != nil {
 			return err
 		}
+		if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, importedBoardAudience(me.ID, options.OwnerTeamID, plan.BoardMemberIDs)); err != nil {
+			return err
+		}
 		if options.OwnerTeamID != nil || len(plan.BoardMemberIDs) > 0 {
 			return notifyChannelsChanged(r, tx, "")
 		}

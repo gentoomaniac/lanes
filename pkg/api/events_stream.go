@@ -45,7 +45,8 @@ func (s *Server) registerEventRoutes() {
 }
 
 // streamEvents is the one Server-Sent Events stream of a browser tab: the chat events and the
-// new notifications of a logged-in user and, with ?board=<id>, the events of that board.
+// new notifications of a logged-in user and, with ?board=<id>, the events of that board and,
+// with ?overview=boards|cards, the frames that tell an overview page to refetch.
 // Logged-out visitors of world boards get no stream (they reload to see changes). Access is
 // checked again before each event, so that someone who loses access stops receiving at once.
 func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -59,14 +60,30 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 			return err
 		}
 	}
+	topic, err := parseOverviewTopic(r.URL.Query().Get("overview"))
+	if err != nil {
+		return err
+	}
 	userID := me.ID
 
-	// Subscribing first means a membership change during the load below is not missed.
-	sub, err := s.hub.subscribe(userID, tokenIDOf(r), boardID)
+	// Subscribing first means a membership change during the loads below is not missed.
+	sub, err := s.hub.subscribe(userID, tokenIDOf(r), boardID, topic)
 	if err != nil {
 		return err
 	}
 	defer s.hub.unsubscribe(sub)
+	isOverviewSuspended := false
+	if topic != overviewNone {
+		known, err := s.loadOverviewBoards(r.Context(), topic, userID)
+		if err != nil {
+			return err
+		}
+		if isOverviewSuspended = len(known) > s.maxOverviewKnown; isOverviewSuspended {
+			s.hub.suspendOverview(sub)
+		} else {
+			s.hub.setOverviewKnown(sub, known)
+		}
+	}
 
 	readableChannels, err := s.readableChannelIDs(r, me.ID)
 	if err != nil {
@@ -87,8 +104,13 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		return err == nil && writeFrame("event: "+name+"\ndata: "+string(payload)+"\n\n")
 	}
 
+	if isOverviewSuspended && !writeEvent("overview", overviewFrame{Topic: topic, IsSuspended: true}) {
+		return nil
+	}
 	ping := time.NewTicker(pingInterval)
 	defer ping.Stop()
+	flushes, stopFlushes := s.overviewTicks(topic)
+	defer stopFlushes()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -104,6 +126,20 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 			}
 		case <-sub.done:
 			return nil
+		case <-flushes:
+			isGoingOn, err := s.flushOverview(r.Context(), sub, func(frame overviewFrame) bool {
+				if !writeEvent("overview", frame) {
+					return false
+				}
+				s.metrics.overviewFrames.WithLabelValues(string(topic)).Inc()
+				return true
+			})
+			if err != nil && r.Context().Err() == nil { // not a client that went away
+				log.Error().Err(err).Msg("flush overview stream")
+			}
+			if !isGoingOn {
+				return nil
+			}
 		case e := <-sub.events:
 			switch e := e.(type) {
 			case event:

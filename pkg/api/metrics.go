@@ -39,6 +39,9 @@ type metrics struct {
 	deliveries *prometheus.CounterVec
 	// logins counts the sign-in attempts that reached a check, by method and outcome.
 	logins *prometheus.CounterVec
+	// overviewFrames counts the frames of the overview streams, overviewReloads the loads of what
+	// an overview stream knows (after a hint or an event that can take a board away), by topic.
+	overviewFrames, overviewReloads *prometheus.CounterVec
 }
 
 func newMetrics(cfg config.Config) *metrics {
@@ -63,13 +66,19 @@ func newMetrics(cfg config.Config) *metrics {
 		logins: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lanes_logins_total", Help: "Sign-in attempts by method (password, oidc) and outcome (success, failure); attempts refused by a rate limit are not counted.",
 		}, []string{"method", "outcome"}),
+		overviewFrames: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "lanes_overview_frames_total", Help: "Frames sent by the overview live streams by topic (boards, cards).",
+		}, []string{"topic"}),
+		overviewReloads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "lanes_overview_reloads_total", Help: "Loads of the boards an overview live stream follows, after a hint or an event that can take a board away, by topic.",
+		}, []string{"topic"}),
 	}
 	buildInfo := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "lanes_build_info", Help: "The running build; the value is always 1.",
 	}, []string{"version", "commit"})
 	buildInfo.WithLabelValues(cfg.BuildVersion, cfg.BuildCommit).Set(1)
 	m.registry.MustRegister(
-		m.requests, m.duration, m.inFlight, m.jobRuns, m.deliveries, m.logins, buildInfo,
+		m.requests, m.duration, m.inFlight, m.jobRuns, m.deliveries, m.logins, m.overviewFrames, m.overviewReloads, buildInfo,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)

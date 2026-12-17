@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -34,8 +35,12 @@ type eventStream struct {
 	settled chan struct{}
 	// settleToken is the client_id of the settle event that ends the settling.
 	settleToken string
+	// syncs gets the token of every settle event the stream shows, see sync.
+	syncs chan string
 	// disconnect closes the stream from the client side, like a browser leaving the page.
 	disconnect context.CancelFunc
+	// owner is the client the stream belongs to.
+	owner *client
 }
 
 // openStream subscribes to the client's events, and to those of the board unless boardID is
@@ -44,14 +49,22 @@ type eventStream struct {
 // for mustOpenStream.
 func (c *client) openStream(boardID string) (*eventStream, int) {
 	c.t.Helper()
-	return c.subscribe(boardID, false)
+	return c.subscribe(boardID, "", false)
 }
 
-func (c *client) subscribe(boardID string, settle bool) (*eventStream, int) {
+// subscribe opens the stream with the board and the overview topic, either may be empty.
+func (c *client) subscribe(boardID, overview string, settle bool) (*eventStream, int) {
 	c.t.Helper()
-	path := "/api/me/events"
+	query := url.Values{}
 	if boardID != "" {
-		path += "?board=" + boardID
+		query.Set("board", boardID)
+	}
+	if overview != "" {
+		query.Set("overview", overview)
+	}
+	path := "/api/me/events"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	ctx, cancel := context.WithCancel(c.t.Context())
 	c.t.Cleanup(cancel)
@@ -70,7 +83,7 @@ func (c *client) subscribe(boardID string, settle bool) (*eventStream, int) {
 	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
 		c.t.Fatalf("content type %q", got)
 	}
-	stream := &eventStream{t: c.t, events: make(chan obj, 64), closed: make(chan struct{}), disconnect: cancel}
+	stream := &eventStream{t: c.t, events: make(chan obj, 64), closed: make(chan struct{}), syncs: make(chan string, 256), disconnect: cancel, owner: c}
 	settling := settle
 	if settle {
 		stream.settled = make(chan struct{})
@@ -100,6 +113,8 @@ func (c *client) subscribe(boardID string, settle bool) (*eventStream, int) {
 			switch {
 			case e["type"] == "access.revoked":
 				wantName = "access"
+			case e["topic"] != nil:
+				wantName = "overview"
 			case e["board_id"] != nil:
 				wantName = "board"
 			case e["notification"] != nil:
@@ -109,6 +124,10 @@ func (c *client) subscribe(boardID string, settle bool) (*eventStream, int) {
 				c.t.Errorf("event %v sent as %q, want %q", e, name, wantName)
 			}
 			if id, _ := e["client_id"].(string); strings.HasPrefix(id, settleClientPrefix) {
+				select {
+				case stream.syncs <- id:
+				default:
+				}
 				// Settle events of other streams reach this one too.
 				if id == stream.settleToken && settling {
 					settling = false
@@ -145,9 +164,15 @@ func (c *client) subscribe(boardID string, settle bool) (*eventStream, int) {
 // disturb other streams of the test. Do not use sleeps for this.
 func (c *client) mustOpenStream(boardID string) *eventStream {
 	c.t.Helper()
-	stream, status := c.subscribe(boardID, true)
+	return c.mustOpenSettled(boardID, "")
+}
+
+// mustOpenSettled is mustOpenStream for a stream that follows a board, an overview topic or both.
+func (c *client) mustOpenSettled(boardID, overview string) *eventStream {
+	c.t.Helper()
+	stream, status := c.subscribe(boardID, overview, true)
 	if stream == nil {
-		c.t.Fatalf("subscribe to %s: status %d", boardID, status)
+		c.t.Fatalf("subscribe to board %q, overview %q: status %d", boardID, overview, status)
 	}
 	var channel string
 	var payload obj
@@ -173,6 +198,37 @@ func (c *client) mustOpenStream(boardID string) *eventStream {
 		c.t.Fatal("stream did not settle")
 	}
 	return stream
+}
+
+// sync returns once the server has delivered everything sent before the call: Postgres delivers
+// notifications in commit order, so by the time a chat event of the user comes out of the stream,
+// the hub has handled every board event committed before it, and the stream has written every
+// frame those caused. The settle event is never shown to a test.
+func (s *eventStream) sync() {
+	s.t.Helper()
+	token := settleClientPrefix + "sync-" + strconv.FormatInt(settleCounter.Add(1), 10)
+	for len(s.syncs) > 0 {
+		<-s.syncs
+	}
+	body, err := json.Marshal(obj{"type": "channels.changed", "user_id": s.owner.id, "client_id": token})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if _, err := s.owner.pool.Exec(s.t.Context(), `SELECT pg_notify('chat_events', $1)`, string(body)); err != nil {
+		s.t.Fatal(err)
+	}
+	for {
+		select {
+		case got := <-s.syncs:
+			if got == token {
+				return
+			}
+		case <-s.closed:
+			return
+		case <-time.After(eventWait):
+			s.t.Fatal("stream did not sync")
+		}
+	}
 }
 
 func (s *eventStream) next() obj {
