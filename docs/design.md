@@ -819,6 +819,12 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   checks both by syntax, as far as syntax reaches (a pool read inside a helper that takes no
   database is not seen). The board that create, patch, transfer, import and background upload
   answer with is loaded the same way, before the commit.
+- **The object stays on the board it was checked for.** `requireRoleFor` also records which board
+  the card, comment, checklist, item, attachment, list, label or rule was on, and `recheckAccess`
+  reads that board again in the transaction, after the board lock. An object that is on another
+  board by then (a card can leave its board once, see "Personal inbox") gets `409`, so the access
+  granted for the first board is never used for a write on the second. The mover holds both
+  boards, so after our lock the object is either still on the board or already gone from it.
 - **Tables.** `boards.owner_user_id` xor `boards.owner_team_id` (a check constraint), `created_by`,
   `visibility`. The owner has no `board_members` row (a transfer deletes the new owner's row and
   adds the previous owner as an editor). Team owners get no row either: they are on the board

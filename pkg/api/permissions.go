@@ -84,8 +84,17 @@ var isMemberOfBoard = boardRoleAtLeastSQL("b.id", "$1::uuid", roleViewer)
 // it again inside its transaction (see recheckAccess): an editor who was demoted or removed
 // meanwhile cannot finish what they started.
 type accessLog struct {
-	mu     sync.Mutex
-	checks []accessCheck
+	mu      sync.Mutex
+	checks  []accessCheck
+	objects []objectBoard
+}
+
+// objectBoard is an object (a card, a comment, ...) and the board the request was admitted on
+// because of it. The object may move to another board before the transaction has its locks, and
+// the access granted on the first board says nothing about the second.
+type objectBoard struct {
+	kind              objectKind
+	objectID, boardID string
 }
 
 type accessCheck struct {
@@ -106,6 +115,18 @@ func recordAccess(ctx context.Context, check accessCheck) {
 		log.checks = append(log.checks, check)
 	}
 }
+
+func recordObjectBoard(ctx context.Context, object objectBoard) {
+	if log, ok := ctx.Value(accessLogKey{}).(*accessLog); ok {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		log.objects = append(log.objects, object)
+	}
+}
+
+// errObjectMoved is what a request gets whose object changed boards between the access check
+// and the locks of its transaction: the check was made for the other board.
+var errObjectMoved = newError(http.StatusConflict, "this object moved to another board while the request waited, try again")
 
 // withoutAuthentication runs a transaction of a route that establishes who someone is (login, a
 // password reset, the provider callback) with no actor, whatever cookie the browser carries: the
@@ -169,7 +190,9 @@ func recheckAuthentication(ctx context.Context, tx pgx.Tx) error {
 }
 
 // recheckAccess repeats the write access the request was granted on the board (every board when
-// boardID is empty) in the transaction: 403 or 404 when it is gone.
+// boardID is empty) in the transaction: 403 or 404 when it is gone, and 409 when the object the
+// request was admitted for is on another board by now. The caller holds the board's lock, so an
+// object that is still on it cannot leave it before the transaction ends.
 func recheckAccess(ctx context.Context, tx pgx.Tx, boardID string) error {
 	log, ok := ctx.Value(accessLogKey{}).(*accessLog)
 	if !ok {
@@ -177,7 +200,23 @@ func recheckAccess(ctx context.Context, tx pgx.Tx, boardID string) error {
 	}
 	log.mu.Lock()
 	checks := slices.Clone(log.checks)
+	objects := slices.Clone(log.objects)
 	log.mu.Unlock()
+	for _, object := range objects {
+		if boardID != "" && object.boardID != boardID {
+			continue
+		}
+		var currentBoardID string
+		err := tx.QueryRow(ctx, boardIDQueries[object.kind], object.objectID).Scan(&currentBoardID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return errNotFound
+		case err != nil:
+			return err
+		case currentBoardID != object.boardID:
+			return errObjectMoved
+		}
+	}
 	for _, check := range checks {
 		if boardID != "" && check.boardID != boardID {
 			continue
@@ -266,5 +305,6 @@ func (s *Server) requireRoleFor(ctx context.Context, me *user, kind objectKind, 
 	if _, err := s.requireBoardRole(ctx, me, boardID, minRole); err != nil {
 		return "", err
 	}
+	recordObjectBoard(ctx, objectBoard{kind: kind, objectID: objectID, boardID: boardID})
 	return boardID, nil
 }
