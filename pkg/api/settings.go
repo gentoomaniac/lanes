@@ -22,6 +22,8 @@ const (
 
 	settingLinkPreviewCacheMB    = "link_preview_cache_mb"
 	settingLinkPreviewImageMaxKB = "link_preview_image_max_kb"
+
+	settingAutomationActionsPerRule = "automation_actions_per_rule"
 )
 
 // serverSettings is what GET/PATCH /api/admin/settings answer. A new setting is a field here and
@@ -43,6 +45,9 @@ type serverSettings struct {
 	// LinkPreviewImageMaxKB is the largest picture or icon of a preview that is stored, in KiB;
 	// larger ones are left out of the preview.
 	LinkPreviewImageMaxKB int `json:"link_preview_image_max_kb"`
+	// AutomationActionsPerRule is the most actions a list automation may have when it is saved;
+	// rules saved earlier keep running, see "List automation" in docs/design.md.
+	AutomationActionsPerRule int `json:"automation_actions_per_rule"`
 	// DefaultColorTheme is the colour theme of everybody who picked none; empty is Lanes.
 	DefaultColorTheme string `json:"default_color_theme"`
 	// AuditRetentionDays is how long the audit log keeps its rows; 0 keeps them for ever.
@@ -161,6 +166,8 @@ type settingsPatch struct {
 	LinkPreviewImageMaxKB *int    `json:"link_preview_image_max_kb"`
 	DefaultColorTheme     *string `json:"default_color_theme"`
 	AuditRetentionDays    *int    `json:"audit_retention_days"`
+
+	AutomationActionsPerRule *int `json:"automation_actions_per_rule"`
 	mailPatch
 	oidcPatch
 	googlePatch

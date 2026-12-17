@@ -55,6 +55,15 @@ deleted. A picture or icon over `link_preview_image_max_kb` (5120 KiB by default
 tab) is not stored; the preview then shows without it. The pictures belong to nobody's storage
 quota. One board gets at most 100 new fetches per hour.
 
+**List automation limits.** A list's automation ("Automation…" in the list menu) may have at most
+`automation_actions_per_rule` actions (default 10, 1 to 50; General tab of the server settings, no
+password confirmation). Of these at most 3 may be copies and one a move; those two are fixed. The limit
+is checked when a rule is saved, never when it runs: lowering it stops nothing that exists, but a rule
+that is longer than the new limit cannot be saved again until it is trimmed (removing it always works).
+A high value costs time: every card that arrives in the list runs all its actions inside one
+transaction that holds the board locked, so at 50 actions a single arrival can take several hundred
+statements during which nobody else changes that board.
+
 The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the
 "Email" tab of the server settings (with a "Send test mail" button), and the stored values win.
 The SMTP password is write-only there (never shown again) and stored in plain text in the

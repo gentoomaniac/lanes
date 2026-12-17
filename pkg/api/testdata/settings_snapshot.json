@@ -1,6 +1,7 @@
 {
   "after_patch": {
     "audit_retention_days": 30,
+    "automation_actions_per_rule": 12,
     "commit": "",
     "default_color_theme": "",
     "github_client_id": "github-id",
@@ -93,6 +94,13 @@
         "old": null
       },
       "target": "link_preview_cache_mb"
+    },
+    {
+      "details": {
+        "new": 12,
+        "old": null
+      },
+      "target": "automation_actions_per_rule"
     },
     {
       "details": {
@@ -246,6 +254,7 @@
   ],
   "emptied": {
     "audit_retention_days": 31,
+    "automation_actions_per_rule": 12,
     "commit": "",
     "default_color_theme": "",
     "github_client_id": "",
@@ -284,6 +293,7 @@
   },
   "initial": {
     "audit_retention_days": 365,
+    "automation_actions_per_rule": 10,
     "commit": "",
     "default_color_theme": "",
     "github_client_id": "",
@@ -322,6 +332,7 @@
   },
   "patched": {
     "audit_retention_days": 30,
+    "automation_actions_per_rule": 12,
     "commit": "",
     "default_color_theme": "",
     "github_client_id": "github-id",
@@ -361,6 +372,9 @@
   "refused": {
     "audit_retention_days": {
       "error": "audit_retention_days must be between 0 and 3650"
+    },
+    "automation_actions": {
+      "error": "automation_actions_per_rule must be between 1 and 50"
     },
     "default_color_theme": {
       "error": "color_theme must be a preset id (lanes, violet, ollert, ocean, forest, ember, contrast) or two or three #rrggbb colours separated by commas"
@@ -416,6 +430,7 @@
   },
   "unchanged_patch": {
     "audit_retention_days": 31,
+    "automation_actions_per_rule": 12,
     "commit": "",
     "default_color_theme": "",
     "github_client_id": "github-id",

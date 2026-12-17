@@ -548,6 +548,8 @@ export interface ServerSettings {
   default_color_theme: string;
   /** Days the audit log keeps its entries; 0 keeps them for ever. */
   audit_retention_days: number;
+  /** The most actions a list automation may have when it is saved. */
+  automation_actions_per_rule: number;
   smtp_host: string;
   smtp_port: number;
   smtp_tls: string;
