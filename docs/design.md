@@ -2992,7 +2992,7 @@ cards you create. Built as part of the activity log task. Defaults taken:
   teams), the same rule as board chat; readers of an instance or world board can't watch it. Losing access drops the watches and stops notifications.
 - **Live.** New notifications go to the tab's one stream, `GET /api/me/events` (built, see
   Live updates), as frames named `notification` next to `board` and `chat`.
-- **Email** copies (per-user setting, off by default) come with the SMTP task. The hook: every
+- **Email** copies (per-user setting, off by default; planned, see "Web Push and mail copies") come with the SMTP task. The hook: every
   new notification is a row of `notifications` plus a `notification_events` payload
   `{user_id, notification_id}`, sent on commit by the one statement in `recordActivity` (and the
   due-soon job); a mailer can `LISTEN` on that channel (or poll rows with `read_at IS NULL`) and
@@ -3166,9 +3166,591 @@ is open, with the kinds chosen in the user settings. Built on the browser's Noti
   repeated delivery replaces instead of duplicating.
 - **Secure context.** `Notification` and Web Locks need HTTPS or localhost. The settings section
   says so when they are missing and links the HTTPS section of docs/configuration.md.
-- **Not built:** Web Push (notifications with no Lanes tab open): a later step that needs a
-  service worker push handler, VAPID keys in the server settings and subscriptions per browser.
-  No mail copies either (see the SMTP hook above).
+- **Not built:** Web Push (notifications with no Lanes tab open) and mail copies; both are planned
+  in "Web Push and mail copies (planned)" below.
+
+## Web Push and mail copies (planned)
+
+Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copies): build what
+"Notifications" and "Browser notifications" list as not built, Web Push first. This section is a
+plan: **nothing in it is built.** Every claim about code names the file it was read in.
+
+**The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
+bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
+a row exists because `recordActivity` or the due-soon job made it, and both end in the one
+`pg_notify('notification_events', {user_id, notification_id})` (`notifyOnCommitSQL`,
+`pkg/api/activity.go`). Every delivery loads that row **at send time** with the query the live frame
+uses (`newNotificationFrame`, `pkg/api/notifications.go`: `notificationQuery` + `canReadSQL`), so
+what leaves the server is never more than the user could read in the bell at that moment. Rows
+without an actor (due-soon today, team-owned automation later, see "Team-owned automation") need
+nothing special: the entry already has a null actor and the wording copes with it (the title is
+"Lanes").
+
+### 1. Where deliveries hook in
+
+- **Push: one consumer more on the existing channel.** `hub.listenOnce` (`pkg/api/events_hub.go`)
+  decodes each `notification_events` payload and calls `publishNotification`, which writes the frame
+  to the recipient's open streams. A new `deliverer` (`pkg/api/deliveries.go`) gets the same
+  `notificationEvent` from the same place (a callback the hub is given, not a second `LISTEN`
+  connection) and runs in the jobs registry (`pkg/api/workers.go`), so it stops with the jobs context
+  at shutdown (see "Shutdown"). One process, as the scale target says: no lock, no shared queue.
+  **Events are lost while the listener is down**: from a broken connection until `LISTEN` is active
+  again (`listenOnce` ends open streams with `dropAll` and reconnects with backoff, 1 s to 30 s), a
+  push for a row made meanwhile is never sent. Accepted: push is best effort and the row is in the
+  bell. The mail digest does **not** use events (it scans rows, section 3), so it loses nothing.
+- **Optional saving.** The deliverer may keep an in-memory set of the user ids that have a
+  subscription (loaded at start, updated by the subscribe and unsubscribe routes of the same process), so
+  the many users without push cost no query per notification. Without it the lookup is one indexed
+  query (`push_subscriptions (user_id)`), which is enough; add the set only if the numbers say so.
+- **Who is skipped.** Deactivated users (`canReadSQL` already reads nothing for them) and bots
+  (`users.is_bot`: a bot can be a card member or watcher and so gets rows, but has no browser and no
+  mailbox). The check is in the one SQL that loads the recipient's settings and the row.
+- **Reasons.** The kinds are the `reason` of the entry (`notificationReasonSQL`: `mention`, `added`,
+  `due`, `chat`, `watching`), the grouping the desktop notifications use (`kindOfEntry` in `policy.ts`).
+- **Delivery log.** One table for the admin numbers ("notifications and mail sent", LT-114, see
+  "Metrics, audit log and board activity"): `notification_deliveries (id bigint identity, user_id uuid
+  references users on delete cascade, channel text check in ('push','mail'), outcome text check in
+  ('sent','failed','dropped'), created_at)`. One row per push attempt result and per digest, no
+  content, deleted after 90 days by the existing cleanup job (`notification_jobs.go`). Prometheus
+  counters `lanes_notification_deliveries_total{channel,outcome}` (in memory, like the other series)
+  are written in the same two sender functions.
+
+### 2. Web Push
+
+**What the browser does.** The page (secure context, the condition of the desktop notifications,
+`support.ts`) calls `registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey})`
+on the existing service worker (`web/sw.template.js`, registered in `main.tsx` in production builds
+only, so there is no push in a dev server).
+
+**One set of kind switches.** Push has **no kind switches of its own**: it reuses the desktop ones
+(`browser_notifications` master, `browser_chat_messages`, `browser_mentions`, `browser_card_updates`,
+`browser_added`, `browser_due_soon`, `browser_only_hidden`, `GET/PATCH /api/me/notification-settings`).
+They mean "tell me outside the open tab, the way I chose", and the settings page words them so. A
+separate set would not work for chat anyway: the `chat_message` rows exist only for users with
+`browser_chat_messages` on (`recordActivity`, `AllChatReaders`), so a push switch for chat could never
+fire alone. The server applies the master and the kind switches before sending, with a Go mirror of
+`isWanted` (`pkg/api/notification_text.go`: a chat mention is also wanted by someone who asked for all
+chat messages; a table test of shared examples pins it to `policy.ts`). Only `browser_only_hidden` is
+left to the worker, which can see windows (below). The one extra user switch is `push_show_text`
+(below).
+
+**VAPID keys (RFC 8292).**
+- An ECDSA P-256 pair, generated on first use and kept in `server_settings` (`vapid_private_key`,
+  `vapid_public_key`) **exactly like `trello_token_key`**: not in `settingDefs`
+  (`pkg/api/setting_defs.go`), not a field of the settings API, written by one function that does
+  `INSERT ... ON CONFLICT DO NOTHING` and reads back, so two servers racing end with the same key
+  (`tokenCipher`, `pkg/api/trello_account.go`). Listing them in `settingDefs` would be wrong:
+  `TestSettingDefinitionsMatchTheFieldsOfTheSettingsAPI` demands a PATCH field for every definition. No
+  admin or user route returns the private key. `mail_link_key` (section 3) is kept the same way.
+- The page gets the public key from `GET /api/me/push/config` `{enabled, vapid_public_key, key_id}`.
+- **`sub` claim.** `mailto:<smtp_from_address>` when that address is valid and its domain has a dot and
+  is not `localhost` (Apple rejects `mailto:` addresses at `localhost`), else `PUBLIC_URL`, which is
+  `https://` whenever push is on (the switch refuses to turn on otherwise, below). `aud` is the origin
+  of the endpoint.
+- **JWT lifetime.** Each token lives 12 hours (RFC 8292 allows 24) and is cached per audience; it is
+  replaced when less than 1 hour is left, so a send never carries one about to expire in transit.
+- **Rotation.** A subscription is bound to the public key, so a new key makes every old subscription
+  useless (the push services answer `403`). Rotation is an admin action, "Reset push keys" in the
+  General tab with a confirmation and the sudo session (`requireSudoTx`, `pkg/api/sudo.go`). **One
+  transaction** deletes the two key rows, writes a new pair directly, deletes all `push_subscriptions`
+  and tombstones, and records the audit entry `push.keys_rotated` (a new constant next to
+  `auditSettingChanged`). `key_id` (first 8 characters of the SHA-256 of the public key) lets a browser
+  notice on its next visit and re-subscribe silently when the permission is already granted. No
+  automatic rotation: the key does not expire and rotating loses every device.
+- **Backup.** The private key sits in the database like the SMTP password and the Trello token key, so a
+  restore keeps it and subscriptions survive.
+
+**Subscriptions (`push_subscriptions`).** Columns: `id uuid`, `user_id` (`references users on delete
+cascade`, so deleting an account deletes its devices), `endpoint text unique` (at most 1024
+characters), `p256dh bytea` (65 bytes) and `auth bytea` (16 bytes, lengths checked), `label` (at most 80
+characters, "Firefox on Linux": browser and OS family from the `User-Agent` with a few string tests, no
+version), `created_at`, `last_success_at`, `failures int` (consecutive).
+- **Routes.** `GET /api/me/push-subscriptions` (own list: `id`, `label`, `created_at`,
+  `last_success_at`; never endpoint or keys), `PUT /api/me/push-subscriptions {endpoint, keys:
+  {p256dh, auth}}` (an upsert on `endpoint`; answers `{id}`, `410` for a tombstoned endpoint, below),
+  `DELETE /api/me/push-subscriptions/{id}` (`404` for another user's), `GET /api/me/push/config`.
+  Body at most 4 KiB.
+- **Session only.** `isSessionOnly` (`pkg/api/api_tokens.go`) is a list of route patterns and path
+  prefixes that `admitToken` refuses with `errTokenNotAllowed` (403) for API tokens and bots. It holds
+  `/api/me/tokens`, `/api/me/identities`, `/api/me/sudo`, `/api/bots`, the admin prefix and three exact
+  patterns; **`/api/me/notification-settings` is not on it**, tokens can use it today (the watch
+  settings are theirs). The plan adds the prefixes `/api/me/push` (covers `/api/me/push-subscriptions` and
+  `/api/me/push/config`) and `/api/me/notification-mail` (confirm and the like) to `isSessionOnly`. A
+  receiver for push or mail is a standing way to read the account's notifications, so a stolen token must
+  not plant one.
+- **"This browser" and repair.** On every load of the settings page, and once per page load after login
+  (from the notifier, below), the page reads `pushManager.getSubscription()` and `PUT`s it. The `PUT` is
+  idempotent and answers `{id}`; the page marks that id in the list as "This browser". This also repairs
+  what the server lost: rows deleted by sign out everywhere or a password change (the browser's own
+  subscription comes back at once, other devices' cannot, their sessions are gone) and a failed
+  `pushsubscriptionchange`. **The `PUT` on load never moves an endpoint between users**: an endpoint that
+  belongs to another account answers `409`. Only the explicit "Turn on push notifications in this browser"
+  button sends `move: true`, which allows the move (below).
+- **The `PUT` and ending access race.** A `PUT` that authenticated just before a password change or sign
+  out everywhere could upsert after the subscription delete ran (READ COMMITTED) and survive. So the `PUT`
+  re-checks its session **inside its own transaction**: `SELECT 1 FROM sessions WHERE <secretMatches> AND
+  user_id = $2 AND expires_at > now() FOR SHARE` (the pattern of `lockSession`, `pkg/api/oidc_linking.go`;
+  no row means `401`), and upserts after it. The order of the ending side is **sessions first, then
+  subscriptions, in the same transaction** (`endAllAccess` and `endUserSessions` already delete the sessions
+  first; the password change deletes the other sessions before it calls the helper): the session `DELETE`
+  waits for the `FOR SHARE` lock until the `PUT` commits, and the subscription `DELETE` that follows sees the
+  new row; a `PUT` that starts after the session `DELETE` finds no session. Either way nothing survives.
+  Test: two transactions interleaved on the same user, both orders.
+- **Removed from another device.** The `PUT`-on-load would silently bring back a device the user
+  removed from another one. So `DELETE` writes a tombstone: `push_endpoint_tombstones (user_id,
+  endpoint_hash bytea (SHA-256), created_at, primary key (user_id, endpoint_hash))`, deleted after 90 days
+  by the cleanup job. A `PUT` of a tombstoned endpoint (same user) answers `410`; the page then calls
+  `subscription.unsubscribe()` locally and says "Turned off from another device". A **new** subscribe by
+  the person on that device gets a new endpoint, which is not tombstoned, so it is allowed again.
+  **No tombstone is written** by the sender's deletion of a dead subscription (`404`/`410` from the push
+  service), by a browser removing itself (the page's own `DELETE` carries `?self=1`: logout, or turning
+  push off in this browser), or by `dropPushSubscriptions` (ending access): after a sign in the browser's
+  repair `PUT` brings its device back, and the text "Turned off from another device" shows only for a real
+  removal from another device. `?self=1` is chosen by the client; sending it on another device's
+  `DELETE` only skips the tombstone of that user's own removal, so it is harmless. The
+  `pushsubscriptionchange` handler's `PUT` sends the **old** endpoint too (`oldSubscription.endpoint` of
+  the event), so the tombstone check applies to it: a tombstoned old endpoint answers `410` and the
+  worker unsubscribes the new subscription instead of keeping it.
+- **A browser used by two accounts.** The endpoint belongs to the browser, so the upsert moves the row to
+  whoever subscribes last by the explicit button (**endpoint takeover through the upsert**: a user who
+  knows another's endpoint could move it. Acceptable: endpoints are never returned by any route or
+  logged, and the push services' endpoints are unguessable). On logout the page unsubscribes (`DELETE`, then
+  `subscription.unsubscribe()`) before the session ends. As a last line the worker compares the
+  payload's `user_id` with the identity the page told it (`applyIdentity` in `sw.template.js` receives
+  `userId` on every login and logout): on a mismatch or no identity it unsubscribes the browser and shows
+  only the generic notification, so a push for the previous user of a shared computer never shows
+  their text to the next one.
+- **Ending access ends push.** One helper, `dropPushSubscriptions(ctx, tx, userID)`, deletes the user's
+  subscriptions, and the code that ends access calls it **inside the shared helpers**, not caller by
+  caller: `endUserSessions` (`pkg/api/admin_users.go`: admin password reset, deactivation, reactivation)
+  and `endAllAccess` (`pkg/api/api_tokens.go`: sign out everywhere and the password reset by mail). A
+  **password change** (`patchMe`, `pkg/api/profile.go`) does not use either helper: it deletes the other
+  sessions inline ("A changed password logs out every other device"), so it calls the helper there too.
+  The browser that changed the password gets its subscription back by the repair `PUT` above; the others
+  cannot, which is the point. A deactivated user's mail copies stay switched on but nothing is sent while
+  they are deactivated (`canReadSQL`); on reactivation they resume.
+- **Mail copies on a password change: stay on.** The copies go to the confirmed address of record, which
+  no route can change and which a thief of the session or the password cannot redirect; leaving them on
+  leaks nothing new and turning them off would silently end what the user chose. A subscription is
+  different: it is a receiver in a browser the user may not control. (Open question 5.)
+- **Cap.** 10 subscriptions per user (the 11th gets `409`, "remove a device first").
+
+**The endpoint is client-supplied: SSRF.** `PUT` is the only place an address enters.
+- At subscribe time: `https`, no userinfo or fragment, port empty or 443, a host name (no IP literal), at
+  most 1024 characters, else `400`.
+- **Known push services only, by default.** An allowlist of host suffixes: `fcm.googleapis.com`,
+  `updates.push.services.mozilla.com`, `web.push.apple.com`, `notify.windows.com`. **A host matches when it
+  equals the suffix or ends in "." + suffix** (label boundary: `evilfcm.googleapis.com` and
+  `fcm.googleapis.com.evil.com` do not). Every browser with Web Push uses one of these (Chromium and Edge:
+  FCM or WNS, Firefox: Mozilla, Safari: Apple). The risk is the server being talked into a request to an
+  address of an attacker's choice; even a public one learns the server's address and timing and could
+  answer slowly. The allowlist costs real users nothing.
+- **`push_extra_hosts`** (comma separated suffixes, empty by default, an ordinary setting in
+  `settingDefs` with its PATCH field) lets an admin add a service (a self-hosted push server). Each entry
+  must have at least two labels, no IP literal and no wildcard or port (`*.example.com` is refused: a
+  suffix already covers subdomains). Changing it needs the **sudo session** (`requireSudoTx`). The
+  settings page warns that **an extra host receives a VAPID JWT that the host can replay for up to 12
+  hours** (it is bound to that host as audience, so it is no use elsewhere, but the host can use it to send
+  to every subscription it knows; without their keys it cannot make the content readable), so only hosts the
+  admin trusts belong there.
+- **At connect time, again.** The sender's client uses `safenet.RefuseSpecialAddress` (`pkg/safenet`, the
+  `Control` hook of the link preview and Trello dialers) and the port rule 443 only, so a name that later
+  resolves to a private address (DNS rebinding) is refused when connecting. Redirects are **not followed**
+  (`CheckRedirect` returns `http.ErrUseLastResponse`; a `3xx` is a failure); no proxy from the environment
+  (`Proxy` nil); 5 s dial and 15 s total timeouts; the response body is discarded after the status (at
+  most 4 KiB read, for the log line). TLS verification is the default and not configurable.
+- Only the VAPID header and the encrypted body go out; no cookie or user data.
+
+**Library or standard library.** Decision: **`pkg/webpush` on the standard library** (about 200 lines
+and tests), not `github.com/SherClockHolmes/webpush-go`. Checked on 2026-12-17: the library is not
+archived, its last release is v1.4.0 (2025-01-02), the last commit April 2026, 461 stars; it needs
+`golang-jwt/jwt/v5` and `golang.org/x/crypto`. It is fine; the reasons against are ours: (1) the work is
+three well-specified primitives that the standard library has (`crypto/ecdh` P-256, `crypto/hkdf` since
+Go 1.24, AES-GCM, `crypto/ecdsa`; `go.mod` says Go 1.27); (2) the SSRF rules need our own `http.Client`
+(no redirects, guarded dialer, no environment proxy), and sending is the part we would write around
+anyway; (3) the project wrote its SMTP client on `net/smtp` for the same reason (see "Email": a small,
+stable job is not worth a dependency). `pkg/webpush` holds:
+- `Encrypt(plaintext, p256dh, auth, padTo)` for production, which makes a fresh ECDH key and salt and
+  calls an **internal `encrypt(plaintext, p256dh, auth, salt, senderKey *ecdh.PrivateKey, padTo)`** that the
+  test calls with the fixed salt and key of **RFC 8291 appendix A** (recent Go ignores the `rand` argument
+  of key generation, so the vector cannot be reached by passing a reader); RFC 8291 `aes128gcm`: HKDF with
+  the auth secret, the record header, one padded record;
+- `Sign(audience, subject, key)` (the ES256 JWT, raw `r||s`);
+- `Send(ctx, client, subscription, message)` setting `Authorization: vapid t=.., k=..`,
+  `Content-Encoding: aes128gcm`, `TTL` and `Urgency`, returning a typed result: `Delivered`, `Gone`
+  (`404`, `410`), `Retry(after)` (`429`, `5xx`), `Rejected` (other `4xx`).
+Tests: the appendix A bytes, the RFC 8292 JWT example, and a round trip through a decryptor in the test
+(the browser's side).
+
+**The payload.** The push service (Google, Mozilla, Apple, Microsoft) stores ciphertext only. What it sees
+is the endpoint (which browser), size and time; the text is end to end between our server and the
+browser's key. The remaining reader is the device: a lock screen shows the text. The payload is built at
+send time, after the access check, from the **same wording as the desktop notification** (`textOfEntry`
+in `policy.ts`, mirrored in Go and pinned by the shared table test):
+
+```json
+{"v": 1, "user_id": "...", "id": 4711, "reason": "mention", "only_hidden": true, "unread": 3,
+ "title": "Anna", "body": "commented on Release plan (Roadmap)", "url": "/b/<board>?card=<id>",
+ "tag": "notification-4711"}
+```
+
+- `title` is the actor's name, or "Lanes" when there is none (`entry.actor?.name ?? "Lanes"`); `body` is
+  action, subject and suffix with the board in brackets, cut at 140 characters; no avatars, nothing beyond
+  the excerpt the bell has (`activity.data.excerpt` for chat).
+- `tag` is `notification-<id>`, as `BrowserNotifier.tsx` uses, for **every** row, with or without a card
+  (a team notification or a chat mention has none): a redelivery of the same notification replaces itself.
+  No `Topic` header: a distinct tag per notification would never collapse anything, and collapsing
+  different notifications would hide them. Flooding is handled by the rate limit below.
+- A per-user switch **"Show the text of push notifications"** (`push_show_text`, on by default: "you
+  have a notification" is not worth a ping) replaces `title`, `body` and `url` with "Lanes", "You have a new
+  notification" and `/`, so no card or board name leaves.
+- The plaintext is padded to a multiple of 256 bytes (at most 1024; the push limit is 4096). `unread`
+  feeds the app badge where supported. `reason` and `only_hidden` are what the worker needs to apply the
+  desktop notifier's rule.
+
+**The sender.**
+- On an event the deliverer loads the user's master and kind switches and subscriptions in one query, applies
+  the `isWanted` mirror (everything but `browser_only_hidden`), checks access, builds the payload once and
+  sends it to every subscription of the user.
+- **In process, no queue table.** A bounded channel (1000 events) feeds 4 sender goroutines; overflow is
+  dropped and counted (`outcome=dropped`). Push is a best-effort hint, the row stays in the bell and the
+  page, a late message is useless after its TTL, and a crash loses seconds at worst. A table would double
+  the write load of every notification for a feature most users have off (open question 4).
+- **Retries.** `429` and `5xx`: up to 3 more tries after 5 s, 30 s and 3 min (`Retry-After` if longer,
+  capped at 5 min), scheduled with timers, no goroutine held. Then `failed` and `failures` grows. `404`
+  and `410` delete the subscription at once. Other `4xx` are `failed` without a retry; `401` and `403` on
+  many subscriptions at once mean a wrong key and log one warning per hour. 10 failures in a row delete the
+  subscription. Success sets `last_success_at` and resets `failures`.
+- **TTL and urgency.** `TTL` 1 hour for chat, 12 hours for the rest. `Urgency` `high` for mention and
+  added, `normal` for due-soon, `low` for card updates and chat (the push service may hold those for a
+  dozing phone).
+- **Rate limit.** A token bucket per subscription, burst 10, one token per 6 seconds. When empty the
+  notification is `dropped` and one summary push ("N more notifications", tag `summary`) follows when the
+  bucket has refilled. An import or automation that makes 500 rows cannot flood a phone.
+- One `http.Client`, `MaxConnsPerHost` 8, keep-alive, so a burst shares a few connections.
+
+**Not notifying twice: the worker is the notifier.** The heartbeat idea (tabs telling the server whether
+they are visible) is **not** built: it needs a route, a map and timing rules, for something the worker can
+see itself. Instead:
+- **Once a browser has a push subscription, its leader tab stops showing desktop notifications** and the
+  service worker is the only notifier of that browser. `BrowserNotifier` asks
+  `pushManager.getSubscription()` on mount (the same call as the repair `PUT`) and, with a subscription,
+  stops calling `new Notification` once this load's repair `PUT` answered `{id}` and the config says
+  enabled with the subscription's `key_id`. Until both are known, and whenever either fails, the desktop
+  notifier stays on. That covers `push_enabled` off, a key reset before the browser re-subscribed, a `410`
+  (the page unsubscribes locally first, then the notifier is on again) and a failed `PUT`: a tab never
+  goes silent without a server row that will push. The stream still carries every `notification` frame,
+  so the bell and the badge stay instant.
+- **The worker skips what an open window already shows**, with the rule of the desktop notifier
+  (`isWanted`): when `only_hidden` of the payload is true and `clients.matchAll({type: "window",
+  includeUncontrolled: true})` finds a client that is `visibilityState === "visible"` or `focused`, it
+  calls no `showNotification`. With `only_hidden` false it always shows. That is allowed in Chromium and
+  Firefox with `userVisibleOnly`; **on WebKit (Safari, iOS) it always shows**, because a push that shows
+  nothing gets the site's permission revoked. There `tag: notification-<id>` replaces a repeat, and the
+  user sees the notification beside the open app, which is what the desktop notifier would also do with
+  `only_hidden` off. No visibility information goes to the server.
+- The server-side filter (master and kind switches) and the worker's (`only_hidden`) together are the whole
+  of `isWanted`; both are tested against the same examples. A browser without a subscription keeps the
+  desktop notifier as it is.
+
+**The service worker** (`web/sw.template.js`, three more listeners; one worker per origin, shared with the
+offline code):
+- `push`: decode the JSON (a bad payload shows the generic notification, never nothing), check `user_id`
+  against the identity (above), apply the `only_hidden` rule, then `showNotification(title, {body, tag,
+  icon: "/icon-192.png", badge: "/icon-192.png", data: {url}})` (both files are in the shell cache already)
+  and `navigator.setAppBadge(unread)` where supported.
+- `notificationclick`: close it; find a window of the origin (`clients.matchAll`); if there is one,
+  `focus()` it and `postMessage({type: "open", url})`, which the app routes (a card link opens the card, a
+  chat mention dispatches `lanes:open-chat` as the desktop notification does); else
+  `clients.openWindow(url)`. The worker refuses a `url` whose origin is not its own.
+- `pushsubscriptionchange`: re-subscribe with the stored public key and `PUT` it with the old endpoint
+  (same-origin `fetch` sends the cookie, so no token lives in the worker). If that fails, the page
+  repairs it at the next visit (the `PUT` on load, `key_id`).
+- Nothing about push is added to the offline caches (`JSON_READS` stays as it is).
+
+**The settings.** The Notifications fieldset (`NotificationSettingsSection.tsx`, next to
+`BrowserNotificationSettings.tsx`) gets a "Push notifications" block under the desktop switches, which
+now read "outside the open tab" for both: a button "Turn on push notifications in this browser"
+(permission is asked from that click, then subscribe and `PUT`; it needs the master switch on), the
+account's devices (label, added, last delivery, "This browser", "Remove"), and "Show the text of push
+notifications". Without `PushManager` or a secure context it says so and links the HTTPS section of
+docs/configuration.md like the desktop block. Hidden while the admin has push off.
+
+**iOS and iPadOS.** Web Push works on 16.4 and later **only for a web app added to the Home Screen** (the
+manifest is `display: standalone`, see "Installable app"), with the permission asked from a tap. In a
+Safari tab `PushManager` is missing. The block detects an iPhone or iPad that is not standalone and says
+"On iPhone and iPad, add Lanes to the Home Screen first". HTTPS with a valid certificate as everywhere.
+
+**Server switch.** `push_enabled` (admin, an ordinary setting). Default on when `public_url` starts with
+`https://` (browsers refuse a service worker on plain HTTP except on localhost), else off, and it cannot be
+turned on without an `https://` public URL (`400`). The key pair is created the first time it is needed,
+so a fresh database has no rows. While off nothing about push shows to users.
+
+### 3. Mail copies
+
+**What exists.** `pkg/mail` (see "Email"): `Mailer.Send(ctx, Message{To, Subject, Text, HTML,
+InlineImages})` over `net/smtp`, the branded layout in `pkg/mail/templates` (a mail is a function in
+`mails.go` that fills a `Content`), `Server.loadMailer` as the one entry point (`nil` while mail is off:
+host, from address and `public_url` all set), the budget `mailsPerUserPerHour` = 50 for mails a user makes
+the server send (in memory, `pkg/api/ratelimit.go`). The hook is the `notification_events` payload
+described in "Notifications". Nothing mails notifications yet.
+
+**Verified addresses.** Registration does **not** verify the address (decided 2026-12-16: "if someone
+registers my email first it is not my email"), and no route changes `users.email` (the only
+`UPDATE ... email` in `pkg/api` writes the external identity's display copy, `oidc_linking.go`). A copy
+sent to an unconfirmed address would send card titles of an instance to a stranger who was registered under
+the victim's name. Decision: **copies go only to a confirmed address.** Turning the switch on mails a link
+`<public_url>/settings/notifications?confirm-mail=<token>`; the page posts the token
+(`POST /api/me/notification-mail/confirm`) and the server stores `users.notification_mail_confirmed_email`.
+Copies are sent only while it equals `users.email`, so a future email change ends them by itself. The
+token is 32 random bytes, only its hash stored with user and address in `notification_mail_confirmations`
+(one row per user, a new one replaces the old, valid 24 hours, the shape of `password_resets`). **Their own
+cap: 3 confirmation mails per user and day** (in memory, beside `mailLimit`, `ratelimit.go`), on top of the
+50 per hour, so the switch cannot be used to mail an address repeatedly. An address that an OIDC login
+verified is not treated as confirmed in the first version (open question 3).
+
+**Opt-in, and who may change it.** Off by default, per user. Columns of `users`, read and written through
+`GET/PATCH /api/me/notification-settings` (the `fields()` pattern, `pkg/api/notifications.go`):
+`mail_notifications` (master), `mail_mentions`, `mail_added`, `mail_due_soon`, `mail_card_updates` (on, so
+the master gives a useful set), `mail_digest_minutes` (5, 10, 30 or 60; default 10) and the read-only
+`mail_confirmed`. Mail has its own kind switches (unlike push) because mail is the weaker channel and
+people want fewer kinds there. **Chat messages are never mailed** (a mention in chat is a `mention` and
+is). **The `mail_*` fields are session only**: the route itself stays open to tokens (they use it for the
+watch settings), but the handler refuses with `errTokenNotAllowed` (checking
+`authOf(r.Context()).usesToken()`) any patch that turns `mail_notifications` on or changes the other
+`mail_*` fields; **a token may still turn copies off**. The master cannot be turned on while the address
+is unconfirmed: the request sends the confirmation and answers `409 {confirmation_sent: true}`.
+
+**A delay and batching, never "right now".**
+- A job (`pkg/api/mail_digests.go`, in the jobs registry) runs every minute. A user is due when they have
+  the master on and a confirmed address, **their oldest pending row is at least `mail_digest_minutes` old,
+  and their last digest was at least that long ago** (`users.notification_mail_last_at`). A pending row is
+  unread, not yet handled (`mailed_at IS NULL`), of an enabled reason, created after the switch was turned
+  on (`users.notification_mail_since`, so turning it on does not mail 90 days of backlog and not older than
+  7 days either), and readable (`canReadSQL`, applied **per row**). When a user is due, **the mail holds
+  all their pending rows, the younger ones too** (up to 20 entries, the rest as "and 7 more"), so the next
+  digest cannot start before the delay has passed again. A notification read in the bell, on the page or by
+  reading the chat before the delay is over is not pending: **nothing is sent for what the user already
+  saw**, the main reason for the delay.
+- **The scan stays cheap.** Pending rows are found through the partial index on `(user_id, id) WHERE
+  mailed_at IS NULL AND read_at IS NULL` and the 7-day bound. A row that fails `canReadSQL` or whose
+  reason is off is simply not pending; rows that failed `canReadSQL` are set `mailed_at` (handled, nothing
+  sent) in the same run so they are not tested again every minute, and the bound ends the rest. Such a row
+  is **never mailed later, even if the access comes back** (deliberately conservative: it was not readable
+  when its turn came).
+- After the SMTP server accepted the mail the rows get `mailed_at = now()` and `notification_mail_last_at`
+  is set (new nullable columns). The send holds no transaction (as with every mail: "Sending goes through
+  ... after the database transaction is done"). The job is one goroutine, so two runs never overlap.
+- **Failures.** Only a **permanent `5xx` for the recipient** (the `RCPT TO` reply, as a typed error from
+  `pkg/mail`) counts: after 3 such runs for one user the rows are given up on (`mailed_at` set, outcome
+  `dropped`) and `mail_notifications` is switched off, and the settings page says why. A transient failure
+  (a timeout, `4xx`, a connection error) counts for nothing: the next run tries again, the rows stay pending
+  until the 7-day bound, and the failure is a `failed` log row and a warning.
+- **Cap.** At most 24 digests per user per 24 hours, counted from the `mail` `sent` rows of
+  `notification_deliveries`, which has an index on `(user_id, channel, created_at)` for it. The delay
+  already spaces digests, but at 5 minutes that would be 288 a day; at the cap the rows wait (they stay
+  pending) until a digest slips out of the 24 hours. Separate from the 50 per hour budget, which is for
+  mails a user asks for at that moment.
+- No "immediate" option: instant is what push is for; the mail copy is for people who are away.
+
+**What the mail looks like.** `notificationDigest` in `mails.go`, text and HTML from the one layout,
+subject "3 new notifications in Lanes" (for one: "Anna commented on Release plan"). The body lists the
+entries as sentences (the wording of `describe.ts` / `notification_text.go`), grouped by board, each with a
+link `<public_url>/b/<board>?card=<id>` built from ids, then the "Open Lanes" button and small print giving
+the reason ("You get this because mail copies are on in your notification settings") and the unsubscribe
+line. Same rules as other mails: no remote images, the inline logo, escaped text. It shows what the bell
+shows (titles, 140-character excerpts), built from the same loaded entries.
+- **Headers.** `mail.Message` gets `Headers map[string]string`, an allowlist (`Reply-To`,
+  `List-Unsubscribe`, `List-Unsubscribe-Post`, `Auto-Submitted: auto-generated`, `Precedence: bulk`).
+  **`Send` refuses CR or LF in any header name or value** (an error, never stripped silently). That is
+  stricter than the sender name, which is stripped when the message is rendered (`stripLineBreaks`,
+  `pkg/mail/mail.go`) after the settings refused line breaks when it was saved (`mailPatch.validate`,
+  `pkg/api/mail.go`). `From` is the configured sender. **No `Reply-To`** unless the admin sets
+  `smtp_reply_to` (optional): nobody reads a reply to a notification.
+- **Unsubscribe.** A footer link and `List-Unsubscribe: <https://.../api/notification-mail/unsubscribe?token=..>`
+  with `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058; Gmail and others need it for their
+  own button). The token is `base64url(version || user_id || HMAC-SHA256(mail_link_key, version ||
+  "unsubscribe" || user_id || address))`, **version byte `0x01`**, so the format can change without
+  breaking mailed links; `mail_link_key` is created like the VAPID keys (direct `server_settings` rows, not
+  in `settingDefs`). Not stored, no login, and it **cannot be forged or used for another user or address**.
+  - **The route cannot use `serve`.** `Server.serve` (`pkg/api/api.go`) refuses every mutating request
+    without `X-Requested-With` when the caller is not using a token, and a mail client's one-click `POST`
+    sends neither that header nor a cookie. So the unsubscribe routes are registered by a new
+    `routeLinkToken` next to `routeOpen`. `wrap` calls `serve`, and brings no limiter of its own, so
+    `routeLinkToken` has **its own wrapper**: the body limit and read timeout, `withRequestLog`, the
+    headers and context `serve` sets that still matter (`Cache-Control: private, no-store`,
+    `withClientAddress`, `withAccessLog`), a limiter `unsubscribeByIP` in `api.go` (per client address, like
+    the other unauthenticated limits, see "Abuse limits"), and then the handler directly instead of `serve`:
+    **no authentication, no cookie read, no CSRF header**. The token is the
+    only authority, so a request that also carries a cookie cannot act as that user's session, and the
+    handler never looks at one.
+  - **`POST`** accepts the form body `List-Unsubscribe=One-Click` (and the token in the query string, as the
+    header has it), switches `mail_notifications` off and answers `200`. **`GET`** answers `303` to the app
+    page `/unsubscribe?token=...` (a page of `App.tsx`, also listed in `APP_PAGES` of the worker), whose
+    button `POST`s the token with the usual header; the `GET` itself changes nothing, so a mail scanner that
+    fetches links does not unsubscribe people.
+  - No expiry (a digest must stay unsubscribable); it does only this one thing; no audit entry (the user's
+    own setting). Rotating `mail_link_key` invalidates old links and is not offered in the interface.
+- **Bounces.** Not handled: they reach the sender address and Lanes has no mailbox to read. Only the
+  permanent recipient refusal at send time counts (above). Later bounces (a dead address) are not seen: a
+  limitation.
+- **Sent log.** One `notification_deliveries` row per digest.
+
+**Server settings.** The SMTP keys stay. New ordinary settings (`settingDefs` rows and PATCH fields):
+`smtp_reply_to`, `push_enabled`, `push_extra_hosts` (sudo), `notification_mail_enabled` (admin kill switch
+for digests, on by default while mail is on: an operator with a small SMTP quota can turn them off). The
+keys (`vapid_*`, `mail_link_key`) are not settings. The General tab gets a "Notifications outside the app"
+card: **the push part** (on or off, extra hosts with the warning, reset push keys) **lands with push**
+(commits 3 and 4), the mail part (digests on or off, reply-to) with the digest (commit 10).
+`GET/PATCH /api/admin/settings` carries the four settings and a read-only `vapid_key_id`; changes go to the
+audit log as `setting.changed`.
+
+### 4. Security and privacy
+
+- **What leaves the server.** Push: an encrypted payload (title and 140 characters, or the generic line) to a
+  push service, which sees the metadata. Mail: a digest by SMTP, readable by every hop and kept by mail
+  servers for years. Mail is the weaker channel; an admin who thinks it too much has the kill switch.
+  Neither carries more than the bell shows at that time.
+- **Access is checked at send time**, not when the row was made: both senders run `canReadSQL`
+  (deactivated, lost board or team access, the activity setting, a deleted chat message); the digest per
+  row. A notification about a board the user was removed from 5 minutes after it was recorded is not mailed.
+  A push is checked milliseconds before sending; what a push already showed cannot be recalled, as with
+  desktop notifications.
+- **Who gets nothing:** deactivated users, bots, accounts without a confirmed address (mail), users
+  without a subscription (push).
+- **API tokens and bots cannot plant a receiver.** Push routes and the confirm route are in
+  `isSessionOnly`; the `mail_*` fields refuse tokens (they may turn copies off). A stolen **session** is
+  limited by what ends it: sign out everywhere, a mailed password reset, an admin reset, deactivation and a
+  **password change** all delete the push subscriptions (inside `endUserSessions`, `endAllAccess` and the
+  password change path). The confirmation goes to the address of record, never to one in the request, so a
+  hijacked session cannot redirect copies to its own address; a thief can only switch on mail to the
+  victim's own address (whether turning mail on also needs the sudo session is open question 6).
+- **Abuse.** Per-subscription and per-user limits, the subscription cap, the allowlist and guarded dialer
+  (the sender is no request relay), body caps, client address limits on the unauthenticated routes, the
+  3-a-day cap on confirmation mails.
+- **Logging.** Never endpoints, keys, addresses or payload text; a failure logs the subscription id, the
+  push service's host and the status.
+- **At rest.** `p256dh` and `auth` let anyone who also has the VAPID key send to that browser; stored as
+  they are (like the SMTP password), gone with the subscription, returned by no route. Tombstones keep only
+  a hash.
+
+### 5. Tests
+
+- **`pkg/webpush`:** the RFC 8291 appendix A vector through the internal `encrypt`, a decrypt round trip,
+  padding lengths, the RFC 8292 JWT (verifies with the public key, refresh margin on a fake clock), a result
+  per status class.
+- **Fake push service** (`pkg/webpush/pushtest`, like `pkg/mail/mailtest`): an `httptest` TLS server that
+  checks the headers, decrypts with the test subscription's key, records messages and answers a scripted
+  status per request (`201`, `429` with `Retry-After`, `500`, `404`, `410`, a redirect). The server takes an
+  option that exempts the fake's address from the allowlist and the address guard (the shape of
+  `AllowForTests` in the link preview), nil in production.
+- **API tests:** endpoint validation (each refused shape, suffix matching on label boundaries, extra hosts
+  rules and sudo), a second user taking an endpoint, the cap, `404` on another's delete, the tombstone
+  (`410` on a `PUT` after a `DELETE`, a new endpoint allowed), no keys in any answer, tokens and bots refused
+  on `/api/me/push*` and on the `mail_*` fields (but allowed to switch copies off), VAPID creation idempotent
+  and absent from `settingDefs` and the audit log, rotation in one transaction (rows, subscriptions, audit),
+  the kind switches mirrored from `policy.ts` (a chat mention, chat messages off), not to the actor, a
+  deactivated user or one who lost access between row and send, `push_show_text` off, `410` removing the
+  row, `429` retried on a fake clock, the rate limit's summary push, the `PUT` racing sign out everywhere
+  and a password change (two interleaved transactions, both orders, nothing survives), the `PUT` on load
+  answering `409` for another user's endpoint, no tombstone for `?self=1`, the sender or the ending of
+  access, a tombstoned old endpoint on `pushsubscriptionchange`, subscriptions deleted by sign out
+  everywhere, admin reset, deactivation, a mailed reset and a password change (the helpers, not the
+  callers), SSRF (redirect not followed, a name resolving to 127.0.0.1 refused at connect).
+- **Mail** (with `mailtest`): confirmation (token once, wrong user, expired, 3 a day), nothing before it,
+  the due rule on a fake clock (oldest row old enough and last digest old enough; younger rows ride along),
+  **nothing when read meanwhile**, no backlog, rows past `canReadSQL` marked handled, one mail for many
+  entries and "and N more", the 24 cap, a refused recipient dropping the rows and switching off after three
+  runs while a timeout does not, unsubscribe (valid, forged, version, another user's, `POST` with the form
+  body and no header or cookie works, a cookie is ignored, `GET` answers `303` and changes nothing),
+  headers present, CR/LF in a header name or value refused, nothing for chat messages, bots, deactivated
+  users, lost access.
+- **Frontend unit tests:** the settings block states (unsupported, iPhone outside the Home Screen,
+  permission denied, subscribed, list and remove, "Turned off from another device"), the notifier staying
+  silent only after the repair `PUT` and a matching `key_id` (and on again for `push_enabled` off, a key
+  reset, `410`, a failed `PUT`), the worker's decision (`only_hidden`, visible and focused clients, WebKit
+  always shows), the text mirror against the Go examples, the `notificationclick` URL check.
+- **E2E (`make e2e`):** headless Chromium cannot receive a real push, so: the block's visibility and the
+  permission-denied path, a `push` event dispatched to the worker on a test page showing a notification with
+  the expected title (click opens the card), the `/unsubscribe` page, and the mail switch's confirmation
+  state. The real path to the push services is a manual checklist after release (Chromium, Firefox, an
+  iPhone with the app on the Home Screen), not a test.
+
+### 6. Docs to update (in the commit that adds the setting)
+
+- `docs/configuration.md`: the variables below; a "Push and mail copies" section (what leaves the server,
+  the allowlist, resetting keys, **egress**: the server needs outbound HTTPS to `fcm.googleapis.com`,
+  `updates.push.services.mozilla.com`, `web.push.apple.com` and `*.notify.windows.com`); a note in "Public
+  URL and HTTPS" that push needs it.
+- Env vars as initial values like `SMTP_*` (`pkg/config/config.go`; stored settings win): `PUSH_ENABLED`
+  (default on when `PUBLIC_URL` is `https://`), `PUSH_EXTRA_HOSTS` (empty), `SMTP_REPLY_TO` (empty),
+  `NOTIFICATION_MAIL_ENABLED` (`true`). The VAPID and link keys have no variable: generated and stored like
+  the Trello token key.
+- `docs/development.md`: nothing unless `make e2e` grows a step.
+- This file: replace the "Not built" bullet and the "Email copies" bullet of "Notifications" with a pointer
+  here, update the metrics paragraph ("Not built yet: ... notifications and mail sent"), the API tables
+  (`/api/me/notification-settings` fields and the new routes), "Browser notifications" (a subscribed browser
+  does not show desktop notifications from its tab) and the session-only list, and turn this section from
+  planned to built as commits land.
+
+### 7. Commits (each passes `make check` alone and can be reverted alone)
+
+1. **`pkg/webpush`**: encryption (with the internal `encrypt`), JWT, sender with typed results, tests with
+   the RFC vectors. No caller.
+2. **Delivery log**: migration `notification_deliveries`, the 90-day cleanup, the counter, the hub callback
+   with nothing registered. Test: an event reaches a registered callback after commit, not after a rollback.
+3. **VAPID keys and the push switch**: key creation (outside `settingDefs`), `GET /api/me/push/config`,
+   `push_enabled`, the admin card's push part, rotation with its audit entry, `PUSH_ENABLED`. Docs.
+4. **Subscriptions**: migrations `push_subscriptions` and `push_endpoint_tombstones`, the routes, endpoint
+   rules and allowlist, `push_extra_hosts` (and its field in the admin card), `isSessionOnly`,
+   `dropPushSubscriptions` in `endUserSessions`, `endAllAccess` and the password change. Tests.
+5. **The sender**: the deliverer, payload and Go wording (`notification_text.go` and its table test), the
+   `isWanted` mirror, `push_show_text`, retries, `410`, rate limit, TTL, urgency, the guarded client,
+   `pushtest`. Tests.
+6. **Service worker and page**: `push`, `notificationclick`, `pushsubscriptionchange`, the identity check,
+   the `only_hidden` rule, the notifier going silent with a subscription, the `PUT` on load and the
+   tombstone message, `key_id` re-subscribe, the settings block with the device list and iOS hint,
+   unsubscribing at logout. Unit tests, e2e, docs.
+7. **`mail.Message` headers**: `Headers` with the allowlist and the CR/LF refusal, the typed recipient
+   error, `smtp_reply_to`. Tests in `pkg/mail` against `mailtest`.
+8. **Address confirmation**: columns, `notification_mail_confirmations`, the mail, its 3-a-day cap, the
+   routes (session only), the `409` flow. Tests.
+9. **The digest**: migration (`mailed_at`, `notification_mail_last_at`, `notification_mail_since`, the
+   `mail_*` columns), the job, the template, `mail_link_key`, `routeLinkToken` and the unsubscribe routes and
+   page, the cap, the failure rule, the log row. Tests.
+10. **Interface and admin card, mail part**: user switches, digests on or off, reply-to, the Overview numbers
+    (when LT-114 lands; else the counter only). Docs, and this section marked built.
+
+Commits 1 to 6 are LT-116 and 7 to 10 LT-115; they share only commit 2, so push can ship first.
+
+### 8. Open questions (default taken; the user may still change them)
+
+1. **Text in push payloads.** Default: the text is in the encrypted payload, with a per-user switch to hide
+   it. The alternative is generic text only. The push service never sees the text either way; the risk is
+   the lock screen.
+2. **Endpoint allowlist.** Default: known services only, extended by `push_extra_hosts` (sudo, validated).
+   The alternative is any public https host, which drops the setting but lets a user point the server at
+   any public address.
+3. **OIDC-verified address as confirmed.** Default: no, the confirmation mail is always sent.
+4. **Delivery queue.** Default: in process, best effort, drops counted (and events lost while the listener
+   reconnects). A table is the alternative if guaranteed delivery matters.
+5. **A password change.** Default: deletes the push subscriptions, leaves mail copies on (they go to the
+   confirmed address of record). The alternative also switches mail off.
+6. **Sudo mode for turning mail copies on.** Default: not required, the session only (the confirmation to
+   the address of record already stops redirection).
+7. **Chat messages by mail.** Default: never (mentions are mailed). By push they follow
+   `browser_chat_messages`, off by default.
+8. **Digest delay.** 5, 10, 30 or 60 minutes, default 10, at most 24 digests a day.
+9. **Reply-To.** Default: none unless `smtp_reply_to` is set.
+10. **Library.** Default: our own `pkg/webpush`. If `webpush-go` is preferred, only commit 1 and the client
+    of commit 5 change.
+11. **Desktop notifier and push meet** (was: heartbeat). Default: once a browser has a push subscription its
+    leader tab stops showing desktop notifications and the worker is the only notifier, skipping when a
+    visible or focused window is there and `only_hidden` is on (always showing on WebKit). Alternative: keep
+    both and silence push with tab heartbeats, which costs a route, a map and timing rules.
+12. **A device removed from another device.** Default: a tombstone (hash of the endpoint, 90 days) makes the
+    page's `PUT` answer `410` so the browser unsubscribes itself. The alternative, no tombstone, lets the
+    device come back at its next page load.
 
 ## Templates
 
