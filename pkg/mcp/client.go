@@ -24,6 +24,8 @@ type Client struct {
 	http  *http.Client
 	base  string
 	token string
+	// getOnly makes call refuse every method but GET, for code that must not write.
+	getOnly bool
 }
 
 // APIError is an error answer of the API; Message is the text the API gave.
@@ -55,6 +57,14 @@ func NewInProcessClient(api http.Handler, token string) *Client {
 		base:  inProcessBase,
 		token: token,
 	}
+}
+
+// readOnly returns a copy of the client that refuses everything but GET. A read token is refused
+// by the API anyway; this makes the mistake fail in the tests of the code that has it.
+func (c *Client) readOnly() *Client {
+	readOnly := *c
+	readOnly.getOnly = true
+	return &readOnly
 }
 
 // maxResponseBytes bounds what one API answer may weigh, whichever transport carries it.
@@ -105,6 +115,9 @@ func (b *boundedRecorder) Write(data []byte) (int, error) {
 // call sends one request. body, when not nil, is sent as JSON; the JSON response is decoded into
 // out when out is not nil.
 func (c *Client) call(ctx context.Context, method, path string, query url.Values, body, out any) error {
+	if c.getOnly && method != http.MethodGet {
+		return fmt.Errorf("a read-only client cannot %s %s", method, path)
+	}
 	var payload io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)

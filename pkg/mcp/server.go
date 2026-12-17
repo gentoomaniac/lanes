@@ -12,20 +12,24 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// ClientSource gives the API client for one tool call: the same one every time for `lanes mcp`,
-// the caller's own token for /mcp.
-type ClientSource func(req *mcp.CallToolRequest) (*Client, error)
+// ClientSource gives the API client for one request of a tool, resource or prompt: the same one
+// every time for `lanes mcp`, the caller's own token for /mcp. extra is nil when the request did
+// not come over HTTP.
+type ClientSource func(extra *mcp.RequestExtra) (*Client, error)
 
 // FixedClient is the ClientSource of a server that acts for a single token.
 func FixedClient(c *Client) ClientSource {
-	return func(*mcp.CallToolRequest) (*Client, error) { return c, nil }
+	return func(*mcp.RequestExtra) (*Client, error) { return c, nil }
 }
 
 // bearerClient is the ClientSource of /mcp: it calls the API with the token the HTTP request
-// of the tool call carried.
+// carried.
 func bearerClient(api http.Handler) ClientSource {
-	return func(req *mcp.CallToolRequest) (*Client, error) {
-		token, ok := bearerToken(req.GetExtra().Header)
+	return func(extra *mcp.RequestExtra) (*Client, error) {
+		if extra == nil {
+			return nil, errors.New("no bearer token")
+		}
+		token, ok := bearerToken(extra.Header)
 		if !ok {
 			return nil, errors.New("no bearer token")
 		}
@@ -63,7 +67,8 @@ func NewServer(clients ClientSource) *mcp.Server {
 }
 
 // addTool registers a tool whose handler gets the API client of the call. A returned error
-// becomes a tool error that carries the API's message.
+// becomes a tool error that carries the API's message. The client of a read-only tool can only
+// GET, so a mistaken write fails in the tests instead of at a user with a read token.
 func addTool[In, Out any](server *mcp.Server, clients ClientSource, name, description string, readOnly bool,
 	run func(ctx context.Context, c *Client, in In) (Out, error),
 ) {
@@ -72,9 +77,12 @@ func addTool[In, Out any](server *mcp.Server, clients ClientSource, name, descri
 		var out Out
 		ctx, cancel := context.WithTimeout(ctx, toolTimeout)
 		defer cancel()
-		c, err := clients(req)
+		c, err := clients(req.GetExtra())
 		if err != nil {
 			return nil, out, err
+		}
+		if readOnly {
+			c = c.readOnly()
 		}
 		out, err = run(ctx, c, in)
 		return nil, out, err
