@@ -163,7 +163,7 @@ func (s *Server) admitToken(w http.ResponseWriter, r *http.Request, auth authRes
 }
 
 // isSessionOnly is true for the routes that need a login session, since a stolen token must not
-// be able to mint new tokens (its own or a bot's), change the password, plant a push receiver for the
+// be able to mint new tokens (its own or a bot's), change the password, plant a push or mail receiver for the
 // account's notifications or act as an instance admin. Admins may
 // use a token for everything else, with their normal rights.
 func isSessionOnly(pattern string) bool {
@@ -172,7 +172,7 @@ func isSessionOnly(pattern string) bool {
 	case "PATCH /api/me", "POST /api/auth/logout", "POST /api/me/sign-out-everywhere":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, "/api/me/identities") || strings.HasPrefix(path, "/api/me/sudo") || strings.HasPrefix(path, "/api/me/push") || strings.HasPrefix(path, "/api/bots") || strings.HasPrefix(path, adminPrefix)
+	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, "/api/me/identities") || strings.HasPrefix(path, "/api/me/sudo") || strings.HasPrefix(path, "/api/me/push") || strings.HasPrefix(path, "/api/me/notification-mail") || strings.HasPrefix(path, "/api/bots") || strings.HasPrefix(path, adminPrefix)
 }
 
 func (s *Server) listAPITokens(w http.ResponseWriter, r *http.Request, me *user) error {

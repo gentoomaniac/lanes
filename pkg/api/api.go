@@ -61,6 +61,8 @@ type Server struct {
 	mailLimit *rateLimiter
 	// signOutMails caps the "signed out everywhere" mails per user, see sign_out_everywhere.go.
 	signOutMails *rateLimiter
+	// mailConfirmations caps the address confirmation mails per user and day, see notification_mail.go.
+	mailConfirmations *rateLimiter
 	// tokenLimit caps the requests of one API token, see api_tokens.go.
 	tokenLimit *rateLimiter
 	// resetByUser and resetByIP cap the "forgot password" requests, see password_reset.go.
@@ -228,6 +230,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		db: pool, cfg: cfg, budgets: opts.Budgets, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(), metrics: newMetrics(cfg), startedAt: time.Now(),
 		mailLimit:                 newRateLimiter(mailsPerUserPerHour, rateWindow),
 		signOutMails:              newRateLimiter(signOutMailsPerUserPerHour, rateWindow),
+		mailConfirmations:         newAccountRateLimiter(mailConfirmationsPerUserPerDay, mailConfirmationWindow),
 		tokenLimit:                newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:               newRateLimiter(resetMailsPerUserPerHour, rateWindow),
 		resetByIP:                 newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
@@ -346,6 +349,7 @@ func (s *Server) registerRoutes() {
 	s.registerRefRoutes()
 	s.registerNotificationRoutes()
 	s.registerPushRoutes()
+	s.registerNotificationMailRoutes()
 	s.registerChatRoutes()
 	s.registerTrelloImportRoutes()
 	s.registerTrelloAccountRoutes()

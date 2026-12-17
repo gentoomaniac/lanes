@@ -243,7 +243,8 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
 | `GET /api/me/push-subscriptions`, `PUT /api/me/push-subscriptions`, `DELETE /api/me/push-subscriptions/{id}` | session only: the caller's devices `[{id, label, created_at, last_success_at}]` (never endpoint or keys) / save or confirm this browser's subscription `{endpoint, keys: {p256dh, auth}, move?, old_endpoint?}` → `{id}` (idempotent; `400` for an endpoint that is not a push service, `409` `push_endpoint_taken` for another account's endpoint unless `move`, `409` `push_device_limit` at 10 devices, `410` `push_device_removed` for an endpoint removed from another device, `409` while push is off) / remove a device (`404` for another's; `?self=1` writes no tombstone), see "Web Push and mail copies" |
 | `GET /api/me/push/config` | session only (not in the OpenAPI document, like all `/api/me/push*` routes): `{enabled, vapid_public_key, key_id}`, the key a browser subscribes with; creates the key pair on first use; `{enabled: false}` while push is off, see "Web Push and mail copies" |
-| `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden, push_show_text}`, see "Browser notifications" and "Web Push and mail copies" |
+| `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden, push_show_text}`, and the mail copy fields `{mail_notifications (off by default), mail_mentions, mail_added, mail_due_soon, mail_card_updates, mail_digest_minutes (5, 10, 30 or 60), mail_confirmed (read only)}`; a token may change the watch and desktop fields and turn copies off, but turning them on or changing another `mail_*` field is session only (`403`), and turning them on with an unconfirmed address changes nothing, mails the confirmation and answers `409 {confirmation_sent: true}`, see "Browser notifications" and "Web Push and mail copies" |
+| `POST /api/me/notification-mail/confirm` | session only (not in the OpenAPI document): `{token}` from the confirmation mail confirms the address for mail copies → `204`; `400` for a token that is wrong, used, expired, another user's or for an address the account no longer has; the page then turns copies on, see "Web Push and mail copies" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
@@ -3184,7 +3185,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
 exists. Every claim about code names the file it was read in.
 
-**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push is complete (LT-116). The mail copies (commits 7 to 10, LT-115): commit 7 (the message headers, the recipient error and `smtp_reply_to`) is built.
+**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push is complete (LT-116). The mail copies (commits 7 to 10, LT-115): commits 7 (the message headers, the recipient error and `smtp_reply_to`) and 8 (the address confirmation) are built.
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3593,7 +3594,7 @@ registers my email first it is not my email"), and no route changes `users.email
 `UPDATE ... email` in `pkg/api` writes the external identity's display copy, `oidc_linking.go`). A copy
 sent to an unconfirmed address would send card titles of an instance to a stranger who was registered under
 the victim's name. Decision: **copies go only to a confirmed address.** Turning the switch on mails a link
-`<public_url>/settings/notifications?confirm-mail=<token>`; the page posts the token
+`<public_url>/settings/preferences?confirm-mail=<token>`; the page posts the token
 (`POST /api/me/notification-mail/confirm`) and the server stores `users.notification_mail_confirmed_email`.
 Copies are sent only while it equals `users.email`, so a future email change ends them by itself. The
 token is 32 random bytes, only its hash stored with user and address in `notification_mail_confirmations`
@@ -3613,6 +3614,21 @@ watch settings), but the handler refuses with `errTokenNotAllowed` (checking
 `authOf(r.Context()).usesToken()`) any patch that turns `mail_notifications` on or changes the other
 `mail_*` fields; **a token may still turn copies off**. The master cannot be turned on while the address
 is unconfirmed: the request sends the confirmation and answers `409 {confirmation_sent: true}`.
+
+As built (commit 8; `pkg/api/notification_mail.go`, migration 00059): the migration holds all the `users`
+columns of the mail switches (`mail_*`, `notification_mail_confirmed_email`, `notification_mail_since`) and
+`notification_mail_confirmations (user_id primary key, token_hash, email, expires_at)`; the columns for the digest
+come with commit 9. `mail_confirmed` is `notification_mail_confirmed_email = email`, computed in the query, so
+it is false the moment the address differs. The `PATCH` that turns copies on needs mail to be set up (`400`
+otherwise, also when the address is confirmed), locks the user row and finds the address unconfirmed in the
+same transaction that would have written, so nothing of that request is stored (the other fields in it too).
+After the rollback the token is stored by a transaction of its own, and then the mail is
+sent to `users.email` of that row (`502` "could not send the confirmation mail" if SMTP fails, the log has the
+error). The limits are `mailConfirmations` (3 a day, `newAccountRateLimiter`, `429`) and `mailLimit` (50 an
+hour). Confirming deletes the token and sets the address in one transaction, so a token for an address that
+has changed meanwhile is spent and refused. `notification_mail_since` is set whenever a patch turns copies on
+from off. The link of the mail leads to `/settings/preferences?confirm-mail=` (where the settings block is; `/settings/notifications` is the list of notifications). A token may send `{"mail_notifications": false}` alone, nothing else with a `mail_` name
+(`validateMail`); bot tokens count as tokens.
 
 **A delay and batching, never "right now".**
 - A job (`pkg/api/mail_digests.go`, in the jobs registry) runs every minute. A user is due when they have

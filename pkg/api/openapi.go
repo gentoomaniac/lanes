@@ -63,9 +63,12 @@ const browserPrefix = "/api/auth/oidc/"
 // pushPrefix holds the routes of the push subscriptions, which only the page and its service worker call.
 const pushPrefix = "/api/me/push"
 
+// notificationMailPrefix holds the route that confirms the address for mail copies, which only the page calls.
+const notificationMailPrefix = "/api/me/notification-mail"
+
 // isDocumented is false for the routes openapi.json leaves out.
 func isDocumented(pattern string) bool {
-	return !strings.Contains(pattern, " "+adminPrefix) && !strings.Contains(pattern, " "+browserPrefix) && !strings.Contains(pattern, " "+pushPrefix)
+	return !strings.Contains(pattern, " "+adminPrefix) && !strings.Contains(pattern, " "+browserPrefix) && !strings.Contains(pattern, " "+pushPrefix) && !strings.Contains(pattern, " "+notificationMailPrefix)
 }
 
 // schemaBuilder turns Go types into JSON schemas; named structs become components.
