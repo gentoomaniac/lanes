@@ -32,6 +32,7 @@ const (
 	// oidcRequestsPerAddressPerHour caps starts and callbacks together; a login is two requests.
 	oidcRequestsPerAddressPerHour = 60
 	oidcDiscoveryTTL              = time.Hour
+	oidcDiscoveryFailureTTL       = 30 * time.Second
 	oidcHTTPTimeout               = 10 * time.Second
 	maxNextPathBytes              = 512
 	// oidcMaxAuthAge is how old the sign-in at the provider may be to count as confirming the
@@ -76,15 +77,23 @@ func (s *Server) registerOIDCRoutes() {
 }
 
 // oidcDiscovery caches the discovery documents and keys of the issuers in use: the generic
-// provider's and Google's.
+// provider's and Google's. Each issuer has a lock of its own, so a provider that is slow or down
+// holds up only its own logins.
 type oidcDiscovery struct {
+	// mu guards the map only and is never held while a document is fetched.
 	mu       sync.Mutex
-	byIssuer map[string]discoveredProvider
+	byIssuer map[string]*issuerDiscovery
 }
 
-type discoveredProvider struct {
+// issuerDiscovery is the cached answer for one issuer; its mutex is held during the fetch.
+type issuerDiscovery struct {
+	mu        sync.Mutex
 	provider  *oidc.Provider
 	fetchedAt time.Time
+	// failure is the last failed fetch, kept for oidcDiscoveryFailureTTL so that a provider that
+	// is down is not asked again by every request.
+	failure  error
+	failedAt time.Time
 }
 
 func oidcContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -92,23 +101,39 @@ func oidcContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return oidc.ClientContext(ctx, &http.Client{Timeout: oidcHTTPTimeout}), cancel
 }
 
-// get returns the provider of the issuer, reading its .well-known document at most once an hour.
+// get returns the provider of the issuer, reading its .well-known document at most once an hour,
+// or once in oidcDiscoveryFailureTTL while the provider does not answer.
 func (d *oidcDiscovery) get(ctx context.Context, issuer string) (*oidc.Provider, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if cached, ok := d.byIssuer[issuer]; ok && time.Since(cached.fetchedAt) < oidcDiscoveryTTL {
-		return cached.provider, nil
+	if d.byIssuer == nil {
+		d.byIssuer = map[string]*issuerDiscovery{}
 	}
-	ctx, cancel := oidcContext(ctx)
+	entry := d.byIssuer[issuer]
+	if entry == nil {
+		entry = &issuerDiscovery{}
+		d.byIssuer[issuer] = entry
+	}
+	d.mu.Unlock()
+
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.provider != nil && time.Since(entry.fetchedAt) < oidcDiscoveryTTL {
+		return entry.provider, nil
+	}
+	if entry.failure != nil && time.Since(entry.failedAt) < oidcDiscoveryFailureTTL {
+		return nil, entry.failure
+	}
+	fetchCtx, cancel := oidcContext(ctx)
 	defer cancel()
-	provider, err := oidc.NewProvider(ctx, issuer)
+	provider, err := oidc.NewProvider(fetchCtx, issuer)
 	if err != nil {
+		// A caller that gave up says nothing about the provider.
+		if ctx.Err() == nil {
+			entry.failure, entry.failedAt = err, time.Now()
+		}
 		return nil, err
 	}
-	if d.byIssuer == nil {
-		d.byIssuer = map[string]discoveredProvider{}
-	}
-	d.byIssuer[issuer] = discoveredProvider{provider: provider, fetchedAt: time.Now()}
+	entry.provider, entry.fetchedAt, entry.failure = provider, time.Now(), nil
 	return provider, nil
 }
 
