@@ -9,8 +9,6 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    cards mirror as issues in one repo, added to a GitHub Project (v2), push only. Plan: "GitHub
    Projects sync (planned)" in docs/design.md. Step 0 is a spike against GitHub with the user's
    token and a scratch repo and project (a user task on the board); building waits for it.
-2. **Personal inbox** (LT-23): a private place for quick ideas and links as cards, moved onto a
-   board later. Questions with defaults on the card; plan after the answers or defaults.
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
