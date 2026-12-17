@@ -23,7 +23,7 @@ const CACHED_AT_HEADER = "X-Lanes-Cached-At";
 const SIZE_HEADER = "X-Lanes-Size";
 
 // The pages of the app (App.tsx); other navigations are not ours.
-const APP_PAGES = /^\/(login|register|forgot-password|reset-password|admin|cards|settings(\/.*)?|b\/.*|t\/.*|import\/.*)?$/;
+const APP_PAGES = /^\/(login|register|forgot-password|reset-password|admin|cards|inbox(\/.*)?|settings(\/.*)?|b\/.*|t\/.*|import\/.*)?$/;
 // An allowlist: everything else of /api/ (login, tokens, admin, import, chat, search, event
 // streams) is never kept. Attachments are kept only when they turn out to be pictures.
 const JSON_READS = [

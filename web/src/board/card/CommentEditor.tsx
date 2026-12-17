@@ -22,11 +22,11 @@ interface CommentEditorProps {
 /** The edit box of one comment. It is mounted per comment, so its text and uploads never leak into another edit. */
 export function CommentEditor({ item, cardId, onSaved, onCancel, removeFile, onFileRemoved }: CommentEditorProps) {
   const attempt = useAttempt();
-  const { view } = useBoard();
+  const { kind, view } = useBoard();
   const [editRefs] = useState(() => new EditRefs());
   const [body, setBody] = useState(() => editRefs.load(item.body ?? "", item.refs ?? {}));
   const { uploads, drafts, draftIds, forget } = useCommentDrafts(cardId, setBody);
-  const tokens = useCardTokenPicker(setBody, view.board.id, editRefs);
+  const tokens = useCardTokenPicker(setBody, kind === "inbox" ? "" : view.board.id, editRefs);
 
   const save = uploads.afterUploads(() => {
     if (!body.trim()) return;

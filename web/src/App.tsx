@@ -5,6 +5,7 @@ import { ChatDock } from "./chat/ChatDock";
 import { OidcNotice } from "./components/OidcNotice";
 import { TopBar } from "./components/TopBar";
 import { BoardEntry, CardEntry, CardNumberEntry } from "./board/RefRoutes";
+import { CardModal } from "./board/card/CardModal";
 import { BoardSettingsPage } from "./board/BoardSettingsPage";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
@@ -16,6 +17,7 @@ import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordReset";
 import { GeneralTab } from "./pages/GeneralTab";
 import { HomePage } from "./pages/HomePage";
 import { ImportTrelloPage } from "./pages/ImportTrelloPage";
+import { InboxPage } from "./pages/InboxPage";
 import { LinkTypesTab } from "./pages/LinkTypesTab";
 import { MailSettings } from "./pages/MailSettings";
 import { OidcSettings } from "./pages/OidcSettings";
@@ -92,6 +94,9 @@ export function App() {
           <Route element={<RequireLogin />}>
             <Route path="/" element={<HomePage />} />
             <Route path="/cards" element={<CardsPage />} />
+            <Route path="/inbox" element={<InboxPage />}>
+              <Route path="c/:cardId" element={<CardModal />} />
+            </Route>
             <Route path="/t/:teamId" element={<TeamRedirect />} />
             <Route path="/settings" element={<SettingsLayout />}>
               <Route index element={<Navigate to="profile" replace />} />

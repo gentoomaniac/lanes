@@ -37,6 +37,8 @@ export interface User {
   created_at: string;
   /** Set until the user replaces a password an admin chose; the server blocks everything else. */
   must_change_password: boolean;
+  /** How many open cards the personal inbox holds, for the badge of its link; only `GET /api/me` has it, the inbox page keeps it current. */
+  inbox_count?: number;
 }
 
 /** What `GET /api/me` returns: the user with their storage usage. */
@@ -414,6 +416,8 @@ export type CardTokenRefs = Record<string, CardTokenRef | null>;
 
 export interface CardDetail extends CardSummary {
   board_id: string;
+  /** "inbox" for a card of the personal inbox, which has no labels, members, links or reactions. */
+  board_kind: "board" | "inbox";
   description: string;
   /** Of the tokens in the description. */
   refs: CardTokenRefs;
@@ -841,4 +845,17 @@ export interface CleanupSummary {
 /** One batch of the cleanup: what it deleted, and how many files are still to go. */
 export interface CleanupResult extends CleanupSummary {
   remaining: number;
+}
+
+/** A card of the inbox listing: the summary and the beginning of its description. */
+export interface InboxCard extends CardSummary {
+  description_excerpt: string;
+}
+
+/** What `GET /api/inbox` answers; the ids are null until the first card was added. */
+export interface InboxView {
+  board_id: string | null;
+  list_id: string | null;
+  cards: InboxCard[];
+  archived_count: number;
 }

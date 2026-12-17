@@ -11,6 +11,12 @@ export type BoardPatch = Partial<Pick<Board, "title" | "background" | "color_the
 };
 
 export interface BoardContextValue {
+  /**
+   * "inbox" for the personal inbox, whose page provides the same context to the card dialog: its
+   * cards have no labels, members, links, reactions or watching, and no board to go back to
+   * (see "Personal inbox" in docs/design.md). The parts of the dialog that call those routes read this.
+   */
+  kind: "board" | "inbox";
   view: BoardView;
   /** Owners and editors may change lists and cards; viewers, readers and logged-out visitors may not. */
   canEdit: boolean;
@@ -32,6 +38,8 @@ export interface BoardContextValue {
   archiveChanged: () => void;
   /** Calls listener with every live event (and resyncs) until the returned function is called. */
   subscribe: (listener: (event: BoardEvent) => void) => () => void;
+  /** The inbox page offers the card dialog a way to move the card to a board; a board has none. */
+  moveToBoard?: (card: { id: string; title: string }) => void;
 }
 
 export const BoardContext = createContext<BoardContextValue | null>(null);

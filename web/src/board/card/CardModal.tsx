@@ -39,7 +39,8 @@ export function CardModal() {
   const { boardId, cardId } = useParams();
   const navigate = useNavigate();
   const board = useBoard();
-  const { view, canEdit: canEditBoard, setView, reload, showError, subscribe, archiveChanged } = board;
+  const { kind, view, canEdit: canEditBoard, setView, reload, showError, subscribe, archiveChanged, moveToBoard } = board;
+  const isInbox = kind === "inbox";
   const attempt = useAttempt();
   const confirm = useConfirm();
   const [card, setCard] = useState<CardDetail | null>(null);
@@ -52,8 +53,8 @@ export function CardModal() {
   const { uploads, uploadFiles, uploadFile } = useAttachmentUploads(card, (update) => setCard((current) => current && update(current)));
 
   const { search } = useLocation();
-  // Keeps the filter in the URL query when the dialog closes.
-  const close = useCallback(() => navigate({ pathname: `/b/${boardId}`, search }), [navigate, boardId, search]);
+  // Keeps the filter in the URL query when the dialog closes; a card of the inbox goes back to the inbox page.
+  const close = useCallback(() => navigate({ pathname: isInbox ? "/inbox" : `/b/${boardId}`, search }), [navigate, isInbox, boardId, search]);
 
   useEffect(() => {
     setCard(null);
@@ -202,15 +203,31 @@ export function CardModal() {
             </h2>
             <div className="card-location">
               <span className="hint">
-                {view.board.title} · <strong>{list?.title}</strong>
+                {isInbox ? (
+                  <strong>Inbox</strong>
+                ) : (
+                  <>
+                    {view.board.title} · <strong>{list?.title}</strong>
+                  </>
+                )}
               </span>
+              {/* An inbox card has no number: it gets one on the board it moves to. */}
+              {!isInbox && (
+                <>
+                  <span className="card-ref" title="The card's number on this board">
+                    {card.ref}
+                  </span>
+                  <CopyButton text={card.ref} label={`Copy ${card.ref}`} />
+                </>
+              )}
               {/* The link keeps the id route, which also opens for readers who are no members. */}
-              <span className="card-ref" title="The card's number on this board">
-                {card.ref}
-              </span>
-              <CopyButton text={card.ref} label={`Copy ${card.ref}`} />
-              <CopyButton text={`${window.location.origin}/b/${card.board_id}/c/${card.id}`} label="Copy link" />
-              {canEdit && (
+              <CopyButton text={`${window.location.origin}${isInbox ? "/inbox" : `/b/${card.board_id}`}/c/${card.id}`} label="Copy link" />
+              {isInbox && canEdit && moveToBoard && (
+                <button className="button" onClick={() => moveToBoard(card)}>
+                  <Icon name="move" size={14} /> Move to board…
+                </button>
+              )}
+              {!isInbox && canEdit && (
                 <Popover button={<><Icon name="move" size={14} /> Move</>} buttonClassName="button" title="Move to list">
                   {(closePopover) => (
                     <div className="menu">
@@ -254,13 +271,15 @@ export function CardModal() {
           <div className="card-main">
             <CardMeta card={card} patchCard={patchCard} />
 
-            <ReactionBar
-              path={`/cards/${card.id}`}
-              reactions={card.reactions}
-              canReact={canEdit}
-              onChange={(reactions) => setLoadedCard((current) => ({ ...current, reactions }))}
-              markRequest={beginCardRequest.mark}
-            />
+            {!isInbox && (
+              <ReactionBar
+                path={`/cards/${card.id}`}
+                reactions={card.reactions}
+                canReact={canEdit}
+                onChange={(reactions) => setLoadedCard((current) => ({ ...current, reactions }))}
+                markRequest={beginCardRequest.mark}
+              />
+            )}
 
             <Section icon="description" title="Description">
               <CardDescription
@@ -298,7 +317,7 @@ export function CardModal() {
 
             <CardChecklists card={card} setCard={setLoadedCard} />
 
-            <CardLinks card={card} />
+            {!isInbox && <CardLinks card={card} />}
 
             <Section icon="comment" title="Activity">
               <CardActivity card={card} setCard={setLoadedCard} />

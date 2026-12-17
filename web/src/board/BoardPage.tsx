@@ -184,6 +184,7 @@ export function BoardPage() {
   const context = useMemo<BoardContextValue | null>(() => {
     if (!view) return null;
     return {
+      kind: "board",
       view,
       // Offline the board is read-only for everyone: what the user sees is a saved copy.
       canEdit: !isOffline && (view.my_role === "editor" || view.my_role === "owner"),
