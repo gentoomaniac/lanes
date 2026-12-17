@@ -5001,6 +5001,414 @@ disconnect cleans the rows.
 17. **Old notes.** TASKS.md still says "same sync engine as linked Trello boards"; the Trello idea was
     dropped, so that no longer applies. The coordinator owns TASKS.md.
 
+## Personal inbox (planned)
+
+Decided by the user on LT-23 (2026-12-17); this is the plan, nothing is built. The decisions are
+the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
+the user sees, with no members, that cannot be a board shared by mistake; **(3)** capture by a
+quick-add field on the page and by an MCP tool `add_to_inbox` with its API route, no mail capture;
+**(4)** "Move to board…": the user picks a board and a list where they are editor; the card keeps
+its description, checklists, attachments and comments and gets the card number of that board;
+labels and members do not carry over; **(5)** a pasted URL becomes the title, with no fetching on
+the server; **(6)** inbox cards count against the per-user storage and the card budgets like any
+card. Critical path (access): Sol review on top of the Sonnet one.
+
+### Where inbox cards live
+
+| | (a) a hidden board of `kind = 'inbox'` | (b) cards with a nullable `board_id` and an `owner_id` | (c) a separate `inbox_cards` table with its own checklists, comments and files |
+|---|---|---|---|
+| Reuse | cards, lists, checklists, comments, attachments, the card dialog, activity, events and the file quota work as they are | every card query, `requireRoleFor` (it finds the board of a card), `attachments.board_id NOT NULL`, `activity`, the `(board_id, number)` key and the 38 call sites of `requireRoleFor` change | none: a second copy of cards, checklists, comments and attachments, and of the card dialog's API |
+| Where a mistake leaks | one function and a few queries (below) | every card query: a forgotten `board_id` join is a card without an access check | the copies of every card feature, each with its own check |
+| Move to a board | `cards.board_id`, `list_id`, `number` and `attachments.board_id` change; everything else follows the card id | the same, and more rows | a copy of the rows and the files, then a delete |
+
+**Chosen: (a), with the access function closed for the inbox.** The inbox is a row of `boards`
+that the access function treats as if it did not exist for everybody, its owner included, and a
+second, narrow door that lets the owner (and nobody else) reach its cards. Why this has the
+smallest attack surface:
+
+- `board_access_level(board, user)` (migration 14, the one function that every listing, search,
+  chat, notification, watch, reference, link and event check calls; see "Permissions") gets a
+  first condition: **it answers 0 for a board of kind `inbox`, for every user**. Everything that
+  asks "may this user read this board?" then says no, whether it is a Go check (`boardRoleOf`,
+  `requireBoardRole`, `requireRoleFor`) or SQL (`isMemberOfBoard`, `boardRoleAtLeastSQL`,
+  `canReadSQL`, `channelsSQL`, `activityShownSQL`). A place that was not thought of fails closed:
+  the inbox is missing there, never visible. Excluding the inbox board by `kind` in every query
+  instead (a list of exclusions) would fail open: the owner could share, transfer, copy,
+  template, delete, link, watch or mention their inbox through any route that forgot a filter.
+- All board-level routes (`PATCH`, `DELETE`, members, teams, visibility, transfer, star, labels,
+  lists, background, slugs, copy as a template, automation, archive, board activity, chat) go
+  through `requireBoardRole` or `requireRoleFor` and answer 404 for the inbox without a line of
+  code of their own. So there is nothing to share, make public, transfer or copy.
+- The door is **opt-in per handler**, not a property of the board: a new card feature does not
+  work on inbox cards until somebody names it, which is the safe default (below).
+- The database says the same, so that a bug in Go cannot make an inbox shared: a `CHECK` that an
+  inbox has an owning account, visibility `members`, is no template, has link previews off and
+  `activity_editors = true` (the owner is the only one who sees the card's history, and a
+  `false` would hide it from them);
+  one inbox per account (partial unique index on `owner_user_id WHERE kind = 'inbox'`); a trigger
+  that refuses rows in `board_members` and `board_member_teams` for an inbox and any change of its
+  `kind` (`OLD.kind IS DISTINCT FROM NEW.kind`), `owner_user_id` or `visibility`. A transfer or
+  an admin's join then fails in the database as well. For bots the backstop already exists:
+  `boards_no_bot_owner` (migration 25) refuses a bot as `owner_user_id`, so no bot can own an
+  inbox even if a route forgot `peopleOnly`.
+
+Rejected: (b) rewrites the foundation of every card query and needs the access rule twice (a card
+of a board, a card of an owner), exactly the second copy of the rule that "One access function"
+exists to prevent. (c) doubles the card feature set. The cost of (a) is one more condition in the
+access function (one primary-key lookup of a row it already reads; to be measured on the board
+list with many boards in the first commit) and the door below.
+
+### The door
+
+- **Data** (migration): `boards.kind text NOT NULL DEFAULT 'board' CHECK (kind IN ('board', 'inbox'))`
+  and the constraints above. `create_board_channel` (migration 3) skips an inbox, so it has no
+  chat channel. An inbox gets no slug (`claim_board_slug` is called by board create only), so
+  its cards have the empty `ref` (`cardRefSQL` already answers `''` without a slug) and show no
+  `#42`. Its title is "Inbox" and is never shown. It has one list, made with it, that cannot be
+  renamed, archived or deleted: the list routes are closed (`kindList`), and quick-add picks the
+  list itself.
+- **SQL**: `board_access_level` answers 0 for an inbox; `inbox_access_level(board, user)` answers
+  3 (editor, not owner) when the board is an inbox owned by the user, else 0 (also for a `NULL`
+  user: logged-out visitors). Least privilege: every owner-only action (visibility, transfer,
+  delete, members) is a board-level route that is closed anyway; an editor can do all that the
+  door's handlers need, and a handler that wrongly asked for `roleOwner` fails instead of
+  working. Because the activity setting is pinned to `true` for editors, `canSeeBoardActivity`
+  answers yes for the owner.
+- **Go**: `boardRoleOf` stays as it is (closed). A new `inboxRoleOf` calls the second function.
+  `requireRoleFor` stays closed too. A new `requireCardRoleFor(kind, id, minRole)` next to it
+  resolves the board like `requireRoleFor` and accepts the larger of the two answers; it
+  records the grant in the access log with a flag, so `recheckAccess` in the transaction asks
+  the same pair (an owner whose access is gone fails there; a deactivated owner or a revoked
+  session or token is caught earlier, by `recheckAuthentication`, as on any board). It is used
+  by exactly the handlers that make sense on a private card. **16 `requireRoleFor` call sites**
+  (counted with `grep requireRoleFor`): `getCard`, `patchCard`, `deleteCard` and `moveCard`
+  (cards.go, 4; the move stays within the board, which is the one list); `listComments`,
+  `createComment`, `patchComment` and `deleteComment` (comments.go, 3 sites); the checklist and
+  item routes (checklists.go, 6); `uploadAttachment` and `downloadAttachment` (attachments.go,
+  2); and `listCardActivity` (card_activity.go, 1). Two more handlers do not use
+  `requireRoleFor` and get the board-level form of the door, like `streamEvents`:
+  `deleteAttachment` (attachments.go reads `a.board_id` and calls `requireBoardRole` with
+  editor) and the event stream. **Each door handler must use the role that
+  `requireCardRoleFor` returned and call no closed check again.** Two places do:
+  `listCardActivity` calls `boardRoleOf` itself (card_activity.go:71) and would get 0, force
+  `onlyComments` and show the owner no history, so it takes the returned role; `loadCardDetail`
+  calls `boardRoleOf` for the card's e-mail blanking (cards.go:385) and gets 0 for the inbox,
+  which only hides member e-mails: harmless, an inbox card has no members. **Closed
+  on inbox cards**, because they need other people, boards or labels: card labels and members,
+  card links, reactions, watching, link preview dismissals and images, list automation, and
+  templates (`copyCardTo` only copies within a board). `patchCard` refuses `is_template` on an
+  inbox card (400); the cover, marker, due date, description and archive stay.
+- **Events.** `?board=<id>` of the event stream (`streamEvents`) accepts an inbox board for its
+  owner through the same pair (the `requireBoardRole` before the stream and the per-event
+  `boardRoleOf` become the pair for this one route), so the page updates in several tabs of the
+  owner; every event rechecks, and nobody else can subscribe, so the events of an inbox only
+  ever reach the owner's streams. `notifyLinkTypeChange` sends `board.updated` for every board
+  id including inboxes: an id and a type only, to the owner's own streams only; left as it is.
+- **Bots have no inbox.** Every inbox route is wrapped in `peopleOnly` (`errBotsCannot`, as the
+  routes that make boards). A bot can never be the owner of an inbox, so it never passes the
+  door either. Reason (confused deputy): letting a bot token "add to its owner's inbox" would
+  give an agent, which may be steered by text it reads, a write channel into a private place of
+  a person who gave it only the boards it was added to ("Bots" in "API tokens, bot accounts and
+  MCP"); an injected card is text the owner then reads and may act on. The same holds for a
+  team bot. A **personal API token** of a person is that person's own credential ("the tools act
+  as the owner of the token", docs/mcp.md): `add_to_inbox` with it adds to the token owner's
+  inbox, which is not a borrowed authority. A read-only token may list and read the inbox, a
+  write token may add; there is no new scope.
+
+### Every place that must exclude or allow an inbox
+
+Found by grepping `FROM boards`/`JOIN boards` (60 places outside tests), `board_access_level`,
+`boardRoleAtLeastSQL`, `isMemberOfBoard`, `requireBoardRole` (28 calls) and `requireRoleFor`
+(38 calls) in pkg/api. Each needs a test (below).
+
+**Closed by the access function, no code change** (the inbox is invisible there for everybody):
+`listBoards`, `listArchivedBoards` and the recent boards (boards.go, board_visits.go); search
+(search.go, also its `LT-42` slug match: an inbox has no slug); the workspace cards and the due
+list (workspace_cards.go, MCP `list_due_cards`); `GET /api/refs` and `readableCardRefs`
+(refs.go: `#card:<id>` of an inbox card shows "#hidden card" to everybody); card links
+(links.go: the inbox card is a hidden card); chat channels (`channelsSQL`; the inbox has none);
+notifications and their fan-out (`canReadSQL`: a mention of another person in an inbox comment
+creates no notification, so no excerpt leaves); watches (watches.go); "my activity"
+(my_feeds.go); reactions; list automation (`list_automation*.go`); background photos; the
+Trello account import targets (trello_boards.go); the batch access check (board_access.go); and
+the avatar lookup (avatars.go: an inbox has no member but its owner).
+
+**Changed** (places that do not ask the access function, or that must let the owner in):
+- `admin_boards.go`: `adminBoardSelect` (the list, `loadAdminBoard`, and so the patch, delete and
+  join routes, which all load through it) gets `b.kind = 'board'`: an admin never sees, joins,
+  transfers or deletes an inbox (the join would be refused by the trigger as well).
+- `metrics.go` (board count) counts `kind = 'board'`; so does the overview's board count.
+- `create_board_channel` (migration), as above.
+- The 16 `requireRoleFor` sites of the door, `deleteAttachment` and `streamEvents` (events_stream.go).
+- `my_files.go`: an inbox file has no readable place for anybody, so it is listed as a file in a
+  place the user cannot open, deletable by its uploader; the last commit teaches the files page
+  "In your inbox".
+
+**Reviewed, no change** (they read `boards` for something an inbox never has): `teams.go` and
+`board_members.go` (team owner and team shares), `board_ownership.go` (reached only through
+closed routes and the admin routes above; the constraint and the trigger are the backstop),
+`link_previews*.go` (an inbox has previews off by the `CHECK`, so the worker never fetches for
+it), `notification_jobs.go` (due reminders go to card members and an inbox card has none),
+`background_photos.go` (an inbox keeps the default background), `templates.go` (`is_template`
+is false), `tx_plan.go` (locks any board row), `events.go:notifyTeamBoards` (team boards).
+
+### Capture
+
+- **`GET /api/inbox`** (people; login or a token with read scope): `{board_id, list_id, cards: [cardSummary],
+  archived_count}`: the open cards in position order, built with `queryCards`. An account without
+  an inbox gets an empty answer (`board_id` and `list_id` null) and nothing is created: a read
+  does not write. The page learns the board id for the event stream from the first add.
+- **`POST /api/inbox/cards`** `{title, description?, placement?: top|bottom}` (write scope; 201 with
+  the card detail, as `POST /api/lists/{id}/cards`). It makes the inbox on first use (below),
+  then takes the card number of the inbox, the next position (default: the top, because the
+  newest thing comes first in an inbox; `placement` is the field list automation uses) and
+  records `card_created`. The limits are the card's own: title 512 characters (`checkTitle`),
+  description 65,536, 5,000 open cards (`requireRoomForOpenCard` on the inbox board). It is
+  another insert path next to `createCard` and `copyCardTo`; it and the move below are added to
+  `card_arrival_guard_internal_test.go` with the note that an inbox has no list automation, so
+  nothing triggers on the insert.
+- **A pasted URL is the title**, on the page and in the tool: whatever is sent as the title is
+  stored as it is; the server never fetches it (no preview, no title lookup; the inbox has link
+  previews off). A title longer than 512 characters is `400`, as everywhere (a longer URL is
+  rare; the page keeps it in the description instead, see the UI).
+- **Making the inbox**: `ensureInbox(userID)`: `INSERT INTO boards (kind, title, owner_user_id,
+  created_by, visibility, link_previews_enabled) ... ON CONFLICT (owner_user_id) WHERE kind = 'inbox'
+  DO NOTHING`, then the list, in a short transaction of its own that holds the user `FOR SHARE`
+  (the plan's actor lock) before the board insert (lock order users, then boards); a concurrent
+  second request finds the row. The card transaction then runs as every card change, with the
+  inbox board in its plan (`txPlan.Boards`), so one person's adds take turns on their own row and
+  nobody else's. No migration backfill and no change to the sign-up, OIDC, admin-create and
+  import paths: an inbox exists once it is used.
+- **MCP** (`pkg/mcp`, thin wrappers over the routes, as the other tools): `add_to_inbox` (`title`,
+  optional `description`; returns the card id, which `get_card`, `update_card` and `add_comment`
+  accept like any card id, through the door; but see commit 5 for what `get_card` and
+  `update_card` must skip or refuse), `list_inbox` (read-only; id, title, due date and
+  the first characters of the description, paged) and, in the last commit and droppable,
+  `move_from_inbox` (card, board and list by id or title through `resolveBoard`; write).
+  `search_cards`, `list_due_cards`, `get_board` and `list_boards` never show the inbox (closed).
+  docs/mcp.md: the table gets the rows, and "Moving cards between boards is not offered, because
+  the API does not" says that only the inbox moves out. The server instructions name the inbox
+  once.
+- No capture by mail, no browser extension or share target (a later idea; the API route is what
+  they would call).
+
+### Moving a card out of the inbox
+
+`POST /api/inbox/cards/{id}/move` `{list_id, placement?: top|bottom}` (write scope, people only).
+The only way a card changes boards: `POST /api/cards/{id}/move` still demands a list of the same
+board. "Cards do not move between boards" in "Card numbers and board slugs" gains the inbox as
+its one exception.
+
+- **Rights.** The caller passes the door for the card (inbox owner) and
+  `requireRoleFor(kindList, list_id, roleEditor)` for the target list, which fails for the list
+  of an inbox (closed) and for boards where the caller is viewer or less (`404`/`403` as
+  `createCard`). The target list may not be archived (400); the target board must have room for
+  an open card (`requireRoomForOpenCard`, 400). Both grants are in the access log, so
+  `recheckAccess` repeats them after the locks: an owner removed from the target meanwhile fails.
+- **Locks.** The plan holds the inbox board and the target board `FOR UPDATE`, which
+  `acquirePlan` takes in id order whichever way round they are; users first (the actor, and the
+  people of the target list's automation from `automationPlan`), then boards: the global order
+  of "Board ownership and access". The board of a list is found by a read without locks, so the
+  plan is made with `inTxReplanned` (`txPlan.readBoards`): under the locks the callback checks
+  with `requireSameIDs` that the card is still in this inbox and the list still on the planned
+  board (a list deleted meanwhile is a stale plan, replanned, then `404`). Two moves of one card
+  take turns on the inbox lock; the second finds the card gone from the inbox (`404`).
+- **Changes in the transaction**, in this order: `takeCardNumber(target)`; the end (or the top)
+  position in the target list; one `UPDATE cards SET board_id, list_id, number, position`;
+  `UPDATE attachments SET board_id = $target WHERE card_id = $card` (**the same rows**: the file
+  key, `uploaded_by`, `size_bytes`, drafts, comment files and the cover reference stay; no file
+  is copied or deleted, since a key is derived from the content and holds no board);
+  `UPDATE activity SET board_id = $target WHERE card_id = $card` (the card's history stays with
+  it, so its feed is whole; the rows hold ids, titles and the owner as actor, and the target's
+  readers see them, which the dialog says; `describeChange.ts` names a list through the
+  board's view and falls back to "another list" for the inbox's list id, and
+  `notifications/describe.ts` is only reached by the one new kind, so old rows need no code); then
+  `recordActivity(card_added_from_inbox)` on the target board, a new kind and a watcher kind, so
+  the target's watchers hear that a card arrived, as for `card_created`; it reads "added this
+  card from their inbox" in `describeChange.ts` and `notifications/describe.ts` and names no
+  inbox but the actor's own; the target list's automation runs as for any arrival
+  (`runListAutomation`, with `takeCopyAllowance` before the transaction, as `moveCard` does: the
+  user chose the list, so its rule is theirs to trigger). Comments, checklists and their items
+  need no change: they hang on the card id. Labels and members are not carried: the card has
+  none (the routes are closed), so nothing is deleted and nothing mapped. The number the card
+  had in the inbox is not reused (the counter only grows).
+- **Storage.** The per-user storage is the sum of `attachments.uploaded_by`, `chat_files` and
+  background photos (`uploadedBytesSQL`), not of boards, so the move changes nobody's usage and
+  needs no `requireStorageFor`. Afterwards the attachments belong to the target board: its
+  editors may delete a file the owner uploaded (as on any shared card), and `my_files` shows the
+  board and card. The attachment budget (100 per card) is per card, so the move does not change it; only
+  the target's 5,000-card budget is checked. The files keep their ids and URLs and are
+  readable after the move by everyone who can read the target board (anyone on a `world`
+  board), exactly as the comments and the history are.
+- **Events** (`notify` in the transaction): `card.deleted` on the inbox board (the owner's other
+  tabs drop it; only they listen) and `card.created` on the target board. After the commit
+  `queueCardPreviews(card)` starts previews for the description if the target has them on (the
+  inbox never had any).
+- **References.** `#card:<id>` tokens in the card's text stay as written and show as hidden cards
+  to those who may not read the target, as always.
+- **An archived card cannot be moved**: `409` "unarchive it first" (default; the target's
+  count of open cards and the arrival rules are about open cards).
+- **Moving into the inbox** has no route.
+
+### Account lifecycle
+
+- **Deactivation** deletes the sessions; the inbox stays untouched and unreachable (no admin
+  route; `adminBoardSelect` excludes it). Reactivation brings it back. The files still count for
+  the user's quota. Bots have none.
+- **Deleting an account** has no route today (accounts are deactivated, bots retired). A future
+  one is covered by `ON DELETE CASCADE` on `owner_user_id`, which removes the inbox, its cards and
+  attachment rows; the files then need `deleteAttachmentRows` and `removeFiles` as
+  `deleteBoardAfter` does (the offline `lanes files` check reports them as orphans otherwise).
+  That belongs to the plan of an account delete, which must list the inbox.
+- **Backup and export**: ordinary rows; there is no separate export.
+- **Offline**: the service worker's allowlist keeps `GET /api/cards/{id}` of an inbox card like
+  any card, under the same rules (only on a device where saving is on, deleted at logout);
+  `GET /api/inbox` is not on the list, so the page itself needs the server. A later step could
+  add it.
+
+### UI
+
+- **Entry.** The app has no sidebar today (the top bar links "Boards" and "Cards", and the
+  settings pages have their own). The entry is a top bar link "Inbox" next to "Cards"
+  (`TopBar.tsx`) and an item of the phone menu, with the number of open cards as a small badge
+  when it is more than zero (`inbox_count` in `GET /api/me`, which the app loads anyway, so
+  the top bar needs no extra fetch; the page's own events refresh it). Bots do not see it. See the open questions.
+- **Page `/inbox`** (`web/src/pages/InboxPage.tsx`, a route inside `RequireLogin` next to
+  `/cards`; `/inbox/c/:cardId` opens the card dialog on top of it like `/b/:id/c/:cardId`). A
+  single column of cards (title, due date, the first line of the description, counts of
+  checklist items and attachments), newest on top, with a text field above: Enter adds the card,
+  which shows at once, and the field stays focused for the next one. A pasted address becomes
+  the title as it is; if it is longer than 512 characters the page keeps it in the description
+  with its host as the title. Each card has "Move to board…" and "Archive"; archived cards are
+  under "Archived" and deleted from there, as for every card. An empty inbox says what it is for.
+  The page follows the inbox board's stream (`liveEvents.followBoard`) and refetches on its
+  events, like the board page.
+- **Card dialog reuse.** `CardModal` reads `useBoard()`, so the inbox page provides a
+  `BoardContext` with the view of one list, no labels, no members, `canEdit` true, `isOwner`
+  false, `canWatch` false and a new flag `kind: "inbox"` (read as `board.kind === "inbox"`). Checked in
+  `web/src/board/card`: `CardModal` and its children call closed routes unconditionally
+  unless told otherwise, so these must read the flag: `CardQuickActions` (members and labels
+  popovers, watch, "Make template"), `CardLinks` (`GET /cards/{id}/links` on mount; not
+  rendered), the card's `ReactionBar` (CardModal) and the one on each comment in
+  `CardActivity` (not rendered), `CardMeta` (labels and members of the view; not rendered) and
+  the close handler of `CardModal`, which navigates to `/b/${boardId}` and must go to `/inbox`.
+  Link previews need no flag (the inbox has them off, so the card has none to dismiss). The description, due date, cover, checklists, attachments, comments and activity
+  are the same components. "Copy link" copies `/inbox/c/<id>`; there is no `LT-42`.
+- **"Move to board…"** opens a dialog with a search over the user's boards where they are editor
+  or owner (from `GET /api/boards`; closed boards and templates left out) and, after a board, a
+  select of its open lists (from `GET /api/boards/{id}`) with "top/bottom". It says what is not
+  carried (labels and members: the card has none) and what changes: the card, **its whole
+  history, its comments (with their @-mentions, whose people were never notified while the card
+  was private) and its files become visible to everyone who can read the target board**, and
+  public on a `world` board. The dialog names the history and the comments so that this is
+  not a surprise. It confirms with a button named after the board, like the visibility
+  dialogs, because it is the step from private to shared. On success it navigates to
+  `/b/<board>/c/<card>`.
+- The "Cards" page is unchanged: it lists cards of boards, not the inbox.
+
+### Tests
+
+Server (`pkg/api`, `make check`), each with a second user, an instance admin, a team member whose
+team the owner left, a bot of the owner and a logged-out visitor:
+- **Isolation, the heart of it** (`inbox_access_test.go`): for an inbox card of A, user B, the
+  admin, a bot of A and a visitor get 404 (401 logged out, as for a missing card) on every route
+  that takes a card, comment, checklist, item, attachment or list id of it (a table built from
+  the registered routes, so a new route fails the test until it is classified), on `GET
+  /api/boards/{inbox}`, its members, activity, chat and event stream; A gets `404` on all
+  board-level routes of their own inbox (patch, delete, members, teams, transfer, star, labels,
+  lists, background, slugs, activity visibility). Direct SQL: an insert into `board_members` or
+  `board_member_teams` for an inbox, and an `UPDATE boards SET owner_user_id | owner_team_id |
+  visibility | kind | is_template` of an inbox, are refused by the database.
+- **Nobody finds it:** the inbox card's title and description are in no search (top bar, board,
+  `include_public`, MCP `search_cards`), not in `GET /api/me/cards`, `list_due_cards`, the
+  calendar, the `#` picker, `GET /api/refs/{ref}` or by number; not in `GET /api/boards` (any
+  filter), the admin boards list and its counts, the overview and the metrics.
+- **No reference, link or mention:** `#card:<id>` of an inbox card in a comment of B, and in A's
+  own board cards, shows "#hidden card"; a card link to or from it is refused; a mention of B in
+  a comment on an inbox card makes no notification, no activity fan-out and no mail; no watch can
+  be set; due reminders send nothing; no stored excerpt of any notification contains inbox text.
+- **Access races:** a request already granted that finds the owner deactivated or the token
+  revoked fails in the transaction (`recheckAccess` with the door); the owner's stream ends at
+  deactivation.
+- **Capture:** quick-add makes the inbox once under concurrent first adds (one board, one list,
+  distinct card numbers); `add_to_inbox` with a person's write token adds, a read token gets 403,
+  a bot's token gets `errBotsCannot` on every inbox route; the URL title is stored untouched and
+  no outgoing request is made (the fake fetcher counts none); the 512 and 5,000 limits; an
+  inbox upload counts in the storage usage and a full quota refuses it.
+- **Move:** card, checklists, comments and attachments arrive on the target with its next number
+  (the counter advances once per card under concurrent moves into one board); the attachment
+  rows have the same ids and keys with `board_id` changed, the file downloads for a member of
+  the target, `storageUsage` of the owner is the same before and after; labels and members are
+  absent; activity rows point at the target and one `card_added_from_inbox` exists; the target
+  list's automation runs; a viewer, no role, an archived list, a full target board, the list of
+  an inbox, a list or board deleted meanwhile and a second move of the same card fail as
+  described and leave the inbox as it was; no deadlock when the owner moves into a board while
+  its owner transfers or deletes it (a lock-order test in the style of `locking_test.go`);
+  `card.deleted` reaches only inbox streams and `card.created` the target's.
+- **Guards:** `access_matrix_test.go` gets the `inbox` owner kind (every relation x endpoint
+  group answers "no access", but for the owner on the door's routes);
+  `card_arrival_guard_internal_test.go` and `notify_guard_internal_test.go` name the new insert
+  and move; a static test that every `requireRoleFor`, `requireCardRoleFor` and `requireBoardRole` call
+  site is in one table of "closed" or "door", and that a door handler contains no other
+  `requireBoardRole` or `boardRoleOf` call (so `listCardActivity` cannot silently get 0 again).
+- **Migration** (`pkg/db`): up, down and up; `board_access_level` of every existing board is
+  unchanged (a matrix against the old function, in the style of migration 14's tests); the
+  `CHECK`s and triggers refuse the shapes above; EXPLAIN of the board list does not regress.
+- **MCP** (`pkg/mcp`): the tools through the stdio and HTTP transports with a person's token;
+  the error for a bot's token.
+- **Web** (`make check`, `web/e2e/steps/inbox.mjs`): add by Enter, paste of a URL, the card dialog
+  without the board-only sections, move to a board and land on its card, two tabs updating each
+  other, a second user who cannot open the address, the badge, the phone menu.
+
+### Commits (each passes `make check` alone and can be reverted alone)
+
+1. Migration 51: `boards.kind`, the constraints and triggers, the closed `board_access_level`,
+   `inbox_access_level`, the channel trigger; the data model and "Permissions" in this
+   document. Tests of the migration and of the unchanged answers for boards. Nothing in Go uses
+   an inbox yet.
+2. The door in Go: `inboxRoleOf`, `requireCardRoleFor`, the access-log flag, the 16 handlers, the
+   event stream, `adminBoardSelect` and the metrics filter, the route-classification test and
+   the isolation test with an inbox made by SQL. Still no way to make one.
+3. `ensureInbox`, `GET /api/inbox`, `POST /api/inbox/cards`, OpenAPI entries, the routes in
+   docs/development.md, tests of capture, limits, quota and bots.
+4. The move out: `POST /api/inbox/cards/{id}/move`, the activity kind with its web strings, the
+   guard tests, the card-numbers sentence in this document, tests of the move and of the lock
+   order.
+5. MCP: `add_to_inbox`, `list_inbox`, docs/mcp.md. `get_card` of an inbox card fails today
+   (pkg/mcp/cards.go reads the board view at :269 and the links at :283, both closed): it skips
+   the board view and the links for an inbox card (it learns that from `GET /api/cards/{id}`
+   having no slug and the inbox's `kind` in the card detail, a new `board_kind` field), with a
+   test in `pkg/mcp`. `update_card` with labels or members on an inbox card (:497) is refused with
+   a clear tool error; the other fields work.
+6. Web: the page, the quick-add, `kind` in the card dialog's context and the components named
+   above, the top bar link and badge (`inbox_count` in `/api/me`), "Move to board…", the e2e
+   step, and `inbox` in `APP_PAGES` of `web/sw.template.js` (the shell may be opened offline).
+7. Last, droppable: MCP `move_from_inbox`; the files page naming "Inbox".
+
+docs/configuration.md needs nothing: there are no settings and no environment variables (the
+limits are the content limits and the storage quota that exist). The README does not change.
+
+### Open questions (default taken)
+
+- **Where is "the sidebar"?** There is none in the app today (top bar and settings pages).
+  Default: a top bar link and a phone menu item "Inbox". Moving it later touches `TopBar.tsx`.
+- **Is the inbox in search and the workspace card list?** Default: no (the inbox page is the
+  place; it is also what keeps the closed access function simple). Opening it for the owner means
+  adding the door to those queries one by one.
+- **New cards on top** (default) or at the bottom like on boards.
+- **Archived inbox cards** are kept (archive, then delete, like every card) and listed on the page
+  under "Archived" through `GET /api/inbox?archived=true`; default yes.
+- **Due reminders** for inbox cards: none by default (reminders go to card members and an inbox
+  card has none). A reminder to the owner is a next step.
+- **MCP `move_from_inbox`**: default yes, as the last, droppable commit; an agent that triages
+  reads text from the web, so some would leave the move to the person.
+- **A token's reach into the inbox**: default the person's own rights (a read token lists, a
+  write token adds). A separate scope or a "no inbox" flag on the token is a next step.
+- **Moving an archived inbox card**: refused, unarchive first (default).
+- **Titles over 512 characters** (long URLs): the page keeps the address in the description; the
+  API and MCP answer 400 like every title.
+- **Referencing inbox cards** from board cards (`#card:`): not possible; it shows "#hidden card".
+
 ## Installable app
 
 Lanes is a progressive web app: Chrome on Android offers "Install app" (or "Add to home screen")
