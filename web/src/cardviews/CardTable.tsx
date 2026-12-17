@@ -50,7 +50,7 @@ export function CardTable({ cards, showBoard, onOpen }: { cards: ViewCard[]; sho
         </thead>
         <tbody>
           {rows.map((card) => (
-            <tr key={card.id} className="card-table-row" onClick={() => onOpen(card)}>
+            <tr key={card.id} className={`card-table-row ${card.isDone ? "card-table-row-done" : ""}`} onClick={() => onOpen(card)}>
               {/* Across boards a bare number says nothing, so the reference is shown. */}
               <td className="card-ref">{showBoard ? card.ref : `#${card.number}`}</td>
               <td className="card-table-title">

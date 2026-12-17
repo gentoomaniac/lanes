@@ -33,6 +33,14 @@ func LowerMaxWorkspaceCards(limit int) (restore func()) {
 	return func() { maxWorkspaceCards = previous }
 }
 
+// LowerWorkspaceQueryTimeout sets the query deadline of the workspace views until the returned
+// function is called. The test using it must not run in parallel with others that use them.
+func LowerWorkspaceQueryTimeout(timeout time.Duration) (restore func()) {
+	previous := workspaceQueryTimeout
+	workspaceQueryTimeout = timeout
+	return func() { workspaceQueryTimeout = previous }
+}
+
 // ReactionGroupsFor is how many groups of reactions of the card or comment (column card_id or
 // comment_id) reactionsOf shows the reader, "" for a visitor who is not logged in.
 func ReactionGroupsFor(ctx context.Context, pool *pgxpool.Pool, column, itemID, readerID string) (int, error) {

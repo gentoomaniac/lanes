@@ -12,6 +12,8 @@ export interface ViewCard {
   ref: string;
   dueAt: string | null;
   dueComplete: boolean;
+  /** Due date completed or in a done list. */
+  isDone: boolean;
   labels: { name: string; color: string }[];
   members: Person[];
   checklistTotal: number;
@@ -34,6 +36,7 @@ export interface WorkspaceCard {
   list_title: string;
   due_at: string | null;
   due_complete: boolean;
+  is_done: boolean;
   updated_at: string;
   checklist_total: number;
   checklist_done: number;
@@ -58,6 +61,7 @@ export function fromWorkspaceCard(card: WorkspaceCard): ViewCard {
     ref: card.ref,
     dueAt: card.due_at,
     dueComplete: card.due_complete,
+    isDone: card.is_done,
     labels: card.labels,
     members: card.members,
     checklistTotal: card.checklist_total,

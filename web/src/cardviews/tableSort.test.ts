@@ -14,6 +14,7 @@ const card = (title: string, fields: Partial<ViewCard> = {}): ViewCard => ({
   ref: "B-1",
   dueAt: null,
   dueComplete: false,
+  isDone: false,
   labels: [],
   members: [],
   checklistTotal: 0,

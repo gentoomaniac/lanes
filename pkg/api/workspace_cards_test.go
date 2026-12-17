@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
 )
@@ -196,4 +197,56 @@ func TestWorkspaceCardsAreCutAtTheLimit(t *testing.T) {
 	if len(listOf(t, page, "cards")) != 0 || page["truncated"] != false {
 		t.Errorf("a query below the limit is not truncated: %v", page)
 	}
+}
+
+func TestWorkspaceCardsHideDoneCardsOnRequest(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	f.addCard(f.todo, "Open")
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+f.addCard(f.todo, "Completed"), obj{"due_at": "2030-01-01T10:00:00Z", "due_complete": true})
+	f.addCard(f.done, "In done list")
+	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.done, obj{"is_done": true})
+
+	// Without the parameter nothing changes for existing clients.
+	if got := workspaceTitles(f.owner, ""); len(got) != 3 {
+		t.Errorf("default %v, want all three cards", got)
+	}
+	if got := workspaceTitles(f.owner, "?done=show"); len(got) != 3 {
+		t.Errorf("done=show %v, want all three cards", got)
+	}
+	if got := workspaceTitles(f.owner, "?done=hide"); !slices.Equal(got, []string{"Open"}) {
+		t.Errorf("done=hide %v, want [Open]", got)
+	}
+	for _, card := range objsOf(t, f.owner.expect(http.StatusOK, "GET", workspaceCardsPath, nil), "cards") {
+		if want := card["title"] != "Open"; card["is_done"] != want {
+			t.Errorf("%v: is_done %v, want %v", card["title"], card["is_done"], want)
+		}
+	}
+	f.owner.expectStatus(http.StatusBadRequest, "GET", workspaceCardsPath+"?done=maybe", nil)
+}
+
+// Not parallel: it lowers the limit of the whole process.
+func TestWorkspaceCardsLimitCountsOnlyMatchingCards(t *testing.T) {
+	defer api.LowerMaxWorkspaceCards(2)()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.done, obj{"is_done": true})
+	f.addCard(f.done, "Done one")
+	f.addCard(f.done, "Done two")
+	f.addCard(f.done, "Done three")
+	f.addCard(f.todo, "Open")
+	page := f.owner.expect(http.StatusOK, "GET", workspaceCardsPath+"?done=hide", nil)
+	if got := len(listOf(t, page, "cards")); got != 1 || page["truncated"] != false {
+		t.Errorf("%d cards, truncated %v; want 1 and false", got, page["truncated"])
+	}
+}
+
+// Not parallel: it lowers the deadline of the whole process.
+func TestWorkspaceCardsAnswerBusyWhenTheQueryIsTooSlow(t *testing.T) {
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	f.addCard(f.todo, "One")
+	defer api.LowerWorkspaceQueryTimeout(time.Nanosecond)()
+	f.owner.expectStatus(http.StatusServiceUnavailable, "GET", workspaceCardsPath, nil)
 }
