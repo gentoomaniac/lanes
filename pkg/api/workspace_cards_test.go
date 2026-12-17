@@ -3,6 +3,7 @@ package api_test
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,4 +250,45 @@ func TestWorkspaceCardsAnswerBusyWhenTheQueryIsTooSlow(t *testing.T) {
 	f.addCard(f.todo, "One")
 	defer api.LowerWorkspaceQueryTimeout(time.Nanosecond)()
 	f.owner.expectStatus(http.StatusServiceUnavailable, "GET", workspaceCardsPath, nil)
+}
+
+func TestWorkspaceCardsFilterByTitle(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	for _, title := range []string{"Fix the Login page", "login again", "100% done", "snake_case", "snakeXcase", "Unrelated"} {
+		f.addCard(f.todo, title)
+	}
+	stranger := e.register("stranger")
+	createCard(stranger, createList(stranger, createBoard(stranger, obj{"title": "Theirs"}), "To do"), "Foreign login")
+
+	titles := func(query string) []string {
+		got := workspaceTitles(f.owner, query)
+		slices.Sort(got)
+		return got
+	}
+	// Anywhere in the title, whatever the case; the text is trimmed.
+	if got := titles("?q=%20LOGIN%20"); !slices.Equal(got, []string{"Fix the Login page", "login again"}) {
+		t.Errorf("q=LOGIN %v", got)
+	}
+	// LIKE wildcards match themselves.
+	if got := titles("?q=%25"); !slices.Equal(got, []string{"100% done"}) {
+		t.Errorf("q=%% %v, want the one card with a percent sign", got)
+	}
+	if got := titles("?q=_"); !slices.Equal(got, []string{"snake_case"}) {
+		t.Errorf("q=_ %v, want only the card with an underscore", got)
+	}
+	// An empty or blank filter is no filter, and it combines with the other ones.
+	if got := titles("?q=%20"); len(got) != 6 {
+		t.Errorf("blank q %v, want all six cards", got)
+	}
+	if got := titles("?q=login&assigned=true"); len(got) != 0 {
+		t.Errorf("q with assigned %v, want none", got)
+	}
+	// It only narrows: the cards of another user's boards stay out of reach.
+	if got := workspaceTitles(stranger, "?q=login"); !slices.Equal(got, []string{"Foreign login"}) {
+		t.Errorf("a stranger found %v, want only the own card", got)
+	}
+	f.owner.expectStatus(http.StatusOK, "GET", workspaceCardsPath+"?q="+strings.Repeat("é", 200), nil)
+	f.owner.expectStatus(http.StatusBadRequest, "GET", workspaceCardsPath+"?q="+strings.Repeat("é", 201), nil)
 }
