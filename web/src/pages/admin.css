@@ -55,6 +55,11 @@
   gap: 12px;
 }
 
+/* One label width, so the Save buttons of the stacked forms line up whatever the label says. */
+.megabytes-form label {
+  flex: 0 1 260px;
+}
+
 .invite-form select {
   font-weight: 400;
   color: var(--text);
