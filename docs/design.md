@@ -3220,6 +3220,10 @@ names the file.
      complete;
   9. archive the card;
   10. set the marker (one emoji), 11. clear the marker.
+- **The dialog loads the rule once**, when it opens. If another editor adds or removes the rule while
+  it is open (the list's `has_automation` flips by a live update), the dialog keeps the user's edits and
+  shows the hint "This list's automation was changed by someone else"; saving then simply replaces the
+  rule (`PUT` is an upsert, the last writer wins, as for other settings).
 - **Marker.** A card has an optional emoji, `cards.marker`. It is set by hand (card dialog, "Marker" quick
   action) or by an automation. It shows in front of the title on the card front, in the card dialog's
   header and in "Linked cards" of the cards linked to it, next to the existing done tick. A ✅ on cards that
