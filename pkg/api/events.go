@@ -39,10 +39,13 @@ const (
 // event tells the viewers of a board that something changed. It carries ids only: clients
 // refetch what they show. It is the payload of pg_notify, which is limited to 8000 bytes.
 type event struct {
-	BoardID string    `json:"board_id"`
+	BoardID string    `json:"board_id,omitempty"`
 	Type    eventType `json:"type"`
 	CardID  string    `json:"card_id,omitempty"`
 	ListID  string    `json:"list_id,omitempty"`
+	// UserID makes the event a hint for the overview streams of that one user (overview.gain), which
+	// has no board.
+	UserID string `json:"user_id,omitempty"`
 	// ClientID is the X-Client-Id of the request that caused the change, so that this tab can
 	// ignore its own events.
 	ClientID string `json:"client_id,omitempty"`
@@ -74,6 +77,40 @@ func clientID(r *http.Request) string {
 	id := r.Header.Get(clientIDHeader)
 	if len(id) > 64 {
 		return ""
+	}
+	return id
+}
+
+// overviewAudience says whom an overview hint is for: the users listed, the members of a team and
+// the users who visited a board. Any part may be empty.
+type overviewAudience struct {
+	UserIDs        []string
+	TeamID         string
+	VisitedBoardID string
+}
+
+// emitOverviewHints sends a hint of the type to the overview streams of each user of the audience,
+// in the transaction of the change like emitBoardEvent. A change that can give users a board
+// they did not know (a member added, a board created for a team, ...) names exactly those users:
+// the overview streams of everybody else never hear of it, which is what keeps them from doing
+// any work for the changes of others.
+func emitOverviewHints(ctx context.Context, tx pgx.Tx, typ eventType, who overviewAudience) error {
+	userIDs := who.UserIDs
+	if userIDs == nil {
+		userIDs = []string{}
+	}
+	_, err := tx.Exec(ctx,
+		`SELECT pg_notify($1, json_build_object('type', $2::text, 'user_id', u.id)::text)
+		 FROM (SELECT unnest($3::uuid[]) AS id
+		       UNION SELECT user_id FROM team_members WHERE team_id = $4::uuid
+		       UNION SELECT user_id FROM board_visits WHERE board_id = $5::uuid) AS u`,
+		notifyChannel, string(typ), userIDs, emptyAsNull(who.TeamID), emptyAsNull(who.VisitedBoardID))
+	return err
+}
+
+func emptyAsNull(id string) any {
+	if id == "" {
+		return nil
 	}
 	return id
 }
