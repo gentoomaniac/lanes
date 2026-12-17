@@ -5,11 +5,11 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 
 0.6.0 and 0.7.0 are released (2026-12-17). What is left are small items from the reviews:
 
-1. **List automation polish.** The rule dialog reloads (and drops unsaved edits) when another
-   editor adds or removes the list's rule meanwhile; the label, member and list selects of each
-   row share one `aria-label`; card tiles on the board apply a reaction answer without the
-   newer-refetch guard (see "Reactions" in docs/design.md); the chat history resync is not
-   marked against reaction answers either.
+1. **Chat messages lost during a history load.** A message that arrives by event (or is the
+   user's own send) while a history page is being fetched (first load, resync, path change) is
+   missing from that page and dropped when it lands; `update` also does nothing while the history
+   is still null. Pre-existing; keep messages newer than the page's newest that arrived meanwhile,
+   and register the own send (review of `claude/automation-polish`, 2026-12-17).
 
 ## Later
 
