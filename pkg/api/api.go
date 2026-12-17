@@ -129,6 +129,8 @@ type Server struct {
 	trelloStartLimit *rateLimiter
 	// previews holds the link preview addresses that wait for a worker, see link_previews.go.
 	previews *linkPreviewJobs
+	// push sends Web Push notifications, see push_sender.go.
+	push *pushDeliverer
 	// passwordCost is the bcrypt cost of new password hashes.
 	passwordCost int
 	// lastActive throttles the writes of users.last_active_at, see last_active.go.
@@ -174,6 +176,9 @@ type Options struct {
 	// NoWorkers leaves out the background workers: notification jobs, Trello imports and their
 	// cleanup, link preview fetches. Most tests need none of them; they start per server.
 	NoWorkers bool
+	// PushForTests starts the push sender, which NoWorkers leaves out, with a client, a clock and
+	// timers of the test's own.
+	PushForTests *PushTestHooks
 	// GoogleIssuer replaces Google's OIDC issuer address, so that tests can sign in with a fake.
 	GoogleIssuer string
 	// GitHubEndpoints replace GitHub's addresses, so that tests can sign in with a fake.
@@ -269,6 +274,10 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	}
 	s.loginByUnknownEmail.maxKeys = lim.LoginUnknownEmailKeys
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
+	s.push = newPushDeliverer(s, opts.PushForTests)
+	if !opts.NoWorkers || opts.PushForTests != nil {
+		s.push.start(ctx) // before the listener: the hub's callback is not changed once it runs
+	}
 	s.workers.start("event listener", func() { s.hub.listen(ctx, pool) })
 	if !opts.NoWorkers {
 		s.workers.start("notification jobs", func() { runNotificationJobs(ctx, pool, s.metrics) })

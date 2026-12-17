@@ -303,6 +303,9 @@ type notificationSettings struct {
 	BrowserAdded         bool `json:"browser_added"`
 	BrowserDueSoon       bool `json:"browser_due_soon"`
 	BrowserOnlyHidden    bool `json:"browser_only_hidden"`
+	// PushShowText says whether push notifications carry the text; off, they only say that there is
+	// a new notification.
+	PushShowText bool `json:"push_show_text"`
 }
 
 type patchNotificationSettingsRequest struct {
@@ -316,20 +319,21 @@ type patchNotificationSettingsRequest struct {
 	BrowserAdded         *bool `json:"browser_added"`
 	BrowserDueSoon       *bool `json:"browser_due_soon"`
 	BrowserOnlyHidden    *bool `json:"browser_only_hidden"`
+	PushShowText         *bool `json:"push_show_text"`
 }
 
 // notificationSettingColumns lists the columns in the field order of the two structs above.
 var notificationSettingColumns = []string{
 	settingWatchCreatedBoards, settingWatchCreatedCards, settingWatchCardsAddedTo,
 	"browser_notifications", "browser_chat_messages", "browser_mentions", "browser_card_updates",
-	"browser_added", "browser_due_soon", "browser_only_hidden",
+	"browser_added", "browser_due_soon", "browser_only_hidden", "push_show_text",
 }
 
 func (n *notificationSettings) fields() []any {
 	return []any{
 		&n.WatchCreatedBoards, &n.WatchCreatedCards, &n.WatchCardsAddedTo,
 		&n.BrowserNotifications, &n.BrowserChatMessages, &n.BrowserMentions, &n.BrowserCardUpdates,
-		&n.BrowserAdded, &n.BrowserDueSoon, &n.BrowserOnlyHidden,
+		&n.BrowserAdded, &n.BrowserDueSoon, &n.BrowserOnlyHidden, &n.PushShowText,
 	}
 }
 
@@ -337,7 +341,7 @@ func (p *patchNotificationSettingsRequest) fields() []any {
 	return []any{
 		p.WatchCreatedBoards, p.WatchCreatedCards, p.WatchCardsAddedTo,
 		p.BrowserNotifications, p.BrowserChatMessages, p.BrowserMentions, p.BrowserCardUpdates,
-		p.BrowserAdded, p.BrowserDueSoon, p.BrowserOnlyHidden,
+		p.BrowserAdded, p.BrowserDueSoon, p.BrowserOnlyHidden, p.PushShowText,
 	}
 }
 

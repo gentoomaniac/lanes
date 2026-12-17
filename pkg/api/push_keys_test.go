@@ -12,7 +12,15 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
-// newPushEnv is a server whose public URL is https, which push needs.
+// newPushEnvWith is a server whose public URL is https, which push needs, started with the options.
+func newPushEnvWith(t *testing.T, options ...envOption) *env {
+	t.Helper()
+	cfg := openRegistration
+	cfg.PublicURL = "https://lanes.example.com"
+	return newEnv(t, append([]envOption{withConfig(cfg)}, options...)...)
+}
+
+// newPushEnv is newPushEnvWith with changes to the configuration.
 func newPushEnv(t *testing.T, change ...func(*config.Config)) *env {
 	t.Helper()
 	cfg := openRegistration
