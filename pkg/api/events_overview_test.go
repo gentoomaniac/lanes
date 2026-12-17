@@ -1,9 +1,12 @@
 package api_test
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -451,6 +454,381 @@ func TestHintsAreResolvedOnlyWhereTheyCanMatterAndTogether(t *testing.T) {
 	}
 }
 
+// loadGate holds back the load of what a stream knows, after its query ran and before the stream
+// installs the answer: the moment in which a change slips between the snapshot and the index.
+type loadGate struct {
+	userID  atomic.Value
+	reached chan struct{}
+	release chan struct{}
+}
+
+func newLoadGate() *loadGate {
+	return &loadGate{reached: make(chan struct{}, 1), release: make(chan struct{})}
+}
+
+func (g *loadGate) option() envOption {
+	return withOptions(func(o *api.Options) {
+		o.OverviewQueried = func(userID string) {
+			if userID == g.userID.Load() {
+				g.reached <- struct{}{}
+				<-g.release
+			}
+		}
+	})
+}
+
+// openWhileLoading opens the stream of the client, runs change while its first load is held back
+// and then lets it go. The stream comes back with nothing flushed yet.
+func (f overviewFixture) openWhileLoading(c *client, topic string, g *loadGate, change func()) *overviewStream {
+	f.e.t.Helper()
+	g.userID.Store(c.id)
+	opened := make(chan *eventStream, 1)
+	go func() {
+		stream, _ := c.subscribe("", topic, false)
+		opened <- stream
+	}()
+	<-g.reached
+	change()
+	// The hub has seen the change and resolved its hint for the stream, which is subscribed.
+	other := c.mustOpenStream("")
+	other.sync()
+	f.flushes.resolveHints()
+	g.userID.Store("")
+	close(g.release)
+	stream := <-opened
+	return &overviewStream{eventStream: stream, topic: topic, tick: <-f.flushes.ticks, flushes: f.flushes}
+}
+
+// A revoke that commits between the snapshot of what the stream knows and its install is not lost:
+// the hint reaches the stream by its owner, marks it stale, and the next tick loads again.
+func TestRevokeDuringTheLoadIsNotLost(t *testing.T) {
+	t.Parallel()
+	for _, topic := range []string{"boards", "cards"} {
+		t.Run(topic, func(t *testing.T) {
+			t.Parallel()
+			gate := newLoadGate()
+			f := newOverviewFixture(t, gate.option())
+			boardID := f.sharedBoard()
+			list := createList(f.ada, boardID, "To do")
+
+			stream := f.openWhileLoading(f.bob, topic, gate, func() {
+				f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/members/"+f.bob.id, nil)
+			})
+
+			stream.expectFrames(1) // the board is gone from what they see
+			createCard(f.ada, list, "After the revoke")
+			f.e.notifyBoard(boardID, "board.updated")
+			stream.expectFrames(0)
+		})
+	}
+}
+
+// Deleting a team takes its boards from everybody who has them, also from a direct member of a
+// board who is not in the team.
+func TestTeamDeletionDuringTheLoadIsNotLost(t *testing.T) {
+	t.Parallel()
+	gate := newLoadGate()
+	f := newOverviewFixture(t, gate.option())
+	team := id(f.ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	boardID := createBoard(f.ada, obj{"title": "Roadmap", "owner_team_id": team})
+	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": f.bob.id, "role": "viewer"})
+
+	stream := f.openWhileLoading(f.bob, "cards", gate, func() {
+		f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+team, nil)
+	})
+
+	stream.expectFrames(1)
+	stream.expectFrames(0)
+}
+
+// holdsTheOnlySlot makes Cara's overview stream load, with the one slot of the server, and holds
+// the load until the returned function is called: nobody else can load meanwhile.
+func (f overviewFixture) holdsTheOnlySlot(gate *loadGate) (release func()) {
+	f.e.t.Helper()
+	caraStream := f.flushes.openOverview(f.cara, "boards")
+	gate.userID.Store(f.cara.id)
+	if _, err := f.e.pool.Exec(f.e.t.Context(),
+		`SELECT pg_notify('board_events', json_build_object('type', 'overview.changed', 'audience', json_build_object('users', $1::text[]))::text)`, []string{f.cara.id}); err != nil {
+		f.e.t.Fatal(err)
+	}
+	caraStream.sync()
+	f.flushes.resolveHints()
+	go func() { caraStream.tick <- time.Now() }()
+	<-gate.reached
+	return func() {
+		gate.userID.Store("")
+		close(gate.release)
+	}
+}
+
+// While a load waits for a slot, the events of the boards it may drop are no reason for a frame:
+// the board may be one the user just lost. The load, when it comes, decides.
+func TestNoFramesForBoardEventsWhileARevalidationWaits(t *testing.T) {
+	t.Parallel()
+	gate := newLoadGate()
+	f := newOverviewFixture(t, gate.option(), withOptions(func(o *api.Options) { o.OverviewLoadSlots = 1 }))
+	boardID := f.sharedBoard()
+	list := createList(f.ada, boardID, "To do")
+	stream := f.flushes.openOverview(f.bob, "cards")
+	releaseSlot := f.holdsTheOnlySlot(gate)
+
+	f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/members/"+f.bob.id, nil)
+	stream.expectFrames(0) // no slot: the load waits
+	createCard(f.ada, list, "After the revoke")
+	f.e.notifyBoard(boardID, "card.updated")
+	stream.expectFrames(0)
+
+	releaseSlot()
+	stream.expectFrames(1) // the load finds the board gone: one frame for that
+	f.e.notifyBoard(boardID, "card.updated")
+	stream.expectFrames(0)
+}
+
+// A stream that cannot get a slot for too long ends, and its client resyncs.
+func TestStreamThatWaitsTooLongForASlotEnds(t *testing.T) {
+	t.Parallel()
+	var clock atomic.Pointer[time.Time]
+	start := time.Now()
+	clock.Store(&start)
+	gate := newLoadGate()
+	f := newOverviewFixture(t, gate.option(), withOptions(func(o *api.Options) {
+		o.OverviewLoadSlots = 1
+		o.Now = func() time.Time { return *clock.Load() }
+	}))
+	boardID := f.sharedBoard()
+	stream := f.flushes.openOverview(f.bob, "cards")
+	releaseSlot := f.holdsTheOnlySlot(gate)
+	defer releaseSlot()
+
+	f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"title": "Renamed"})
+	stream.expectFrames(0) // the load has to wait
+	later := start.Add(11 * time.Second)
+	clock.Store(&later)
+	stream.tick <- time.Now()
+
+	stream.expectClosed()
+}
+
+// A stream that the hub dropped while it waited for a slot takes none and loads nothing.
+func TestDroppedStreamTakesNoSlot(t *testing.T) {
+	t.Parallel()
+	gate := newLoadGate()
+	var bobLoads atomic.Int32
+	var bobID atomic.Value
+	bobID.Store("")
+	f := newOverviewFixture(t, gate.option(),
+		withConfig(config.Config{MetricsToken: "s3cret", MaxUploadMB: 1, RegistrationMode: config.RegistrationOpen}),
+		withOptions(func(o *api.Options) {
+			o.OverviewLoadSlots = 1
+			inner := o.OverviewQueried
+			o.OverviewQueried = func(userID string) {
+				if inner != nil {
+					inner(userID)
+				}
+				if userID == bobID.Load() {
+					bobLoads.Add(1)
+				}
+			}
+		}))
+	bobID.Store(f.bob.id)
+	releaseSlot := f.holdsTheOnlySlot(gate)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", f.bob.url+"/api/me/events?overview=boards", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if resp, err := f.bob.http.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	// Bob's stream waits for the slot (Cara's is the other open stream); the hub drops it, as for a
+	// deactivated user.
+	waitFor(t, "the stream to subscribe", func() bool {
+		_, body := scrape(t, f.e, "Bearer s3cret")
+		return strings.Contains(body, "lanes_event_streams_open 2")
+	})
+	if _, err := f.e.pool.Exec(t.Context(),
+		`SELECT pg_notify('user_events', json_build_object('type', 'user.revoked', 'user_id', $1::text)::text)`, f.bob.id); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	releaseSlot()
+
+	if got := bobLoads.Load(); got != 0 {
+		t.Fatalf("a dropped stream loaded %d times", got)
+	}
+	// The slot is free for others.
+	next := f.flushes.openOverview(f.cara, "cards")
+	next.expectFrames(0)
+}
+
+func TestGainDuringTheLoadIsNotLost(t *testing.T) {
+	t.Parallel()
+	gate := newLoadGate()
+	f := newOverviewFixture(t, gate.option())
+	var boardID string
+
+	stream := f.openWhileLoading(f.bob, "cards", gate, func() { boardID = f.sharedBoard() })
+
+	stream.expectFrames(1)
+	f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"title": "Renamed"})
+	stream.expectFrames(1)
+}
+
+// A visit to a board the user already knows still changes the row of recent boards.
+func TestVisitOfAKnownBoardRefreshesTheRecentRow(t *testing.T) {
+	t.Parallel()
+	f := newOverviewFixture(t)
+	boardID := f.sharedBoard()
+	boards := f.flushes.openOverview(f.bob, "boards")
+	cards := f.flushes.openOverview(f.bob, "cards")
+
+	f.bob.expect(http.StatusOK, "GET", "/api/boards/"+boardID, nil)
+
+	boards.expectFrames(1)
+	cards.expectFrames(0)
+}
+
+// notifyHints sends n hints of the type for teams that do not exist.
+func (e *env) notifyHints(typ string, n int) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(e.t.Context(),
+		`SELECT pg_notify('board_events', json_build_object('type', $1::text, 'audience', json_build_object('team', gen_random_uuid()))::text)
+		 FROM generate_series(1, $2)`, typ, n); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// Past the cap the hints of a server are dropped and every stream loads again; a stream whose own
+// boards did not change makes no frame, whoever's private business filled the cap.
+func TestHintOverflowReloadsButFramesNobodyWhoseBoardsAreTheSame(t *testing.T) {
+	t.Parallel()
+	f := newOverviewFixture(t)
+	f.sharedBoard()
+	stream := f.flushes.openOverview(f.bob, "cards")
+	loadsBefore := f.flushes.loadsOf(f.bob)
+
+	f.e.notifyHints("team.changed", 1100)
+	stream.expectFrames(0)
+
+	if got := f.flushes.loadsOf(f.bob); got != loadsBefore+1 {
+		t.Fatalf("%d loads after the overflow, want 1", got-loadsBefore)
+	}
+}
+
+// Only so many loads of what streams know run at once on a server; a stream that finds no slot
+// loads at its next tick.
+func TestOverviewLoadsAreBoundedOnAServer(t *testing.T) {
+	t.Parallel()
+	var armed atomic.Bool
+	var inFlight, peak atomic.Int32
+	release := make(chan struct{})
+	var control atomic.Pointer[flushControl]
+	f := newOverviewFixture(t, withOptions(func(o *api.Options) {
+		o.OverviewQueried = func(userID string) {
+			if c := control.Load(); c != nil { // this hook replaces the one that counts the loads
+				c.mu.Lock()
+				c.loads[userID]++
+				c.mu.Unlock()
+			}
+			if !armed.Load() {
+				return
+			}
+			n := inFlight.Add(1)
+			for {
+				old := peak.Load()
+				if n <= old || peak.CompareAndSwap(old, n) {
+					break
+				}
+			}
+			<-release
+			inFlight.Add(-1)
+		}
+	}))
+	control.Store(f.flushes)
+	const streams = 6
+	clients := make([]*client, streams)
+	opened := make([]*overviewStream, streams)
+	ids := make([]string, streams)
+	for i := range streams {
+		clients[i] = f.e.register(fmt.Sprint("user", i))
+		opened[i] = f.flushes.openOverview(clients[i], "boards")
+		ids[i] = clients[i].id
+	}
+	armed.Store(true)
+	if _, err := f.e.pool.Exec(t.Context(),
+		`SELECT pg_notify('board_events', json_build_object('type', 'overview.changed', 'audience', json_build_object('users', $1::text[]))::text)`, ids); err != nil {
+		t.Fatal(err)
+	}
+	opened[0].sync()
+	f.flushes.resolveHints()
+
+	for _, s := range opened {
+		go func() { s.tick <- time.Now() }()
+	}
+	// Four loads are held in flight; the other two streams found no slot.
+	waitFor(t, "four loads in flight", func() bool { return inFlight.Load() == 4 })
+	if got := peak.Load(); got != 4 {
+		t.Fatalf("%d loads at once, want at most 4", got)
+	}
+	close(release)
+	armed.Store(false)
+	for _, s := range opened {
+		s.expectFrames(-1) // the streams that had no slot load now
+	}
+	for i, c := range clients {
+		if f.flushes.loadsOf(c) < 2 {
+			t.Fatalf("stream %d never loaded again", i)
+		}
+	}
+}
+
+// Leaving a board's readers, for good, tells those who can still read it and nobody who cannot.
+func TestDeletionHintsOnlyVisitorsWhoCanStillRead(t *testing.T) {
+	t.Parallel()
+	for name, deleteIt := range map[string]func(f overviewFixture, boardID, team string){
+		"a board": func(f overviewFixture, boardID, _ string) {
+			f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"archived": true})
+			f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID, nil)
+		},
+		"a team": func(f overviewFixture, _, team string) {
+			f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+team, nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newOverviewFixture(t)
+			team := id(f.ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+			readable := createBoard(f.ada, obj{"title": "Open", "owner_team_id": team, "visibility": "instance"})
+			closed := createBoard(f.ada, obj{"title": "Closed", "owner_team_id": team, "visibility": "instance"})
+			f.bob.expect(http.StatusOK, "GET", "/api/boards/"+readable, nil)
+			f.cara.expect(http.StatusOK, "GET", "/api/boards/"+closed, nil)
+			f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+closed, obj{"visibility": "members"})
+			visitor := f.flushes.openOverview(f.bob, "boards")
+			lost := f.flushes.openOverview(f.cara, "boards")
+			loadsBefore := f.flushes.loadsOf(f.cara)
+
+			deleteIt(f, readable, team)
+			if name == "a board" {
+				// The visitor of the board that was made private lost it before.
+				f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+closed, obj{"archived": true})
+				f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+closed, nil)
+			}
+
+			visitor.expectFrames(1)
+			lost.expectFrames(0)
+			if got := f.flushes.loadsOf(f.cara); got != loadsBefore {
+				t.Fatalf("somebody who could not read the board loaded %d times", got-loadsBefore)
+			}
+		})
+	}
+}
+
 // A visit in another tab changes the visitor's recent boards, and nobody else's.
 func TestVisitHintsOnlyTheVisitor(t *testing.T) {
 	t.Parallel()
@@ -495,6 +873,79 @@ func TestOverviewOverTheCapIsSuspended(t *testing.T) {
 	stream.sync()
 	if frames := stream.takeOverviewFrames(); len(frames) != 0 {
 		t.Fatalf("frames %v after the suspension", frames)
+	}
+}
+
+// The owner's inbox is no board of the lists and takes no place among the candidates: a user over
+// the cap by one board is over it, whether or not they have an inbox.
+func TestInboxDoesNotHideBeingOverTheCap(t *testing.T) {
+	t.Parallel()
+	f := newOverviewFixture(t, withOptions(func(o *api.Options) { o.OverviewKnownCap = 2 }))
+	for range 3 {
+		createBoard(f.bob, obj{"title": "Mine"})
+	}
+	f.bob.expect(http.StatusOK, "GET", "/api/inbox", nil)
+
+	stream, _ := f.bob.subscribe("", "boards", false)
+
+	select {
+	case frame := <-stream.events:
+		if frame["suspended"] != true {
+			t.Fatalf("frame %v, want the suspension", frame)
+		}
+	case <-time.After(eventWait):
+		t.Fatal("no suspended frame for three boards over a cap of two")
+	}
+}
+
+// Boards that come through one team are all known when they fit the cap.
+func TestBoardsOfOneTeamAreAllKnown(t *testing.T) {
+	t.Parallel()
+	f := newOverviewFixture(t, withOptions(func(o *api.Options) { o.OverviewKnownCap = 3 }))
+	team := id(f.ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "One"}))
+	f.ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": f.bob.id, "role": "member"})
+	var boards []string
+	for i := range 3 {
+		boardID := createBoard(f.ada, obj{"title": fmt.Sprint("Shared ", i)})
+		f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/teams", obj{"team_id": team, "role": "viewer"})
+		boards = append(boards, boardID)
+	}
+	stream := f.flushes.openOverview(f.bob, "cards")
+
+	for _, boardID := range boards {
+		f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"title": "Renamed"})
+		stream.expectFrames(1)
+	}
+}
+
+// When boards that two of the user's teams share push the rows of a path over the limit, the set
+// cannot be shown to be complete although the boards, counted once, fit the cap: the stream is
+// suspended, which is the over-cap path, and not given a set that may be missing a board.
+func TestPathOverTheLimitIsTreatedAsOverTheCap(t *testing.T) {
+	t.Parallel()
+	f := newOverviewFixture(t, withOptions(func(o *api.Options) { o.OverviewKnownCap = 3 }))
+	var teams []string
+	for _, name := range []string{"One", "Two"} {
+		team := id(f.ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": name}))
+		f.ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": f.bob.id, "role": "member"})
+		teams = append(teams, team)
+	}
+	for i := range 3 {
+		boardID := createBoard(f.ada, obj{"title": fmt.Sprint("Shared ", i)})
+		for _, team := range teams {
+			f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/teams", obj{"team_id": team, "role": "viewer"})
+		}
+	}
+
+	stream, _ := f.bob.subscribe("", "cards", false)
+
+	select {
+	case frame := <-stream.events:
+		if frame["suspended"] != true {
+			t.Fatalf("frame %v, want the suspension", frame)
+		}
+	case <-time.After(eventWait):
+		t.Fatal("no suspended frame for 6 rows of a path over a limit of 4")
 	}
 }
 

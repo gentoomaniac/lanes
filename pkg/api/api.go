@@ -54,7 +54,10 @@ type Server struct {
 	hub     *hub
 	// maxOverviewKnown is how many boards an overview stream follows; testOverviewTicks and
 	// testOverviewQueried are hooks of tests, see Options.
-	maxOverviewKnown    int
+	maxOverviewKnown int
+	overviewLoads    chan struct{} // a slot for each load of what an overview stream knows
+	// now is the clock of the overview deferral limit (Options.Now).
+	now                 func() time.Time
 	testOverviewTicks   func() <-chan time.Time
 	testOverviewQueried func(userID string)
 	// testOverviewHintTicks and testOverviewResolved are hooks of tests for the resolving of hints.
@@ -202,7 +205,8 @@ type Options struct {
 	GoogleIssuer string
 	// GitHubEndpoints replace GitHub's addresses, so that tests can sign in with a fake.
 	GitHubEndpoints GitHubEndpoints
-	// Now is the clock of the last-active tracking; tests give a fake one. Nil: the real clock.
+	// Now is the clock of the last-active tracking and of the time an overview stream may wait for
+	// a slot to load again; tests give a fake one. Nil: the real clock.
 	Now func() time.Time
 	// AfterLogoutCommit runs after a logout has committed and before its answer is built, so that
 	// a test can change the settings in between.
@@ -216,6 +220,8 @@ type Options struct {
 	// stream follows (0: the default).
 	OverviewQueried  func(userID string)
 	OverviewKnownCap int
+	// OverviewLoadSlots is how many loads of what streams know run at once (0: the default).
+	OverviewLoadSlots int
 	// OverviewHintTicks replaces the timer that resolves the overview hints (called once, returns
 	// the channel whose values trigger it), OverviewResolved is called for each query it runs.
 	OverviewHintTicks func() <-chan time.Time
@@ -314,6 +320,8 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	s.testOverviewTicks, s.testOverviewQueried = opts.OverviewTicks, opts.OverviewQueried
 	s.testOverviewHintTicks, s.testOverviewResolved = opts.OverviewHintTicks, opts.OverviewResolved
 	s.maxOverviewKnown = cmp.Or(opts.OverviewKnownCap, defaultMaxOverviewKnown)
+	s.overviewLoads = make(chan struct{}, cmp.Or(opts.OverviewLoadSlots, maxConcurrentOverviewLoads))
+	s.now = opts.Now
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
 	s.push = newPushDeliverer(s, opts.PushForTests)
 	if !opts.NoWorkers || opts.PushForTests != nil {

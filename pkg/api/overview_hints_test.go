@@ -46,12 +46,16 @@ func (b *boardEvents) next() obj {
 	return event
 }
 
-// hint is the audience of the next event, which must be a hint of the type and carry nothing else.
+// hint is the audience of the next hint, which must be of the type and carry nothing else; the
+// board events in between are skipped.
 func (b *boardEvents) hint(typ string) (users []string, team string) {
 	b.e.t.Helper()
 	event := b.next()
+	for event["audience"] == nil {
+		event = b.next()
+	}
 	audience, _ := event["audience"].(obj)
-	if event["type"] != typ || audience == nil || len(event) != 2 {
+	if event["type"] != typ || len(event) != 2 {
 		b.e.t.Fatalf("got %v, want only a %s hint with its audience", event, typ)
 	}
 	list, _ := audience["users"].([]any)
@@ -104,6 +108,66 @@ func TestHintForABigTeamIsOneNotification(t *testing.T) {
 	// The next event is the one of the second board: the first sent nothing more.
 	if users, _ := next.hint("overview.changed"); !slices.Equal(users, []string{ada.id}) {
 		t.Fatalf("the next hint is for %v, want the creator of the second board", users)
+	}
+}
+
+// Whoever loses a board is told, and only they: the servers cannot find them in the rows afterwards.
+func TestLosingABoardHintsThoseWhoLoseIt(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada, bob, cy := e.register("ada"), e.register("bob"), e.register("cy")
+	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	boardID := createBoard(ada, obj{"title": "Shared"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": bob.id, "role": "viewer"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/members", obj{"user_id": cy.id, "role": "viewer"})
+	ada.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/teams", obj{"team_id": team, "role": "viewer"})
+	next := e.boardEventsListener()
+
+	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/members/"+bob.id, nil)
+	if users, hinted := next.hint("overview.changed"); !slices.Equal(users, []string{bob.id}) || hinted != "" {
+		t.Fatalf("removing a member hints users %v, team %q; want the member", users, hinted)
+	}
+
+	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID+"/teams/"+team, nil)
+	if users, hinted := next.hint("overview.changed"); len(users) != 0 || hinted != team {
+		t.Fatalf("removing a team hints users %v, team %q; want the team", users, hinted)
+	}
+
+	ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"archived": true})
+	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+boardID, nil)
+	users, _ := next.hint("overview.changed")
+	slices.Sort(users)
+	if want := []string{ada.id, cy.id}; !slices.Equal(users, sortedCopy(want)) {
+		t.Fatalf("deleting a board hints %v, want its remaining members %v", users, want)
+	}
+}
+
+func sortedCopy(ids []string) []string {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	return sorted
+}
+
+// The bots that go with a person lose the team with them, and the hint names them too.
+func TestRemovingAMemberHintsTheBotsThatGoWithThem(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada, bob := e.register("ada"), e.register("bob")
+	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": bob.id, "role": "member"})
+	botID, _ := newBot(t, e, bob, "Triage", "")
+	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": botID, "role": "member"})
+	next := e.boardEventsListener()
+
+	ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+team+"/members/"+bob.id, nil)
+
+	if users, hinted := next.hint("team.changed"); !slices.Equal(users, []string{bob.id}) || hinted != team {
+		t.Fatalf("the removal hints users %v, team %q; want the team and the person", users, hinted)
+	}
+	users, _ := next.hint("team.changed")
+	slices.Sort(users)
+	if want := sortedCopy([]string{bob.id, botID}); !slices.Equal(users, want) {
+		t.Fatalf("the removal hints %v, want the person and their bot %v", users, want)
 	}
 }
 

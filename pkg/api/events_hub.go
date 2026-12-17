@@ -83,9 +83,12 @@ type hub struct {
 	// them without looking at the others.
 	byKnown subscriberSets
 	// overviewCount is how many overview streams each user has here; a server without any ignores
-	// the hints. hints are the ones received since resolveHints last ran.
+	// the hints. hints are the ones received since resolveHints last ran, by what they say (the
+	// same hint twice is one); past maxPendingHints they are dropped and areHintsLost says that
+	// every overview stream has to be told.
 	overviewCount map[string]int
-	hints         []event
+	hints         map[hintKey]event
+	areHintsLost  bool
 	count         int
 
 	// listening is closed once LISTEN is active for the first time, so that a stream is only
@@ -206,7 +209,7 @@ func (h *hub) publish(e event) {
 	if e.Audience != nil {
 		// A hint: kept for resolveHints, unless no stream here could be one of its audience.
 		if len(h.overviewCount) > 0 {
-			h.hints = append(h.hints, e)
+			h.addHint(e)
 		}
 		return
 	}

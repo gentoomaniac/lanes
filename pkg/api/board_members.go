@@ -248,7 +248,10 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID); err != nil {
 			return err
 		}
-		return notifyMembersChanged(r, tx, boardID, targetID)
+		if err := notifyMembersChanged(r, tx, boardID, targetID); err != nil {
+			return err
+		}
+		return emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{UserIDs: []string{targetID}})
 	})
 	if err != nil {
 		return err
@@ -410,7 +413,10 @@ func (s *Server) deleteBoardTeam(w http.ResponseWriter, r *http.Request, me *use
 		if err := dropWatchesWithoutMembership(r.Context(), tx, `b.id = $1`, boardID); err != nil {
 			return err
 		}
-		return notifyMembersChanged(r, tx, boardID, "")
+		if err := notifyMembersChanged(r, tx, boardID, ""); err != nil {
+			return err
+		}
+		return emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{TeamID: teamID})
 	})
 	if err != nil {
 		return err

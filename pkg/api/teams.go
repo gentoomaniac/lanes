@@ -379,12 +379,25 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := requireSameIDs(r.Context(), tx, lockedBoardIDs, teamBoardsQuery, teamID); err != nil {
 			return err
 		}
-		// The members are named one by one: the servers resolve a team after the commit, when it is gone.
-		members, err := queryIDs(r.Context(), tx, `SELECT user_id FROM team_members WHERE team_id = $1`, teamID)
+		// Named one by one: the servers resolve a team after the commit, when it is gone. The team's
+		// members lose the team; the others (members of its boards through other teams or by
+		// themselves, and visitors who can still read them) only their boards, which frames them
+		// if their set changes.
+		members, err := queryIDs(r.Context(), tx, `SELECT user_id::text FROM team_members WHERE team_id = $1`, teamID)
+		if err != nil {
+			return err
+		}
+		outsiders, err := queryIDs(r.Context(), tx,
+			`SELECT m.user_id::text FROM boards b, LATERAL (`+boardMemberIDsSQL+`) m WHERE b.owner_team_id = $1 AND m.user_id IS NOT NULL
+			 UNION SELECT v.user_id::text FROM board_visits v JOIN boards b ON b.id = v.board_id
+			       WHERE b.owner_team_id = $1 AND `+boardRoleAtLeastSQL("v.board_id", "v.user_id", roleReader), teamID)
 		if err != nil {
 			return err
 		}
 		if err := emitOverviewHints(r.Context(), tx, eventTeamChanged, overviewAudience{UserIDs: members}); err != nil {
+			return err
+		}
+		if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{UserIDs: outsiders}); err != nil {
 			return err
 		}
 		if deleted, err = deleteTeamRows(r.Context(), tx, teamID); err != nil {
@@ -806,6 +819,10 @@ func removeTeamMember(r *http.Request, tx pgx.Tx, teamID, userID string, byGroup
 		return nil, err
 	}
 	if err := notifyTeamMembersChanged(r, tx, teamID, userID); err != nil {
+		return nil, err
+	}
+	// The bots that went with the person lose the team too.
+	if err := emitOverviewHints(r.Context(), tx, eventTeamChanged, overviewAudience{UserIDs: removedIDs}); err != nil {
 		return nil, err
 	}
 	// The bots that went with the person have their channels changed too.

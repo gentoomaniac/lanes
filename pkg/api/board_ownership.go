@@ -107,15 +107,6 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 		if updated, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
 			return err
 		}
-		who := overviewAudience{}
-		if target.UserID != nil {
-			who.UserIDs = []string{*target.UserID}
-		} else {
-			who.TeamID = *target.TeamID
-		}
-		if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, who); err != nil {
-			return err
-		}
 		return notifyBoardAccessChanged(r, tx, boardID)
 	})
 	if err != nil {
@@ -293,7 +284,17 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 			`INSERT INTO board_member_teams (board_id, team_id, role) VALUES ($1, $2, 'editor')
 			 ON CONFLICT (board_id, team_id) DO UPDATE SET role = 'editor'`, boardID, from.TeamID)
 	}
-	return from, handover, err
+	if err != nil {
+		return from, handover, err
+	}
+	// The new owner gains the board; the previous one stays an editor and knows it already.
+	who := overviewAudience{}
+	if target.UserID != nil {
+		who.UserIDs = []string{*target.UserID}
+	} else {
+		who.TeamID = *target.TeamID
+	}
+	return from, handover, emitOverviewHints(ctx, tx, eventOverviewChanged, who)
 }
 
 // reassignAutomation makes the person the last saver of the rules and clean-ups of the board, the
