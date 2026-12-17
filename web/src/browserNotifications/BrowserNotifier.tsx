@@ -3,6 +3,8 @@ import { useNavigate } from "react-router";
 import { keepOpenWhenHidden, observeFrames } from "../liveEvents";
 import { OPEN_CHAT_EVENT } from "../notifications/NotificationBell";
 import type { NotificationSettings } from "../notifications/types";
+import { isWorkerNotifying } from "../push/pushLogic";
+import { refreshPush, usePushState } from "../push/pushStore";
 import { useLoad } from "../useLoad";
 import { electLeader } from "./leader";
 import { isWanted, kindOfEntry, textOfEntry, type NotificationText } from "./policy";
@@ -18,6 +20,7 @@ export function BrowserNotifier() {
   const navigate = useNavigate();
   const { data: settings, setData: setSettings } = useLoad<NotificationSettings>(canShowNotifications() ? "/me/notification-settings" : null);
   const [isLeader, setIsLeader] = useState(false);
+  const pushState = usePushState();
   const isOn = canShowNotifications() && !!settings?.browser_notifications;
 
   useEffect(() => {
@@ -33,10 +36,28 @@ export function BrowserNotifier() {
     return () => keepOpenWhenHidden(false);
   }, [isLeader]);
 
-  // The listener below outlives renders, so it reads the latest of these.
-  const latest = useRef({ settings, navigate });
+  // Once per page load, and before any decision about the notifications: whether the service worker
+  // shows them for this browser is only known after the server has confirmed its subscription.
   useEffect(() => {
-    latest.current = { settings, navigate };
+    void refreshPush();
+  }, []);
+
+  // A click on a push notification focuses this window and says where to go.
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const open = (event: MessageEvent) => {
+      if (event.data?.type !== "open") return;
+      if (event.data.channel_id) window.dispatchEvent(new CustomEvent(OPEN_CHAT_EVENT, { detail: event.data.channel_id }));
+      else if (typeof event.data.url === "string") navigate(event.data.url);
+    };
+    navigator.serviceWorker.addEventListener("message", open);
+    return () => navigator.serviceWorker.removeEventListener("message", open);
+  }, [navigate]);
+
+  // The listener below outlives renders, so it reads the latest of these.
+  const latest = useRef({ settings, navigate, isWorkerNotifying: isWorkerNotifying(pushState) });
+  useEffect(() => {
+    latest.current = { settings, navigate, isWorkerNotifying: isWorkerNotifying(pushState) };
   });
 
   useEffect(() => {
@@ -54,8 +75,9 @@ export function BrowserNotifier() {
     };
 
     return observeFrames((frame) => {
-      const { settings } = latest.current;
-      if (!settings) return;
+      const { settings, isWorkerNotifying } = latest.current;
+      // With a subscription the server pushes, and the worker is this browser's only notifier.
+      if (!settings || isWorkerNotifying) return;
       const entry = frame.notification;
       if (isWanted(settings, kindOfEntry(entry), isTabHidden(), entry.kind === "chat_mentioned")) {
         show(textOfEntry(entry), `notification-${entry.id}`);

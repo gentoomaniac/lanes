@@ -3169,17 +3169,22 @@ is open, with the kinds chosen in the user settings. Built on the browser's Noti
   repeated delivery replaces instead of duplicating.
 - **Secure context.** `Notification` and Web Locks need HTTPS or localhost. The settings section
   says so when they are missing and links the HTTPS section of docs/configuration.md.
-- **Not built:** Web Push (notifications with no Lanes tab open) and mail copies; both are planned
-  in "Web Push and mail copies (planned)" below.
+- **Web Push** (built, see "Web Push and mail copies" below) brings the same notifications to a
+  browser with no Lanes tab open. They follow the same switches; the switches now mean "outside the
+  open tab". **A browser with a subscription that the server has confirmed shows no desktop
+  notifications from its tab:** the service worker is its notifier (`isWorkerNotifying`,
+  `web/src/push/pushLogic.ts`). Until this page load's repair `PUT` is answered, and whenever push is off,
+  the key was reset, the device was removed or the `PUT` fails, the tab keeps showing them.
+- **Not built:** mail copies; planned in "Web Push and mail copies" below.
 
-## Web Push and mail copies (planned)
+## Web Push and mail copies (push built, mail planned)
 
 Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copies): build what
 "Notifications" and "Browser notifications" list as not built, Web Push first. This section is a
 plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
 exists. Every claim about code names the file it was read in.
 
-**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions) and 5 (the sender).
+**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push is complete (LT-116). The mail copies (commits 7 to 10, LT-115) are not built.
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3435,7 +3440,7 @@ in `policy.ts`, mirrored in Go and pinned by the shared table test):
   bucket has refilled. An import or automation that makes 500 rows cannot flood a phone.
 - One `http.Client`, `MaxConnsPerHost` 8, keep-alive, so a burst shares a few connections.
 
-**Not notifying twice: the worker is the notifier.** The heartbeat idea (tabs telling the server whether
+**Not notifying twice: the worker is the notifier (built, commit 6).** The heartbeat idea (tabs telling the server whether
 they are visible) is **not** built: it needs a route, a map and timing rules, for something the worker can
 see itself. Instead:
 - **Once a browser has a push subscription, its leader tab stops showing desktop notifications** and the
@@ -3459,7 +3464,7 @@ see itself. Instead:
   of `isWanted`; both are tested against the same examples. A browser without a subscription keeps the
   desktop notifier as it is.
 
-**The service worker** (`web/sw.template.js`, three more listeners; one worker per origin, shared with the
+**The service worker (built, commit 6)** (`web/sw.template.js`, three more listeners; one worker per origin, shared with the
 offline code):
 - `push`: decode the JSON (a bad payload shows the generic notification, never nothing), check `user_id`
   against the identity (above), apply the `only_hidden` rule, then `showNotification(title, {body, tag,
@@ -3474,7 +3479,7 @@ offline code):
   repairs it at the next visit (the `PUT` on load, `key_id`).
 - Nothing about push is added to the offline caches (`JSON_READS` stays as it is).
 
-**The settings.** The Notifications fieldset (`NotificationSettingsSection.tsx`, next to
+**The settings (built, commit 6).** The Notifications fieldset (`NotificationSettingsSection.tsx`, next to
 `BrowserNotificationSettings.tsx`) gets a "Push notifications" block under the desktop switches, which
 now read "outside the open tab" for both: a button "Turn on push notifications in this browser"
 (permission is asked from that click, then subscribe and `PUT`; it needs the master switch on), the
@@ -3482,7 +3487,7 @@ account's devices (label, added, last delivery, "This browser", "Remove"), and "
 notifications". Without `PushManager` or a secure context it says so and links the HTTPS section of
 docs/configuration.md like the desktop block. Hidden while the admin has push off.
 
-**iOS and iPadOS.** Web Push works on 16.4 and later **only for a web app added to the Home Screen** (the
+**iOS and iPadOS (built, commit 6).** Web Push works on 16.4 and later **only for a web app added to the Home Screen** (the
 manifest is `display: standalone`, see "Installable app"), with the permission asked from a tap. In a
 Safari tab `PushManager` is missing. The block detects an iPhone or iPad that is not standalone and says
 "On iPhone and iPad, add Lanes to the Home Screen first". HTTPS with a valid certificate as everywhere.
@@ -3550,6 +3555,29 @@ host was removed) is deleted at send time. `push_show_text` is a column of `user
 `GET/PATCH /api/me/notification-settings`; a token may change it (it only hides text). The Go mirror is pinned
 to `policy.ts` by `testdata/notification_wording.json`, which was made from the TypeScript code and is checked
 by both `policy.test.ts` and `notification_text_internal_test.go`.
+
+As built (`web/src/push/`, `web/sw.template.js`): `pushLogic.ts` holds the decisions (`repairSubscription`,
+`turnOnPush`) apart from the browser, with fakes in `pushLogic.test.ts`; `pushStore.ts` is the browser glue and
+the state that `BrowserNotifier` and the settings block share (`usePushState`). The repair compares the
+subscription's own application server key with the key of `/api/me/push/config` (the same as comparing `key_id`,
+which only the server can compute without a hash on the page) and, after a key reset with the permission already
+given, unsubscribes and subscribes again with the new key. Logging out calls `leavePushForLogout` before the
+logout is marked pending: `DELETE ?self=1`, then `unsubscribe()`, at most 3 seconds; only for a subscription the
+server confirmed as this account's (a subscription of kind "taken" belongs to another account and is left). A click
+on a notification when no window is open opens `/` or the card path; the chat of a chat mention cannot be
+opened from a closed app (the page is not running to handle `channel_id`), the app opens at `/`. Showing a push takes its
+turn in the worker's `inTurn` queue with the identity messages of the page, so the identity that decides is the one
+current when the notification is shown; a logout or a switch to another account closes the notifications on the screen
+(`getNotifications()`), and a click, which also takes its turn, on one made for another account (its `data.userId`) is ignored. A browser
+that does not tell the key of its subscription is taken to have the current one (no renewal at every load; the tab goes
+silent only when the PUT succeeds). A worker's
+`pushsubscriptionchange` PUT reads the key from `/api/me/push/config` rather than a stored copy, so a rotated key
+is followed. `serviceWorker.test.ts` runs `sw.template.js` in a `node:vm` sandbox with recorders for the worker's
+globals (the decision `only_hidden`, WebKit, identity mismatch, the click checks and the resubscribe). `make e2e`
+(`push-notifications`): the block is absent while push is off (the e2e server's public URL is `http://`, so
+the setting cannot be turned on: `400`), and a push handed to the real worker through the devtools protocol
+(`ServiceWorker.deliverPushMessage`) shows the notification for the logged-in user and only the generic one for
+another user. The click and the permission prompt are not driven in the browser.
 
 ### 3. Mail copies
 
@@ -7169,6 +7197,9 @@ setup needs a TLS-terminating reverse proxy in front of nginx.
   which fills in the files of the build (the hashed `/assets/`, the icons, the manifest).
   nginx serves `sw.js` and the manifest with `Cache-Control: no-cache`, so a new build is seen at
   the next visit.
+- **Push.** The same worker shows Web Push notifications (`push`, `notificationclick` and
+  `pushsubscriptionchange`, see "Web Push and mail copies"); a push for another account than the one the page
+  announced with `applyIdentity` shows only the generic text. Nothing about push is cached.
 - **App shell.** The worker precaches `/` (index.html) and the build's files. `/assets/` is
   answered from that cache, else from the network (file names carry a content hash). Navigations
   to the app's pages (the routes of `App.tsx`, listed in `sw.template.js`) are network first. The

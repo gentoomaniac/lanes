@@ -72,6 +72,7 @@ export const steps = [
   notifications.notifications,
   notifications.notificationsPage,
   notifications.browserNotifications,
+  notifications.pushNotifications,
   liveUpdates.fiveTabs,
   liveUpdates.backForwardCache,
   boardSettings.visibility,

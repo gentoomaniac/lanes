@@ -78,6 +78,127 @@ self.addEventListener("message", (event) => {
   if (apply) event.waitUntil(apply(event.data).then(() => event.ports[0]?.postMessage("done")));
 });
 
+// Web Push, see "Web Push and mail copies" in docs/design.md. Once a browser has a subscription this
+// worker is its notifier: the page's tabs show no desktop notifications then.
+const NOTIFICATION_ICON = "/icon-192.png";
+const GENERIC_NOTIFICATION = { title: "Lanes", body: "You have a new notification" };
+const PUSH_RESUBSCRIBE_HEADERS = { "Content-Type": "application/json", "X-Requested-With": "lanes" };
+// On WebKit (Safari, and every browser on iOS) a push that shows nothing gets the permission of the site revoked.
+const IS_WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/(Chrome|Chromium|Edg|OPR)\//.test(navigator.userAgent);
+
+// Showing takes its turn with the identity changes of the page, so that a notification is judged
+// by the identity that is current when it is shown, and what a logout or an account switch closes
+// is closed after it.
+self.addEventListener("push", (event) => event.waitUntil(inTurn(() => showPush(event))));
+
+/** The payload of a push, or null when it is not one of ours. */
+function readPush(event) {
+  try {
+    const payload = event.data?.json();
+    return payload && typeof payload === "object" && payload.v === 1 ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+async function showPush(event) {
+  const payload = readPush(event);
+  const { userId } = await readIdentity();
+  // A push for somebody else, or while nobody is logged in here, must not show its text to
+  // whoever uses this browser now: the browser leaves push and shows the generic notification.
+  if (!payload || !userId || payload.user_id !== userId) {
+    if (payload) await (await self.registration.pushManager.getSubscription())?.unsubscribe();
+    return self.registration.showNotification(GENERIC_NOTIFICATION.title, { body: GENERIC_NOTIFICATION.body, tag: "notification", icon: NOTIFICATION_ICON });
+  }
+  // The desktop notifier's rule "only when the tab is hidden". Not on WebKit, which needs every push shown.
+  if (payload.only_hidden && !IS_WEBKIT && (await hasOpenWindow())) return;
+  try {
+    if (typeof payload.unread === "number") await self.navigator.setAppBadge?.(payload.unread);
+  } catch {
+    // no badge: not supported here, or not allowed
+  }
+  return self.registration.showNotification(payload.title, {
+    body: payload.body,
+    tag: payload.tag,
+    icon: NOTIFICATION_ICON,
+    badge: NOTIFICATION_ICON,
+    data: { url: payload.url, channelId: payload.channel_id, userId: payload.user_id },
+  });
+}
+
+/** What was shown for an account does not stay on the screen after a logout or a switch to another account. */
+async function closeNotifications() {
+  for (const notification of await self.registration.getNotifications()) notification.close();
+}
+
+/** Whether a window of the app is visible or has the focus: it shows the notification itself. */
+async function hasOpenWindow() {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  return windows.some((client) => client.visibilityState === "visible" || client.focused);
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  // In turn with the identity changes, so that the account it is checked against is still the one when the window is told.
+  event.waitUntil(inTurn(() => openFromNotification(event.notification.data ?? {})));
+});
+
+/** A path of this origin, or null: the worker follows no address that points elsewhere. */
+function ownPath(url) {
+  if (typeof url !== "string") return null;
+  try {
+    const target = new URL(url, self.location.origin);
+    return target.origin === self.location.origin ? target.pathname + target.search + target.hash : null;
+  } catch {
+    return null;
+  }
+}
+
+async function openFromNotification({ url, channelId, userId }) {
+  // A notification of another account (shown before an account switch that did not close it) is
+  // not followed. The generic one has no user and no destination.
+  if (userId && userId !== (await readIdentity()).userId) return;
+  const path = ownPath(url) ?? "/";
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const app = windows.find((client) => new URL(client.url).origin === self.location.origin);
+  if (!app) return self.clients.openWindow(path);
+  await app.focus();
+  app.postMessage({ type: "open", url: path, channel_id: channelId ?? null });
+}
+
+// The browser replaced the subscription (the push service changed it, or it expired). The cookie of
+// the page goes with this request, so no token lives in the worker. If it fails, the page repairs
+// the subscription at its next visit.
+self.addEventListener("pushsubscriptionchange", (event) => event.waitUntil(resubscribe(event)));
+
+function bytesOfBase64Url(text) {
+  const padded = text.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(text.length / 4) * 4, "=");
+  return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+}
+
+function base64UrlOfBytes(buffer) {
+  return btoa(String.fromCharCode(...new Uint8Array(buffer))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+async function resubscribe(event) {
+  if (!(await readIdentity()).userId) return;
+  const configResponse = await fetch("/api/me/push/config", { headers: { "X-Requested-With": "lanes" } });
+  const config = configResponse.ok ? await configResponse.json() : null;
+  if (!config?.enabled) return;
+  const subscription = event.newSubscription ?? (await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytesOfBase64Url(config.vapid_public_key) }));
+  const response = await fetch("/api/me/push-subscriptions", {
+    method: "PUT",
+    headers: PUSH_RESUBSCRIBE_HEADERS,
+    body: JSON.stringify({
+      endpoint: subscription.endpoint,
+      keys: { p256dh: base64UrlOfBytes(subscription.getKey("p256dh")), auth: base64UrlOfBytes(subscription.getKey("auth")) },
+      // Sent so that the server can tell a device that was removed from another device.
+      old_endpoint: event.oldSubscription?.endpoint ?? "",
+    }),
+  });
+  if (response.status === 410) await subscription.unsubscribe();
+}
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
@@ -244,6 +365,7 @@ async function applyIdentity({ userId, isSaving, operationId }) {
     // up waiting for, must not undo what a later one said (switching saving on, say).
     if (operationId <= before.operationId) return;
     const isSavingNow = isSaving && userId !== null;
+    if (before.userId !== userId) await closeNotifications();
     if (before.userId !== userId || (before.isSaving && !isSavingNow)) await purge();
     await writeIdentity({ ...before, userId, isSaving: isSavingNow, operationId });
   });
