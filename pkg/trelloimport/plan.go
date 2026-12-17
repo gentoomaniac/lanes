@@ -68,6 +68,7 @@ type PlannedList struct {
 type PlannedCard struct {
 	TrelloID    string
 	ID          string
+	Number      int
 	Title       string
 	Description string
 	Position    float64
@@ -108,6 +109,27 @@ type PlannedComment struct {
 	UserID    string
 	Body      string
 	CreatedAt time.Time
+}
+
+// numberCards gives each card its Trello number (idShort), which is free on the new board. A card
+// without one, or one that repeats another's, is numbered in the export's order above the largest
+// number kept.
+func numberCards(exported []Card, planned map[string]*PlannedCard) {
+	taken := make(map[int]bool)
+	largest := 0
+	for _, card := range exported {
+		if p, isKept := planned[card.ID]; isKept && card.IDShort > 0 && !taken[card.IDShort] {
+			p.Number = card.IDShort
+			taken[card.IDShort] = true
+			largest = max(largest, card.IDShort)
+		}
+	}
+	for _, card := range exported {
+		if p, isKept := planned[card.ID]; isKept && p.Number == 0 {
+			largest++
+			p.Number = largest
+		}
+	}
 }
 
 // Summary counts what a plan contains, for the preview.
@@ -270,6 +292,7 @@ func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importe
 		}
 		cardsByTrelloID[card.ID] = planned
 	}
+	numberCards(export.Cards, cardsByTrelloID)
 	if droppedAssignments > 0 {
 		warn("%d label and member assignments are skipped: a card has at most %d labels and %d members.",
 			droppedAssignments, budget.LabelsPerCard, budget.MembersPerCard)

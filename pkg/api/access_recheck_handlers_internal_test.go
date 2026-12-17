@@ -45,7 +45,7 @@ func TestCommentWritesCheckAccessAfterTheBodyIsRead(t *testing.T) {
 	mustScan(t, pool, `SELECT id FROM boards`, &boardID)
 	mustExec(t, pool, `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'editor')`, boardID, editor)
 	mustExec(t, pool, `INSERT INTO lists (board_id, title, position) VALUES ($1, 'l', 1)`, boardID)
-	mustExec(t, pool, `INSERT INTO cards (list_id, board_id, title, position, created_by) SELECT id, board_id, 'c', 1, $2 FROM lists WHERE board_id = $1`, boardID, owner)
+	mustExec(t, pool, `INSERT INTO cards (list_id, board_id, number, title, position, created_by) SELECT id, board_id, 1, 'c', 1, $2 FROM lists WHERE board_id = $1`, boardID, owner)
 	mustScan(t, pool, `SELECT id FROM cards`, &cardID)
 	mustExec(t, pool, `INSERT INTO comments (card_id, user_id, body) VALUES ($1, $2, 'mine')`, cardID, editor)
 	mustScan(t, pool, `SELECT id FROM comments`, &commentID)

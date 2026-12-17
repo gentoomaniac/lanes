@@ -30,6 +30,9 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 	if err != nil {
 		return err
 	}
+	if err := exec(ctx, tx, `SELECT claim_board_slug($1::uuid, $2::text)`, plan.BoardID, plan.Title); err != nil {
+		return err
+	}
 	for _, userID := range plan.BoardMemberIDs {
 		// The people of the owning team edit anyway through it.
 		err := exec(ctx, tx,
@@ -85,6 +88,11 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 		}
 	}
 
+	err = exec(ctx, tx, `UPDATE boards SET next_card_number = (SELECT coalesce(max(number), 0) + 1 FROM cards WHERE board_id = $1) WHERE id = $1`,
+		plan.BoardID)
+	if err != nil {
+		return err
+	}
 	activity, err := json.Marshal(map[string]any{"source": "trello", "summary": plan.Summary()})
 	if err != nil {
 		return err
@@ -96,9 +104,9 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 
 func insertCard(ctx context.Context, tx pgx.Tx, boardID, listID, importerID string, card *PlannedCard) error {
 	err := exec(ctx, tx,
-		`INSERT INTO cards (id, list_id, board_id, title, description, position, due_at, due_complete, start_at, cover_color, archived, created_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		card.ID, listID, boardID, card.Title, card.Description, card.Position, card.Due, card.DueComplete, card.Start,
+		`INSERT INTO cards (id, list_id, board_id, number, title, description, position, due_at, due_complete, start_at, cover_color, archived, created_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		card.ID, listID, boardID, card.Number, card.Title, card.Description, card.Position, card.Due, card.DueComplete, card.Start,
 		card.CoverColor, card.Archived, importerID)
 	if err != nil {
 		return err

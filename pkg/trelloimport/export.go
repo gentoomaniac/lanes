@@ -70,7 +70,9 @@ type Card struct {
 	IDLabels    []string   `json:"idLabels"`
 	IDMembers   []string   `json:"idMembers"`
 	ShortLink   string     `json:"shortLink"`
-	Cover       struct {
+	// IDShort is the card's number on its Trello board; 0 when an export lacks it.
+	IDShort int `json:"idShort"`
+	Cover   struct {
 		Color string `json:"color"`
 	} `json:"cover"`
 	Attachments []Attachment `json:"attachments"`

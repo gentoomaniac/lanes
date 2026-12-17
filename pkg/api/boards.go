@@ -18,6 +18,8 @@ var defaultLabelColors = []string{"green", "yellow", "orange", "red", "purple", 
 type board struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
+	// Slug is the board's short name, the LT in LT-42; see "Card numbers and board slugs" in docs/design.md.
+	Slug string `json:"slug" doc:"Two to ten upper-case letters and digits, unique on the instance; the board's cards are LT-42 after it."`
 	// The owner is an account or a team: exactly one of the two is set.
 	OwnerUserID *string `json:"owner_user_id"`
 	OwnerTeamID *string `json:"owner_team_id"`
@@ -119,13 +121,13 @@ type teamBoards struct {
 	Boards []board `json:"boards"`
 }
 
-const boardColumns = `b.id, b.title, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background, b.color_theme,
+const boardColumns = `b.id, b.title, ` + currentSlugSQL + `, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background, b.color_theme,
 	b.archived, b.is_template, b.show_archive_lane, b.link_previews_enabled, b.activity_editors, b.activity_viewers, b.activity_readers, b.created_at,
 	EXISTS (SELECT 1 FROM board_stars bs WHERE bs.board_id = b.id AND bs.user_id = $1::uuid)`
 
 func scanBoard(row pgx.Row) (board, error) {
 	var b board
-	err := row.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background, &b.ColorTheme,
+	err := row.Scan(&b.ID, &b.Title, &b.Slug, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background, &b.ColorTheme,
 		&b.Archived, &b.IsTemplate, &b.ShowArchiveLane, &b.LinkPreviewsEnabled,
 		&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred)
 	return b, err
@@ -236,7 +238,7 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 	for rows.Next() {
 		var b archivedBoard
 		var role boardRole
-		err := rows.Scan(&b.ID, &b.Title, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background, &b.ColorTheme,
+		err := rows.Scan(&b.ID, &b.Title, &b.Slug, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background, &b.ColorTheme,
 			&b.Archived, &b.IsTemplate, &b.ShowArchiveLane, &b.LinkPreviewsEnabled,
 			&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred, &role)
 		if err != nil {
@@ -399,6 +401,9 @@ func (s *Server) insertBoard(ctx context.Context, tx pgx.Tx, me *user, body crea
 		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 		title, ownerUserID, body.OwnerTeamID, me.ID, body.Visibility, background).Scan(&boardID)
 	if err != nil {
+		return "", err
+	}
+	if err := claimBoardSlug(ctx, tx, boardID, title); err != nil {
 		return "", err
 	}
 	if templateID == "" {

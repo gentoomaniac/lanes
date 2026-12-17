@@ -83,10 +83,14 @@ func copyTemplateCard(ctx context.Context, tx pgx.Tx, boardID, listID, templateI
 	if err != nil {
 		return "", "", err
 	}
+	number, err := takeCardNumber(ctx, tx, boardID)
+	if err != nil {
+		return "", "", err
+	}
 	err = tx.QueryRow(ctx,
-		`INSERT INTO cards (list_id, board_id, title, description, cover_color, position, created_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		listID, boardID, title, description, coverColor, position, creatorID).Scan(&cardID)
+		`INSERT INTO cards (list_id, board_id, number, title, description, cover_color, position, created_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+		listID, boardID, number, title, description, coverColor, position, creatorID).Scan(&cardID)
 	if err != nil {
 		return "", "", err
 	}
@@ -249,14 +253,23 @@ func (s *Server) copyTemplateBoard(ctx context.Context, tx pgx.Tx, templateID, b
 		`WITH src AS (
 		   SELECT c.id AS old_id, gen_random_uuid() AS new_id, m.new_id AS list_id, c.title, c.description, c.position,
 		          CASE WHEN $4 THEN c.due_at END AS due_at, CASE WHEN $4 THEN c.start_at END AS start_at,
-		          c.cover_color, c.is_template, c.link_urls
-		   FROM cards c JOIN unnest($1::uuid[], $2::uuid[]) AS m(old_id, new_id) ON m.old_id = c.list_id
+		          c.cover_color, c.is_template, c.link_urls,
+		          row_number() OVER (ORDER BY l.position, c.position, c.id) AS number
+		   FROM cards c JOIN lists l ON l.id = c.list_id
+		        JOIN unnest($1::uuid[], $2::uuid[]) AS m(old_id, new_id) ON m.old_id = c.list_id
 		   WHERE NOT c.archived
 		 ), ins AS (
-		   INSERT INTO cards (id, list_id, board_id, title, description, position, due_at, start_at, cover_color, is_template, link_urls, created_by)
-		   SELECT new_id, list_id, $3, title, description, position, due_at, start_at, cover_color, is_template, link_urls, $5 FROM src
+		   INSERT INTO cards (id, list_id, board_id, number, title, description, position, due_at, start_at, cover_color, is_template, link_urls, created_by)
+		   SELECT new_id, list_id, $3, number, title, description, position, due_at, start_at, cover_color, is_template, link_urls, $5 FROM src
 		 )
 		 SELECT old_id, new_id FROM src`, lists.Old, lists.New, boardID, keepDueDates, creatorID)
+	if err != nil {
+		return err
+	}
+	// The new board has no other cards, so its counter continues after the copied ones.
+	_, err = tx.Exec(ctx,
+		`UPDATE boards SET next_card_number = (SELECT coalesce(max(number), 0) + 1 FROM cards WHERE board_id = $1) WHERE id = $1`,
+		boardID)
 	if err != nil {
 		return err
 	}
@@ -269,5 +282,49 @@ func (s *Server) copyTemplateBoard(ctx context.Context, tx pgx.Tx, templateID, b
 	if err != nil {
 		return err
 	}
-	return copyChecklists(ctx, tx, cards)
+	if err := copyChecklists(ctx, tx, cards); err != nil {
+		return err
+	}
+	return pointCopiedRefsToCopies(ctx, tx, boardID, cards)
+}
+
+// pointCopiedRefsToCopies rewrites the #card:<id> references in the descriptions of the copied
+// cards that name another copied card, so that the copy refers to itself and not to the template.
+// References to other cards stay as they were.
+func pointCopiedRefsToCopies(ctx context.Context, tx pgx.Tx, boardID string, cards idPairs) error {
+	newIDOf := make(map[string]string, len(cards.Old))
+	for i, oldID := range cards.Old {
+		newIDOf[oldID] = cards.New[i]
+	}
+	rows, err := tx.Query(ctx, `SELECT id, description FROM cards WHERE board_id = $1 AND description LIKE '%#card:%'`, boardID)
+	if err != nil {
+		return err
+	}
+	type description struct{ cardID, text string }
+	var withRefs []description
+	for rows.Next() {
+		var d description
+		if err := rows.Scan(&d.cardID, &d.text); err != nil {
+			return err
+		}
+		withRefs = append(withRefs, d)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, d := range withRefs {
+		rewritten := cardRefPattern.ReplaceAllStringFunc(d.text, func(token string) string {
+			if newID, isCopied := newIDOf[strings.TrimPrefix(token, "#card:")]; isCopied {
+				return "#card:" + newID
+			}
+			return token
+		})
+		if rewritten == d.text {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `UPDATE cards SET description = $2 WHERE id = $1`, d.cardID, rewritten); err != nil {
+			return err
+		}
+	}
+	return nil
 }

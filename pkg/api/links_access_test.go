@@ -130,8 +130,8 @@ func TestTooLongBlockingChainIsRefused(t *testing.T) {
 	// One blocking chain of more cards than the cycle check is willing to walk, built directly.
 	_, err := f.e.pool.Exec(t.Context(),
 		`WITH chain AS (
-		   INSERT INTO cards (list_id, board_id, title, position)
-		   SELECT $1::uuid, $2::uuid, 'c' || n, n FROM generate_series(1, 10001) n RETURNING id, position),
+		   INSERT INTO cards (list_id, board_id, number, title, position)
+		   SELECT $1::uuid, $2::uuid, 100 + n, 'c' || n, n FROM generate_series(1, 10001) n RETURNING id, position),
 		 ordered AS (SELECT id, row_number() OVER (ORDER BY position) AS n FROM chain)
 		 INSERT INTO card_links (from_card_id, to_card_id, link_type_id)
 		 SELECT a.id, b.id, $3::uuid FROM ordered a JOIN ordered b ON b.n = a.n + 1

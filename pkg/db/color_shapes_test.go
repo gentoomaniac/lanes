@@ -49,13 +49,13 @@ func TestColorShapesMigrationReplacesBadValuesAndThenRefusesThem(t *testing.T) {
 	var labels, covers, avatar, background string
 	err := pool.QueryRow(ctx, `SELECT
 		(SELECT string_agg(color, ' ' ORDER BY color) FROM labels),
-		(SELECT string_agg(coalesce(cover_color, '-'), ' ' ORDER BY 1) FROM cards),
+		(SELECT string_agg(coalesce(cover_color, '-'), ' ' ORDER BY coalesce(cover_color, '-') COLLATE "C") FROM cards),
 		(SELECT avatar_color FROM users WHERE id = $1),
 		(SELECT background FROM boards WHERE id = $2)`, user, board).Scan(&labels, &covers, &avatar, &background)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if labels != "#A1b2c3 gray red" || covers != "blue -" || avatar != "#5c5878" || background != "color:#5c5878" {
+	if labels != "#A1b2c3 gray red" || covers != "- blue" || avatar != "#5c5878" || background != "color:#5c5878" {
 		t.Fatalf("after the migration: labels %q, covers %q, avatar %q, background %q", labels, covers, avatar, background)
 	}
 	for _, statement := range []string{

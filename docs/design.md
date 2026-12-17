@@ -3536,6 +3536,17 @@ The sync creates a text field "Lanes" (`createProjectV2Field`, TEXT) and sets `L
 (`updateProjectV2ItemFieldValue`); prefixing the title is opt-in, since for real issues it edits
 the issue title. Needs a token with the `project` scope and care for GraphQL rate limits.
 
+**Decisions taken while building** (the plan left room)
+- Migration 00046 holds the slug logic in two SQL functions, `suggest_board_slug` and
+  `claim_board_slug(board, title)`, which board create, the Trello import and the backfill all call.
+  The suggestion is the initials of the title's ASCII-letter words (at most 5), else its first two
+  ASCII letters; a base shorter than two letters (and `B` for a title without ASCII letters)
+  always gets a number (`X1`, `B1`), as does a taken one (`LT1`, `LT2`, ...).
+- `boards.next_card_number` starts at 1; `board_slugs.is_current` marks the current slug (a
+  partial unique index allows one per board).
+- The Trello import keeps `idShort` and numbers the rest above the largest one in export order;
+  a board copy rewrites `#card:<id>` that point into the copied set (`pointCopiedRefsToCopies`).
+
 **Tests to write:** concurrent creates get distinct numbers; copy, template and import numbering
 (list order, `idShort`); the backfill order and slug suggestion with odd titles; identical
 answers for an unknown slug or number and for a board the caller has no role on (routes, refs,
