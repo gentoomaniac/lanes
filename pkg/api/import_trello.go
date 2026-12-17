@@ -213,7 +213,7 @@ func (s *Server) importTrello(w http.ResponseWriter, r *http.Request, me *user) 
 	if backgroundWarning != "" {
 		plan.Warnings = append(plan.Warnings, backgroundWarning)
 	}
-	target := importTarget(me.ID, options.OwnerTeamID, options.Visibility)
+	target := s.importTarget(me.ID, options.OwnerTeamID, options.Visibility, plan.Title)
 	var imported board
 	err = s.inTxPlanned(r.Context(), importPlan(me.ID, mappedUserIDs, options.OwnerTeamID), func(tx pgx.Tx) error {
 		if err := checkImportAccess(r.Context(), tx, me.ID, options.OwnerTeamID, mappedUserIDs); err != nil {
@@ -288,9 +288,15 @@ func (s *Server) fetchPhoto(ctx context.Context, photoURL string) (trelloimport.
 }
 
 // importTarget is where an imported board goes: the one place that turns the choice "personal or
-// a team" and a visibility into an owner, for the file import and the account import alike.
-func importTarget(createdBy string, teamID *string, visibility string) trelloimport.Target {
-	return trelloimport.Target{CreatedBy: createdBy, OwnerTeamID: teamID, Visibility: visibility}
+// a team" and a visibility into an owner, for the file import and the account import alike. Each
+// imported board spends one attempt of the slug budget, like a board create, since the slug its
+// title suggests shows whether that one is taken; over it the board gets a random slug.
+func (s *Server) importTarget(createdBy string, teamID *string, visibility, title string) trelloimport.Target {
+	slugTitle := title
+	if !s.slugRenames.allow(createdBy, 1) {
+		slugTitle = randomSlugTitle()
+	}
+	return trelloimport.Target{CreatedBy: createdBy, OwnerTeamID: teamID, Visibility: visibility, SlugTitle: slugTitle}
 }
 
 // parseTrelloMapping returns the Trello member id to Lanes user id mapping without the skipped

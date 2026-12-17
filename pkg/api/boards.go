@@ -98,10 +98,12 @@ type boardView struct {
 	Members        []boardMember `json:"members"`
 	Teams          []boardTeam   `json:"teams"`
 	// Watching tells whether the viewer watches the board.
-	Watching bool          `json:"watching"`
-	Labels   []label       `json:"labels"`
-	Lists    []list        `json:"lists"`
-	Cards    []cardSummary `json:"cards"`
+	Watching bool `json:"watching"`
+	// SlugAliases are the board's old slugs, which still lead to it; only its owner sees them.
+	SlugAliases []string      `json:"slug_aliases"`
+	Labels      []label       `json:"labels"`
+	Lists       []list        `json:"lists"`
+	Cards       []cardSummary `json:"cards"`
 }
 
 // boardListing is the home page: boards grouped by where they live.
@@ -142,6 +144,7 @@ func (s *Server) registerBoardRoutes() {
 	s.routeAuthed("DELETE /api/boards/{id}", s.deleteBoard)
 	s.routeAuthed("PUT /api/boards/{id}/star", s.starBoard)
 	s.routeAuthed("DELETE /api/boards/{id}/star", s.unstarBoard)
+	s.routeAuthed("DELETE /api/boards/{id}/slugs/{slug}", s.dropBoardSlugAlias)
 
 	s.routeAuthed("POST /api/boards/{id}/members", s.addBoardMember)
 	s.routeAuthed("PATCH /api/boards/{id}/members/{userId}", s.patchBoardMember)
@@ -293,6 +296,9 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 		defer func() { finish(result) }()
 		plan.SharedBoards = []string{templateID}
 	}
+	// Creating a board shows whether the slug its title suggests is free, so every create costs one
+	// attempt of the slug budget; over it the board still gets made, with a random slug.
+	hasSlugBudget := s.slugRenames.allow(me.ID, 1)
 	var created board
 	plan.Teams = rowLocks{}
 	if body.OwnerTeamID != nil {
@@ -304,7 +310,7 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 				return err
 			}
 		}
-		boardID, err := s.insertBoard(r.Context(), tx, me, body, title, ownerUserID, templateID)
+		boardID, err := s.insertBoard(r.Context(), tx, me, body, title, ownerUserID, templateID, hasSlugBudget)
 		if err != nil {
 			return err
 		}
@@ -373,7 +379,7 @@ func (s *Server) checkCreateBoard(ctx context.Context, me *user, body *createBoa
 
 // insertBoard inserts the board row and fills it: a copy of the template when there is one,
 // the default labels otherwise.
-func (s *Server) insertBoard(ctx context.Context, tx pgx.Tx, me *user, body createBoardRequest, title string, ownerUserID *string, templateID string) (boardID string, err error) {
+func (s *Server) insertBoard(ctx context.Context, tx pgx.Tx, me *user, body createBoardRequest, title string, ownerUserID *string, templateID string, isSlugSuggested bool) (boardID string, err error) {
 	background := body.Background
 	if templateID != "" {
 		template, err := readTemplateBoard(ctx, tx, templateID)
@@ -403,7 +409,11 @@ func (s *Server) insertBoard(ctx context.Context, tx pgx.Tx, me *user, body crea
 	if err != nil {
 		return "", err
 	}
-	if err := claimBoardSlug(ctx, tx, boardID, title); err != nil {
+	slugTitle := title
+	if !isSlugSuggested {
+		slugTitle = randomSlugTitle()
+	}
+	if err := claimBoardSlug(ctx, tx, boardID, slugTitle); err != nil {
 		return "", err
 	}
 	if templateID == "" {
@@ -484,6 +494,12 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 			view.Members[i].Email = ""
 		}
 	}
+	view.SlugAliases = []string{}
+	if role == roleOwner {
+		if view.SlugAliases, err = boardSlugAliases(r.Context(), s.db, boardID); err != nil {
+			return err
+		}
+	}
 	if view.Labels, err = s.boardLabels(r.Context(), boardID); err != nil {
 		return err
 	}
@@ -550,6 +566,8 @@ type patchBoardRequest struct {
 	LinkPreviewsEnabled *bool `json:"link_previews_enabled"`
 	// ActivityVisibility switches who sees the recorded changes; the owner's to change, like the visibility.
 	ActivityVisibility *activityVisibilityPatch `json:"activity_visibility"`
+	// Slug renames the board's slug; the old one stays an alias. The owner's to change.
+	Slug *string `json:"slug" doc:"Two to ten letters and digits, starting with a letter, in any case; 409 when taken, 400 when the board has 10 old slugs."`
 }
 
 // patchBoard renames the board, changes its background and closes or restores it, which every
@@ -564,7 +582,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		return err
 	}
 	minRole := roleEditor
-	if body.Visibility != nil || body.ActivityVisibility != nil || body.IsTemplate != nil {
+	if body.Visibility != nil || body.ActivityVisibility != nil || body.IsTemplate != nil || body.Slug != nil {
 		minRole = roleOwner
 	}
 	if _, err := s.requireBoardRole(r.Context(), me, boardID, minRole); err != nil {
@@ -579,6 +597,16 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 	if body.Visibility != nil {
 		if err := checkVisibility(*body.Visibility); err != nil {
 			return err
+		}
+	}
+	var newSlug string
+	if body.Slug != nil {
+		var err error
+		if newSlug, err = normalizeSlug(*body.Slug); err != nil {
+			return err
+		}
+		if !s.slugRenames.allow(me.ID, 1) {
+			return errTooManySlugRenames
 		}
 	}
 	if body.ColorTheme != nil {
@@ -658,6 +686,11 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 				Data: map[string]any{"from": colorThemeBefore, "to": *body.ColorTheme},
 			})
 			if err != nil {
+				return err
+			}
+		}
+		if body.Slug != nil {
+			if err := renameBoardSlug(r.Context(), tx, boardID, me.ID, newSlug); err != nil {
 				return err
 			}
 		}

@@ -224,6 +224,8 @@ export interface BoardView {
   teams: BoardTeam[];
   /** The user watches the board. */
   watching: boolean;
+  /** The board's old slugs, which still lead to it; only its owner gets them. */
+  slug_aliases: string[];
   labels: Label[];
   lists: List[];
   cards: CardSummary[];

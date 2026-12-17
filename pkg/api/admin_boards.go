@@ -84,6 +84,8 @@ func (s *Server) registerAdminBoardRoutes() {
 	s.routeAuthed("PATCH /api/admin/boards/{id}", s.patchAdminBoard)
 	s.routeAuthed("DELETE /api/admin/boards/{id}", s.deleteAdminBoard)
 	s.routeAuthed("POST /api/admin/boards/{id}/join", s.joinAdminBoard)
+	s.routeAuthed("GET /api/admin/board-slugs", s.listReservedSlugs)
+	s.routeAuthed("DELETE /api/admin/board-slugs/{slug}", s.releaseReservedSlug)
 }
 
 // listAdminTeams names every team, for the team filter and the "move to team" choice of the

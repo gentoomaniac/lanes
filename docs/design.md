@@ -3542,8 +3542,19 @@ the issue title. Needs a token with the `project` scope and care for GraphQL rat
   The suggestion is the initials of the title's ASCII-letter words (at most 5), else its first two
   ASCII letters; a base shorter than two letters (and `B` for a title without ASCII letters)
   always gets a number (`X1`, `B1`), as does a taken one (`LT1`, `LT2`, ...).
+- Board create shows whether the slug its title suggests is taken, so each create spends one
+  attempt of the same per-user budget as a rename. Over the budget the board is still made, with
+  a random slug of five letters (the initials of a random five-letter "title"), which reveals
+  nothing about what is taken. A Trello import (file or account) charges each imported board the
+  same way, since its title controls the probe.
 - `boards.next_card_number` starts at 1; `board_slugs.is_current` marks the current slug (a
   partial unique index allows one per board).
+- Renaming is `PATCH /api/boards/{id}` with `slug` (owner only); the rate limit is
+  `limits.SlugRenamesPerUserPerHour` (30, `429`), counted per attempt, also for refused ones. At
+  the alias cap the answer is `400`. The board view carries `slug_aliases` for the owner only;
+  `DELETE /api/boards/{id}/slugs/{slug}` drops an alias. Admins list the reserved slugs of deleted
+  boards with `GET /api/admin/board-slugs` and release one with `DELETE /api/admin/board-slugs/{slug}`
+  (audit entry `board.slug_released`).
 - The Trello import keeps `idShort` and numbers the rest above the largest one in export order;
   a board copy rewrites `#card:<id>` that point into the copied set (`pointCopiedRefsToCopies`).
 

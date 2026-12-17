@@ -108,6 +108,8 @@ type Server struct {
 	boardCopyDeadline time.Duration
 	// cardCopyStarts limits the cards made from template cards.
 	cardCopyStarts *rateLimiter
+	// slugRenames limits the slugs a user tries to take, see board_slugs.go.
+	slugRenames *rateLimiter
 	// avatarSlots limits the pictures decoded at once, avatarLimit how often one user uploads.
 	avatarSlots    chan struct{}
 	avatarSlotWait time.Duration
@@ -247,6 +249,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		boardCopyStarts:           newRateLimiter(lim.BoardCopiesPerUserPerHour, rateWindow),
 		boardCopyDeadline:         lim.BoardCopyDeadline,
 		cardCopyStarts:            newRateLimiter(lim.CardCopiesPerUserPerHour, rateWindow),
+		slugRenames:               newRateLimiter(lim.SlugRenamesPerUserPerHour, rateWindow),
 		avatarSlots:               make(chan struct{}, maxConcurrentAvatarUploads),
 		avatarSlotWait:            avatarSlotWait,
 		avatarLimit:               newRateLimiter(avatarUploadsPerWindow, avatarUploadWindow),
