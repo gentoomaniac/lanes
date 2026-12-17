@@ -93,6 +93,7 @@ lists(id, board_id, title, position, archived, is_done)
 list_automations(id pk, list_id, position, set_by, updated_at)   -- a rule of a list and whose rights it runs with, see "List automation"; unique (list_id, position)
 list_automation_actions(id, rule_id, position, kind, target_list_id NULL, label_id NULL, user_id NULL, days NULL,
                         marker NULL, placement NULL)   -- its actions in order; unique (rule_id, position)
+list_cleanups(list_id pk, set_by, condition, days, action, updated_at, last_attempt_at NULL)   -- the clean-up of a list (archive cards after N days) and whose rights it runs with, see "List automation", "Clean-up after N days"
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
       start_at, cover_color, cover_attachment_id NULL, marker NULL, archived, is_template, created_by, created_at, updated_at,
       list_entered_at)   -- when the card entered its list, kept by a trigger, see "List automation", Clean-up after N days
@@ -204,6 +205,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/boards/{id}/lists` | `{title}` (appended) |
 | `PATCH /api/lists/{id}` | `{title, archived, is_done}` |
 | `GET/POST /api/lists/{id}/automations`, `PUT /api/lists/{id}/automations/order`, `PUT/DELETE /api/automations/{id}` | the rules of a list: what runs when a card is added to the list, see "List automation" |
+| `GET/PUT/DELETE /api/lists/{id}/cleanup`, `GET /api/lists/{id}/cleanup/preview?days=N` | the clean-up of a list (archive cards after N days) and the count of cards it would archive now, see "List automation", "Clean-up after N days" |
 | `DELETE /api/lists/{id}` | delete for good with its cards (member role; only archived lists, else 409) |
 | `POST /api/lists/{id}/move` | `{index}` |
 | `POST /api/lists/{id}/cards` | `{title}` (appended), or `{template_id, title?}`: a copy of a template card of the same board, see "Templates" |
@@ -3184,7 +3186,8 @@ are the normal ones.
   teams, comments, attachments (so no cover image), activity, chat, card links, watches, stars, the
   members of the rules of the lists (see below), the visibility (the new board is `members` unless the request says otherwise)
   and the template mark of the board. The creator is the owner, as for any new board. The automation rules
-  of the open lists are copied, run as the creator (see "List automation", Follow-ups, C). `copyTemplateBoard` copies each kind with one
+  and the clean-ups of the open lists are copied, run as the creator (see "List automation", Follow-ups, C, and
+  "Clean-up after N days"); the copied cards start their clock in the list at the copy. `copyTemplateBoard` copies each kind with one
   statement (`INSERT ... SELECT` over `unnest`ed old and new ids), so a 5,000 card template is a handful of
   statements. The counts of the content limits are checked against the template (lists, labels and open
   cards, `400` with the usual message) and everything is one transaction, so a refused copy leaves nothing
@@ -3935,8 +3938,9 @@ scheduled rules** ("leave out everything else", at the top of this section): the
 the only rules with a card-adding trigger, and the clean-up described here is the one thing that runs
 without a request. The questions were put to the user on the board; the answers below are the defaults
 taken and may still change (see "Open questions" at the end of this subsection). Every claim about code
-names the file. **Built so far: the entry time of a card in its list (migration 00052, commit 1 of
-the commit plan at the end); the rest is still planned.**
+names the file. **Built so far: the entry time of a card in its list (migration 00052) and the storage and routes of
+the clean-up (migration 00053, the template copy), commits 1 and 2 of the commit plan at the end; the sweep, the interface and
+MCP are still planned, so a clean-up that is saved does not archive anything yet.**
 
 **What the user gets.**
 
@@ -3957,7 +3961,7 @@ the sweep's one SQL statement chooses its predicate by `condition`); "move to li
 nullable `target_list_id` column added then, with the `CHECK` that ties it to its action, the way
 `list_automation_actions` ties its columns to `kind`). Nothing for them is stored or coded now.
 
-**1. Data model and migration** (00052 is built, 00053 is planned).
+**1. Data model and migration** (00052 and 00053, both built as below).
 
 ```
 -- 00052_card_list_entered_at.sql
@@ -3978,7 +3982,8 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
               condition text NOT NULL CHECK (condition IN ('in_list')),
               days integer NOT NULL CHECK (days BETWEEN 1 AND 365),
               action text NOT NULL CHECK (action IN ('archive')),
-              updated_at timestamptz NOT NULL DEFAULT now())
+              updated_at timestamptz NOT NULL DEFAULT now(),
+              last_attempt_at timestamptz)     -- when the sweep last tried the board, see 2
 ```
 
 - **There is no column today for when a card entered its list**: `cards` has `created_at` and `updated_at`
@@ -4193,7 +4198,7 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
   so the clean-up counts N days from it. A user who wants a card to stay moves it to another list; there is
   no per-card exception (default 7).
 
-**4. Template boards** copy the clean-up setting like the arrival rules (decision 6): `copyAutomationRules`
+**4. Template boards** (built: `copyListCleanups`, `pkg/api/list_cleanup.go`) copy the clean-up setting like the arrival rules (decision 6): `copyAutomationRules`
 (`pkg/api/templates.go`) gets a sibling statement, `copyListCleanups`, an `INSERT INTO list_cleanups ...
 SELECT` of the template's open lists' rows with the list ids mapped (`lists.Old`, `lists.New`), `set_by` the
 person who makes the board, and none for a bot (the same early return). It runs after the cards, so the
@@ -4201,14 +4206,14 @@ copied cards start their clock at the copy (the insert default), not at the temp
 are not checked (they are about saving). The Trello import writes cards with the default and creates no
 clean-up.
 
-**5. API** (in `pkg/api/list_cleanup_routes.go`; request and response types are named Go types with
+**5. API** (built; in `pkg/api/list_cleanup_routes.go`, the types and the storage in `pkg/api/list_cleanup.go`; request and response types are named Go types with
 descriptions in `pkg/api/openapi_operations.go`, which `openapi_internal_test.go` requires).
 
 | Method & path | Notes |
 |---------------|-------|
 | `GET /api/lists/{id}/cleanup` | Members (viewer or more; readers `403`, it names a person). `{cleanup: null}` or `{cleanup: {condition: "in_list", days, action: "archive", set_by: {id, name, avatar_color, avatar_url, bot}, paused: boolean, paused_reason?: "inactive" \| "not_editor"}}`; `paused_reason` only for editors, as for rules. |
 | `PUT /api/lists/{id}/cleanup` | Editors, not bots (`403`). `{days}` (1 to 365, else `400`) replaces the list's clean-up and makes the caller `set_by`; `condition` and `action` may be sent and must be the one value each (`400` otherwise), which keeps old requests valid when more are added. Under the board lock (`inBoardTx`); an archived list is a `400`. Sends `list.updated`. Answers like `GET`. Needs a `write` token. |
-| `DELETE /api/lists/{id}/cleanup` | Editors (also bots: taking a standing behaviour away adds none). `204`, also when there is none. Sends `list.updated`. |
+| `DELETE /api/lists/{id}/cleanup` | Editors (also bots: taking a standing behaviour away adds none). `204`, also when there is none. Sends `list.updated` (built: only when a clean-up was removed, so a repeated delete tells nobody). |
 | `GET /api/lists/{id}/cleanup/preview?days=N` | Editors only (`requireRoleFor(..., kindList, ..., roleEditor)`). `{count}`: the open, non-template cards of the list that a clean-up of N days would archive now, a `count(*)` over the sweep's selection without the setter and the cap (one range scan on `cards_list_entered_idx`); `400` for days outside 1 to 365. A read: no lock, what is committed; the number is advice, the sweep decides. It is the "N cards would be archived right away" line, asked again when the number field changes (debounced). |
 | `GET /api/boards/{id}` | each list gains `cleanup_days` (integer or `null`) and `cleanup_paused` (boolean), for everyone who can see the board, filled by one query for all lists of the view like `attachListAutomations` (fields with `db:"-"`, as `has_automation`); `patchList` answers with them too. `has_automation` keeps its meaning (a card added to the list triggers a rule), so a client can tell the two apart. |
 
