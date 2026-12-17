@@ -35,6 +35,8 @@ type metrics struct {
 	duration *prometheus.HistogramVec
 	inFlight prometheus.Gauge
 	jobRuns  *prometheus.CounterVec
+	// deliveries counts the notifications sent outside the app, by channel and outcome.
+	deliveries *prometheus.CounterVec
 }
 
 func newMetrics(cfg config.Config) *metrics {
@@ -53,13 +55,16 @@ func newMetrics(cfg config.Config) *metrics {
 		jobRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lanes_job_runs_total", Help: "Runs of the background jobs by job and result (ok, error, or the final status of a Trello import).",
 		}, []string{"job", "result"}),
+		deliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "lanes_notification_deliveries_total", Help: "Notifications sent outside the app by channel (push, mail) and outcome (sent, failed, dropped).",
+		}, []string{"channel", "outcome"}),
 	}
 	buildInfo := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "lanes_build_info", Help: "The running build; the value is always 1.",
 	}, []string{"version", "commit"})
 	buildInfo.WithLabelValues(cfg.BuildVersion, cfg.BuildCommit).Set(1)
 	m.registry.MustRegister(
-		m.requests, m.duration, m.inFlight, m.jobRuns, buildInfo,
+		m.requests, m.duration, m.inFlight, m.jobRuns, m.deliveries, buildInfo,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)

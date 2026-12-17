@@ -127,7 +127,7 @@ oidc_logins(cookie_hash pk, provider, purpose, user_id, session_id NULL, state, 
 
 For notifications (see "Notifications"): `watches(user_id, object_kind: card|list|board,
 object_id)` (no foreign key on `object_id`; triggers delete the watches of deleted objects),
-`notifications(id, user_id, activity_id, read_at, created_at)`, `due_reminders(card_id, due_at)`
+`notifications(id, user_id, activity_id, read_at, created_at)`, `notification_deliveries(id, user_id, channel, outcome, created_at)` (the log of pushes and mails sent, no content, see "Web Push and mail copies"), `due_reminders(card_id, due_at)`
 and the per-user settings `users.watch_created_boards`, `users.watch_created_cards`,
 `users.watch_cards_added_to`.
 
@@ -3176,7 +3176,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
 exists. Every claim about code names the file it was read in.
 
-**Built so far:** commit 1 (`pkg/webpush`).
+**Built so far:** commits 1 (`pkg/webpush`) and 2 (the delivery log and the hub callback).
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3189,7 +3189,7 @@ without an actor (due-soon today, team-owned automation later, see "Team-owned a
 nothing special: the entry already has a null actor and the wording copes with it (the title is
 "Lanes").
 
-### 1. Where deliveries hook in
+### 1. Where deliveries hook in (callback and log built, commit 2)
 
 - **Push: one consumer more on the existing channel.** `hub.listenOnce` (`pkg/api/events_hub.go`)
   decodes each `notification_events` payload and calls `publishNotification`, which writes the frame

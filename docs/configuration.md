@@ -332,6 +332,7 @@ The series (all `lanes_` except the Go and process ones):
 | `lanes_event_streams_open` | Open live event streams (Server-Sent Events) |
 | `lanes_db_pool_*` | Database pool: connections by state, maximum, takes, waits, wait time |
 | `lanes_job_runs_total{job,result}` | Runs of the notification jobs, the list clean-up, link preview fetches and Trello imports (`ok`, `error`, or the import's final status) |
+| `lanes_notification_deliveries_total{channel,outcome}` | Notifications sent outside the app: `channel` is `push` (or `mail`), `outcome` is `sent`, `failed` or `dropped` |
 | `lanes_users{state}`, `lanes_boards`, `lanes_cards`, `lanes_file_bytes`, `lanes_database_bytes` | Instance counts and sizes, read from the database at most every 30 seconds; `lanes_users` counts people only (bots are not counted), the others count everything, bots' boards and files included |
 | `lanes_build_info{version,commit}` | The running build, value 1 |
 | `go_*`, `process_*` | Go runtime and process statistics |

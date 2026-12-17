@@ -62,8 +62,8 @@ var dueSoonSQL = `
 	)
 	` + notifyOnCommitSQL
 
-// The cleanup statements delete a batch of notifications older than 90 days, and of reminders
-// whose due date is long past (they cannot match the 24 hour window any more). Each returns
+// The cleanup statements delete a batch of notifications and delivery log rows older than 90 days,
+// and of reminders whose due date is long past (they cannot match the 24 hour window any more). Each returns
 // its row count.
 var (
 	cleanupNotificationsSQL = `WITH gone AS (
@@ -75,6 +75,10 @@ var (
 	cleanupChatActivitySQL = `WITH gone AS (
 	  DELETE FROM activity WHERE id IN (
 	    SELECT id FROM activity WHERE kind = ` + activityChatMessage.sql() + ` AND created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
+	  RETURNING 1) SELECT count(*) FROM gone`
+	cleanupDeliveriesSQL = `WITH gone AS (
+	  DELETE FROM notification_deliveries WHERE id IN (
+	    SELECT id FROM notification_deliveries WHERE created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
 	  RETURNING 1) SELECT count(*) FROM gone`
 	cleanupRemindersSQL = `WITH gone AS (
 	  DELETE FROM due_reminders WHERE (card_id, due_at) IN (
@@ -95,6 +99,7 @@ func RunNotificationJobs(ctx context.Context, pool *pgxpool.Pool) error {
 		{countingBatch(cleanupNotificationsSQL), cleanupBatchRows},
 		{countingBatch(cleanupChatActivitySQL), cleanupBatchRows},
 		{countingBatch(cleanupRemindersSQL), cleanupBatchRows},
+		{countingBatch(cleanupDeliveriesSQL), cleanupBatchRows},
 	}
 	for _, job := range jobs {
 		for {
