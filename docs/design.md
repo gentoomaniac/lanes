@@ -4191,6 +4191,8 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
 
 ### Linked Trello boards (idea)
 
+Dropped by the user 2026-12-17 ("won't do"). Kept as a record of the idea.
+
 The user on 2026-12-15: "based on that we might want to build linked boards that mirror or even
 sync Trello on updates". Builds on the account import (same connection, same mapping code):
 
@@ -4301,11 +4303,8 @@ room. Critical path (Sol review): slug lookups, reference resolution and the acc
   instructions ("cards are always addressed by id") are updated.
 - Backups carry the columns; no separate export exists.
 
-**GitHub Projects sync (later, own plan)**
-Project items have no number Lanes can set (draft items have none, issues get the repository's).
-The sync creates a text field "Lanes" (`createProjectV2Field`, TEXT) and sets `LT-42` per item
-(`updateProjectV2ItemFieldValue`); prefixing the title is opt-in, since for real issues it edits
-the issue title. Needs a token with the `project` scope and care for GraphQL rate limits.
+**GitHub Projects sync** is planned in "GitHub Projects sync (planned)" below; the card number goes
+to a text field there.
 
 **Decisions taken while building** (the plan left room)
 - Migration 00046 holds the slug logic in two SQL functions, `suggest_board_slug` and
@@ -4379,6 +4378,628 @@ search, MCP, logged out); a rename keeps old references and links working; alias
 concurrent renames (409); slugs of deleted boards stay reserved on every deletion path; reference
 display per reader, including the public view; stored excerpts never carry another card's ref;
 references round-trip through an edit, also hidden ones.
+
+## GitHub Projects sync (planned)
+
+Asked for by the user on 2026-12-16 (LT-61), step 1 only. This is a plan: nothing below is built, and
+every claim about Lanes code names the file it was read in. The user's spec is binding and listed first;
+the rest says how to build it. The plan was reviewed twice by Opus against the code and revised; it is to be
+reviewed again before work starts, like the list automation. The idea of linked Trello boards was dropped
+on 2026-12-17, so the sync engine is written for GitHub only.
+
+**Decision of the user on 2026-12-17: issues first.** "Start with issues as that's what mostly moves
+around." A card becomes an **issue in one configured repository**, which is added to the project. Draft
+items are possible later, with their own plan.
+
+### The spec (user, LT-61)
+
+- One Lanes board is mirrored into one GitHub Project (v2). **Lanes is the source of truth**, the project
+  is a read-only mirror. Lanes pushes and nothing comes back; an edit made on GitHub is overwritten at the
+  next sync. No inbound access (no webhook, no callback route).
+- Only the **board owner** sets it up, with their own GitHub token, on a project they own. It is an
+  owner-only board setting; members see it read-only.
+- Mapping: a card becomes an issue in a chosen repo (added to the project); lists become the options of one
+  single-select field "Status"; labels become labels; the due date goes to a date field; the description
+  becomes the issue body with a link back to the Lanes card. Members and comments are left out.
+- Transport: outbound GraphQL calls when a card changes, batched and rate limited, plus a periodic full
+  reconcile.
+- Privacy: only the configured board is mirrored; a board that is not public asks for confirmation first
+  (the project may be public); an archived card is removed from the project.
+
+### Facts about GitHub that must be checked first (step 0)
+
+I could not call GitHub while writing this, so these come from memory of its documentation and are
+**assumptions until a spike confirms them**. The spike is a **task for the user**, on a scratch repository
+and a scratch project (no test or CI run ever calls GitHub). Its results replace this list before the first
+commit. The first test decides the token type:
+
+1. **Which token reaches a user-owned project.** Tried in this order: (a) a **fine-grained** token limited
+   to the one repository (Issues read and write, Metadata read) plus Projects read and write; (b) if
+   fine-grained tokens cannot reach user-owned projects, the same on an **organisation** project and an
+   organisation repository; (c) a **classic** token with `project` and `repo` (`public_repo` for a public
+   repository). My expectation is that only (c) works for a user-owned project.
+2. How a token's rights are read: `repository { viewerPermission viewerCanAdminister hasIssuesEnabled
+   isArchived visibility }` and `projectV2 { viewerCanUpdate public }` (a fine-grained token sends **no
+   `X-OAuth-Scopes`**; a classic one does, also on `/graphql`, and the expiry header
+   `github-authentication-token-expiration`).
+3. `deleteIssue` works for the token's user and really removes the issue with its history and its project
+   item.
+4. Creation limits: how many `createIssue` calls per minute and hour before the secondary limit answers
+   (I remember at most 80 content-generating requests a minute and 500 an hour per user), whether
+   `updateIssue` and label mutations count, and what a burst of a thousand issues does to the account (spam
+   detection).
+5. The kinds of GraphQL error (`errors[].type`): rate limiting, missing rights, a missing repository, project
+   or node; which have no `path`.
+6. `updateProjectV2Field` with `singleSelectOptions` may issue **new option ids**, which clears the Status
+   value of every item; whether the built-in "Status" field can be deleted or renamed by its owner.
+7. Limits: title and body length of an issue, label name length (I remember 50), options per single-select
+   field, items per project, labels per issue, node limit per query.
+8. Whether an HTML comment at the start of an issue body survives in the `body` the API returns; whether
+   `createIssue` accepts `projectV2Ids` (so the issue is in the project from its first moment); whether
+   `createLabel` exists in GraphQL (otherwise the REST call of the same host is used).
+9. Aliased mutations in one request report errors per alias with a `path`.
+
+### What a mirror does on GitHub (said to the owner, in the docs and the dialog)
+
+An issue created or edited by the token's account **notifies the repository's watchers and anybody
+subscribed** (a first sync of 1,000 cards is 1,000 notifications), runs the repository's webhooks and
+GitHub Actions on `issues` events, uses issue numbers (deleted numbers are never reused) and appears in the
+repository's activity. **Every issue is written by the token's account**, so the card text of other Lanes
+members appears as written by the owner. An issue edit history is visible to people who read the repository,
+and notification mails cannot be recalled: **Lanes cannot undo either**, also not by deleting the issue.
+**An issue in a public repository is public even when the project is private.** Creating many issues in a
+short time may make GitHub's abuse detection flag the account, which is why the engine is slow (below). The
+docs recommend a **dedicated GitHub account** that owns only the mirror repository and the project, so that
+a leaked token reaches nothing else and nobody is notified who did not choose to be.
+
+### What is sent, and what is not
+
+| Lanes | GitHub | Notes |
+|-------|--------|-------|
+| card | an issue in the configured repository, added to the project as an item | no assignees, ever |
+| card title | issue title | neutralised (below), cut to GitHub's limit with an ellipsis (Lanes allows 512 characters, `budgets.TitleChars`) |
+| marker | first line of the body: `<!-- lanes:board:<board id>:card:<card id> -->` | nothing else of the body can look like it (below) |
+| link back | second line: `[LT-42 in Lanes](<public_url>/b/<board id>/c/<card id>)` | the UUID route, which opens for everybody who may read the board (Card numbers and board slugs); needs the `public_url` setting, so setup refuses without it |
+| description | rest of the body | after the neutralising below, cut to GitHub's limit with "(shortened)" |
+| card number | text field "Lanes" = `LT-42` on the item | what "Card numbers" planned; the title is not prefixed; the issue number of GitHub is kept next to it (below) |
+| list (open, not archived) | option of the single-select field "Status", named like the list | order = list order |
+| labels with a name | repository labels | see "Labels" |
+| `due_at` | date field "Due" on the item | the UTC date of `due_at` |
+
+Not sent, on purpose: members (**no assignees**), comments, reactions, checklists, attachments and cover
+images (the link back is there instead), the start date, the marker emoji, card links, `due_complete`,
+positions inside a list, chat, activity. Which cards: open (`NOT archived`), not a template (`is_template`),
+in an open list. Archived and template boards are not mirrored. The sync reads no other board: every query
+is keyed by the one `board_id` of the configuration.
+
+**Neutralising** (`githubText`, a pure function with a table test; used for **titles and bodies** alike):
+- `#card:<id>` of a card **on the same board** becomes plain `LT-42` text; of a card on **another board**
+  (or one that cannot be found) it becomes "a card on another board", so no slug, number or title of
+  another board leaves Lanes. That is the rule notification excerpts already follow ("Stored excerpts
+  keep 'a card'", Card numbers and board slugs).
+- Everything GitHub would turn into a notification or a cross-reference gets a zero-width space inside it:
+  `@user` and `@org/team` (mentions), `#123`, `GH-123` and `owner/repo#123` (issue references), commit SHAs
+  (7 to 40 hex digits) and full `github.com` issue and pull request addresses (which write a "mentioned
+  this" entry into the other issue). A Lanes text never pings a stranger or points into some repository.
+- `<!--` is defused (written `<!&#8203;--`) in titles and bodies, so card text can never contain or open a
+  marker comment.
+- Relative links and images (attachments, card routes such as `/b/<board>/c/<card>`) are rewritten to
+  absolute addresses under `public_url`; they lead to the Lanes login or to the card if the reader may
+  read it. Other links stay as typed.
+
+**Cards a viewer cannot see.** I found no per-card access rule: reads are board-level
+(`board_access_level`, "How it is built"), and the "hidden card" of card links and references concerns
+cards of other boards. So every card of the board is readable by its owner, who is the only person who can
+turn the sync on, and nothing needs filtering per card. A test pins it: the mirrored set is exactly the
+board's open cards.
+
+### Labels
+
+- A Lanes label with a **name** is looked up in the repository **by name, ignoring case**; an existing
+  label is used as it is. A missing one is created with the Lanes name and colour (the Lanes colour names
+  map to hex values in one table). GitHub's name limit (50 characters, step 0 item 7) cuts the name at a
+  character boundary; names that are equal after cutting and case folding, and Lanes labels with the same
+  name, are **one** GitHub label.
+- **Unnamed Lanes labels are not sent.** A card loses a label: the label is removed from that issue only.
+- **Lanes never renames, recolours or deletes a repository label**, whoever made it. `github_sync_labels`
+  records the labels Lanes created, so that a later step can tidy them up without risk; step 1 does not.
+  A renamed Lanes label simply maps to the label of its new name.
+- Label calls count in the content budget (below).
+
+### Token handling
+
+- **Which token.** Whichever the spike allows, in this order of preference: a fine-grained token (the one
+  repository with Issues read and write and Metadata read, plus Projects read and write), an organisation
+  project and repository with a fine-grained token, or a classic token with `project` and `repo`
+  (`public_repo` for a public repository). The default until the spike says otherwise is the **classic
+  token on a user-owned project and a repository the login owns**; organisation support is added if the
+  spike shows that a fine-grained token works only there (open question 3). Nothing else is needed. The
+  **rights check does not rely on scopes**: at connect and at the start of every run the server reads what
+  the token can do (`viewerCanAdminister`, `viewerPermission`, `viewerCanUpdate`, below). A classic token
+  also gets its `X-OAuth-Scopes` read; extra scopes are **warned** about, not refused. The page recommends
+  the dedicated account of the section above and an expiry; an expiry GitHub reports is stored and shown.
+- **Encryption at rest.** AES-GCM like the Trello token (`sealCredentials`, `pkg/api/trello_account.go`),
+  with the board id as authenticated data, so a ciphertext copied to another board's row does not open. The
+  shared part (seal, open) moves from `trello_account.go` into `pkg/secretbox`, a refactoring commit that
+  keeps the Trello blob format.
+- **The key is required and lives outside the database.** Trello's key is stored in `server_settings` next
+  to its ciphertext, so one `pg_dump` holds both. A GitHub token lives for months and reaches a repository,
+  so the feature **cannot be switched on without `GITHUB_SYNC_KEY`** (32 random bytes in base64, operator
+  side like `METRICS_TOKEN`; the switch answers 409 and says so). The key is never stored, so it is in no
+  `settingDefs` entry and in no setting at all (`pkg/api/setting_defs.go` lists keys that are stored).
+- **Rotation.** Each row keeps `token_key_fp`, a fingerprint of the key that sealed it (the first 8 bytes of
+  HMAC-SHA256 over a fixed label, keyed with the key; it reveals nothing about the key). `GITHUB_SYNC_KEY` is
+  the current key; `GITHUB_SYNC_PREVIOUS_KEY` may hold the one before. At start every row whose fingerprint
+  is the previous key's is opened with it and sealed with the current key. **Without `GITHUB_SYNC_KEY` at start the feature is unavailable and the loop pauses; nothing is
+  deleted** (a missing variable may be a mistake in the deployment, and the rows work again once it is
+  back). Only when a key **is** set and a row's fingerprint matches neither the current nor the previous
+  key (the key was changed without keeping the old one) is the row's token unreadable for good: the sync
+  fails with "the stored token cannot be read; connect again" and the token is deleted (a stop, see below).
+- **Never returned, never logged.** No response carries the token or a part of it (no "ends in ...");
+  `GET` shows the GitHub login and the expiry. The token travels only in the `Authorization` header of
+  requests to `api.github.com` and in the body of the connect request (JSON, never a URL, and the request
+  log keeps route patterns only, "Access logs"). GitHub's error texts are cut to 200 characters with
+  control characters removed, as `refusalReason` does for Trello. A test sets the token to a sentinel and
+  searches responses, logs (`pkg/api/log_secrets_test.go` shows how), activity, audit entries and metrics for
+  it.
+- **Every stop goes through one function**, `stopGitHubSync(tx, board or user, reason)`: it sets the state to
+  `stopped` (or `failed` for GitHub's refusals), **deletes the token and bumps `generation`**, so a run that
+  is in flight cannot write or push again (below). The stop paths:
+  - the owner disconnects (the row is deleted, or goes to `disconnecting` for removal; both bump);
+  - the board is deleted (the row cascades);
+  - the board is **transferred** (`transferBoardOwnership`, `pkg/api/board_ownership.go`, in its
+    transaction);
+  - the board's **visibility is narrowed** (below);
+  - `set_by` is **deactivated** (`patchUser`, in its transaction, where the Trello connection is deleted
+    too);
+  - **`endAllAccess`** (`pkg/api/api_tokens.go`: password reset, sign out everywhere; it ends sessions, API
+    tokens and bots, and now also stops the syncs the user set up: somebody locking a stolen account out
+    must not leave a standing credential to GitHub behind);
+  - `set_by` is removed from the owning team or demoted, so that they are no longer an owner: the owner
+    check at the start of a run (and of every record transaction) finds it and stops;
+  - the feature is turned off (all tokens);
+  - GitHub answers 401 or a permanent refusal (below);
+  - the key cannot open the token.
+  A **team board** has several owners (team owners and admins). Any of them may set up or disconnect, but
+  the token is the setter's: when the setter stops being an owner the sync stops although others still are
+  (they connect again with their own token). Deleting the token never needs GitHub, and Lanes cannot revoke
+  a token there; the page says "revoke it on GitHub too".
+
+### Rights and setup
+
+- **Owner only, person only, session only.** The routes use `requireBoardRole(..., roleOwner)` (as the
+  transfer in `pkg/api/board_ownership.go`) and `peopleOnly` (`pkg/api/bots.go`), so bots cannot. Setting
+  up and disconnecting need a **login session in sudo mode**. `requireSudoTx` (`pkg/api/sudo.go`) exempts
+  API tokens ("it is the credential"), so that is not enough: `PUT` and `DELETE
+  /api/boards/{id}/github-sync` are added to `isSessionOnly` (`pkg/api/api_tokens.go`), the list of routes a
+  stolen token must not reach, and a test covers it. `POST .../github-sync/sync` ("Sync now") and `GET` are
+  open to tokens: sync-now only runs what the configuration already does. Reading the status is open to
+  every member (the settings page shows owner options read-only to members, "Board ownership and access");
+  the GitHub login and expiry go to owners only. World and instance readers who are not members get no
+  status.
+- **Connect** is `PUT /api/boards/{id}/github-sync` with `{token, project_url, repo, confirm_title?}`.
+  `project_url` is `https://github.com/users/<login>/projects/<n>`, `repo` is `owner/name`. The server
+  checks, in this order: the feature is on, `public_url` is set, the board is not a template, the request
+  limit (10 connects per user and hour, in memory like the other limits); asks GitHub who the token is
+  (`viewer { login }`), for the project (`id title public viewerCanUpdate fields`) and for the repository
+  (`id visibility viewerCanAdminister hasIssuesEnabled isArchived owner`). It **refuses**: a project whose
+  owner is not the token's login (user-owned projects only by default, question 3); a project the token
+  cannot update; a repository on which `viewerCanAdminister` is false (admin is needed to delete issues,
+  see "Removal"), whose issues are disabled, or that is archived; by default a repository the token's login
+  does not **own** (the simple form, question 4); a project **already used by another board** (it says so
+  without naming the board). Then the confirmation (next section), then it ensures the fields (see the
+  model), then one transaction, which re-checks owner and the sudo window (`inTxReplanned` with the board
+  in the plan, like other owner-only writes), stores the configuration and the sealed token and records the
+  board activity entry `github_sync_connected` (project title and number, repository, never the token). A
+  unique index on `github_syncs(project_id)` makes "one project, one board" true under races (the violation
+  is the same refusal). A repository may serve several boards: every issue carries its board id in the
+  marker and nothing crosses boards. No GitHub call happens inside the database transaction: GitHub first,
+  the transaction after.
+- **Replacing a token, project or repository** is a new connect. The same project and repository keep the
+  item mapping (the next full reconcile repairs differences); another one clears the mapping and the old
+  issues stay (the dialog says so).
+- **Disconnect** is `DELETE /api/boards/{id}/github-sync?remove_items=true|false`. It **stops the sync at
+  once** (generation bump). Without removal the row and the token are deleted at that moment. With "also
+  delete the issues" ticked the row becomes `disconnecting` under the new generation and **the token stays
+  until the worker has deleted the mirrored issues** (`deleteIssue`); then the row and the token are deleted
+  (the CHECK allows a token in `disconnecting`). Nothing is removed unless the owner ticked it. Activity
+  entry `github_sync_disconnected`. A board delete, a transfer, a deactivation and `endAllAccess` cannot remove
+  issues (the token goes with them), so the dialogs of board delete and transfer say "a GitHub project
+  mirrors this board; its issues stay there".
+- **Copies.** A board copy, a board from a template and the Trello import never copy a configuration, token
+  or mapping. `copyTemplateBoard` (`pkg/api/templates.go`) copies the automation rules, so a test pins that
+  it does not copy this.
+
+### Privacy confirmation
+
+- A board whose visibility is `members` or `instance` mirrors its private content to GitHub. Connecting
+  asks, as widening the visibility does ("Changing the visibility asks first"). The dialog names the
+  project **and the repository**, says for each whether it is private or not on GitHub right now (the
+  server reads `repository { visibility }` and the project's `public`; "not private" is public or
+  internal), who can see it there, lists what is sent (titles, descriptions, labels, due dates, list names,
+  the link back; no attachments, members or comments), and names what Lanes **cannot undo**: the edit
+  history of an issue, the notification mails to repository watchers, and that the **text of other members
+  appears as issues written by the owner**. If **the project or the repository is not private**, the
+  **board's title must be typed**; the server enforces it (`confirm_title` equal to the board's title). If
+  both are private a plain confirmation is enough (still required: the spec asks private boards). As for
+  visibility, the typed title is a guard against mis-clicks and the real protection is the session-only
+  sudo window. A `world` board shows the same list and needs no title.
+- `github_syncs` records `confirmed_at`, `confirmed_visibility`, `project_was_public` and
+  `repo_was_public` ("public" = not private). **At the start of every run** the worker reads the project's
+  and the repository's flags again (the same calls that check the rights) and stops the sync (`failed`, with
+  the reason) if either became public after a confirmation made for a private one and the board is not
+  `world`. Nothing is pushed in that run.
+- **Narrowing the board's visibility stops the sync** (`world` to `instance` or `members`, `instance` to
+  `members`; in the visibility change's own transaction, through `stopGitHubSync`; there are two such writes, the
+  owner's `patchBoard` (`pkg/api/boards.go`, the `UPDATE boards SET ... visibility` near line 678) and the
+  admin's board patch (`pkg/api/admin_boards.go`, near line 365), and both get the hook), and the dialog
+  of the change says so. The owner connects again and confirms again. The run checks the board's visibility against
+  `confirmed_visibility` too, as a backstop for any path that changes visibility without that hook.
+- **Removal.** A mirrored card that is archived or deleted is **deleted from GitHub**: the issue is deleted
+  with `deleteIssue`, which also removes the project item. Editing the body into a stub would not remove
+  anything, because an issue's edit history is visible to people who can read the repository; archiving the
+  item would keep the content in the project. That is why connect requires `viewerCanAdminister`. If admin
+  is lost later, the run finds it at its start and the sync **stops with an error** ("the account can no
+  longer administer the repository") instead of going on and leaving content that should have been removed.
+  A **restored** card becomes a new issue with a new number.
+- What leaves Lanes, in summary: card titles, descriptions (neutralised as above), label names and colours,
+  due dates, list names (as Status options), card numbers, and the Lanes address (`public_url`) with the
+  board and card ids. A reader on GitHub who follows the link sees the Lanes login page, or the card if they
+  may read it. Nothing about people.
+
+### Data model
+
+Migration `00051_github_sync.sql` (the next free number after 00050). Its Down drops the tables (their
+data is a cache of remote state plus a token, which a rollback has to lose; the Down says so);
+`TestMigrationsRollBackAndForward` covers it.
+
+```
+github_syncs(board_id uuid pk -> boards ON DELETE CASCADE,
+  set_by uuid NOT NULL -> users,                  -- whose token it is, and whose ownership it needs
+  state text NOT NULL CHECK (state IN ('active','failed','stopped','disconnecting')),
+  error_code text NULL, error_message text NULL, error_since timestamptz NULL,
+  token bytea NULL, token_key_fp bytea NULL,      -- sealed; present exactly while state is active or disconnecting
+  github_login text NOT NULL, token_expires_at timestamptz NULL,
+  generation bigint NOT NULL DEFAULT 1,           -- +1 on every stop, connect and disconnect: a late answer of an old run writes and pushes nothing
+  project_id text NOT NULL UNIQUE, project_number integer NOT NULL, project_title text NOT NULL, project_url text NOT NULL,
+  repo_id text NOT NULL, repo_name text NOT NULL,
+  confirmed_at timestamptz NOT NULL, confirmed_visibility text NOT NULL,
+  project_was_public boolean NOT NULL, repo_was_public boolean NOT NULL,
+  status_field_id text NOT NULL, due_field_id text NOT NULL, ref_field_id text NOT NULL,
+  options jsonb NOT NULL DEFAULT '[]',            -- [{list_id, option_id, name}] as last pushed
+  first_changed_at timestamptz NULL, changed_at timestamptz NULL,   -- the queue, see the engine
+  last_run_at timestamptz NULL, next_attempt_at timestamptz NULL, failures integer NOT NULL DEFAULT 0,
+  last_synced_at timestamptz NULL, last_full_at timestamptz NULL, synced_cards integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+  CHECK ((token IS NOT NULL) = (state IN ('active','disconnecting'))))
+github_sync_items(board_id -> github_syncs ON DELETE CASCADE, card_id uuid NOT NULL,   -- no foreign key on card_id, on purpose
+  issue_id text NOT NULL, issue_number integer NOT NULL,   -- the issue's node id and number, recorded as soon as the issue exists
+  item_id text NULL,                                       -- the project item; NULL until the issue is added to the project
+  pushed jsonb NOT NULL,                                   -- the card as last pushed: title, body hash, due, option id, label ids
+  pushed_at timestamptz NOT NULL,
+  pk (board_id, card_id), unique (board_id, issue_id))
+github_sync_labels(board_id -> github_syncs ON DELETE CASCADE, label_id uuid NOT NULL,  -- the Lanes label
+  github_label_id text NOT NULL, name text NOT NULL,                                     -- only labels Lanes created
+  pk (board_id, label_id))
+```
+
+- The queue **is** `github_syncs`: there is no job table, because a board has at most one pending job,
+  "sync this board", and the difference is recomputed from the state instead of replayed from events, which
+  would have to be coalesced anyway.
+- `github_sync_items.card_id` has no foreign key: a hard-deleted card (or a list delete that cascades) must
+  leave its row so the worker still knows which issue to delete; the diff finds rows whose card is no
+  longer in the mirrored set.
+- **An issue is recorded before it is added to the project** (row with `item_id` NULL), so that a lost
+  answer or a crash between the two steps leaves a row that the next run finishes, not an issue nobody
+  knows. If step 0 shows that `createIssue` takes `projectV2Ids`, the issue is created inside the project
+  and the two steps become one; the row is still written as soon as the answer is read. The remaining hole
+  is the answer to `createIssue` itself getting lost: the reconcile closes it (below).
+- `pushed` is what the engine compares with to choose mutations: a changed title, body or label set is one
+  `updateIssue`, a changed status, due date or ref is one field mutation each.
+- **Lists to Status options.** `options` maps list ids to option ids. Names are the list titles; two lists
+  with the same title (Lanes allows it) become `Doing` and `Doing (2)`, because options are matched by name
+  after a change (step 0, item 6). Options are in list order; archived lists have none (their cards are not
+  mirrored); a deleted list loses its option; all have the same colour (GRAY). **Creating, renaming,
+  reordering or removing** an option is one `updateProjectV2Field` with the whole new list. Because that may
+  issue new ids, the worker then re-reads the field, matches the options **by name** to fill `options`, and
+  marks every item's `pushed` option stale, so all Status values are pushed again: a rename costs one field
+  mutation per card, and is rare. If step 0 shows that ids survive, the stale marking is dropped and a
+  rename costs one request.
+- **Fields.** "Status" (single select, which every project has; created when the owner deleted it, if step 0
+  says it can be), "Due" (DATE) and "Lanes" (TEXT, the card number `LT-42`; kept next to GitHub's own issue
+  number, which is `issue_number`) are found by name and type and created with `createProjectV2Field` when
+  missing. The ids are kept; a "not found" answer for one of them looks the fields up again once, and fails
+  the sync if it is still missing. The page warns that Lanes **owns the options of "Status"**: other options
+  are replaced, and items of other origin lose their status.
+
+### The sync engine
+
+`pkg/github` is the client (GraphQL over HTTPS, no Lanes logic): a **30 s timeout per request** and a
+response cap of **4 MiB**, which is sized for a reconcile page of 25 issues with their bodies (an issue
+body may be 65,000 characters; larger answers are an error). The engine is `pkg/api/github_sync*.go`
+beside the other background jobs: it runs in the jobs registry (`s.workers.start("github sync", ...)`,
+`pkg/api/workers.go`), so shutdown stops it and waits for it ("Shutdown", steps 2 and 3), and it is counted
+with `s.metrics.jobRan("github sync", ...)` like the link preview fetch.
+
+- **Enqueue.** `emitBoardEvent` (`pkg/api/events.go`) already runs inside the transaction of every change
+  the board's viewers hear about, with the board id. It gets one more statement, skipped when the event has
+  no board id: `UPDATE github_syncs SET changed_at = now(), first_changed_at = coalesce(first_changed_at,
+  now()) WHERE board_id = $1 AND state = 'active'`. A change that rolls back enqueues nothing and a
+  committed one always does (the guarantee of the live events), and no handler is touched. It is a primary
+  key lookup, cheap for a board without a sync. Two senders bypass `emitBoardEvent`: `notifyTeamBoards`
+  (`pkg/api/events.go`, a team's member change) and `notifyLinkTypeChange` (`pkg/api/link_types.go`, the names
+  of link types). Neither changes anything that is mirrored (a team change is caught by the owner check at
+  the start of a run, link names are not sent), so they do not enqueue. The event is a *hint*: the worker
+  does not read what changed, it computes the whole difference, so an event that is missing or coarse
+  (`card.detail` for a comment, which changes nothing that is sent) costs one extra read and nothing else; the
+  periodic reconcile covers a path that emits nothing.
+  `TestPgNotifyOnlyInTheEmittersAndInTransactions` already pins that changes notify through the emitters.
+- **Choosing a board.** The loop wakes on an in-process signal (like `previews.sweepNow`) and otherwise every
+  5 s. It takes **one** board: `state = 'active'` (or `disconnecting`), the board **not archived**,
+  `next_attempt_at` null or past, and the last change **10 s** old, or the first unsynced change **60 s**
+  old (a busy board still syncs), or a "Sync now" mark; oldest `last_run_at` first (nulls first), so a board
+  that keeps failing or keeps changing cannot starve the others. Lanes is one server process ("Scale
+  target"), so no row locking is needed.
+- **A run** (one board):
+  1. Preconditions: feature on, the selection above, `set_by` active and still owner (failing that is a
+     stop), the project's and repository's flags and rights read from GitHub (the stops of "Privacy
+     confirmation" and "Removal"), the board's visibility not narrower than `confirmed_visibility`.
+  2. Reads, in one read-only repeatable-read transaction, **and holds no lock or connection afterwards**:
+     the mirrored cards with their labels, the open lists, `github_syncs`, items and labels. Nothing waits
+     for GitHub while a database lock or a pool connection is held.
+  3. Computes the desired state and the **plan**: labels to create, option changes, creates (cards without
+     an item), updates (cards whose `pushed` differs, one operation per changed part), removals (items whose
+     card is no longer mirrored: archived, deleted, in an archived list, a template).
+  4. Executes it in this order: labels, options (then re-read and stale marking), creates, updates,
+     removals. Creates come before updates so a failing update never blocks new cards.
+  5. Records each acknowledged operation **as soon as its batch is answered**, in a short transaction that
+     checks that the row still has the run's `generation`, `state = 'active'` (or `disconnecting`), that
+     `set_by` is not deactivated and **is still an owner** of the board (`board_access_level`, the same
+     function as everywhere), and writes nothing and ends the run if not. The check happens **before the
+     next push as well**: a run reads `generation` before every batch, so a stop bumps it and the run
+     sends nothing more (at most the batch in flight completes, and its answer is not recorded).
+  6. **A run is capped** at 100 mutations or 2 minutes, whichever comes first; it then records
+     `last_run_at` and keeps the dirty mark, so the next pick may serve another board first. The dirty mark
+     is cleared `WHERE changed_at <= <run start>` only when the plan was finished.
+- **Batching.** One request carries up to 20 aliased mutations (`m0: createIssue(input: $i0)`, ...), the
+  inputs as variables, never spliced into the query text. The response lists errors per alias; a failed alias
+  is retried alone next time and the others are recorded. A new card takes several steps that need the ids
+  of the one before (create the issue; add it to the project; set its fields), so each step is its own
+  batch of many cards.
+- **Rate limits.** One request at a time for the whole instance, at least `githubRequestGap` (1 s) apart.
+  Two budgets per token, constants tuned after step 0: **content creation** (`createIssue`, `updateIssue`,
+  `deleteIssue`, label mutations) at most `githubContentPerMinute` (10) and `githubContentPerHour` (150),
+  deliberately far under what I remember of GitHub's secondary limit (80 a minute, 500 an hour) because a
+  burst of issues may also trip abuse detection, and the other mutations (project fields, adding items) at
+  most 60 a minute. On `Retry-After` the wait is that long; on `x-ratelimit-remaining: 0` until
+  `x-ratelimit-reset`; any other secondary-limit answer waits 60 s and doubles. The wait is **stored** in
+  `next_attempt_at` and not slept in memory, so a restart keeps it and the loop serves other boards
+  meanwhile. A batch of content mutations is **cut to what is left of the creation budget**; when the budget
+  is spent the run **ends** and sets `next_attempt_at` to when it refills, it never waits inside the run
+  (a waiting run would hold the loop). The two budgets are counters in memory and **refill when the server
+  restarts**: acceptable, since a restart is rare and GitHub's own limit still answers with `Retry-After`.
+  **A first sync of a thousand cards** is a thousand issue creations at 150 an hour: **about
+  seven hours**, the project mutations running alongside. The page shows "312 of 1,000 cards"
+  (`synced_cards`) and the connect dialog says that a large board takes hours. A later change costs one to a
+  few calls.
+- **Errors are classified by `errors[].type`** and by status, not by guessing from text. `RATE_LIMITED`, a
+  secondary-limit 403 or 429, 5xx and network errors are **transient**: `failures` counts up and
+  `next_attempt_at = now + max(wait given by GitHub, min(30 s * 2^failures, 1 h))`, `error_message` says
+  "GitHub could not be reached since 14:02" and the state stays `active`. `INSUFFICIENT_SCOPES`, `FORBIDDEN`
+  and `NOT_FOUND` for the project, the repository or a field (after the one repair of the fields), a 401,
+  the loss of admin and the flags turning public are **permanent**: `stopGitHubSync` with state `failed`,
+  token deleted, the GitHub message shown. `NOT_FOUND` of one issue (somebody deleted it on GitHub) is not a
+  failure: its row is dropped and the card is created again. An error **without a `path`** (a top-level
+  error, such as a malformed query) fails the whole batch, is counted in `failures` as transient, and is
+  logged without any request content. What was done is kept (it was recorded batch by batch). A success
+  resets `failures`. A transient failure may last any time.
+- **GitHub is down.** No Lanes request ever waits for GitHub: enqueuing is a database statement and the
+  engine has its own goroutine. Changes pile up as one dirty mark and become one diff when GitHub answers
+  again, so nothing grows while it is down.
+- **Idempotency, orphans and restarts.** An update sets a value, so repeating it is harmless. A create is
+  not: if the answer of `createIssue` is lost, GitHub has an issue Lanes has no row for, outside the project
+  as far as Lanes knows. The marker makes that recoverable. The **full reconcile** reads the project's items
+  **and scans the repository's issues created by the token's login** (`issues(filterBy: {createdBy:
+  <login>})`, 25 a page), so an orphan that never reached the project is found too. It looks only at issues
+  that are **in the configured repository, authored by `github_login`, and whose body starts with the
+  marker line of this board**, exactly `<!-- lanes:board:<this board id>:card:<id> -->` as its first line;
+  the marker in any other place or form counts for nothing, and card text cannot forge one (it is defused
+  above). **A recorded row wins over a marker.** An issue that a row records for a card is that card's issue,
+  whatever its body now says; if its marker was edited it is **restored** (the body is pushed again), and an
+  issue recorded for one card is **never deleted as a duplicate of another** (a collaborator with write
+  access could otherwise change a marker and make the admin token delete a different card's issue). For a
+  card with several marker issues and no recorded row it keeps the **oldest**, adopts it (adding it to the
+  project when it is not in it), and deletes the others, which are by then recorded for no card. Issues of other
+  authors, in other repositories or without the marker are never touched. A restart needs nothing else: the
+  state is in the database, the dirty mark and `next_attempt_at` survive, and the loop starts with the
+  server and takes what is due. Nothing is an "interrupted job", unlike the Trello import ("Crashes and
+  restarts") which has an owner and fails at start.
+- **Full reconcile.** At connect, every `githubFullReconcileInterval` (6 h) and on "Sync now" (the button
+  runs a full one): reads the project's items and the repository's issues as above, replaces
+  `github_sync_items.pushed` by what GitHub really holds, and so repairs whatever was edited or deleted on
+  GitHub (the spec: overwritten), recreates deleted issues and deletes marker issues of this board whose card
+  is no longer mirrored. Between two full reconciles, an edit on GitHub of a card that does not change in
+  Lanes stays.
+- **Card changes.** A move is a Status change; a list rename is an option update (see the model); reordering
+  lists reorders the options; a card edit is an `updateIssue` plus the changed fields; clearing a due date
+  uses `clearProjectV2ItemFieldValue`. **Archiving** or deleting a card, or archiving its list, deletes the
+  issue (see "Removal").
+- **Which host.** Only `https://api.github.com:443`, one fixed address in `pkg/github`; GitHub Enterprise
+  Server is not supported in step 1. The client reuses the guard of `pkg/trello`: no proxy, and a dialer with
+  `safenet.RefuseSpecialAddress` (`pkg/safenet/safenet.go`), so a name that resolves to a private address is
+  refused at connect time. A small refactoring commit moves `safeTransport` (`pkg/trello/dial.go`) into
+  `safenet` for both packages. The link preview's dialer (arbitrary public hosts on ports 80 and 443) is not
+  reused: here the host list has one entry. Redirects are not followed, so the token cannot be sent to
+  another host. The sign-in with GitHub (`pkg/api/github.go`) calls the same host through the oauth2 library
+  without this dialer; it stores no token and is left alone. Tests reach a fake server only through a
+  hidden `Config.GitHubAPIURL` (`kong:"-"`, like `TrelloBaseURL`, `pkg/config/config.go`); a client built
+  with it is not strict and reaches that server only.
+- **Size.** The mirrored set is at most `OpenCardsPerBoard` (5,000, `pkg/budgets/budgets.go`) cards and the
+  lists at most 1,000. A project has item and option limits (step 0, item 7); a board over them fails setup
+  with the numbers instead of syncing half. At 150 creations an hour 5,000 cards take over a day; the
+  connect dialog says how long the first sync of this board will take.
+
+### Interface, API, admin
+
+- **Board settings** (`web/src/board/`, with the visibility and ownership sections): a section "GitHub
+  Project" for every member. For the owner: the connect form (token, project address, repository, the token
+  and dedicated-account advice), the confirmation dialog of the privacy section with the notification
+  warning and the time the first sync takes, and after connecting the state (`Syncing`, `Up to date at
+  14:02`, `GitHub unreachable since 14:02, trying again at 14:30`, `Stopped: ...`), the project and
+  repository links, the synced count, "Sync now" and "Disconnect" (with the "also delete the issues from the
+  repository" choice). Everyone else sees the status read-only ("Only the board owner can change this").
+  The section is hidden when the feature is off.
+- **Routes** (all in the OpenAPI): `GET`, `PUT` and `DELETE /api/boards/{id}/github-sync` and
+  `POST /api/boards/{id}/github-sync/sync`; `PUT` and `DELETE` are session-only (above). A change of state
+  sends `board.updated` (board id only), so open settings pages refresh.
+- **MCP:** no tool. A connection handles a credential and is standing behaviour that outlives the token that
+  set it, the reason rules of list automation are kept out of MCP and bots; `docs/mcp.md` says so. Status
+  and "Sync now" are in the REST API for people with tokens.
+- **Admin setting.** `github_sync_enabled` (bool, **default off**) in `settingDefs` (`pkg/api/setting_defs.go`,
+  `settingPlain`), on the General tab under "Integrations" beside the Trello key, with the initial value
+  from `GITHUB_SYNC_ENABLED`; the stored value wins, like `TRELLO_API_KEY`. Turning it on needs
+  `GITHUB_SYNC_KEY` (409 otherwise). Off: the routes answer 404 (the feature does not exist), the loop does
+  nothing, and tokens are deleted (a stop). The change is in the instance audit log like every plain
+  setting. The key variables are `GITHUB_SYNC_KEY` and `GITHUB_SYNC_PREVIOUS_KEY` (`pkg/config/config.go`).
+  [configuration.md](configuration.md) gets the variables, a paragraph "GitHub Projects sync" (what is sent,
+  token type, the dedicated account, the notifications, webhooks and Actions an issue triggers, what Lanes
+  cannot undo, the key and rotation, that only `api.github.com` is called, the limits as constants) and a
+  line in the metrics list.
+- **Activity:** `github_sync_connected`, `github_sync_disconnected`, `github_sync_stopped` (with the reason)
+  in `pkg/api/activity_kinds.go` (`activity_kinds_internal_test.go` checks that kinds are declared there).
+  They are not watcher kinds, so nobody is notified; the status in the settings and the entry in the board
+  activity are how an owner learns that it stopped.
+
+### Tests
+
+No test and no CI run calls GitHub. `pkg/github/githubtest` is a **fake GitHub** (`httptest`): an in-memory
+user, repository (visibility, permissions, issues enabled, archived), project (visibility, fields, options
+with the id behaviour of step 0 item 6 switchable), issues with numbers, labels and items. It answers the few
+queries and mutations the client sends and understands aliases: the client writes every request in one
+fixed shape (`alias: field(input: $var)`), so the fake needs a small matcher and no GraphQL library. It
+records every request (to assert "no mutation on a second run"), can answer 401, 403, typed GraphQL errors
+(`RATE_LIMITED`, `NOT_FOUND`, ...) with and without `path`, a secondary rate limit with `Retry-After` and
+reset headers, 502, a dropped connection and a lost response (the mutation applied, the answer not
+delivered), and lets a test edit, delete or add issues "on GitHub". The engine takes its clock and waits
+from the server, so tests do not sleep.
+
+- `pkg/github`: request shape, alias batching and per-alias errors, the error classification, `Retry-After`
+  and reset handling, the 30 s timeout and the size cap, the host and redirect refusal, error texts cut and
+  clean.
+- `pkg/api` (a database per test, `t.Parallel()`):
+  - connect, every refusal of "Rights and setup": not owner, bot, **API token (session only)**, no sudo,
+    feature off, no key, no `public_url`, template board, someone else's project, a project of another board
+    (also two connects racing), a repository that cannot be administered, with issues disabled, archived or
+    not owned, a missing confirmation (typed title when the project **or the repository** is not private), a
+    team admin who is not the setter;
+  - the token appears in no response, log, activity entry, audit entry or metric, and not in clear in the
+    row; a ciphertext moved to another board does not open; rotation re-seals by fingerprint; an unknown
+    fingerprint fails and asks for a reconnect;
+  - **every stop path** (transfer, narrowing visibility, deactivation, `endAllAccess` by reset and by sign
+    out everywhere, board delete, disabling the feature, 401, owner check failing, disconnect) ends with no
+    token and a bumped `generation`, and a run in flight pushes nothing after it (the fake has a hook to
+    stop between two batches) and records nothing;
+  - mapping: create (issue, item, fields, no assignee), change of one field only, move, list rename and
+    reorder with and without id changes, archive and delete (the issue is deleted), restore (a new number),
+    archived list, template card; the issue is recorded before it is added to the project;
+  - labels: matched by name ignoring case, created when missing, cut at the name limit, merged when equal,
+    unnamed ones not sent, never renamed, recoloured or deleted, removal from one card only touches that
+    issue;
+  - neutralising: same-board and cross-board references, `@user`, `@org/team`, `#123`, `GH-123`,
+    `owner/repo#123`, SHAs, github.com issue and pull request addresses, `<!--`, relative links, titles and
+    bodies, truncation;
+  - a second run with no change sends no mutation; the lost-response orphan outside the project that the
+    reconcile finds in the repository and adopts (recorded or oldest kept); a forged marker (wrong author,
+    wrong repository, wrong place in the body, another board's id) is not adopted or deleted; the reconcile
+    overwriting and re-creating what was edited on GitHub;
+  - GitHub down (backoff stored, a restart of the server keeps it, one diff after recovery), both rate
+    budgets, the run cap and fairness (a failing board and a changing board do not starve a third),
+    archived boards are not picked, 401 turns to `failed`, the project or the repository turning public,
+    loss of admin;
+  - **only the configured board is read**: two boards with sync and a third without; the fake never sees a
+    card of another board.
+- Static guards in the style of `notify_guard_internal_test.go`: only `pkg/github` builds an HTTP client for
+  GitHub; the enqueue statement exists once, in `emitBoardEvent`.
+- Frontend: component tests for the section (states, owner and member views, the typed-title dialog, the
+  disconnect choice) and the e2e screenshots with mocked endpoints, as for the Trello pages (no internet).
+
+### Commits (each passes `make check` alone and can be reverted alone)
+
+0. Spike by hand (a user task: a scratch repository and project and a throwaway token; not a commit); its
+   results go into this section, replacing the assumptions, and decide the token type.
+1. `pkg/secretbox`: seal and open moved out of `trello_account.go`, same format; Trello uses it.
+2. `safenet`: the guarded transport shared by `pkg/trello` and the new client.
+3. Migration 00051 and the types around it (no behaviour), and two hidden config fields,
+   `Config.GitHubSyncEnabled` and the test key, both `kong:"-"` (no flag, no environment variable, like
+   `TrelloBaseURL`) and unset outside tests: **until the last commit nothing can switch the feature on**.
+4. `pkg/github`: client (timeout, size cap, error classification, aliased batches, rate limit headers) and
+   `githubtest`, with their tests.
+5. Connect, status and disconnect: key fingerprint and sealing, session-only routes (`isSessionOnly`),
+   sudo, the rights and visibility checks of project **and repository**, the confirmation, one project per
+   board, fields, activity, OpenAPI, the rights matrix.
+6. Lifecycle: all stop paths through `stopGitHubSync` (transfer, narrowing visibility, deactivation,
+   `endAllAccess`, board delete) and key rotation at start, with their tests.
+7. Enqueue in `emitBoardEvent` and the guard tests; `board.updated` on state changes.
+8. The worker: selection, run cap, owner and flag checks, the record transaction, issues, project items,
+   fields, **labels**, neutralising, **and removal** (`deleteIssue` on archive, delete and disconnect with
+   removal), backoff and permanent stops. It is big; it may be split into issues-and-fields, labels and
+   removal, as long as the removal commit is not later than the one that first creates issues.
+9. Status options from lists (create, rename, reorder, remove, the re-read).
+10. The full reconcile with the repository orphan scan, "Sync now", adoption and duplicates.
+11. The creation budgets, the rate-limit headers and the GitHub-down tests.
+12. The interface: board settings section, confirmation dialog, status, "Sync now", disconnect; component
+    tests, e2e screenshots, the `docs/mcp.md` note.
+13. **Last:** the admin switch `github_sync_enabled`, `GITHUB_SYNC_ENABLED`, `GITHUB_SYNC_KEY` and
+    `GITHUB_SYNC_PREVIOUS_KEY` as flags, the key requirement, `docs/configuration.md`, and this section
+    turning from "planned" to built, with the deviations. It **removes both hidden gate fields**: they
+    never stay as a second switch (tests use the setting and the key variable like production).
+
+Commits 1 to 12 are invisible in production (no way to switch the feature on), so each is safe to merge and
+to revert; removal ships with the first push, so no version ever pushes content it cannot take back.
+Reverting commit 13 alone leaves sealed tokens that nothing can open (the key is read from a variable that
+the reverted code no longer reads) and a loop that cannot run; that is harmless, and the next start or a
+disconnect cleans the rows.
+
+### Open questions (default taken)
+
+1. **Issues or drafts.** Decided by the user: issues first. Draft items are possible later, with their own
+   plan.
+2. **Token type.** Default: classic token with `project` and `repo` (`public_repo` for a public
+   repository), unless the spike shows a fine-grained token works (preferred: the one repository with Issues
+   read and write, plus Projects). A dedicated GitHub account is recommended, not required.
+3. **User-owned projects only** (reopened, the user is asked). Default: user-owned project with a classic
+   token; organisation projects and repositories are added if the spike shows that fine-grained tokens work
+   only there.
+4. **Which repositories.** Default: only repositories the token's login owns (the simple form; the rights
+   check `viewerCanAdminister` still runs). Organisation repositories where the login is admin come with
+   question 3.
+5. **Admin on the repository.** Default: required at connect and checked every run, because removal needs
+   `deleteIssue`; losing it stops the sync with an error. The alternative (stub the body) was rejected: edit
+   history stays visible.
+6. **Where the key lives.** Default: `GITHUB_SYNC_KEY` from the environment is required to switch the
+   feature on, and is never stored; rows carry a key fingerprint.
+7. **Feature flag.** Default: off, instance wide, admin switch plus env; off also deletes the tokens.
+8. **Confirmation.** Default: always asked for a non-world board; the typed title is needed when the
+   project or the repository is not private, a plain confirmation when both are private.
+9. **One repository for several boards.** Default: allowed (the marker carries the board id); a project
+   serves one board only.
+10. **Due date time zone.** Default: the UTC date of `due_at`.
+11. **Checklists, start date, done mark.** Default: not sent (the spec names none); the first two are cheap
+    to add later as body text. No `LT-42` prefix on titles or labels.
+12. **Disconnect.** Default: stops at once; the issues stay unless the owner ticks "also delete the
+    issues"; a deleted board, a transfer, a deactivation and `endAllAccess` cannot delete them.
+13. **Notify the owner when the sync stops.** Default: no; the status and a board activity entry only. A
+    personal notification is a follow-up.
+14. **Labels Lanes created.** Default: recorded, never renamed, recoloured or deleted in step 1; tidying
+    them up is a follow-up.
+15. **Rate constants** (1 s gap, 10 content calls a minute and 150 an hour, 60 other mutations a minute,
+    10 s debounce, 60 s maximum delay, 100 mutations or 2 minutes per run, 6 h reconcile): as written,
+    tuned after step 0. The first sync of a big board takes hours, and a burst may still be flagged by
+    GitHub; the spike looks at it.
+16. **Position inside a Status column on GitHub.** Default: not mirrored (`updateProjectV2ItemPosition`
+    would cost a mutation per move); the owner sorts the project's view as they like.
+17. **Old notes.** TASKS.md still says "same sync engine as linked Trello boards"; the Trello idea was
+    dropped, so that no longer applies. The coordinator owns TASKS.md.
 
 ## Installable app
 
