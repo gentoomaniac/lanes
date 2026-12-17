@@ -85,7 +85,7 @@ func TestAutomationTakesTheCopyAllowanceOnceWhenItsPlanIsStale(t *testing.T) {
 	statuses := make(chan int)
 	go func() { statuses <- f.editor.do("POST", "/api/lists/"+f.todo+"/cards", obj{"title": "Raced"}, nil) }()
 	waitForLockWaits(t, f.e, 1)
-	if _, err := lock.Exec(t.Context(), `UPDATE list_automations SET set_by = $1 WHERE list_id = $2`, f.editor.id, f.todo); err != nil {
+	if _, err := lock.Exec(t.Context(), `UPDATE list_automations SET updated_by = $1 WHERE list_id = $2`, f.editor.id, f.todo); err != nil {
 		t.Fatal(err)
 	}
 	if err := lock.Commit(t.Context()); err != nil {

@@ -5,6 +5,7 @@ import { FormError } from "../components/FormError";
 import type { List, ListCleanup } from "../types";
 import { useAction } from "../useAction";
 import { useBoard } from "./BoardContext";
+import { personalAuthorsLine } from "./automationAuthors";
 import {
   cleanupDaysOf,
   cleanupFlags,
@@ -123,7 +124,7 @@ export function ListCleanupSection({ list }: { list: List }) {
     <section className="automation-cleanup" aria-label="Clean-up">
       <div className="automation-rule-header">
         <h3>Clean-up</h3>
-        {cleanup && <span className="hint">Set up by {cleanup.set_by.name}.</span>}
+        {cleanup && <span className="hint">{personalAuthorsLine(cleanup.created_by, cleanup.updated_by)}</span>}
       </div>
       {loadError && <FormError message={loadError} role="alert" />}
       {isChangedByOthers && (
@@ -133,7 +134,7 @@ export function ListCleanupSection({ list }: { list: List }) {
       )}
       {cleanup?.paused && (
         <p className="form-error" role="status">
-          {cleanup.set_by.name} {cleanup.paused_reason === "inactive" ? "is deactivated" : "can no longer edit this board"}, so this clean-up does not run. Saving makes it run as you.
+          {cleanup.updated_by.name} {cleanup.paused_reason === "inactive" ? "is deactivated" : "can no longer edit this board"}, so this clean-up does not run. Saving makes it run as you.
         </p>
       )}
       {cleanup !== undefined && (

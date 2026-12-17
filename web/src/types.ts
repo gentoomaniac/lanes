@@ -167,12 +167,24 @@ export interface List {
   cleanup_paused?: boolean;
 }
 
+/** The person who saved a rule or a clean-up. */
+export interface AutomationPerson {
+  id: string;
+  name: string;
+  avatar_color: string;
+  avatar_url: string | null;
+  bot: boolean;
+}
+
 /** The clean-up of a list, as GET /lists/{id}/cleanup answers (`cleanup` is null for a list without one). */
 export interface ListCleanup {
   condition: "in_list";
   days: number;
   action: "archive";
-  set_by: { id: string; name: string; avatar_color: string; avatar_url: string | null; bot: boolean };
+  /** Who saved it first. */
+  created_by: AutomationPerson;
+  /** Who saved it last, whose rights it runs with on a personal board. */
+  updated_by: AutomationPerson;
   paused: boolean;
   /** Only given to editors. */
   paused_reason?: "inactive" | "not_editor";
@@ -206,7 +218,8 @@ export interface AutomationAction {
 /** A rule of a list's automation, as GET /lists/{id}/automations answers. */
 export interface AutomationRule {
   id: string;
-  set_by: { id: string; name: string; avatar_color: string; avatar_url: string | null; bot: boolean };
+  created_by: AutomationPerson;
+  updated_by: AutomationPerson;
   paused: boolean;
   /** Only given to editors. */
   paused_reason?: "inactive" | "not_editor";

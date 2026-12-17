@@ -63,7 +63,7 @@ func TestAutomationRulesAreAddedReplacedAndRemoved(t *testing.T) {
 		t.Fatalf("adding tells the board: %v", event)
 	}
 	second := f.addRule(f.owner, f.todo, f.markerAction("🔥"))
-	if objOf(t, first, "set_by")["id"] != f.editor.id || objOf(t, second, "set_by")["id"] != f.owner.id {
+	if objOf(t, first, "updated_by")["id"] != f.editor.id || objOf(t, second, "updated_by")["id"] != f.owner.id {
 		t.Fatalf("each rule is its saver's: %v %v", first, second)
 	}
 	if got := f.ruleIDs(f.todo); !slices.Equal(got, []string{id(first), id(second)}) {
@@ -71,12 +71,16 @@ func TestAutomationRulesAreAddedReplacedAndRemoved(t *testing.T) {
 	}
 
 	replaced := f.owner.expect(http.StatusOK, "PUT", "/api/automations/"+id(first), obj{"actions": []obj{f.markerAction("🎉")}})
-	if objOf(t, replaced, "set_by")["id"] != f.owner.id || objsOf(t, replaced, "actions")[0]["marker"] != "🎉" || id(replaced) != id(first) {
+	if objOf(t, replaced, "updated_by")["id"] != f.owner.id || objsOf(t, replaced, "actions")[0]["marker"] != "🎉" || id(replaced) != id(first) {
 		t.Fatalf("replacing makes the caller the setter and keeps the place: %v", replaced)
+	}
+	// The first saver stays, and set_by is the deprecated name of updated_by.
+	if objOf(t, replaced, "created_by")["id"] != f.editor.id || objOf(t, replaced, "set_by")["id"] != f.owner.id {
+		t.Fatalf("created_by is who saved it first, set_by who saved it last: %v", replaced)
 	}
 	stream.next()
 	stream.next()
-	if got := f.rulesOf(f.editor, f.todo); objOf(t, got[1], "set_by")["id"] != f.owner.id || len(got) != 2 {
+	if got := f.rulesOf(f.editor, f.todo); objOf(t, got[1], "updated_by")["id"] != f.owner.id || len(got) != 2 {
 		t.Fatalf("the other rule is untouched: %v", got)
 	}
 

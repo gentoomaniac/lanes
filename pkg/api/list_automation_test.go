@@ -105,7 +105,7 @@ func TestAutomationIsSavedReplacedAndDeleted(t *testing.T) {
 	if actions[0]["label_id"] != f.label || actions[2]["days"] != float64(3) || actions[4]["list_id"] != f.done {
 		t.Fatalf("the parameters: %v", actions)
 	}
-	if setBy := objOf(t, saved, "set_by"); setBy["id"] != f.owner.id || saved["paused"] != false {
+	if setBy := objOf(t, saved, "updated_by"); setBy["id"] != f.owner.id || saved["paused"] != false {
 		t.Fatalf("who it runs as: %v", saved)
 	}
 	if flags := f.listInView(f.owner, f.todo); flags["has_automation"] != true || flags["automation_paused"] != false {
@@ -207,7 +207,7 @@ func TestAutomationIsSetByEditorsAndReadByMembers(t *testing.T) {
 	}
 
 	taken := f.putRule(f.editor, http.StatusOK, f.todo, f.markerAction("🔥"))
-	if setBy := objOf(t, taken, "set_by"); setBy["id"] != f.editor.id || setBy["name"] != "editor" {
+	if setBy := objOf(t, taken, "updated_by"); setBy["id"] != f.editor.id || setBy["name"] != "editor" {
 		t.Fatalf("the person who saved it last owns it: %v", setBy)
 	}
 	f.editor.expectStatus(http.StatusNoContent, "DELETE", f.firstRulePath(f.todo), nil)
@@ -268,7 +268,7 @@ func TestAutomationIsPausedWhenItsOwnerCannotEditAnyMore(t *testing.T) {
 	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+f.boardID+"/members/"+f.editor.id, nil)
 	check("removed from the board", "not_editor")
 	taken := f.putRule(f.owner, http.StatusOK, f.todo, f.markerAction("✅"))
-	if taken["paused"] != false || objOf(t, taken, "set_by")["id"] != f.owner.id {
+	if taken["paused"] != false || objOf(t, taken, "updated_by")["id"] != f.owner.id {
 		t.Fatalf("saving again takes the rule over: %v", taken)
 	}
 }

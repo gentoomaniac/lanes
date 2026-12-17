@@ -73,8 +73,8 @@ type automationAction struct {
 	Placement *string `json:"placement,omitempty" enum:"top,bottom" doc:"move and copy: where the card goes in the target list. Left out when saving it means bottom; always given when reading."`
 }
 
-// automationSetter is the person whose rights the rule runs with.
-type automationSetter struct {
+// automationPerson is the person who saved a rule or a clean-up.
+type automationPerson struct {
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
 	AvatarColor string  `json:"avatar_color"`
@@ -82,11 +82,13 @@ type automationSetter struct {
 	Bot         bool    `json:"bot"`
 }
 
-// automationRule is one rule of a list: its actions and whose rights they run with.
+// automationRule is one rule of a list: its actions and who saved it.
 type automationRule struct {
-	ID     string           `json:"id"`
-	SetBy  automationSetter `json:"set_by"`
-	Paused bool             `json:"paused" doc:"The rule does not run: its owner is deactivated or can no longer edit the board. Saving it again makes the caller its owner."`
+	ID        string           `json:"id"`
+	CreatedBy automationPerson `json:"created_by" doc:"The person who saved the rule first."`
+	UpdatedBy automationPerson `json:"updated_by" doc:"The person who saved the rule last, whose rights it runs with."`
+	SetBy     automationPerson `json:"set_by" doc:"Deprecated: the same as updated_by, and removed in a later release."`
+	Paused    bool             `json:"paused" doc:"The rule does not run: its owner is deactivated or can no longer edit the board. Saving it again makes the caller its owner."`
 	// PausedReason is only given to editors; everybody else sees the paused flag.
 	PausedReason string             `json:"paused_reason,omitempty" enum:"inactive,not_editor"`
 	Actions      []automationAction `json:"actions"`
@@ -122,8 +124,8 @@ func attachListAutomations(ctx context.Context, db querier, lists []list) error 
 		listIDs[i] = l.ID
 	}
 	rows, err := db.Query(ctx,
-		`SELECT a.list_id, bool_or(u.deactivated OR board_access_level(l.board_id, a.set_by) < $2)
-		 FROM list_automations a JOIN lists l ON l.id = a.list_id JOIN users u ON u.id = a.set_by
+		`SELECT a.list_id, bool_or(u.deactivated OR board_access_level(l.board_id, a.updated_by) < $2)
+		 FROM list_automations a JOIN lists l ON l.id = a.list_id JOIN users u ON u.id = a.updated_by
 		 WHERE a.list_id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM list_automation_actions x WHERE x.rule_id = a.id)
 		 GROUP BY a.list_id`,
 		listIDs, int(roleEditor))
@@ -155,8 +157,9 @@ func attachListAutomations(ctx context.Context, db querier, lists []list) error 
 // without actions: they are no rules.
 func readAutomationRules(ctx context.Context, db querier, boardID, listID string) ([]automationRule, error) {
 	rows, err := db.Query(ctx,
-		`SELECT a.id, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, u.deactivated, board_access_level($2, a.set_by) < $3
-		 FROM list_automations a JOIN users u ON u.id = a.set_by
+		`SELECT a.id, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, u.deactivated, board_access_level($2, a.updated_by) < $3,
+		        c.id, c.name, c.avatar_color, `+avatarURLColumn("c.")+`, c.is_bot
+		 FROM list_automations a JOIN users u ON u.id = a.updated_by JOIN users c ON c.id = a.created_by
 		 WHERE a.list_id = $1 AND EXISTS (SELECT 1 FROM list_automation_actions x WHERE x.rule_id = a.id)
 		 ORDER BY a.position`, listID, boardID, int(roleEditor))
 	if err != nil {
@@ -168,10 +171,12 @@ func readAutomationRules(ctx context.Context, db querier, boardID, listID string
 	for rows.Next() {
 		var rule automationRule
 		var isDeactivated, isNotEditor bool
-		err := rows.Scan(&rule.ID, &rule.SetBy.ID, &rule.SetBy.Name, &rule.SetBy.AvatarColor, &rule.SetBy.AvatarURL, &rule.SetBy.Bot, &isDeactivated, &isNotEditor)
+		err := rows.Scan(&rule.ID, &rule.UpdatedBy.ID, &rule.UpdatedBy.Name, &rule.UpdatedBy.AvatarColor, &rule.UpdatedBy.AvatarURL, &rule.UpdatedBy.Bot, &isDeactivated, &isNotEditor,
+			&rule.CreatedBy.ID, &rule.CreatedBy.Name, &rule.CreatedBy.AvatarColor, &rule.CreatedBy.AvatarURL, &rule.CreatedBy.Bot)
 		if err != nil {
 			return nil, err
 		}
+		rule.SetBy = rule.UpdatedBy
 		switch {
 		case isDeactivated:
 			rule.Paused, rule.PausedReason = true, "inactive"

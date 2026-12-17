@@ -63,5 +63,5 @@ export function automationOrderRequest(ruleIds: string[]): { rule_ids: string[] 
 
 /** What of the rules a live update has to change for the dialog to say that somebody else changed them. */
 export function rulesSignature(rules: AutomationRule[]): string {
-  return JSON.stringify(rules.map((rule) => [rule.id, rule.set_by.id, rule.actions]));
+  return JSON.stringify(rules.map((rule) => [rule.id, rule.updated_by.id, rule.actions]));
 }

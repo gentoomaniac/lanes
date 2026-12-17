@@ -27,7 +27,7 @@ const (
 
 // listCleanupSettersSQL selects the people whose rights the clean-ups of a board run with. A
 // transaction that may archive its cards locks them, see listCleanupPlan.
-const listCleanupSettersSQL = `SELECT DISTINCT k.set_by::text FROM list_cleanups k JOIN lists l ON l.id = k.list_id WHERE l.board_id = $1`
+const listCleanupSettersSQL = `SELECT DISTINCT k.updated_by::text FROM list_cleanups k JOIN lists l ON l.id = k.list_id WHERE l.board_id = $1`
 
 // listCleanupBoardsSQL finds the boards that have cards past their list's days: the board the sweep
 // asked longest ago first (one it never asked comes before all others), then the most overdue. So a
@@ -38,9 +38,9 @@ const listCleanupBoardsSQL = `
 	SELECT k.board_id::text
 	FROM (SELECT k.list_id, k.days, k.last_attempt_at, l.board_id    -- once per clean-up, not per card
 	      FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN boards b ON b.id = l.board_id
-	      JOIN users u ON u.id = k.set_by
+	      JOIN users u ON u.id = k.updated_by
 	      WHERE NOT l.archived AND NOT b.archived AND NOT b.is_template AND b.kind = 'board'
-	        AND NOT u.deactivated AND board_access_level(l.board_id, k.set_by) >= $1
+	        AND NOT u.deactivated AND board_access_level(l.board_id, k.updated_by) >= $1
 	        AND l.board_id <> ALL($2::uuid[])) k
 	JOIN cards c ON c.list_id = k.list_id AND NOT c.archived AND NOT c.is_template
 	            AND c.list_entered_at < now() - make_interval(hours => 24 * k.days)
@@ -53,13 +53,13 @@ const listCleanupBoardsSQL = `
 // open, the board is no template and no inbox, and the card is still past the days.
 const overdueCardsSQL = `
 	WITH active AS (    -- once per clean-up, not per card
-	  SELECT k.list_id, k.set_by, k.days
+	  SELECT k.list_id, k.updated_by, k.days
 	  FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN boards b ON b.id = l.board_id
-	  JOIN users u ON u.id = k.set_by
+	  JOIN users u ON u.id = k.updated_by
 	  WHERE l.board_id = $1 AND NOT l.archived AND NOT b.archived AND NOT b.is_template
-	    AND b.kind = 'board' AND NOT u.deactivated AND board_access_level($1, k.set_by) >= $2
+	    AND b.kind = 'board' AND NOT u.deactivated AND board_access_level($1, k.updated_by) >= $2
 	)
-	SELECT c.id::text, c.list_id::text, a.set_by::text, a.days
+	SELECT c.id::text, c.list_id::text, a.updated_by::text, a.days
 	FROM active a JOIN cards c ON c.list_id = a.list_id
 	WHERE NOT c.archived AND NOT c.is_template AND c.list_entered_at < now() - make_interval(hours => 24 * a.days)
 	ORDER BY c.list_entered_at, c.id LIMIT $3`

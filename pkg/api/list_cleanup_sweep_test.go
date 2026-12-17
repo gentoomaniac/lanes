@@ -343,7 +343,7 @@ func TestTheSweepFailsClosedForAnInbox(t *testing.T) {
 	// The routes refuse an inbox list, so its clean-up is written by hand: the sweep must not trust them.
 	inbox := e.insertID(`INSERT INTO boards (kind, title, owner_user_id, created_by, link_previews_enabled) VALUES ('inbox', 'Inbox', $1, $1, false) RETURNING id`, f.owner.id)
 	inboxList := e.insertID(`INSERT INTO lists (board_id, title, position) VALUES ($1, 'Inbox', 1) RETURNING id`, inbox)
-	e.exec(`INSERT INTO list_cleanups (list_id, set_by, condition, days, action) VALUES ($1, $2, 'in_list', 30, 'archive')`, inboxList, f.owner.id)
+	e.exec(`INSERT INTO list_cleanups (list_id, created_by, updated_by, condition, days, action) VALUES ($1, $2, $2, 'in_list', 30, 'archive')`, inboxList, f.owner.id)
 	e.overdueCards(inbox, inboxList, 3)
 
 	boards, _, err := api.ListCleanupRound(t.Context(), e.pool, nil)

@@ -101,7 +101,7 @@ func TestAutomationOfADisabledBotDoesNotRun(t *testing.T) {
 	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/members", obj{"user_id": botID, "role": "editor"})
 	// The API refuses a rule from a bot, so a row of one is made by hand: the run must not trust the API alone.
 	pool := f.owner.pool
-	if _, err := pool.Exec(t.Context(), `INSERT INTO list_automations (list_id, position, set_by) VALUES ($1, 0, $2)`, f.todo, botID); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO list_automations (list_id, position, created_by, updated_by) VALUES ($1, 0, $2, $2)`, f.todo, botID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `INSERT INTO list_automation_actions (rule_id, position, kind, marker) SELECT id, 0, 'set_marker', '✅' FROM list_automations WHERE list_id = $1`, f.todo); err != nil {

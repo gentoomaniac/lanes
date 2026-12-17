@@ -58,7 +58,7 @@ func TestBoardFromATemplateCopiesTheRulesOfItsOpenLists(t *testing.T) {
 	}
 	templateRules := f.rulesOf(f.owner, f.todo)
 	for i, rule := range rules {
-		if id(rule) == id(templateRules[i]) || objOf(t, rule, "set_by")["id"] != f.editor.id || rule["paused"] != false {
+		if id(rule) == id(templateRules[i]) || objOf(t, rule, "updated_by")["id"] != f.editor.id || objOf(t, rule, "created_by")["id"] != f.editor.id || rule["paused"] != false {
 			t.Fatalf("a new rule that runs as the person who made the board: %v", rule)
 		}
 	}
@@ -113,7 +113,7 @@ func TestRulesCopiedToATeamBoardRunAsTheMemberWhoMadeItAndNoRuleRanDuringTheCopy
 	newBoard := id(member.expect(http.StatusCreated, "POST", "/api/boards", obj{"template_id": f.boardID, "owner_team_id": team}))
 	lists := listsOf(t, member, newBoard)
 	rules := f.rulesOf(member, lists["To do"])
-	if len(rules) != 2 || objOf(t, rules[0], "set_by")["id"] != member.id || rules[0]["paused"] != false {
+	if len(rules) != 2 || objOf(t, rules[0], "updated_by")["id"] != member.id || rules[0]["paused"] != false {
 		t.Fatalf("rules of a team board run as the member who made it: %v", rules)
 	}
 	// Both of the template's rules would mark or change every card that arrives: none was run.

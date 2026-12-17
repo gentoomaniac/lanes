@@ -19,7 +19,8 @@ const cleanup: ListCleanup = {
   condition: "in_list",
   days: 30,
   action: "archive",
-  set_by: { id: "anna", name: "Anna", avatar_color: "red", avatar_url: null, bot: false },
+  created_by: { id: "anna", name: "Anna", avatar_color: "red", avatar_url: null, bot: false },
+  updated_by: { id: "anna", name: "Anna", avatar_color: "red", avatar_url: null, bot: false },
   paused: false,
 };
 
@@ -43,7 +44,7 @@ test("the preview says how many cards would go, in the singular too", () => {
 test("somebody else's change shows in the signature, a refetch of our own does not", () => {
   assert.equal(cleanupSignature(cleanup), cleanupSignature({ ...cleanup, paused: true }));
   assert.notEqual(cleanupSignature(cleanup), cleanupSignature({ ...cleanup, days: 31 }));
-  assert.notEqual(cleanupSignature(cleanup), cleanupSignature({ ...cleanup, set_by: { ...cleanup.set_by, id: "bob" } }));
+  assert.notEqual(cleanupSignature(cleanup), cleanupSignature({ ...cleanup, updated_by: { ...cleanup.updated_by, id: "bob" } }));
   assert.notEqual(cleanupSignature(cleanup), cleanupSignature(null));
 });
 

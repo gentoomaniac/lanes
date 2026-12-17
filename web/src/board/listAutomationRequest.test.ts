@@ -54,10 +54,10 @@ test("the order request names the rules in the order they are to run", () => {
 
 test("the signature of the rules changes with their order, setter and actions, not with the pause", () => {
   const setBy = { id: "ada", name: "Ada", avatar_color: "", avatar_url: null, bot: false };
-  const rule = { id: "r1", set_by: setBy, paused: false, actions: [{ kind: "archive" as const }] };
+  const rule = { id: "r1", created_by: setBy, updated_by: setBy, paused: false, actions: [{ kind: "archive" as const }] };
   const other = { ...rule, id: "r2" };
   assert.equal(rulesSignature([rule, other]), rulesSignature([{ ...rule, paused: true }, other]));
   assert.notEqual(rulesSignature([rule, other]), rulesSignature([other, rule]));
-  assert.notEqual(rulesSignature([rule]), rulesSignature([{ ...rule, set_by: { ...setBy, id: "bob" } }]));
+  assert.notEqual(rulesSignature([rule]), rulesSignature([{ ...rule, updated_by: { ...setBy, id: "bob" } }]));
   assert.notEqual(rulesSignature([rule]), rulesSignature([{ ...rule, actions: [{ kind: "clear_due" as const }] }]));
 });
