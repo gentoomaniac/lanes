@@ -8,6 +8,7 @@ type eventType string
 // The types of event, the payload of a board's viewers.
 const (
 	eventAccessRevoked  eventType = "access.revoked" // only to the subscriber who lost access
+	eventOverviewGain   eventType = "overview.gain"  // to one user: they may have gained a board, see emitOverviewHints
 	eventBoardUpdated   eventType = "board.updated"
 	eventBoardDeleted   eventType = "board.deleted"
 	eventMembersChanged eventType = "members.changed"

@@ -330,6 +330,13 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 		if created, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
 			return err
 		}
+		who := overviewAudience{UserIDs: []string{me.ID}}
+		if body.OwnerTeamID != nil {
+			who = overviewAudience{TeamID: *body.OwnerTeamID}
+		}
+		if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, who); err != nil {
+			return err
+		}
 		if body.OwnerTeamID != nil {
 			return notifyChannelsChanged(r, tx, "")
 		}

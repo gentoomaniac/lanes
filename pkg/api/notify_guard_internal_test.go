@@ -13,7 +13,7 @@ import (
 // notifySites are the declarations that may contain pg_notify SQL: the emitters of the live
 // events and the SQL constant of the notifications. A new one is added here on purpose, after
 // asking whether emitBoardEvent already does the job.
-var notifySites = []string{"emitBoardEvent", "notifyTeamBoards", "sendChatEvent", "notifyUser", "notifyLinkTypeChange", "notifyOnCommitSQL"}
+var notifySites = []string{"emitBoardEvent", "emitOverviewHints", "notifyTeamBoards", "sendChatEvent", "notifyUser", "notifyLinkTypeChange", "notifyOnCommitSQL"}
 
 // TestPgNotifyOnlyInTheEmittersAndInTransactions keeps events inside the transaction of their
 // change: a pg_notify sent on the pool is a separate statement that can fail after the change
