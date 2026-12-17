@@ -1694,7 +1694,10 @@ matching), oidc_identities.go (identities API), oidc_settings.go (settings); the
   nobody locks themselves out. An admin-set password on such an account (must change at the
   next login) is a password like any other.
 - **Abuse.** Starts and callbacks share one per-address limit (60 per hour,
-  `oidcByAddress`, in memory like the others); the discovery request has a 10 second timeout.
+  `oidcByAddress`, in memory like the others); the discovery request has a 10 second timeout,
+  each issuer has its own lock, and a failed discovery is remembered for 30 seconds (the error is
+  returned without a request), so a provider that is down is not asked by every request and does
+  not hold up the logins of another one.
   The provider's address is set by an instance admin and may be internal (a Keycloak on the LAN),
   so unlike link previews it is not checked against private addresses.
 - **Logs.** A failed exchange logs only the provider id, a fixed reason, the HTTP status and an
@@ -1765,8 +1768,9 @@ number of tokens per logout. The user is asked which provider they use (board ca
 - `routeLinkToken` (mail unsubscribe) is the existing pattern for an endpoint that skips the
   cookie and CSRF-header checks of `serve` and keeps body limit and timeout, request log, client
   address and a per-address limiter.
-- `oidcDiscovery.get` holds **one mutex for all issuers** while it fetches the discovery
-  document (up to the 10 second timeout) and does **not cache a failure**: every request retries.
+- `oidcDiscovery.get` held **one mutex for all issuers** while it fetched the discovery
+  document (up to the 10 second timeout) and did **not cache a failure**: every request retried
+  (changed, see "Discovery guard", built).
 - go-oidc v3.22 has `IDTokenVerifier.VerifyLogout` (`oidc/logout.go`). It checks the signature,
   `jti` present, `exp` present and not passed, `sub` or `sid` present (strings: a number there is
   a parse error), `iss`, `aud`, that the `events` member `http://schemas.openid.net/event/backchannel-logout`
@@ -1877,11 +1881,13 @@ without a public URL like `oidc_redirect_url`) and, where asked, "session requir
   rotation a token signed with the new `kid` that arrives within 30 seconds of the last fetch is
   answered 400, and the provider's retry (or the next hourly refresh) is what succeeds. A forged
   token costs one cache lookup and one signature check. The login's verifier is not changed.
-- **Discovery guard.** `oidcDiscovery.get` gets a lock per issuer instead of the global one and
-  remembers a failure for 30 seconds (the error is returned without a request), so a provider
-  that is down cannot be asked, or the other providers' logins held up, by a flood. The
-  back-channel route uses only the cached provider and the cached failure; it never starts a
-  discovery of its own beyond what that allows. This is its own small commit.
+- **Discovery guard (built).** `oidcDiscovery.get` has a lock per issuer instead of the global
+  one (a mutex on the map only, never held during a fetch) and remembers a failure for 30
+  seconds (`oidcDiscoveryFailureTTL`; the error is returned without a request; a caller that
+  cancelled its own request does not make a failure), so a provider that is down cannot be asked,
+  or the other providers' logins held up, by a flood. The back-channel route uses only the cached
+  provider and the cached failure; it never starts a discovery of its own beyond what that
+  allows.
 - **Validation, cheapest first.** A failure is `400 {"error":"invalid_request"}` with no detail,
   a log line with a fixed reason and a counter, never an audit row: anyone can post garbage, and
   a row per request would be a way to fill the log.
