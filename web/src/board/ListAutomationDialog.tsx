@@ -9,6 +9,7 @@ import type { AutomationAction, AutomationRule, List, ListAutomations } from "..
 import { useAction } from "../useAction";
 import { AutomationRuleEditor } from "./AutomationRuleEditor";
 import { useBoard } from "./BoardContext";
+import { ListCleanupSection } from "./ListCleanupSection";
 import { automationOrderRequest, automationRequest, rulesSignature } from "./listAutomationRequest";
 import "./automation.css";
 
@@ -18,7 +19,7 @@ interface NewRule {
   actions: AutomationAction[];
 }
 
-/** Sets what happens when a card is added to the list, see "List automation" in docs/design.md. */
+/** Sets what happens when a card is added to the list, and the clean-up of its old cards; see "List automation" in docs/design.md. */
 export function ListAutomationDialog({ list, onClose }: { list: List; onClose: () => void }) {
   const { view, setView, subscribe } = useBoard();
   const { user } = useSession();
@@ -151,7 +152,7 @@ export function ListAutomationDialog({ list, onClose }: { list: List; onClose: (
   const otherLists = view.lists.filter((candidate) => candidate.id !== list.id && !candidate.archived);
   const ruleCount = (rules?.length ?? 0) + newRules.length;
   const isRuleLimitReached = limits !== undefined && ruleCount >= limits.rules;
-  const title = `When a card is added to “${list.title}”`;
+  const title = `Automation of “${list.title}”`;
   const common = { lists: otherLists, maxActions: limits?.actions_per_rule ?? 0, myUserId: user?.id ?? "", isBusy };
 
   return (
@@ -167,6 +168,7 @@ export function ListAutomationDialog({ list, onClose }: { list: List; onClose: (
         )}
         {rules !== undefined && (
           <>
+            <h3 className="automation-heading">When a card is added to this list</h3>
             {ruleCount === 0 && <p className="hint">No rules yet.</p>}
             {ruleCount > 1 && <p className="hint">The rules run from top to bottom. A rule that moves or archives the card ends the run: the rules after it do not run.</p>}
             {rules.map((rule, index) => (
@@ -203,6 +205,7 @@ export function ListAutomationDialog({ list, onClose }: { list: List; onClose: (
             <p className="hint">Cards that a rule moves or copies do not trigger the rules of their list, and neither does moving a card within its list or restoring it from the archive.</p>
           </>
         )}
+        <ListCleanupSection list={list} />
         <FormError message={error} role="alert" />
         <div className="dialog-footer">
           <button className="button" onClick={onClose}>

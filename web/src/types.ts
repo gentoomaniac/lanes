@@ -161,6 +161,21 @@ export interface List {
   has_automation?: boolean;
   /** The rule does not run because the person whose rights it runs with is deactivated or no editor any more. */
   automation_paused?: boolean;
+  /** Cards that have been in the list for more than this many days are archived; null or missing: no clean-up. */
+  cleanup_days?: number | null;
+  /** The clean-up does not run because the person whose rights it runs with is deactivated or no editor any more. */
+  cleanup_paused?: boolean;
+}
+
+/** The clean-up of a list, as GET /lists/{id}/cleanup answers (`cleanup` is null for a list without one). */
+export interface ListCleanup {
+  condition: "in_list";
+  days: number;
+  action: "archive";
+  set_by: { id: string; name: string; avatar_color: string; avatar_url: string | null; bot: boolean };
+  paused: boolean;
+  /** Only given to editors. */
+  paused_reason?: "inactive" | "not_editor";
 }
 
 export type AutomationActionKind =

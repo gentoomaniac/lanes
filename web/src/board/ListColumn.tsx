@@ -10,6 +10,7 @@ import { useBoard, useBoardDisplay } from "./BoardContext";
 import { CardFront } from "./CardFront";
 import { cardsOfList, toSummary, upsertCard } from "./model";
 import { ListAutomationDialog } from "./ListAutomationDialog";
+import { automationMarkTitle, hasAutomationMark } from "./listCleanup";
 import { TemplateCardPicker } from "./TemplateCardPicker";
 import { setWatching } from "./watching";
 
@@ -18,6 +19,7 @@ export function ListColumn({ list, index, templateCards }: { list: List; index: 
   const { isCardShown, isFiltering } = useBoardDisplay();
   const cards = cardsOfList(view.cards, list.id).filter(isCardShown);
   const [isAutomationOpen, setIsAutomationOpen] = useState(false);
+  const isAutomationPaused = list.automation_paused || list.cleanup_paused;
 
   const rename = async (title: string) => {
     const setTitle = (newTitle: string) =>
@@ -89,11 +91,11 @@ export function ListColumn({ list, index, templateCards }: { list: List; index: 
                   <Icon name="check" size={16} />
                 </span>
               )}
-              {list.has_automation && (
+              {hasAutomationMark(list) && (
                 <span
-                  className={`list-automation-mark ${list.automation_paused ? "is-paused" : ""}`}
-                  title={list.automation_paused ? "Automation: paused, the person who set it up can no longer edit this board" : "Automation: runs when a card is added"}
-                  aria-label={list.automation_paused ? "Automation, paused" : "Automation"}
+                  className={`list-automation-mark ${isAutomationPaused ? "is-paused" : ""}`}
+                  title={automationMarkTitle(list)}
+                  aria-label={isAutomationPaused ? "Automation, paused" : "Automation"}
                 >
                   <Icon name="bolt" size={16} />
                 </span>
