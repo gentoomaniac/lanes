@@ -299,14 +299,15 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 
 	var updated adminBoard
 	// A transfer reads the owner first to know what to lock, see transferBoardByOwner.
-	var lockedFor boardOwner
+	var lockedFor transferLocks
 	plan := func() (txPlan, error) {
 		if target == nil {
 			return txPlan{Boards: []string{boardID}}, nil
 		}
+		var plan txPlan
 		var err error
-		lockedFor, err = readBoardOwner(r.Context(), s.db, boardID)
-		return transferPlan(boardID, me.ID, lockedFor, *target), err
+		plan, lockedFor, err = s.planTransfer(r.Context(), boardID, me.ID, *target)
+		return plan, err
 	}
 	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
 		if err := requireActiveAdminTx(r, tx, me); err != nil {

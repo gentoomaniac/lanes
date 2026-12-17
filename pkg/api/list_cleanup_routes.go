@@ -94,10 +94,18 @@ func (s *Server) putListCleanup(w http.ResponseWriter, r *http.Request, me *user
 		if isArchived {
 			return badRequest("an archived list has no clean-up")
 		}
-		_, err = tx.Exec(r.Context(),
+		var createdBy string
+		err = tx.QueryRow(r.Context(),
 			`INSERT INTO list_cleanups (list_id, created_by, updated_by, condition, days, action) VALUES ($1, $2, $2, $3, $4, $5)
-			 ON CONFLICT (list_id) DO UPDATE SET updated_by = $2, days = $4, updated_at = now()`,
-			listID, me.ID, cleanupInList, *body.Days, cleanupArchive)
+			 ON CONFLICT (list_id) DO UPDATE SET updated_by = $2, days = $4, needs_review = false, updated_at = now()
+			 RETURNING created_by`,
+			listID, me.ID, cleanupInList, *body.Days, cleanupArchive).Scan(&createdBy)
+		if err != nil {
+			return err
+		}
+		err = recordAutomationChange(r.Context(), tx, me.ID, automationChange{
+			boardID: boardID, listID: listID, createdBy: createdBy, updatedBy: me.ID, days: *body.Days,
+		})
 		if err != nil {
 			return err
 		}
@@ -123,6 +131,9 @@ func (s *Server) deleteListCleanup(w http.ResponseWriter, r *http.Request, me *u
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(r.Context(), `DELETE FROM list_cleanups WHERE list_id = $1`, listID)
 		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		if err := recordAutomationChange(r.Context(), tx, me.ID, automationChange{boardID: boardID, listID: listID, isRemoved: true}); err != nil {
 			return err
 		}
 		return notify(r, tx, event{BoardID: boardID, Type: eventListUpdated, ListID: listID})

@@ -8,7 +8,7 @@ import { useOpenCard } from "./archive";
 import { useBoard } from "./BoardContext";
 import { useBoardPanels } from "./BoardPanels";
 import { useActivityFeed } from "./card/useActivityFeed";
-import { automationActorLabel, describeChange } from "./card/describeChange";
+import { automationActorLabel, automationAuthorsMeta, describeChange } from "./card/describeChange";
 import { formatDateTime } from "./dates";
 import { useRefreshOnEvent } from "./useRefreshOnEvent";
 import "./archive.css";
@@ -58,7 +58,7 @@ export function ActivityPanel() {
                     {item.card_title}
                   </button>
                 )}
-                <p className="archive-item-meta">{formatDateTime(item.created_at)}</p>
+                <p className="archive-item-meta">{[formatDateTime(item.created_at), automationAuthorsMeta(item)].filter(Boolean).join(" · ")}</p>
               </div>
             </li>
           );

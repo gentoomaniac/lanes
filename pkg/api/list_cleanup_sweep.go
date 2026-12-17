@@ -10,9 +10,10 @@ import (
 )
 
 // The sweep of the clean-ups of the lists: now and then it archives the cards that have been in a
-// list for longer than the list's clean-up says, with the rights of the person who saved it. See
-// "List automation", "Clean-up after N days" in docs/design.md, which also says why every check
-// is made again under the board lock.
+// list for longer than the list's clean-up says: on a personal board with the rights of the person
+// who saved it, on a team board as the team. See "List automation", "Clean-up after N days" and
+// "Team-owned automation" in docs/design.md, which also say why every check is made again under
+// the board lock.
 
 const (
 	listCleanupInterval = time.Hour
@@ -25,22 +26,23 @@ const (
 	defaultListCleanupBoardTimeout = 3 * time.Second
 )
 
-// listCleanupSettersSQL selects the people whose rights the clean-ups of a board run with. A
-// transaction that may archive its cards locks them, see listCleanupPlan.
-const listCleanupSettersSQL = `SELECT DISTINCT k.updated_by::text FROM list_cleanups k JOIN lists l ON l.id = k.list_id WHERE l.board_id = $1`
+// listCleanupSettersSQL selects the people whose rights the clean-ups of a board run with, none
+// for a team board. A transaction that may archive its cards locks them, see listCleanupPlan.
+const listCleanupSettersSQL = `SELECT DISTINCT k.updated_by::text FROM list_cleanups k JOIN lists l ON l.id = k.list_id
+	JOIN boards b ON b.id = l.board_id WHERE l.board_id = $1 AND b.owner_team_id IS NULL`
 
 // listCleanupBoardsSQL finds the boards that have cards past their list's days: the board the sweep
 // asked longest ago first (one it never asked comes before all others), then the most overdue. So a
 // board that is always blocked is tried again only after the others. A day is 24 hours exactly.
 // $1 is the lowest role that may archive, $2 the boards left out. It is a read without a lock and
 // only a hint: the transaction of the board decides, with the same conditions.
-const listCleanupBoardsSQL = `
+var listCleanupBoardsSQL = `
 	SELECT k.board_id::text
 	FROM (SELECT k.list_id, k.days, k.last_attempt_at, l.board_id    -- once per clean-up, not per card
 	      FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN boards b ON b.id = l.board_id
 	      JOIN users u ON u.id = k.updated_by
 	      WHERE NOT l.archived AND NOT b.archived AND NOT b.is_template AND b.kind = 'board'
-	        AND NOT u.deactivated AND board_access_level(l.board_id, k.updated_by) >= $1
+	        AND NOT (` + automationPausedSQL("k", "b", "u", "$1") + `)
 	        AND l.board_id <> ALL($2::uuid[])) k
 	JOIN cards c ON c.list_id = k.list_id AND NOT c.archived AND NOT c.is_template
 	            AND c.list_entered_at < now() - make_interval(hours => 24 * k.days)
@@ -49,17 +51,19 @@ const listCleanupBoardsSQL = `
 
 // overdueCardsSQL selects, under the board lock, the cards the clean-ups of the board archive now,
 // the oldest first. $1 is the board, $2 the lowest role that may archive, $3 the cap. Every
-// condition is decided here again: the setter is active and an editor, the list and the board are
-// open, the board is no template and no inbox, and the card is still past the days.
-const overdueCardsSQL = `
+// condition is decided here again: on a personal board the setter is active and an editor, on a
+// team board the clean-up needs no review, the list and the board are open, the board is no
+// template and no inbox, and the card is still past the days.
+var overdueCardsSQL = `
 	WITH active AS (    -- once per clean-up, not per card
-	  SELECT k.list_id, k.updated_by, k.days
+	  SELECT k.list_id, k.days, b.owner_team_id IS NOT NULL AS is_team,
+	         k.created_by::text AS created_by, c.name AS created_by_name, k.updated_by::text AS updated_by, u.name AS updated_by_name
 	  FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN boards b ON b.id = l.board_id
-	  JOIN users u ON u.id = k.updated_by
+	  JOIN users u ON u.id = k.updated_by JOIN users c ON c.id = k.created_by
 	  WHERE l.board_id = $1 AND NOT l.archived AND NOT b.archived AND NOT b.is_template
-	    AND b.kind = 'board' AND NOT u.deactivated AND board_access_level($1, k.updated_by) >= $2
+	    AND b.kind = 'board' AND NOT (` + automationPausedSQL("k", "b", "u", "$2") + `)
 	)
-	SELECT c.id::text, c.list_id::text, a.updated_by::text, a.days
+	SELECT c.id::text, c.list_id::text, a.days, a.is_team, a.created_by, a.created_by_name, a.updated_by, a.updated_by_name
 	FROM active a JOIN cards c ON c.list_id = a.list_id
 	WHERE NOT c.archived AND NOT c.is_template AND c.list_entered_at < now() - make_interval(hours => 24 * a.days)
 	ORDER BY c.list_entered_at, c.id LIMIT $3`
@@ -170,8 +174,9 @@ func endedOrFailed(ctx context.Context, err error) error {
 // no clean-up yet: a clean-up saved meanwhile is then seen under the lock, where the setters are
 // read again, and a changed set is errPlanStale, which plans again with the new setter locked. The
 // check says whether the board has any clean-up under the locks; if not, there is nothing to do.
-// The setters are locked FOR SHARE, so that a deactivation (which locks the user FOR UPDATE) either
-// waits for the run or comes first.
+// The setters of a personal board are locked FOR SHARE, so that a deactivation (which locks the user
+// FOR UPDATE) either waits for the run or comes first; a team board has none, and the board lock is
+// all its clean-ups need.
 func (s *Server) listCleanupPlan(ctx context.Context, boardID string) (plan func() (txPlan, error), requireSameSetters func(tx pgx.Tx) (hasCleanups bool, err error)) {
 	var plannedSetters []string
 	plan = func() (txPlan, error) {
@@ -193,15 +198,22 @@ func (s *Server) listCleanupPlan(ctx context.Context, boardID string) (plan func
 		}
 		return txPlan{Users: setters}.readBoards(boardID), nil
 	}
-	requireSameSetters = func(tx pgx.Tx) (bool, error) {
-		return len(plannedSetters) > 0, requireSameIDs(ctx, tx, plannedSetters, listCleanupSettersSQL, boardID)
+	requireSameSetters = func(tx pgx.Tx) (hasCleanups bool, err error) {
+		if err := requireSameIDs(ctx, tx, plannedSetters, listCleanupSettersSQL, boardID); err != nil {
+			return false, err
+		}
+		// Not len(plannedSetters) > 0: a team board has clean-ups and no setters.
+		err = tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM list_cleanups k JOIN lists l ON l.id = k.list_id WHERE l.board_id = $1)`, boardID).Scan(&hasCleanups)
+		return hasCleanups, err
 	}
 	return plan, requireSameSetters
 }
 
 // cleanUpListBoard archives up to listCleanupCardsPerBoard overdue cards of the board in one
-// transaction, in the global lock order, and returns how many. It has no actor: the cards are
-// archived as the people who set the clean-ups, which the selection checks under the lock.
+// transaction, in the global lock order, and returns how many. It has no actor of its own: the cards
+// are archived as the people who set the clean-ups, which the selection checks under the lock, or
+// as the team.
 func (s *Server) cleanUpListBoard(ctx context.Context, boardID string) (archived int, err error) {
 	// The timeout also ends the wait for the plan's locks, which is where a board held by somebody
 	// else hurts; a statement_timeout set inside the transaction would come after them.
@@ -222,10 +234,11 @@ func (s *Server) cleanUpListBoard(ctx context.Context, boardID string) (archived
 	return archived, nil
 }
 
-// overdueCard is a card a clean-up archives, with the clean-up's days and the person it runs as.
+// overdueCard is a card a clean-up archives, with the clean-up's days and who it acts as.
 type overdueCard struct {
-	id, listID, setBy string
-	days              int
+	id, listID string
+	days       int
+	actor      automationActor
 }
 
 // archiveOverdueCards archives the cards overdueCardsSQL selects like a manual archive does, minus
@@ -238,7 +251,10 @@ func archiveOverdueCards(ctx context.Context, tx pgx.Tx, boardID string) (int, e
 		return 0, err
 	}
 	cards, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (card overdueCard, err error) {
-		err = row.Scan(&card.id, &card.listID, &card.setBy, &card.days)
+		var isTeam bool
+		var createdBy, updatedBy automationAuthor
+		err = row.Scan(&card.id, &card.listID, &card.days, &isTeam, &createdBy.ID, &createdBy.Name, &updatedBy.ID, &updatedBy.Name)
+		card.actor = newAutomationActor(isTeam, createdBy, updatedBy)
 		return card, err
 	})
 	if err != nil || len(cards) == 0 {
@@ -252,17 +268,17 @@ func archiveOverdueCards(ctx context.Context, tx pgx.Tx, boardID string) (int, e
 		return 0, err
 	}
 
-	// A list's cards share one clean-up, so one setter and one number of days.
+	// A list's cards share one clean-up, so one actor and one number of days.
 	type listSummary struct {
-		setBy          string
+		actor          automationActor
 		days, archived int
 	}
 	summaries := map[string]*listSummary{}
 	var listIDs []string
 	for _, card := range cards {
 		err := recordActivity(ctx, tx, activityEntry{
-			BoardID: &boardID, CardID: &card.id, ActorID: card.setBy, Kind: activityCardArchived, NoWatchers: true,
-			Data: map[string]any{"automation_list_id": card.listID, "days": card.days},
+			BoardID: &boardID, CardID: &card.id, ActorID: card.actor.id, Kind: activityCardArchived, NoWatchers: true,
+			Data: card.actor.stamp(map[string]any{"automation_list_id": card.listID, "days": card.days}, card.listID),
 		})
 		if err != nil {
 			return 0, err
@@ -273,7 +289,7 @@ func archiveOverdueCards(ctx context.Context, tx pgx.Tx, boardID string) (int, e
 		}
 		summary, isKnown := summaries[card.listID]
 		if !isKnown {
-			summary = &listSummary{setBy: card.setBy, days: card.days}
+			summary = &listSummary{actor: card.actor, days: card.days}
 			summaries[card.listID] = summary
 			listIDs = append(listIDs, card.listID)
 		}
@@ -282,8 +298,8 @@ func archiveOverdueCards(ctx context.Context, tx pgx.Tx, boardID string) (int, e
 	for _, listID := range listIDs {
 		summary := summaries[listID]
 		err := recordActivity(ctx, tx, activityEntry{
-			BoardID: &boardID, ActorID: summary.setBy, Kind: activityAutomationRan,
-			Data: map[string]any{"list_id": listID, "cleanup": map[string]any{"days": summary.days}, "archived": summary.archived},
+			BoardID: &boardID, ActorID: summary.actor.id, Kind: activityAutomationRan,
+			Data: summary.actor.stamp(map[string]any{"list_id": listID, "cleanup": map[string]any{"days": summary.days}, "archived": summary.archived}, listID),
 		})
 		if err != nil {
 			return 0, err

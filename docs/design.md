@@ -408,8 +408,9 @@ the archived cards or of the archived lists, `{lists, cards, next}` with the oth
 Without `kind` the answer is not paged (the other parameters are ignored): the archived lists and the archived cards including those of archived lists, at most 1000 of each, with `truncated: true` when it was cut (page with `kind` for the rest). With `kind`, `q` keeps the titles that contain it (case-insensitive, `%` and `_` literal);
 `limit` is 50 by default, at most 200; `next` is the `before` of the following page, `null` on the
 last. Cards (only those archived themselves, not the open cards of an archived list) are the board-view
-summary plus `list_title`, `archived_at` and `archived_by {user_id, name, avatar_color, avatar_url}|null`,
-newest archived first. `archived_at` is the time of the card's last `card_archived` activity (else its
+summary plus `list_title`, `archived_at` and `archived_by {user_id, name, avatar_color, avatar_url}|null`
+and `archived_by_cleanup_list_id` (the list whose clean-up archived a card of a team board, when
+`archived_by` is null for that reason), newest archived first. `archived_at` is the time of the card's last `card_archived` activity (else its
 `updated_at`) and `archived_by` its user, so they follow the activity log. Lists are the board-view
 list plus `card_count` (all cards in them), by position. Restoring is `PATCH` with `archived:false`;
 a card whose list is archived goes to the end of the board's first open list (409 when there is none).
@@ -1607,7 +1608,11 @@ log should also contain setting changes, not only board activity".
   - `board.visibility_changed`, `board.activity_visibility_changed` (old and new
     `{editors, viewers, readers}`), `board.link_previews_changed` (old and new boolean), `board.archived`, `board.restored`, `board.transferred`
     (`from`, `to`: `{user_id, team_id}`, and `rules_reassigned` and `cleanups_reassigned` when a team's
-    board went to a person and its automation changed hands), `board.deleted` (the title, since the board is gone),
+    board went to a person and its automation changed hands, `rules_flagged` and `cleanups_flagged`
+    when a person's board went to a team and what was paused there stays paused),
+    `board.automation_saved` and `board.automation_removed` (a rule or clean-up of a team board's list:
+    `list_id`, `rule_id` or `cleanup`, who saved it first and last, the kinds of the actions or the days;
+    nothing of a card), `board.deleted` (the title, since the board is gone),
     `board.admin_joined`, `board.member_added`, `board.member_role_changed`,
     `board.member_removed`, `board.team_added`, `board.team_role_changed`, `board.team_removed`;
     the target is the board, and `as_admin` says the change came through the admin boards panel.
@@ -3014,6 +3019,7 @@ cards you create. Built as part of the activity log task. Defaults taken:
   Card, board and list creation by the actor are the only way a card or list shows up for a
   watcher of the board; renames, labels and due-complete toggles do not notify. `automation_ran`
   (the run of a list's automation, see "List automation") is only in the feeds and notifies nobody; neither
+  does `automation_changed` (a rule or clean-up of a team board's list was saved or removed, board entry only)
   does a `card_archived` of the list clean-up (`activityEntry.NoWatchers`).
 - **API.** `GET /api/notifications` returns entries `{id, kind, reason (mention|added|due|watching),
   is_read, created_at, actor, card, board, team, to_list, channel_id, data}`; actor, card, board
@@ -3535,7 +3541,7 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
 
 | Method & path | Notes |
 |---------------|-------|
-| `GET /api/lists/{id}/automations` | Members (viewer or more; readers get `403`, the rules name people). `{rules: [{id, created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, set_by: {...} (deprecated alias of updated_by), paused: boolean, paused_reason?: "inactive" \| "not_editor", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?, placement?}]}], limits: {rules, actions_per_rule, copies}}` in run order (`placement` always for move and copy); `paused_reason` only for editors; rules without actions are left out and a list without rules answers `rules: []`. |
+| `GET /api/lists/{id}/automations` | Members (viewer or more; readers get `403`, the rules name people). `{rules: [{id, created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, set_by: {...} (deprecated alias of updated_by), paused: boolean, paused_reason?: "inactive" \| "not_editor" \| "needs_review", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?, placement?}]}], limits: {rules, actions_per_rule, copies}}` in run order (`placement` always for move and copy); `paused_reason` only for editors; rules without actions are left out and a list without rules answers `rules: []`. |
 | `POST /api/lists/{id}/automations` | Editors, not bots (`403`). `{actions: [...]}` makes a rule at the end of the list, the caller is its `set_by`; `201` with the rule. At most `actions_per_rule` actions, at most 3 copies in all rules of the list together and one move per rule, at least one, each validated as in decision 3 (`400` with the reason; a move or copy may carry `placement`, `top` or `bottom`, and a missing one is `bottom`, any other kind with `placement` is `400`); a target that is the list itself or an archived list is a `400`; so is a new rule in a list that has `rules` rules. Plan: `Users` = the added people, `Boards` = the board. Sends `list.updated`. |
 | `PUT /api/automations/{id}` | Editors, not bots. `{actions}` replaces that rule's actions (delete and insert in one transaction under the board lock) and makes the caller its `set_by`; the same checks; `404` for a rule that is not there. |
 | `DELETE /api/automations/{id}` | Editors (also bots, the only write they may make: taking a rule away adds no standing behaviour); `204`; `404` for a rule that is not there. Sends `list.updated`. |
@@ -4244,7 +4250,7 @@ descriptions in `pkg/api/openapi_operations.go`, which `openapi_internal_test.go
 
 | Method & path | Notes |
 |---------------|-------|
-| `GET /api/lists/{id}/cleanup` | Members (viewer or more; readers `403`, it names a person). `{cleanup: null}` or `{cleanup: {condition: "in_list", days, action: "archive", created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, set_by: {...} (deprecated alias of updated_by), paused: boolean, paused_reason?: "inactive" \| "not_editor"}}`; `paused_reason` only for editors, as for rules. |
+| `GET /api/lists/{id}/cleanup` | Members (viewer or more; readers `403`, it names a person). `{cleanup: null}` or `{cleanup: {condition: "in_list", days, action: "archive", created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, set_by: {...} (deprecated alias of updated_by), paused: boolean, paused_reason?: "inactive" \| "not_editor" \| "needs_review"}}`; `paused_reason` only for editors, as for rules. |
 | `PUT /api/lists/{id}/cleanup` | Editors, not bots (`403`). `{days}` (1 to 365, else `400`) replaces the list's clean-up and makes the caller `set_by`; `condition` and `action` may be sent and must be the one value each (`400` otherwise), which keeps old requests valid when more are added. Under the board lock (`inBoardTx`); an archived list is a `400`. Sends `list.updated`. Answers like `GET`. Needs a `write` token. |
 | `DELETE /api/lists/{id}/cleanup` | Editors (also bots: taking a standing behaviour away adds none). `204`, also when there is none. Sends `list.updated` (built: only when a clean-up was removed, so a repeated delete tells nobody). |
 | `GET /api/lists/{id}/cleanup/preview?days=N` | Editors only (`requireRoleFor(..., kindList, ..., roleEditor)`). `{count}`: the open, non-template cards of the list that a clean-up of N days would archive now, a `count(*)` over the sweep's selection without the setter and the cap (one range scan on `cards_list_entered_idx`); `400` for days outside 1 to 365. A read: no lock, what is committed; the number is advice, the sweep decides. It is the "N cards would be archived right away" line, asked again when the number field changes (debounced). |

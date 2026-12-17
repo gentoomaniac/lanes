@@ -72,7 +72,7 @@ the tools, `#LT-42` becomes a link to that card. Errors come back as tool errors
 | Tool | What it does |
 |------|--------------|
 | `list_boards` | Boards you can see: id, title, visibility, team, whether it is a template (paged) |
-| `get_board` | Lists with their cards (id, title, `marker`, labels, due date, members), the board's labels and members; long lists are cut; a list with `has_automation` runs a rule when a card is added to it, and one with `cleanup_after_days` archives the cards that stay in it longer than that (there is no tool to set or remove a clean-up or a rule: they are standing behaviour that would outlive the token) |
+| `get_board` | Lists with their cards (id, title, `marker`, labels, due date, members), the board's labels and members; long lists are cut; a list with `has_automation` runs a rule when a card is added to it, and one with `cleanup_after_days` archives the cards that stay in it longer than that (there is no tool to set or remove a clean-up or a rule: they are standing behaviour that would outlive the token; on a team's board they belong to the team and run as nobody) |
 | `create_board`, `update_board` | New board, optionally for a team, with a visibility, or as a copy of a template board (`template`, `keep_due_dates`; the template's list automation rules and clean-ups are copied and run as the person who makes the board, a bot gets none); rename a board or mark it as a template |
 | `create_label`, `update_label` | Labels of a board: name and colour (green, yellow, orange, red, purple, blue, sky, lime, pink, gray) |
 | `search_cards` | Cards by words in title or description, optionally on one board |

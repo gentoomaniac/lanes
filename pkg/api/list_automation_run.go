@@ -14,8 +14,10 @@ import (
 // every check here is made again at run time.
 
 // automationUsersSQL selects the people the rules of a list involve: whose rights they run with
-// and whom they add to cards. A transaction that may run the rule locks them, see automationPlan.
-const automationUsersSQL = `SELECT updated_by::text FROM list_automations WHERE list_id = $1
+// (on a personal board only: a team's rules run with nobody's) and whom they add to cards. A
+// transaction that may run the rule locks them, see automationPlan.
+const automationUsersSQL = `SELECT a.updated_by::text FROM list_automations a JOIN lists l ON l.id = a.list_id
+	JOIN boards b ON b.id = l.board_id WHERE a.list_id = $1 AND b.owner_team_id IS NULL
 	UNION SELECT x.user_id::text FROM list_automation_actions x JOIN list_automations a ON a.id = x.rule_id
 	WHERE a.list_id = $1 AND x.user_id IS NOT NULL`
 
@@ -32,6 +34,8 @@ const (
 // arrival is a card that was added to a list by the request of a user.
 type arrival struct {
 	boardID, listID, cardID string
+	// triggeredBy is the user whose request added the card.
+	triggeredBy string
 	// copiesAllowed is the number of copies the user's hourly allowance paid for, see
 	// takeCopyAllowance.
 	copiesAllowed int
@@ -55,7 +59,8 @@ type automationRun struct {
 // automationPlan returns the plan function of inTxReplanned for a transaction that may run the
 // automation of the list (the people of the rule are only known by reading it), and the check
 // the transaction's callback starts with: under the locks, the rule still involves the same
-// people, else errPlanStale plans again.
+// people, else errPlanStale plans again. That also notices a transfer of the board between a
+// person and a team, which changes whether the rules' last savers are involved at all.
 func (s *Server) automationPlan(ctx context.Context, boardID, listID string) (plan func() (txPlan, error), requireSamePeople func(tx pgx.Tx) error) {
 	var plannedUsers []string
 	plan = func() (txPlan, error) {
@@ -97,10 +102,12 @@ func (s *Server) takeCopyAllowance(ctx context.Context, userID, listID string) (
 }
 
 // runListAutomation runs the rules of the list the card arrived in, in their order, as part of
-// the transaction of the change that brought it, so that all of it commits or none. Each rule
-// runs with the rights of the person who saved it: a rule whose owner is deactivated or no editor
-// any more is skipped, and the other rules and the request go on; so is a card that is archived or
-// a template. A rule that moves or archives the card ends the run: the rules after it do not run.
+// the transaction of the change that brought it, so that all of it commits or none. On a personal
+// board each rule runs with the rights of the person who saved it: a rule whose owner is
+// deactivated or no editor any more is skipped, and the other rules and the request go on. On a
+// team board the rules run as the team and check nothing about a person: only a rule that needs
+// review is skipped. A card that is archived or a template does not trigger a rule. A rule that
+// moves or archives the card ends the run: the rules after it do not run.
 // Actions that cannot run (a list was archived, a member left, a budget is full) are skipped one
 // by one and recorded as such. The actions never call the handlers of the arrival, so nothing
 // they do triggers a rule.
@@ -108,18 +115,23 @@ func (s *Server) takeCopyAllowance(ctx context.Context, userID, listID string) (
 // The caller holds the board and the people of the rules locked (automationPlan).
 func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (automationRun, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT a.id, a.updated_by, u.deactivated OR board_access_level($2, a.updated_by) < $3
-		 FROM list_automations a JOIN users u ON u.id = a.updated_by WHERE a.list_id = $1 ORDER BY a.position`,
+		`SELECT a.id, a.created_by, c.name, a.updated_by, u.name, b.owner_team_id IS NOT NULL, `+automationPausedSQL("a", "b", "u", "$3")+`
+		 FROM list_automations a JOIN boards b ON b.id = $2 JOIN users u ON u.id = a.updated_by JOIN users c ON c.id = a.created_by
+		 WHERE a.list_id = $1 ORDER BY a.position`,
 		in.listID, in.boardID, int(roleEditor))
 	if err != nil {
 		return automationRun{}, err
 	}
 	type ruleToRun struct {
-		id, updatedBy string
-		isPaused      bool
+		id       string
+		actor    automationActor
+		isPaused bool
 	}
 	rules, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (rule ruleToRun, err error) {
-		err = row.Scan(&rule.id, &rule.updatedBy, &rule.isPaused)
+		var createdBy, updatedBy automationAuthor
+		var isTeam bool
+		err = row.Scan(&rule.id, &createdBy.ID, &createdBy.Name, &updatedBy.ID, &updatedBy.Name, &isTeam, &rule.isPaused)
+		rule.actor = newAutomationActor(isTeam, createdBy, updatedBy)
 		return rule, err
 	})
 	if err != nil || len(rules) == 0 {
@@ -149,7 +161,7 @@ func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (
 		if rule.isPaused || len(actions) == 0 {
 			continue
 		}
-		card.setBy = rule.updatedBy
+		card.actor = rule.actor
 		steps := make([]automationStep, len(actions))
 		for i, action := range actions {
 			steps[i].automationAction = action
@@ -163,8 +175,9 @@ func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (
 		}
 		isRan = true
 		err = recordActivity(ctx, tx, activityEntry{
-			BoardID: &in.boardID, CardID: &in.cardID, ActorID: rule.updatedBy, Kind: activityAutomationRan,
-			Data: map[string]any{"list_id": in.listID, "rule_id": rule.id, "steps": steps},
+			BoardID: &in.boardID, CardID: &in.cardID, ActorID: rule.actor.id, Kind: activityAutomationRan,
+			Data:        rule.actor.stamp(map[string]any{"list_id": in.listID, "rule_id": rule.id, "steps": steps}, in.listID),
+			ExceptUsers: card.exceptUsers(),
 		})
 		if err != nil {
 			return automationRun{}, err
@@ -185,8 +198,8 @@ func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (
 // automationCard is the card a run works on as the earlier steps left it.
 type automationCard struct {
 	arrival
-	// setBy is the person whose rights the rule that runs now has; each rule sets it.
-	setBy string
+	// actor is who the rule that runs now acts as; each rule sets it.
+	actor automationActor
 	// currentListID is the list the card is in now; listID (the arrival's) is the list of the rules.
 	currentListID string
 	isArchived    bool
@@ -230,7 +243,8 @@ func (s *Server) runAutomationAction(ctx context.Context, tx pgx.Tx, card *autom
 			step.Skipped = skippedNotMember
 			return nil
 		}
-		_, err = s.addMemberToCard(ctx, tx, card.boardID, card.cardID, *step.UserID, card.setBy, card.listID)
+		_, err = s.addMemberToCard(ctx, tx, card.boardID, card.cardID, *step.UserID, card.actor.id,
+			card.actor.stamp(map[string]any{"automation_list_id": card.listID}, card.listID), card.exceptUsers())
 		return skipOnRefusal(step, err)
 	case automationSetDue:
 		// The time of the day of the run, to the minute, in UTC.
@@ -270,9 +284,19 @@ func openListSkipReason(ctx context.Context, tx pgx.Tx, boardID, listID string) 
 	return "", nil
 }
 
+// exceptUsers are the people an entry of the run does not notify: for a team's automation, whose
+// entries have no actor to leave out, the user whose request caused it. For a personal rule the
+// actor is left out, as the person who made the change.
+func (card *automationCard) exceptUsers() []string {
+	if card.actor.isTeam {
+		return []string{card.triggeredBy}
+	}
+	return nil
+}
+
 // moveCardInAutomation puts the card at the top or the end of the list. The move is a change of
 // its own that notifies the watchers of the list, as a person's move does, by the person whose
-// rights the rule runs with.
+// rights the rule runs with (nobody, for a team's rule).
 func moveCardInAutomation(ctx context.Context, tx pgx.Tx, card *automationCard, toListID, placement string) error {
 	index := math.MaxInt32
 	if placement == placementTop {
@@ -282,8 +306,9 @@ func moveCardInAutomation(ctx context.Context, tx pgx.Tx, card *automationCard, 
 		return err
 	}
 	err := recordActivity(ctx, tx, activityEntry{
-		BoardID: &card.boardID, CardID: &card.cardID, ActorID: card.setBy, Kind: activityCardMoved,
-		Data: map[string]any{"from_list_id": card.currentListID, "to_list_id": toListID, "automation_list_id": card.listID},
+		BoardID: &card.boardID, CardID: &card.cardID, ActorID: card.actor.id, Kind: activityCardMoved,
+		Data:        card.actor.stamp(map[string]any{"from_list_id": card.currentListID, "to_list_id": toListID, "automation_list_id": card.listID}, card.listID),
+		ExceptUsers: card.exceptUsers(),
 	})
 	card.currentListID = toListID
 	return err
@@ -295,7 +320,7 @@ func (s *Server) copyCardInAutomation(ctx context.Context, tx pgx.Tx, card *auto
 	if err := s.requireRoomForOpenCard(ctx, tx, card.boardID); err != nil {
 		return skipOnRefusal(step, err)
 	}
-	copyID, _, err := copyCardTo(ctx, tx, card.boardID, *step.ListID, *step.Placement, card.cardID, "", card.setBy)
+	copyID, _, err := copyCardTo(ctx, tx, card.boardID, *step.ListID, *step.Placement, card.cardID, "", card.actor.id)
 	if err != nil {
 		return err
 	}

@@ -70,7 +70,12 @@ can take 500 to 1,500 statements, during which nobody else changes that board.
 counted from when the card entered the list) are archived. If cards disappear from a board, look at the
 list's "Automation" dialog. A background job checks the clean-ups every hour (and once at start), with
 the rights of the person who saved the clean-up: it does nothing if that person is deactivated or no
-longer an editor of the board, and nothing on boards that are archived or templates. It archives at most
+longer an editor of the board, and nothing on boards that are archived or templates. On a board that a
+team owns the clean-up (and every list rule) belongs to the team instead: it runs as the team and keeps
+running when the person who saved it leaves, loses their role or is deactivated, and every editor of the
+board may change or remove it; the audit log (`board.automation_saved`, `board.automation_removed`) and the
+board's activity record each change. A clean-up or rule that was paused when its board became the team's
+stays paused until an editor saves it again. It archives at most
 50 cards per board and round and goes on with the next round until nothing is left or 30 seconds are
 over, so a list with a thousand old cards is emptied within one run. The archived cards can be restored
 (and then stay for N more days), nobody is notified, and each card keeps its "archived" entry in the

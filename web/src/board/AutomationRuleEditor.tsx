@@ -4,7 +4,7 @@ import { EmojiPicker } from "../reactions/EmojiPicker";
 import type { AutomationAction, AutomationRule, List } from "../types";
 import { useBoard } from "./BoardContext";
 import { ACTION_KINDS, emptyAction, isComplete } from "./listAutomationRequest";
-import { personalAuthorsLine } from "./automationAuthors";
+import { authorsLine, automationOwnerOf, pausedLine } from "./automationAuthors";
 
 interface AutomationRuleEditorProps {
   /** The number of the rule in the list, so that the pickers of different rules have different names. */
@@ -27,6 +27,8 @@ interface AutomationRuleEditorProps {
 
 /** One rule of the dialog: who set it up, its actions in order, and its own Save and Remove. */
 export function AutomationRuleEditor({ number, saved, actions, onChange, lists, maxActions, myUserId, isBusy, onSave, onRemove, onMoveUp, onMoveDown }: AutomationRuleEditorProps) {
+  const { view } = useBoard();
+  const authors = saved && authorsLine(saved.created_by, saved.updated_by, automationOwnerOf(view), new Set(view.members.map((member) => member.user_id)));
   const change = (index: number, changed: AutomationAction) => onChange(actions.map((action, i) => (i === index ? changed : action)));
   const swap = (index: number, other: number) => onChange(actions.map((action, i) => (i === index ? actions[other] : i === other ? actions[index] : action)));
   const archiveIndex = actions.findIndex((action) => action.kind === "archive");
@@ -37,7 +39,7 @@ export function AutomationRuleEditor({ number, saved, actions, onChange, lists, 
     <section className="automation-rule" aria-label={`Rule ${number}`}>
       <div className="automation-rule-header">
         <h3>Rule {number}</h3>
-        {saved && <span className="hint">{personalAuthorsLine(saved.created_by, saved.updated_by)}</span>}
+        {authors && <span className="hint">{authors}</span>}
         <span className="automation-row-buttons">
           <button className="icon-button" disabled={!onMoveUp || isBusy} onClick={onMoveUp} aria-label={`Move rule ${number} up`} title="Run earlier">
             <Icon name="up" size={14} />
@@ -47,9 +49,9 @@ export function AutomationRuleEditor({ number, saved, actions, onChange, lists, 
           </button>
         </span>
       </div>
-      {saved?.paused && (
+      {saved && pausedLine("rule", saved, saved.updated_by) && (
         <p className="form-error" role="status">
-          {saved.updated_by.name} {saved.paused_reason === "inactive" ? "is deactivated" : "can no longer edit this board"}, so this rule does not run. Saving makes it run as you.
+          {pausedLine("rule", saved, saved.updated_by)}
         </p>
       )}
       {actions.length === 0 && <p className="hint">No actions yet. They run from top to bottom.</p>}

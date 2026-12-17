@@ -20,6 +20,14 @@ export function automationActorLabel(item: Pick<RecordedChange, "user_id" | "dat
   return title ? `Automation (list «${title}»)` : "Automation";
 }
 
+/** Who set up the automation that made a change and who changed it last, as a team's run entry records them; null for any other entry. */
+export function automationAuthorsMeta(item: Pick<RecordedChange, "user_id" | "data">): string | null {
+  const setUpBy = item.data?.set_up_by as { name: string } | undefined;
+  const changedBy = item.data?.changed_by as { name: string } | undefined;
+  if (item.user_id !== null || !setUpBy || !changedBy) return null;
+  return setUpBy.name === changedBy.name ? `set up by ${setUpBy.name}` : `set up by ${setUpBy.name}, last changed by ${changedBy.name}`;
+}
+
 /**
  * What a recorded change says after the name of whoever made it. `card` is how the sentence
  * refers to the card: "this card" in the card's own feed, "a card" on the board, which names
@@ -31,7 +39,8 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
   const listTitle = (listId: string | null) => view?.lists.find((list) => list.id === listId)?.title ?? "another list";
   const memberName = (userId: string | null) => view?.members.find((member) => member.user_id === userId)?.name ?? "someone";
   const days = (count: unknown) => `${count} ${Number(count) === 1 ? "day" : "days"}`;
-  const byAutomation = data.automation_list_id ? ` (automation of "${listTitle(data.automation_list_id)}")` : "";
+  // An entry of a team's automation has no user: its actor already says which list's automation it is.
+  const byAutomation = data.automation_list_id && item.user_id !== null ? ` (automation of "${listTitle(data.automation_list_id)}")` : "";
   switch (item.kind) {
     // Without a board at hand (the lists across boards) the lists are not named.
     case "card_created": {
@@ -84,6 +93,8 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
       return data.to ? "set the board's colour theme" : "removed the board's colour theme";
     case "board_slug_changed":
       return `renamed the board's slug to ${data.to}`;
+    case "automation_changed":
+      return `${data.removed ? "removed" : "changed"} the ${data.cleanup ? "clean-up" : "automation"} of "${listTitle(data.list_id)}"`;
     case "board_transferred":
       return "transferred the board";
     default:

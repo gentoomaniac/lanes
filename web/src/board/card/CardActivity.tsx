@@ -12,7 +12,7 @@ import { EditRefs } from "../../components/editRefs";
 import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
 import { useCardTokenPicker } from "../../components/useCardTokenPicker";
 import { useActivityFeed } from "./useActivityFeed";
-import { automationActorLabel, describeChange } from "./describeChange";
+import { automationActorLabel, automationAuthorsMeta, describeChange } from "./describeChange";
 import { AttachFilesButton, CommentFiles, isShownInText } from "./CommentFiles";
 import { CommentEditor } from "./CommentEditor";
 import { useCommentDrafts } from "./useCommentDrafts";
@@ -147,7 +147,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
               {avatar}
               <div className="grow">
                 <strong>{botLabel(author, item.bot)}</strong> {describeChange(item, view)}
-                <div className="hint">{formatDateTime(item.created_at)}</div>
+                <div className="hint">{[formatDateTime(item.created_at), automationAuthorsMeta(item)].filter(Boolean).join(" · ")}</div>
               </div>
             </div>
           );

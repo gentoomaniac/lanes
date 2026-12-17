@@ -135,7 +135,7 @@ func (s *Server) moveInboxCard(w http.ResponseWriter, r *http.Request, me *user)
 		if err != nil {
 			return err
 		}
-		if _, err := s.runListAutomation(r.Context(), tx, arrival{boardID: targetBoardID, listID: listID, cardID: cardID, copiesAllowed: copiesAllowed}); err != nil {
+		if _, err := s.runListAutomation(r.Context(), tx, arrival{boardID: targetBoardID, listID: listID, cardID: cardID, triggeredBy: me.ID, copiesAllowed: copiesAllowed}); err != nil {
 			return err
 		}
 		if err := notify(r, tx, event{BoardID: inboxID, Type: eventCardDeleted, CardID: cardID}); err != nil {

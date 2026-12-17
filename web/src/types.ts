@@ -186,8 +186,8 @@ export interface ListCleanup {
   /** Who saved it last, whose rights it runs with on a personal board. */
   updated_by: AutomationPerson;
   paused: boolean;
-  /** Only given to editors. */
-  paused_reason?: "inactive" | "not_editor";
+  /** Only given to editors. needs_review: paused when the board became a team's, saving starts it again. */
+  paused_reason?: "inactive" | "not_editor" | "needs_review";
 }
 
 export type AutomationActionKind =
@@ -221,8 +221,8 @@ export interface AutomationRule {
   created_by: AutomationPerson;
   updated_by: AutomationPerson;
   paused: boolean;
-  /** Only given to editors. */
-  paused_reason?: "inactive" | "not_editor";
+  /** Only given to editors. needs_review: paused when the board became a team's, saving starts it again. */
+  paused_reason?: "inactive" | "not_editor" | "needs_review";
   actions: AutomationAction[];
 }
 
@@ -494,6 +494,8 @@ export interface ArchivedCard extends CardSummary {
   list_title: string;
   archived_at: string;
   archived_by: { user_id: string; name: string; avatar_color: string; avatar_url: string | null; bot?: BotInfo | null } | null;
+  /** The list whose clean-up archived the card, when nobody did (a team board's automation); null otherwise. */
+  archived_by_cleanup_list_id: string | null;
 }
 
 /** card_count counts all cards of the list. */

@@ -73,7 +73,9 @@ func TestAutomationStopsWhenItsOwnerLosesTheRight(t *testing.T) {
 	}
 }
 
-func TestAutomationStopsWhenItsOwnerLeavesTheOwningTeam(t *testing.T) {
+// On a team board the automation is the team's: it keeps running when the person who saved it
+// leaves the team. Its twin on a personal board is TestAutomationStopsWhenItsOwnerLosesTheRight.
+func TestAutomationKeepsRunningWhenItsOwnerLeavesTheOwningTeam(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	owner := e.register("owner")
@@ -89,8 +91,11 @@ func TestAutomationStopsWhenItsOwnerLeavesTheOwningTeam(t *testing.T) {
 	}
 
 	owner.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+team+"/members/"+member.id, nil)
-	if got := f.createIn(owner, todo, "After"); got["marker"] != nil {
-		t.Fatalf("the rule of somebody who left the team: %v", got)
+	if got := f.createIn(owner, todo, "After"); got["marker"] != "✅" {
+		t.Fatalf("the rule of somebody who left the team still runs: %v", got)
+	}
+	if rule := f.ruleOf(owner, todo); rule["paused"] != false {
+		t.Fatalf("it is not paused: %v", rule)
 	}
 }
 

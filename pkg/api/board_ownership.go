@@ -67,11 +67,12 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 
 	// The owner is read before the locks to know what to lock, and checked again under them, see
 	// transferBoardOwnership.
-	var lockedFor boardOwner
+	var lockedFor transferLocks
 	plan := func() (txPlan, error) {
+		var plan txPlan
 		var err error
-		lockedFor, err = readBoardOwner(r.Context(), s.db, boardID)
-		return transferPlan(boardID, me.ID, lockedFor, target), err
+		plan, lockedFor, err = s.planTransfer(r.Context(), boardID, me.ID, target)
+		return plan, err
 	}
 	var updated board
 	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
@@ -118,6 +119,7 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 // automationHandover counts what a transfer did to the standing automation of the board.
 type automationHandover struct {
 	rulesReassigned, cleanupsReassigned int
+	rulesFlagged, cleanupsFlagged       int
 }
 
 // recordBoardTransfer records a change of the owner in the audit log, with the counts of what
@@ -134,6 +136,12 @@ func recordBoardTransfer(ctx context.Context, tx pgx.Tx, boardID string, from, t
 	if handover.cleanupsReassigned > 0 {
 		details["cleanups_reassigned"] = handover.cleanupsReassigned
 	}
+	if handover.rulesFlagged > 0 {
+		details["rules_flagged"] = handover.rulesFlagged
+	}
+	if handover.cleanupsFlagged > 0 {
+		details["cleanups_flagged"] = handover.cleanupsFlagged
+	}
 	return recordAudit(ctx, tx, auditEntry{
 		Kind: auditBoardTransferred, TargetType: auditTargetBoard, TargetID: boardID, Details: details,
 	})
@@ -145,6 +153,41 @@ func readBoardOwner(ctx context.Context, q querier, boardID string) (boardOwner,
 	var owner boardOwner
 	err := q.QueryRow(ctx, `SELECT owner_user_id, owner_team_id FROM boards WHERE id = $1`, boardID).Scan(&owner.UserID, &owner.TeamID)
 	return owner, err
+}
+
+// transferLocks is what a transfer was planned for, read before its locks: the owner, and for a
+// person's board that goes to a team the people who last saved its rules and clean-ups.
+type transferLocks struct {
+	owner   boardOwner
+	authors []string
+}
+
+// automationAuthorsSQL selects the people who last saved a rule or clean-up of the board $1.
+const automationAuthorsSQL = `
+	SELECT a.updated_by::text FROM list_automations a JOIN lists l ON l.id = a.list_id WHERE l.board_id = $1
+	UNION SELECT k.updated_by::text FROM list_cleanups k JOIN lists l ON l.id = k.list_id WHERE l.board_id = $1`
+
+// planTransfer reads what a transfer of the board to target must lock and returns its plan. The
+// authors are locked only when the board goes from a person to a team: the transfer then decides
+// from their account and rights which automation is paused, and a deactivation (which locks the
+// user FOR UPDATE) must either come before it or wait for it. Moving a team's automation takes no
+// author lock, as running it does not.
+func (s *Server) planTransfer(ctx context.Context, boardID, actorID string, target boardOwner) (txPlan, transferLocks, error) {
+	var locks transferLocks
+	var err error
+	if locks.owner, err = readBoardOwner(ctx, s.db, boardID); err != nil {
+		return txPlan{}, locks, err
+	}
+	plan := transferPlan(boardID, actorID, locks.owner, target)
+	if locks.owner.UserID != nil && target.TeamID != nil {
+		if locks.authors, err = queryIDs(ctx, s.db, automationAuthorsSQL, boardID); err != nil {
+			return txPlan{}, locks, err
+		}
+		for _, userID := range locks.authors {
+			plan.Users.raise(userID, lockShare)
+		}
+	}
+	return plan, locks, nil
 }
 
 // transferPlan is the lock plan of a transfer: the actor, the previous owner and a new owner that
@@ -184,20 +227,31 @@ func requireActiveTransferTarget(ctx context.Context, tx pgx.Tx, target boardOwn
 // transferBoardOwnership makes target the owner and returns the previous one and what happened to
 // the board's automation. The previous owner stays as an editor, so that a transfer does not lock
 // out the person who made the board; the new owner needs no member row of their own. Call it under
-// the locks of transferPlan, which was made for expected: if the owner is not the one the locks
-// were planned for, the plan is stale (inTxReplanned plans again).
-func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, target, expected boardOwner) (boardOwner, automationHandover, error) {
+// the locks of planTransfer, which was made for expected: if the owner or the authors of the automation
+// are not the ones the locks were planned for, the plan is stale (inTxReplanned plans again).
+func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, target boardOwner, expected transferLocks) (boardOwner, automationHandover, error) {
 	var from boardOwner
 	var handover automationHandover
 	err := tx.QueryRow(ctx, `SELECT owner_user_id, owner_team_id FROM boards WHERE id = $1`, boardID).Scan(&from.UserID, &from.TeamID)
 	if err != nil {
 		return from, handover, err
 	}
-	if !from.equals(expected) {
+	if !from.equals(expected.owner) {
 		return from, handover, errPlanStale
 	}
 	if from.equals(target) {
 		return from, handover, nil
+	}
+	// What is paused is decided with the rights of the old model: the board is still a person's here,
+	// and after the update the team's rights would answer.
+	if from.UserID != nil && target.TeamID != nil {
+		// The authors are locked FOR SHARE (planTransfer); a rule saved by somebody else since is stale.
+		if err := requireSameIDs(ctx, tx, expected.authors, automationAuthorsSQL, boardID); err != nil {
+			return from, handover, err
+		}
+		if handover, err = flagPausedAutomation(ctx, tx, boardID); err != nil {
+			return from, handover, err
+		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE boards SET owner_user_id = $2, owner_team_id = $3 WHERE id = $1`, boardID, target.UserID, target.TeamID)
 	if err != nil {
@@ -208,7 +262,8 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 		return from, handover, err
 	}
 	// The rules of a team board have authors with no rights on the person's board it becomes: they
-	// are the new owner's from now on, who has them. The new owner is locked FOR SHARE by transferPlan.
+	// are the new owner's from now on, who has them, and nothing is left to review. The new owner is
+	// locked FOR SHARE by transferPlan.
 	if from.TeamID != nil && target.UserID != nil {
 		if handover, err = reassignAutomation(ctx, tx, boardID, *target.UserID); err != nil {
 			return from, handover, err
@@ -233,20 +288,43 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 }
 
 // reassignAutomation makes the person the last saver of the rules and clean-ups of the board, the
-// ones they are not the last saver of yet, and counts them; created_by is history and stays.
+// ones they are not the last saver of yet, and counts them; created_by is history and stays. The
+// review flags go too: a personal row is paused by the rights of its saver, not by a flag.
 func reassignAutomation(ctx context.Context, tx pgx.Tx, boardID, userID string) (automationHandover, error) {
 	var handover automationHandover
-	rules, err := tx.Exec(ctx,
-		`UPDATE list_automations a SET updated_by = $2 FROM lists l
-		 WHERE l.id = a.list_id AND l.board_id = $1 AND a.updated_by <> $2`, boardID, userID)
-	if err != nil {
-		return handover, err
+	counts := []*int{&handover.rulesReassigned, &handover.cleanupsReassigned}
+	for i, table := range []string{"list_automations", "list_cleanups"} {
+		tag, err := tx.Exec(ctx,
+			`UPDATE `+table+` t SET updated_by = $2 FROM lists l WHERE l.id = t.list_id AND l.board_id = $1 AND t.updated_by <> $2`, boardID, userID)
+		if err != nil {
+			return handover, err
+		}
+		*counts[i] = int(tag.RowsAffected())
+		_, err = tx.Exec(ctx, `UPDATE `+table+` t SET needs_review = false FROM lists l WHERE l.id = t.list_id AND l.board_id = $1 AND t.needs_review`, boardID)
+		if err != nil {
+			return handover, err
+		}
 	}
-	cleanups, err := tx.Exec(ctx,
-		`UPDATE list_cleanups k SET updated_by = $2 FROM lists l
-		 WHERE l.id = k.list_id AND l.board_id = $1 AND k.updated_by <> $2`, boardID, userID)
-	handover.rulesReassigned, handover.cleanupsReassigned = int(rules.RowsAffected()), int(cleanups.RowsAffected())
-	return handover, err
+	return handover, nil
+}
+
+// flagPausedAutomation flags the rules and clean-ups of a person's board that are paused now (their
+// last saver is deactivated or no editor of the board), so that they do not start when the board
+// becomes a team's, whose automation is never paused for a person. Call it before the owner changes.
+func flagPausedAutomation(ctx context.Context, tx pgx.Tx, boardID string) (automationHandover, error) {
+	var handover automationHandover
+	counts := []*int{&handover.rulesFlagged, &handover.cleanupsFlagged}
+	for i, table := range []string{"list_automations", "list_cleanups"} {
+		tag, err := tx.Exec(ctx,
+			`UPDATE `+table+` t SET needs_review = true FROM lists l, users u
+			 WHERE l.id = t.list_id AND l.board_id = $1 AND u.id = t.updated_by AND NOT t.needs_review
+			   AND (u.deactivated OR board_access_level($1, t.updated_by) < $2)`, boardID, int(roleEditor))
+		if err != nil {
+			return handover, err
+		}
+		*counts[i] = int(tag.RowsAffected())
+	}
+	return handover, nil
 }
 
 // notifyBoardAccessChanged tells everybody who has the board open, and the chat streams, that

@@ -32,8 +32,13 @@ type archivedCard struct {
 	// ArchivedAt is the time of the last card_archived activity, else of the last change; the
 	// activity is only read for those the board's activity setting lets see it.
 	ArchivedAt time.Time `json:"archived_at"`
-	// ArchivedBy is null when the activity log has no entry or its user is gone.
+	// ArchivedBy is null when the activity log has no entry or its user is gone, and for a card that
+	// the clean-up of a team board's list archived.
 	ArchivedBy *archivedBy `json:"archived_by"`
+	// ArchivedByCleanupListID is the list whose clean-up archived the card when nobody did (a team
+	// board's automation has no actor); the list may be gone, which the client reads as a clean-up
+	// of some list.
+	ArchivedByCleanupListID *string `json:"archived_by_cleanup_list_id" doc:"The list whose clean-up archived the card, for a card that the clean-up of a team board's list archived: archived_by is null then. Null otherwise."`
 }
 
 // archivedList is an archived list; CardCount counts all of its cards.
@@ -117,13 +122,14 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 		beforeAt, beforeID = &at, &id
 	}
 	rows, err := s.db.Query(r.Context(),
-		`SELECT page.id, page.list_title, page.archived_at, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`
+		`SELECT page.id, page.list_title, page.archived_at, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, page.cleanup_list_id
 		 FROM (
-		   SELECT id, list_title, archived_at, archiver_id FROM (
+		   SELECT id, list_title, archived_at, archiver_id, cleanup_list_id FROM (
 		     SELECT c.id, l.title AS list_title, coalesce(CASE WHEN $7 THEN ar.created_at END, c.updated_at) AS archived_at,
-		            CASE WHEN $7 THEN ar.user_id END AS archiver_id
+		            CASE WHEN $7 THEN ar.user_id END AS archiver_id,
+		            CASE WHEN $7 AND ar.user_id IS NULL THEN ar.automation_list_id END AS cleanup_list_id
 		     FROM cards c JOIN lists l ON l.id = c.list_id
-		     LEFT JOIN LATERAL (SELECT a.created_at, a.user_id FROM activity a
+		     LEFT JOIN LATERAL (SELECT a.created_at, a.user_id, a.data->>'automation_list_id' AS automation_list_id FROM activity a
 		                        WHERE a.card_id = c.id AND a.kind = `+activityCardArchived.sql()+`
 		                        ORDER BY a.created_at DESC, a.id DESC LIMIT 1) ar ON true
 		     WHERE c.board_id = $1 AND (c.archived OR ($6 AND l.archived)) AND c.title ILIKE $2
@@ -142,7 +148,7 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 		var card archivedCard
 		var by archivedBy
 		var userID, name, color *string
-		if err := rows.Scan(&card.ID, &card.ListTitle, &card.ArchivedAt, &userID, &name, &color, &by.AvatarURL); err != nil {
+		if err := rows.Scan(&card.ID, &card.ListTitle, &card.ArchivedAt, &userID, &name, &color, &by.AvatarURL, &card.ArchivedByCleanupListID); err != nil {
 			return nil, nil, err
 		}
 		if userID != nil {
