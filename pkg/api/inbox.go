@@ -81,6 +81,7 @@ func (s *Server) ensureInbox(ctx context.Context, me *user) (boardID, listID str
 func (s *Server) registerInboxRoutes() {
 	s.routeAuthed("GET /api/inbox", peopleOnly(s.getInbox))
 	s.routeAuthed("POST /api/inbox/cards", peopleOnly(s.createInboxCard))
+	s.routeAuthed("POST /api/inbox/cards/{id}/move", peopleOnly(s.moveInboxCard))
 }
 
 // maxArchivedInboxCards is how many archived cards the listing sends, the first in the list's
