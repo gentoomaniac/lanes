@@ -28,7 +28,6 @@ type listCleanup struct {
 	Action    string           `json:"action" enum:"archive"`
 	CreatedBy automationPerson `json:"created_by" doc:"The person who saved the clean-up first."`
 	UpdatedBy automationPerson `json:"updated_by" doc:"The person who saved the clean-up last, whose rights it runs with."`
-	SetBy     automationPerson `json:"set_by" doc:"Deprecated: the same as updated_by, and removed in a later release."`
 	Paused    bool             `json:"paused" doc:"The clean-up does not run. On a personal board: its last saver is deactivated or can no longer edit the board, and saving it again makes the caller its owner. On a team board it is never paused for a person, only while it needs review (paused_reason needs_review)."`
 	// PausedReason is only given to editors; everybody else sees the paused flag.
 	PausedReason string `json:"paused_reason,omitempty" enum:"inactive,not_editor,needs_review" doc:"inactive: the last saver is deactivated. not_editor: they can no longer edit the board. needs_review: the clean-up was paused when the board became the team's; saving it starts it again."`
@@ -107,7 +106,6 @@ func readListCleanup(ctx context.Context, db querier, boardID, listID string) (*
 	if err != nil {
 		return nil, err
 	}
-	cleanup.SetBy = cleanup.UpdatedBy
 	cleanup.PausedReason = pausedReason(isTeamOwned, needsReview, isDeactivated, isNotEditor)
 	cleanup.Paused = cleanup.PausedReason != ""
 	return &cleanup, nil

@@ -62,9 +62,9 @@ func TestACleanupIsSavedReplacedAndRemoved(t *testing.T) {
 	if cleanup["days"] != float64(7) || objOf(t, cleanup, "updated_by")["id"] != f.editor.id {
 		t.Fatalf("a new save replaces the old one: %v", cleanup)
 	}
-	// The first saver stays, and set_by is the deprecated name of updated_by.
-	if objOf(t, cleanup, "created_by")["id"] != f.owner.id || objOf(t, cleanup, "set_by")["id"] != f.editor.id {
-		t.Fatalf("created_by is who saved it first, set_by who saved it last: %v", cleanup)
+	// The first saver stays, and the removed alias set_by is not answered any more.
+	if objOf(t, cleanup, "created_by")["id"] != f.owner.id || objOf(t, cleanup, "updated_by")["id"] != f.editor.id || cleanup["set_by"] != nil {
+		t.Fatalf("created_by is who saved it first, updated_by who saved it last, no set_by: %v", cleanup)
 	}
 	if renamed := f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.todo, obj{"title": "Inbox"}); renamed["cleanup_days"] != float64(7) {
 		t.Fatalf("an answer to a list update shows the clean-up: %v", renamed)

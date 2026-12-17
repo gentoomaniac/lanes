@@ -4028,8 +4028,8 @@ same day (placement, settings, several rules, rules in template boards) are buil
 the text above describes the code as it is now. Every claim about code
 names the file. **Since migration 00054 the column and the field `set_by` of this text are called
 `updated_by`** (who saved it last, whose rights it runs with on a personal board) and every rule and
-clean-up also has `created_by` (who saved it first, never changes); the API keeps `set_by` as a
-read-only alias of `updated_by` for one release; see "Team-owned automation".
+clean-up also has `created_by` (who saved it first, never changes); the API had `set_by` as a
+read-only alias of `updated_by` for one release and dropped it after 0.9.0; see "Team-owned automation".
 
 ### What the user gets
 
@@ -4309,7 +4309,7 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
 
 | Method & path | Notes |
 |---------------|-------|
-| `GET /api/lists/{id}/automations` | Members (viewer or more; readers get `403`, the rules name people). `{rules: [{id, created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, set_by: {...} (deprecated alias of updated_by), paused: boolean, paused_reason?: "inactive" \| "not_editor" \| "needs_review", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?, placement?}]}], limits: {rules, actions_per_rule, copies}}` in run order (`placement` always for move and copy); `paused_reason` only for editors; rules without actions are left out and a list without rules answers `rules: []`. |
+| `GET /api/lists/{id}/automations` | Members (viewer or more; readers get `403`, the rules name people). `{rules: [{id, created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, paused: boolean, paused_reason?: "inactive" \| "not_editor" \| "needs_review", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?, placement?}]}], limits: {rules, actions_per_rule, copies}}` in run order (`placement` always for move and copy); `paused_reason` only for editors; rules without actions are left out and a list without rules answers `rules: []`. |
 | `POST /api/lists/{id}/automations` | Editors, not bots (`403`). `{actions: [...]}` makes a rule at the end of the list, the caller is its `set_by`; `201` with the rule. At most `actions_per_rule` actions, at most 3 copies in all rules of the list together and one move per rule, at least one, each validated as in decision 3 (`400` with the reason; a move or copy may carry `placement`, `top` or `bottom`, and a missing one is `bottom`, any other kind with `placement` is `400`); a target that is the list itself or an archived list is a `400`; so is a new rule in a list that has `rules` rules. Plan: `Users` = the added people, `Boards` = the board. Sends `list.updated`. |
 | `PUT /api/automations/{id}` | Editors, not bots. `{actions}` replaces that rule's actions (delete and insert in one transaction under the board lock) and makes the caller its `set_by`; the same checks; `404` for a rule that is not there. |
 | `DELETE /api/automations/{id}` | Editors (also bots, the only write they may make: taking a rule away adds no standing behaviour); `204`; `404` for a rule that is not there. Sends `list.updated`. |
@@ -5019,7 +5019,7 @@ descriptions in `pkg/api/openapi_operations.go`, which `openapi_internal_test.go
 
 | Method & path | Notes |
 |---------------|-------|
-| `GET /api/lists/{id}/cleanup` | Members (viewer or more; readers `403`, it names a person). `{cleanup: null}` or `{cleanup: {condition: "in_list", days, action: "archive", created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, set_by: {...} (deprecated alias of updated_by), paused: boolean, paused_reason?: "inactive" \| "not_editor" \| "needs_review"}}`; `paused_reason` only for editors, as for rules. |
+| `GET /api/lists/{id}/cleanup` | Members (viewer or more; readers `403`, it names a person). `{cleanup: null}` or `{cleanup: {condition: "in_list", days, action: "archive", created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, paused: boolean, paused_reason?: "inactive" \| "not_editor" \| "needs_review"}}`; `paused_reason` only for editors, as for rules. |
 | `PUT /api/lists/{id}/cleanup` | Editors, not bots (`403`). `{days}` (1 to 365, else `400`) replaces the list's clean-up and makes the caller `set_by`; `condition` and `action` may be sent and must be the one value each (`400` otherwise), which keeps old requests valid when more are added. Under the board lock (`inBoardTx`); an archived list is a `400`. Sends `list.updated`. Answers like `GET`. Needs a `write` token. |
 | `DELETE /api/lists/{id}/cleanup` | Editors (also bots: taking a standing behaviour away adds none). `204`, also when there is none. Sends `list.updated` (built: only when a clean-up was removed, so a repeated delete tells nobody). |
 | `GET /api/lists/{id}/cleanup/preview?days=N` | Editors only (`requireRoleFor(..., kindList, ..., roleEditor)`). `{count}`: the open, non-template cards of the list that a clean-up of N days would archive now, a `count(*)` over the sweep's selection without the setter and the cap (one range scan on `cards_list_entered_idx`); `400` for days outside 1 to 365. A read: no lock, what is committed; the number is advice, the sweep decides. It is the "N cards would be archived right away" line, asked again when the number field changes (debounced). |
@@ -5182,8 +5182,8 @@ the description of the code. **Where the code differs from it:**
 - The route that puts the rules in order records no audit entry and no `automation_changed`: it saves
   nobody's rule (and does not clear `needs_review`).
 - The decisions of this subsection are numbered 21 to 23 in "Decisions" (13 to 20 are the clean-up's).
-- `set_by` is the deprecated alias of `updated_by` in the API for one release; it is removed in the
-  release after the one that brought `updated_by`, and the field's description says so.
+- `set_by` was the deprecated alias of `updated_by` in the API for one release (0.9.0); it was removed
+  after 0.9.0 (LT-117).
 
 **The rule in one sentence.** On a board that a team owns (`boards.owner_team_id` set) automation belongs to
 the team: it runs as the team, not as a person, so nobody's leaving, demotion or deactivation stops it, and
@@ -5518,10 +5518,9 @@ authors.
 `openapi_operations.go`):
 
 - A rule and a clean-up get `created_by` and `updated_by` (each `{id, name, avatar_color, avatar_url, bot}`, the
-  type `automationSetter` renamed `automationPerson`). **`set_by` stays for one release as a read-only alias of
-  `updated_by`** (its `doc:` text says deprecated, same as `updated_by`, and that it grants nothing on a team board): bundles of the web app that are still open (and cached by the service worker) read
-  `rule.set_by.id` (`listAutomationRequest.ts`, `rulesSignature`) and `cleanup.set_by.id` (`listCleanup.ts`).
-  Its removal is planned for the release after, and the field's description and the release notes say so.
+  type `automationSetter` renamed `automationPerson`). **`set_by` stayed for one release (0.9.0) as a read-only alias of
+  `updated_by`**, because web bundles that were still open (and cached by the service worker) read
+  `rule.set_by.id` and `cleanup.set_by.id`. It was removed after 0.9.0 (LT-117); nothing reads or emits it.
   There is no `team_owned` and no `team` in the answers: the web derives them from the board it has
   (`owner_team_id`, and the team's name from the teams it already loads, else "the team"). For a team-owned
   rule `paused` is true only with `paused_reason: "needs_review"`; for a personal one both are as today.
@@ -5607,7 +5606,7 @@ the proof that nothing moved there.
    an `automation_list_id` as "Automation (list «…»)". Nothing writes such an entry yet (like the marker
    commit of 0.7.0); tests for the readers and the notifications.
 2. **Two authors per rule and clean-up.** Migration 00054 (`created_by`, `set_by` renamed to `updated_by`,
-   backfill), every read and write of both tables, the API fields (`created_by` and `updated_by` in, `set_by` kept as an alias), the dialog's two lines for a personal board, template copies, OpenAPI. No change of
+   backfill), every read and write of both tables, the API fields (`created_by` and `updated_by` in, `set_by` kept as an alias, dropped after 0.9.0, LT-117), the dialog's two lines for a personal board, template copies, OpenAPI. No change of
    behaviour: everything still runs as `updated_by`.
 3. **The rules of a board follow its owner.** `transferBoardOwnership` rewrites `updated_by` for team to
    person, returning the counts for the audit; tests for both transfer paths. Useful before the next commit: no rule is
@@ -5620,7 +5619,7 @@ the proof that nothing moved there.
 5. **Docs.** This subsection turns from plan into description; decisions 4, 5, 6, 10 and 12, the clean-up's
    "Rights" paragraph and its open question 6 get "(personal boards)" and a pointer here; new decisions
    13 to 15 (the text after this list); `docs/configuration.md` (the "List clean-up" paragraph: "as the team on a team board"),
-   `docs/mcp.md`, "Instance audit log", the release-notes line about `set_by`. Docs that the earlier commits
+   `docs/mcp.md`, "Instance audit log", the release-notes line about `set_by` (dropped after 0.9.0: the PR body covers it). Docs that the earlier commits
    make wrong are fixed in those commits; this one is the summary.
 
 Commits 1 to 3 change nothing a person sees apart from the dialog's two lines and the transfer, so they are safe
@@ -5652,7 +5651,7 @@ to land before the fourth.
    sees. Say if the activity entry is too much.
 8. **A team rule is never paused for a person,** also when every author is gone and nobody on the team knows it. Default:
    yes (the user's decision); the dialog's "no longer on this board" note is the only nudge.
-9. **`set_by` alias:** kept read-only for one release, removed in the next. Default: that.
+9. **`set_by` alias:** kept read-only for one release, removed in the next (done after 0.9.0, LT-117). Default: that.
 10. **Rules paused at the update stay paused** (`needs_review`) until an editor saves them again, also after a
     person-to-team transfer. Default: yes (the user's "it stays on" is about running rules, not about waking
     stopped ones). The alternative is to start them all at once.
