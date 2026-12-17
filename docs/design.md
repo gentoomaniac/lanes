@@ -3224,7 +3224,7 @@ are the normal ones.
 
 Asked for by the user on 2026-12-17 (0.7.0), inspired by the "Automation" entry of Trello's list menu.
 **Scope: one trigger, "when a card is added to this list", with a list of actions.** Nothing else from
-Trello's automation (user: "leave out everything else"): no scheduled or sorting rules, no other triggers,
+Trello's automation (user: "leave out everything else"): no scheduled or sorting rules (lifted on 2026-12-17 for one case, see "Clean-up after N days (planned)"), no other triggers,
 no buttons, no general rule builder. Built in 0.7.0 as the plan said (reviewed before work started, in six
 commits: the marker, its interface, the shared card helpers, the rule's storage and routes, the run and
 the interface for rules); where the code differs from the plan the text says so. The follow-ups of the
@@ -3925,6 +3925,402 @@ where the plan was silent or unsafe: the Down of `00050` keeps the first rule th
 rule would otherwise cost the list its real one); the value CHECK of `placement` is named
 `list_automation_actions_placement_value_check`, because an inline column CHECK takes the name the plan gives
 the combined one; `DELETE` of a rule stays open to bots.
+
+### Clean-up after N days (planned)
+
+Asked for by the user on 2026-12-17: "for single lanes in the automation I want a setting that archives
+cards based on condition, mainly after x days". **This lifts, for this one case, the earlier exclusion of
+scheduled rules** ("leave out everything else", at the top of this section): the arrival rules above stay
+the only rules with a card-adding trigger, and the clean-up described here is the one thing that runs
+without a request. The questions were put to the user on the board; the answers below are the defaults
+taken and may still change (see "Open questions" at the end of this subsection). Every claim about code
+names the file; nothing of this is built yet.
+
+**What the user gets.**
+
+- In the list's "Automation…" dialog a second section below the arrival rules: **"Clean-up: archive cards
+  that have been in this list for [N] days"**, with a number field (1 to 365), "Save" and "Remove". One
+  clean-up per list. The list header's bolt shows for a list with a clean-up too, with a title that says
+  so.
+- Before saving the dialog shows **"N cards would be archived right away"** (a preview, see API), so a
+  short period typed on a full list is no surprise.
+- The only action is **archive**. The card goes to the archive like a manual archive and can be restored.
+- The condition is **"days since the card entered this list"**: created in it, moved into it, copied into
+  it, or restored from the archive. No exceptions for labels or due dates for now.
+
+**The model is open for more, without building it.** A clean-up is a row `(list, condition, days, action)`
+with one value each at first: condition `in_list` ("N days since the card entered the list") and action
+`archive`. "No change for N days" and "N days past due" are further conditions (the `CHECK` is widened and
+the sweep's one SQL statement chooses its predicate by `condition`); "move to list X" is a further action (a
+nullable `target_list_id` column added then, with the `CHECK` that ties it to its action, the way
+`list_automation_actions` ties its columns to `kind`). Nothing for them is stored or coded now.
+
+**1. Data model and migration** (the next free numbers; 00052 and 00053 at the time of writing).
+
+```
+-- 00052_card_list_entered_at.sql
+cards.list_entered_at timestamptz NOT NULL DEFAULT now()
+CREATE INDEX cards_list_entered_idx ON cards (list_id, list_entered_at)
+    WHERE NOT archived AND NOT is_template;     -- created after the backfill
+-- trigger cards_list_entered BEFORE UPDATE OF list_id, archived, is_template ON cards
+--   FOR EACH ROW WHEN (NEW.list_id IS DISTINCT FROM OLD.list_id
+--        OR (OLD.archived AND NOT NEW.archived) OR (OLD.is_template AND NOT NEW.is_template))
+--   sets NEW.list_entered_at = now()
+-- triggers lists_restored, boards_restored AFTER UPDATE OF archived ON lists / boards
+--   FOR EACH ROW WHEN (OLD.archived AND NOT NEW.archived): UPDATE the open cards of the
+--   list / board SET list_entered_at = now()
+
+-- 00053_list_cleanups.sql
+list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
+              set_by uuid NOT NULL -> users ON DELETE CASCADE,      -- whose rights it runs with
+              condition text NOT NULL CHECK (condition IN ('in_list')),
+              days integer NOT NULL CHECK (days BETWEEN 1 AND 365),
+              action text NOT NULL CHECK (action IN ('archive')),
+              updated_at timestamptz NOT NULL DEFAULT now())
+```
+
+- **There is no column today for when a card entered its list**: `cards` has `created_at` and `updated_at`
+  only (`pkg/db/migrations/00001_init.sql`), and `updated_at` changes with every edit. So the plan adds
+  `cards.list_entered_at`.
+- **Why a trigger and not a line in each handler.** `cards.list_id` is set in many places: `moveTo`
+  (`pkg/api/position.go`, used by `moveCard`, `leaveArchivedList` and the automation's move), the inbox's
+  `UPDATE cards SET ... list_id` (`moveInboxCard`, `pkg/api/inbox_move.go`), and the inserts of
+  `createCard`, `copyCardTo`, `copyTemplateBoard`, `createInboxCard` and the Trello import. The static
+  guard `card_arrival_guard_internal_test.go` says in its own comment that it cannot see an `UPDATE` that
+  sets `list_id`, so a line kept by hand per site would rot the first time somebody adds a path. A trigger
+  has one place, and the project already uses triggers where a rule must hold for every writer
+  (`00051_personal_inbox.sql`). Inserts need no trigger: the column default `now()` is the entry. The
+  trigger's `WHEN` clause lets it run only when the list really changes, so `moveTo` inside a list (it
+  runs `UPDATE ... SET list_id = <the same list>`, and a reorder is not an arrival, see "How it works", 1)
+  keeps the time, a restore (`archived` going from true to false in `patchCard`) restarts the clock, and
+  so does a template card turned into a normal card (`is_template` true to false). The condition is in
+  `WHEN`, not in the function, because `patchCard` always sets `archived` (`pkg/api/cards.go`): without
+  it every card edit would call the function. `now()` is the transaction's start, as for the arrival's
+  other writes.
+- **A card that is archived does not count** (the sweep selects `NOT archived`) and **a restored card
+  restarts its clock** (the trigger): without that, restoring a card that was cleaned up would have the
+  next sweep archive it again within the hour.
+- **Restoring a list or a board restarts the clocks of its open cards, by triggers.** The sweep skips
+  archived lists and boards, so their cards would otherwise be archived by the first sweep after the
+  restore for time they spent hidden. There are at least three restore paths (`patchList`,
+  `pkg/api/lists.go`; `patchBoard`, `pkg/api/boards.go`; the admin restore in `pkg/api/admin_boards.go`),
+  and `patchList` and `patchBoard` write `archived = coalesce($n, archived)` unconditionally, so a request
+  with `archived: false` for a list that is open already sets false over false. An `UPDATE` in each handler
+  would miss a path or reset every clock on such a request. So `AFTER UPDATE OF archived ON lists` and
+  `ON boards` triggers with `WHEN (OLD.archived AND NOT NEW.archived)` run `UPDATE cards SET
+  list_entered_at = now() WHERE <list or board> AND NOT archived`; open-to-open writes fire nothing, and
+  no handler has an `UPDATE` of its own. (Open question 4.)
+- **Backfill, in migration 00052's Up.** For every card the latest of the activity entries that put it into
+  its current list, else `created_at`: the `max(created_at)` over the card's `card_moved` entries whose
+  `data->>'to_list_id'` is its current list, its `card_restored` entries and its `card_added_from_inbox`
+  entry (`activity_card_idx` finds them by `card_id`), `coalesce`d with `cards.created_at`. Only cards that are not archived are backfilled: an archived
+  card gets its entry time when it is restored (the trigger). A card with no
+  such entry was created in its list (a move records `card_moved`, `pkg/api/cards.go`; an inbox card has
+  its inbox entry), so `created_at` is exact, not a guess. The default's fallback "else from when the rule
+  was saved" would therefore never apply and is **not built**: every card has a real entry time. Cards of
+  a template board, a board copy or an import have no activity and get their `created_at`. The backfill is
+  one `UPDATE ... FROM` with an aggregate subquery, sized for the scale target, run before
+  `cards_list_entered_idx` and the triggers are created (the index is built once on the final values, and
+  no trigger fires). It rewrites each open card's row, so the table's other indexes (the GIN indexes among
+  them, if the table has some) churn once; that is a one-off cost of the migration, which the scale target
+  can pay. It sets only the new column, so `updated_at` is not touched.
+  The Down drops the three triggers (`cards_list_entered`, `lists_restored`, `boards_restored`), their
+  three functions, the index and the column (`TestMigrationsRollBackAndForward`
+  compares the schema, see "Architecture"; a migration test seeds a card with a move and a restore).
+- **`list_cleanups` is a table of its own**, not a rule kind in `list_automations`: those have a
+  card-arrival trigger and an ordered list of actions and run inside a request; this has a condition and
+  one action and is read by a sweep. One row per list (`list_id` is the key), `ON DELETE CASCADE` from the
+  list and from `set_by` (users are never deleted; this is only a backstop, as for `list_automations`).
+  `condition` and `action` are text with a one-value `CHECK` on purpose (see the model above).
+- **Limits.** One clean-up per list, so at most `ListsPerBoard` (1,000) per board, which the cap below
+  bounds per run. No `budgets` entry and no server setting is needed (see 8).
+
+**2. The sweep** (`pkg/api/list_cleanup.go`, a worker started next to the others in `api.New`,
+`s.workers.start("list clean-up", ...)`, ended by the jobs context like them, not started with
+`Options.NoWorkers`).
+
+- **When.** Once at start and then every `listCleanupInterval` (one hour), in the loop shape of
+  `cleanUpAuditLog` (`pkg/api/audit.go`). A run is bounded by a timeout of 30 seconds (`jobRunTimeout`,
+  `pkg/api/notification_jobs.go`); what it did not reach, the next run does. It records
+  `s.metrics.jobRan("list clean-up", ...)` and logs an error per board without ending the run.
+- **Finding the boards** (a read without a lock; it is only a hint and decides nothing):
+
+  ```sql
+  SELECT k.board_id, min(c.list_entered_at + make_interval(days => k.days)) AS due_since
+  FROM (SELECT k.list_id, k.days, l.board_id    -- once per clean-up, not per card row
+        FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN boards b ON b.id = l.board_id
+        JOIN users u ON u.id = k.set_by
+        WHERE NOT l.archived AND NOT b.archived AND NOT b.is_template AND b.kind = 'board'
+          AND NOT u.deactivated AND board_access_level(l.board_id, k.set_by) >= $1   -- editor
+          AND l.board_id <> ALL($2::uuid[])) k    -- boards dropped from this run
+  JOIN cards c ON c.list_id = k.list_id AND NOT c.archived AND NOT c.is_template
+              AND c.list_entered_at < now() - make_interval(days => k.days)
+  GROUP BY k.board_id ORDER BY due_since, k.board_id
+  ```
+
+  The setter check is in the hint too, so a paused clean-up (setter deactivated, demoted or removed) never
+  makes its board a candidate; without it a board whose overdue cards the locked selection would refuse
+  would come back in every round and keep the run busy until its timeout, every hour.
+
+  The join is driven by the few rows of `list_cleanups` and reaches the cards by `cards_list_entered_idx`,
+  a range scan per list, so the cost is the number of clean-ups plus the number of overdue cards, never a
+  scan of all cards. Boards come out most overdue first.
+- **Batching and fairness.** The run works in rounds. A round takes each board of the hint once and
+  archives at most `listCleanupCardsPerBoard` (50, a constant) of its overdue cards, oldest first; the next
+  round asks again and goes on with the boards that still have some, until none has or the timeout ends the
+  run. A board with a thousand overdue cards gets 50 per round next to everybody else's 50 and cannot keep
+  a board that has 3 waiting. **A board is dropped for the rest of the run (the `$2` list of the hint) as
+  soon as a round archives fewer than 50 cards on it, or fails**: it has nothing more to give, or it is
+  broken, and asking again in the next round would only repeat the work (a loop of 30 seconds every hour on
+  a board that always archives 0 or always fails). A failure is logged and the round goes on with the
+  other boards.
+- **Timeouts.** Each board's `inTxReplanned` call runs under its own `context.WithTimeout(ctx, 10
+  *time.Second)`. A `SET LOCAL statement_timeout` inside the callback would come too late: `runTx` takes
+  the plan's locks (`acquirePlan`, `pkg/api/tx_plan.go`) before the callback runs, and the lock waits are
+  where a held board lock hurts. The context also ends the lock wait, and a board that timed out is
+  dropped like a failed one.
+- **One transaction per board, in the global lock order.** The plan of an arrival (`automationPlan`,
+  `pkg/api/list_automation_run.go`): `inTxReplanned` with `withoutAuthentication(ctx)` (the context the
+  password reset uses, `pkg/api/permissions.go`; with no actor, `recheckAuthentication` and `recheckAccess`
+  have nothing to check and `withActor` adds no user). The sweep has no request, so `authOf` of its context
+  is the zero value anyway; `withoutAuthentication` states the intent, as it does for the password reset,
+  and arrivals do not use it, they run in a request with the triggering user. The plan function reads, without a lock, the
+  `set_by` of the clean-ups of the board's lists and returns `txPlan{Users: <those, lockShare>}` with the
+  board from `readBoards`. The setter is locked `FOR SHARE` so that a deactivation (`patchUser`, `FOR
+  UPDATE`) either waits for the run or comes first, as for an arrival; users come before boards in the
+  order of `tx_plan.go`, so nothing is taken out of order. A board that vanished in between is
+  `errPlanStale`; on the second plan no clean-up is left and the plan is empty. The callback starts with
+  `requireSameIDs` over the same `set_by` query, so a changed setter plans again (at most three times, then
+  the board waits for the next round). Nothing in the callback takes a user, team or board lock
+  (`plannedTx` would refuse it).
+- **The re-check under the lock is the selection itself.** Under the board lock the callback selects again,
+  every condition in one statement, so nothing is decided from the earlier read:
+
+  ```sql
+  WITH active AS (          -- once per clean-up, not per card row
+    SELECT k.list_id, k.set_by, k.days
+    FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN boards b ON b.id = l.board_id
+    JOIN users u ON u.id = k.set_by
+    WHERE l.board_id = $1 AND NOT l.archived AND NOT b.archived AND NOT b.is_template
+      AND b.kind = 'board' AND NOT u.deactivated
+      AND board_access_level($1, k.set_by) >= $2                    -- editor
+  )
+  SELECT c.id, c.list_id, a.set_by, a.days
+  FROM active a JOIN cards c ON c.list_id = a.list_id
+  WHERE NOT c.archived AND NOT c.is_template
+    AND c.list_entered_at < now() - make_interval(days => a.days)
+  ORDER BY c.list_entered_at, c.id LIMIT $3
+  ```
+
+  Every change of a card's list or archive state, of a list and of a clean-up (`PUT`, `DELETE`, the
+  template copy, deleting a list) runs under the same board lock (`inBoardTx`; the new routes use it), so
+  a card that moved away, was archived or was restored since the hint, a list that was archived, a
+  clean-up that was removed or saved with other days, and a setter who lost the right are all seen as they
+  are now. The test "still past N days" reads the card's current `list_entered_at`, so a card that left
+  and came back is not archived early.
+- **Rights: `set_by`, as for arrival rules.** The setter's account must be active and
+  `board_access_level(board, set_by) >= editor` (`roleEditor`, `pkg/api/permissions.go`), team roles and
+  visibility counting like everywhere. A clean-up that fails this is **paused**: the sweep skips it
+  silently (it would be hourly noise otherwise), the dialog and the list's bolt say so, and an editor
+  saving the clean-up again takes it over. Reactivating the setter or restoring their role brings it back
+  with no write. **Bots cannot save a clean-up** (`peopleOnly`, `403`), for the reason in "How it works", 3:
+  a bot's standing rule would outlive its token. Deleting is allowed to bots, like deleting a rule.
+- **What it does to each selected card**, in the same transaction: `UPDATE cards SET archived = true,
+  updated_at = now() WHERE id = ANY($1)`, and one **`card_archived`** entry per card by `recordActivity`
+  with `ActorID` the setter and data `{automation_list_id, days}`. The entry is kept because the archive
+  lane reads it to show who archived a card and when (`activity_card_archived_idx`, migration 00018), and
+  the feed can say "archived this card (clean-up of «list», after N days)". **It does not notify
+  watchers**: `activityEntry` gets a flag (`NoWatchers`) that makes `recordActivity` skip the watcher
+  fan-out of a `watcherKind` for this entry. The real bound without it is not the cap: it is every overdue
+  card of the run, because rounds repeat, so the first save on a list of 1,000 old cards would send each
+  watcher 1,000 notices within seconds. With the flag a sweep notifies nobody (nobody asked for the cards
+  to go, and the clean-up is the setting they can see). **No per-card `automation_ran` entry**: it would
+  say nothing more than `card_archived` does. Instead one **`automation_ran` summary per list per round
+  that archived something** (per list, not per board, because the setter and the days belong to the list),
+  `ActorID` its setter: data `{list_id, cleanup: {days},
+  archived: <count>}` and no card, `BoardID` only. A run writes at most ceil(overdue / 50) summaries per list
+  (for lists that have a clean-up); they are what the board's activity panel shows ("ran the clean-up of «list»:
+  archived N cards that had been in it for D days"). Not a `watcherKind`, so it notifies nobody either.
+  The card's position and list do not change. A manual archive has no other effect than `updated_at`, the
+  entry and the event (`patchCard`, `pkg/api/cards.go`), and the sweep does the same.
+- **Live events.** For each archived card `emitBoardEvent(ctx, tx, "", event{Type: eventCardUpdated, ...})`
+  (what `announce` does, `pkg/api/list_automation_run.go`) with an empty client id, in the board's
+  transaction, so Postgres delivers them when it commits and not before: open boards refetch (debounced,
+  `BoardPage.tsx`) and an open card dialog of an archived card learns that it changed. At most 50 events
+  per transaction, each far under the notify payload limit.
+- **Idempotent.** A card that was archived is no longer selected, so a transaction run twice, or a crash
+  between runs, loses and repeats nothing: either the transaction committed (cards archived, entries
+  written, events sent) or it did not (nothing). There is no "last run" state to keep.
+- **Several server processes.** Two sweeps may start together (the scale target makes a second process
+  rare; a rolling restart makes it possible). Both reach the same board; the second waits on the board's
+  `FOR UPDATE` and, once it has the lock, its selection finds nothing (the first archived the cards), so
+  nothing is archived or recorded twice. No advisory lock and no `FOR UPDATE SKIP LOCKED` is needed: the
+  plan's `lockRow` has no skip mode, and a session-level advisory lock would hold a pooled connection for
+  the whole run. The cost of the race is one wasted selection. `runNotificationJobs` runs the same way, with
+  no election.
+- **Cards that arrive meanwhile.** A card moved into the list during the run has `list_entered_at = now()`
+  and is not selected.
+
+**3. Interaction with arrival rules.**
+
+- **An arrival rule that moves a card into a list resets its entry time**: the move is an `UPDATE cards SET
+  list_id` (`moveCardInAutomation` goes through `moveTo`), which fires the trigger. A copy is an `INSERT`
+  with the default `now()`. So "Done: archive after 30 days" counts from the day the rule put the card
+  there.
+- **Clean-up does not chain into arrival rules.** An archive is not an arrival (archiving and restoring
+  trigger nothing, "How it works", 1), and the sweep calls neither `runListAutomation` nor any handler: it
+  is a few statements and its entries. So a clean-up cannot make an arrival rule run, and a rule never reads
+  `list_cleanups`; there is no loop and no chain to bound. If a "move to list X" action is added later it
+  stays so: it moves with `moveTo` and runs no arrival rule, like "Moves, copies and creations made by an
+  automation" (decision 5 of "How it works"), and the sweep's function is added to `cardArrivalSites`
+  (`card_arrival_guard_internal_test.go`) with that comment.
+- **A card an arrival rule archives** is archived already and not selected.
+- **Restore.** Restoring a card triggers no arrival rule; its clock restarts at the restore (the trigger),
+  so the clean-up counts N days from it. A user who wants a card to stay moves it to another list; there is
+  no per-card exception (default 7).
+
+**4. Template boards** copy the clean-up setting like the arrival rules (decision 6): `copyAutomationRules`
+(`pkg/api/templates.go`) gets a sibling statement, `copyListCleanups`, an `INSERT INTO list_cleanups ...
+SELECT` of the template's open lists' rows with the list ids mapped (`lists.Old`, `lists.New`), `set_by` the
+person who makes the board, and none for a bot (the same early return). It runs after the cards, so the
+copied cards start their clock at the copy (the insert default), not at the template's dates. The limits
+are not checked (they are about saving). The Trello import writes cards with the default and creates no
+clean-up.
+
+**5. API** (in `pkg/api/list_cleanup_routes.go`; request and response types are named Go types with
+descriptions in `pkg/api/openapi_operations.go`, which `openapi_internal_test.go` requires).
+
+| Method & path | Notes |
+|---------------|-------|
+| `GET /api/lists/{id}/cleanup` | Members (viewer or more; readers `403`, it names a person). `{cleanup: null}` or `{cleanup: {condition: "in_list", days, action: "archive", set_by: {id, name, avatar_color, avatar_url, bot}, paused: boolean, paused_reason?: "inactive" \| "not_editor"}}`; `paused_reason` only for editors, as for rules. |
+| `PUT /api/lists/{id}/cleanup` | Editors, not bots (`403`). `{days}` (1 to 365, else `400`) replaces the list's clean-up and makes the caller `set_by`; `condition` and `action` may be sent and must be the one value each (`400` otherwise), which keeps old requests valid when more are added. Under the board lock (`inBoardTx`); an archived list is a `400`. Sends `list.updated`. Answers like `GET`. Needs a `write` token. |
+| `DELETE /api/lists/{id}/cleanup` | Editors (also bots: taking a standing behaviour away adds none). `204`, also when there is none. Sends `list.updated`. |
+| `GET /api/lists/{id}/cleanup/preview?days=N` | Editors only (`requireRoleFor(..., kindList, ..., roleEditor)`). `{count}`: the open, non-template cards of the list that a clean-up of N days would archive now, a `count(*)` over the sweep's selection without the setter and the cap (one range scan on `cards_list_entered_idx`); `400` for days outside 1 to 365. A read: no lock, what is committed; the number is advice, the sweep decides. It is the "N cards would be archived right away" line, asked again when the number field changes (debounced). |
+| `GET /api/boards/{id}` | each list gains `cleanup_days` (integer or `null`) and `cleanup_paused` (boolean), for everyone who can see the board, filled by one query for all lists of the view like `attachListAutomations` (fields with `db:"-"`, as `has_automation`); `patchList` answers with them too. `has_automation` keeps its meaning (a card added to the list triggers a rule), so a client can tell the two apart. |
+
+**Inbox lists.** `requireRoleFor(..., kindList, ...)` answers `404` for a list of a personal inbox (its
+access function is 0 for everybody, "Personal inbox"), so none of the four routes works there and no
+clean-up row can be made; the sweep's `b.kind = 'board'` makes it fail closed all the same. A route test
+covers it. No new activity kind: `activity_kinds_internal_test.go` is unaffected.
+
+**6. Interface** (`web/src/board/`).
+
+- `ListAutomationDialog.tsx` gets a section `ListCleanupSection.tsx` under the rules: "Archive cards that
+  have been in this list for [N] days", the preview line, "Save", "Remove", "Set up by <name>", and for
+  `paused` the sentence of the arrival rules ("Anna can no longer edit this board, so this clean-up does
+  not run. Saving makes it run as you."). It loads the clean-up when the dialog opens, like the rules, with
+  the same "changed by someone else" hint on a `list.updated` event. The dialog's title becomes
+  "Automation of «list»", since "When a card is added to" only fits the first section. Viewers and readers
+  see nothing new. In-app confirm for "Remove" (`useConfirm`), no native dialogs.
+- **List header** (`ListColumn.tsx`): the bolt shows for `has_automation || cleanup_days != null`, with a
+  title that names what applies, and the warning colour when either is paused.
+- **Activity text** (`web/src/board/card/describeChange.ts`): the sweep's summary entry
+  `automation_ran` `{list_id, cleanup: {days}, archived: N}` has no card and no `steps`, while
+  `describeChange` today reads `steps` for this kind (lines 49-57), so it gets its own branch for `cleanup`:
+  "ran the clean-up of "list": archived N cards that had been in it for D days". A `card_archived` entry
+  with `automation_list_id` reads "archived this card (clean-up of "list", after D days)".
+- The e2e step `automation.mjs` gets a clean-up part for the dialog and the preview only: it saves "1
+  day", sees the "0 cards would be archived right away" line and the bolt in the list header, and removes
+  it. It does not age a card: the hourly sweep would have to be started by an e2e-only HTTP route (the
+  first one there would be), and the Go tests cover the sweep with SQL time travel.
+
+**7. MCP** (`pkg/mcp`). `get_board` shows `cleanup_after_days` on a list that has a clean-up, next to
+`has_automation` and omitted when there is none, so an agent knows that cards left in that list are
+archived (`boardListOut` and `apiList` in `pkg/mcp/boards.go` and `apitypes.go`). **No tool saves or
+deletes a clean-up**, for the reason arrival rules have none ("How it works", 7): standing behaviour that
+outlives the token. Documented in `docs/mcp.md`.
+
+**8. Settings.** The sweep's interval (one hour) and the cap per board per run (50) are **constants, not
+server settings**: nobody needs to tune them on a homelab, a setting is a test surface and a docs paragraph
+per knob, and `auditCleanupInterval` and `linkPreviewSweepInterval` are constants too. The days are the
+user's setting per list. `docs/configuration.md` gets one paragraph "List clean-up" (an operator who sees
+cards disappear should find it there): what runs, how often, the cap, and that it runs with the rights of
+the person who saved it. No environment variable.
+
+**9. Tests** (Go, `newEnv` in `pkg/api/helpers_test.go`; **no test sleeps and none waits for an hour**).
+
+- **Time by SQL, not by a clock.** The selection compares the database's `now()` with
+  `cards.list_entered_at`, so a test ages a card with `UPDATE cards SET list_entered_at = now() - interval
+  '31 days'` (the trigger fires only when `list_id`, `archived` or `is_template` change, so the value stays) and calls
+  `s.sweepListCleanups(ctx)`, the body of the worker's loop, the way `RunNotificationJobs` is called by its
+  tests; the loop itself is not tested. The e2e step does not age cards (see 6).
+- **Entry time**: create, move to another list (resets), move within the list (does not), copy, template
+  card copy, board from a template, move out of the inbox, restore of a card (resets), a template card made normal (resets), restore of a list and of a board
+  by `patchList`, `patchBoard` and the admin restore (resets its open cards), and `archived: false` on a
+  list that is open (resets nothing), an arrival rule's move (resets), each read back as
+  `cards.list_entered_at`. **Migration**: `TestMigrationsRollBackAndForward` covers both; a migration test
+  seeds cards (created, moved twice, restored, moved from an inbox) and checks the backfilled times.
+- **Routes**: save, replace, remove; `400` for days 0 and 366, a wrong condition or action, an archived
+  list; who may read (viewer yes, reader `403`) and write (viewer `403`, editor ok, bot `403` for `PUT` and
+  `204` for `DELETE`); all four routes are `404` for a list of an inbox; `set_by` becomes the saver; `paused` and its reason for deactivated, demoted and
+  removed; the cascade when the list is deleted; the `list.updated` event; `cleanup_days` in the board view
+  and `patchList`; the preview count equals what the sweep then archives (also with a template card, an
+  archived card and a card that is too young in the list); the OpenAPI test.
+- **The sweep**: archives exactly the cards past N days in an open list (a card one day too young stays; a
+  template card, an archived card, a card in an archived list, a card of an archived board and of a
+  template board stay); writes `card_archived` per card and one `automation_ran` summary per list and round, with the setter
+  as actor, and notifies no watcher (a watcher of the list gets nothing even for 120 cards); sends
+  `card.updated` per card, after the commit; **cap and fairness**: 120 overdue cards on one board and
+  3 on another, the first round archives 50 and 3, a context that ends after the first round leaves the
+  rest to the next run, which finishes it; **no spinning**: a board whose clean-up is paused, and a board
+  that fails, are asked once and dropped, so the run ends at once, not at the timeout; a template board
+  with a clean-up archives nothing; **re-check under the lock**: the batch function is called with a
+  board whose card was moved away, whose clean-up got more days, whose clean-up was removed, or whose
+  setter was demoted or deactivated after the hint was read, and archives nothing; a paused clean-up
+  archives nothing and a `PUT` by an editor revives it; **idempotent**: a second sweep archives nothing and
+  writes no entry; **two sweeps at once** on one board (two goroutines, with `-race` in CI) archive each
+  card once and write one `card_archived` per card; a stale plan (the setter changed between plan and lock) is
+  planned again; **locks**: a sweep against `patchUser` deactivating the setter and against a `PUT` of the
+  clean-up, with `-race`; `plannedTx` is not tripped.
+- **Interaction**: a card an arrival rule moves into a clean-up list counts from the move; a restored card
+  is not archived by the next sweep and is after N more days; **no chain**: a card the sweep archives runs
+  no arrival rule of any list (no `automation_ran` without `cleanup`); a clean-up in list B plus an arrival
+  rule that moves into B archives the card once, N days after the move.
+- **Template board copy**: the clean-up is copied with the list mapping and `set_by` the maker; a bot
+  maker gets none; the copied cards have the `list_entered_at` of the copy.
+- **MCP**: `get_board` shows `cleanup_after_days`. **Frontend unit tests** for the section's request
+  building (like `listAutomationRequest.test.ts`) and for `describeChange`.
+
+**10. Commit plan.** Atomic; each passes `make check` on its own and carries its docs:
+
+1. **Entry time of a card in its list.** Migration 00052 (column, index, trigger, backfill), the restart on
+   restoring a list or a board (triggers), the entry-time and migration tests; design "Data model".
+   Useful alone;
+   nothing reads it yet.
+2. **Storage and routes of the clean-up.** Migration 00053, the four routes (bots refused as above), the
+   list flags in the board view and in `patchList`, the template copy, OpenAPI, the route, rights and
+   template tests; design "API". No sweep yet, so nothing archives.
+3. **The sweep.** `sweepListCleanups`, the worker and its metric, the entries and events, the concurrency,
+   cap, no-spinning and re-check tests, the `NoWatchers` flag of `activityEntry`; `docs/configuration.md` ("List clean-up") and the job list of "Shutdown" in this
+   file. After this commit the subsection turns from plan into description, and "Decisions" gets entries
+   for the open questions below.
+4. **Interface.** The dialog section with the preview, the list header, the activity text, the e2e step
+   (dialog and preview only); frontend unit tests.
+5. **MCP.** `cleanup_after_days` in `get_board`, its test, `docs/mcp.md`.
+
+**Open questions** (defaults taken; the user may still change them).
+
+1. **Condition:** days since the card entered this list. Default taken. "No change for N days" and "N days
+   past due" are later conditions that fit the table.
+2. **Where:** the list's "Automation…" dialog, a separate section, one clean-up per list. Default taken.
+3. **Action:** archive only; "move to list X" later. Default taken.
+4. **Cards already in the list, and restores.** They count from when they really entered it (the
+   backfill); the dialog shows the "would be archived right away" count first. Default taken. Two points
+   that follow from it were not asked: a **restored list or board restarts the clocks** of its open cards
+   (default: yes, so a restore does not archive everything in the next hour), and a **restored card
+   restarts its clock** (default: yes).
+5. **Range and cadence:** 1 to 365 days, an hourly sweep, at most 50 cards per board per round, all
+   constants. Default taken. Rounds repeat within one run, so a list of 1,000 old cards is emptied in
+   20 rounds of one run (seconds), not in 20 hours.
+6. **Rights and log:** as for arrival rules; it runs as `set_by`, pauses silently when `set_by` is not an
+   active editor, and no bots. Default taken. **To confirm: watchers are not notified.** Each archived
+   card keeps a `card_archived` entry (the archive lane needs it), but the sweep's entries do not fan out
+   to watchers, because the bound on notices would be every overdue card of a run (1,000 per watcher on
+   the first save of a full list), not the cap of 50. One `automation_ran` summary per list and round says
+   what happened. The alternative is the manual archive's behaviour (every watcher is told of every card).
+7. **No exceptions** (labels, due date, a "keep" marker) for now. Default taken.
+8. **Days** are 24-hour periods of the server clock (`now() - N days`), not calendar days in a user's time
+   zone, like "N days from now" in arrival rules (decision 3). Default: that.
 
 ### Decisions
 
