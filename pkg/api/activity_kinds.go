@@ -13,6 +13,7 @@ const (
 	activityBoardCreatedFromTemplate activityKind = "board_created_from_template"
 	activityBoardImported            activityKind = "board_imported" // written by pkg/trelloimport, which spells it out
 	activityBoardMemberAdded         activityKind = "board_member_added"
+	activityBoardSlugChanged         activityKind = "board_slug_changed"
 	activityBoardThemeChanged        activityKind = "board_theme_changed"
 	activityBoardTransferred         activityKind = "board_transferred" // the owner handed the board over
 	activityCardArchived             activityKind = "card_archived"

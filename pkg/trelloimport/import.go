@@ -14,6 +14,8 @@ type Target struct {
 	CreatedBy   string
 	OwnerTeamID *string
 	Visibility  string
+	// SlugTitle is the title the board's slug is suggested from; empty takes the board's own.
+	SlugTitle string
 }
 
 // Import writes the plan into tx, which the caller commits or rolls back: the board either
@@ -30,7 +32,11 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 	if err != nil {
 		return err
 	}
-	if err := exec(ctx, tx, `SELECT claim_board_slug($1::uuid, $2::text)`, plan.BoardID, plan.Title); err != nil {
+	slugTitle := plan.Title
+	if target.SlugTitle != "" {
+		slugTitle = target.SlugTitle
+	}
+	if err := exec(ctx, tx, `SELECT claim_board_slug($1::uuid, $2::text)`, plan.BoardID, slugTitle); err != nil {
 		return err
 	}
 	for _, userID := range plan.BoardMemberIDs {

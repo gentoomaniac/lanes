@@ -17,6 +17,7 @@ const (
 	auditBoardTransferred        = "board.transferred"
 	auditBoardDeleted            = "board.deleted"
 	auditBoardAdminJoined        = "board.admin_joined"
+	auditBoardSlugReleased       = "board.slug_released"
 	auditBoardMemberAdded        = "board.member_added"
 	auditBoardMemberRole         = "board.member_role_changed"
 	auditBoardMemberRemoved      = "board.member_removed"
