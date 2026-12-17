@@ -22,6 +22,7 @@ const file = (fields: Partial<MyFile>): MyFile => ({
   team_id: null,
   team_name: null,
   can_delete: true,
+  in_inbox: false,
   ...fields,
 });
 
@@ -39,6 +40,11 @@ test("a chat file leads to its channel and a team photo to the team", () => {
 test("a place the user cannot read is not named, whatever the file carries", () => {
   const place = placeOf(file({ is_readable: false, board_id: "b1", board_title: "Secret", card_id: "c1", card_title: "Plan" }));
   assert.deepEqual(place, { label: "A place you can no longer open" });
+});
+
+test("a file of the inbox is named as that, and leads to the inbox page, with no card", () => {
+  const place = placeOf(file({ is_readable: false, in_inbox: true }));
+  assert.deepEqual(place, { label: "In your inbox", path: "/inbox" });
 });
 
 test("deleted files leave the list by their source and id, not their id alone", () => {

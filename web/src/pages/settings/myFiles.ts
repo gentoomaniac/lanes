@@ -27,6 +27,7 @@ export interface Place {
  * any more comes without titles, and is shown as that and nothing more.
  */
 export function placeOf(file: MyFile): Place {
+  if (file.in_inbox) return { label: "In your inbox", path: "/inbox" };
   if (!file.is_readable) return { label: "A place you can no longer open" };
   if (file.card_id && file.board_id) return { label: `${file.board_title} › ${file.card_title}`, path: `/b/${file.board_id}/c/${file.card_id}` };
   if (file.channel_id) return { label: `Chat: ${file.channel_name}`, chatChannelId: file.channel_id };

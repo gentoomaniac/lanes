@@ -5014,12 +5014,14 @@ disconnect cleans the rows.
 17. **Old notes.** TASKS.md still says "same sync engine as linked Trello boards"; the Trello idea was
     dropped, so that no longer applies. The coordinator owns TASKS.md.
 
-## Personal inbox (planned)
+## Personal inbox
 
-Decided by the user on LT-23 (2026-12-17); this is the plan, built in seven commits. Built so far:
-migration 51 (the data model, the closed access function and the door function in SQL), the
-door in Go, capture (`GET /api/inbox`, `POST /api/inbox/cards`, `ensureInbox`) and the move out
-(`POST /api/inbox/cards/{id}/move`), the MCP tools and the web page. The decisions are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
+Decided by the user on LT-23 (2026-12-17) and built in seven commits (migration 51; the door in
+Go; capture; the move out; the MCP tools; the web page; `move_from_inbox` and the files page), as
+the plan below had it, with the deviations that are named where they happened (the
+`DELETE /api/admin/boards/{id}` guard, the closed-by-default door table, the description excerpt
+and `board_kind`, the role of the move dialog). The text below is what is built. The decisions
+are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
 the user sees, with no members, that cannot be a board shared by mistake; **(3)** capture by a
 quick-add field on the page and by an MCP tool `add_to_inbox` with its API route, no mail capture;
 **(4)** "Move to board…": the user picks a board and a list where they are editor; the card keeps
@@ -5177,8 +5179,8 @@ the avatar lookup (avatars.go: an inbox has no member but its owner).
 - `create_board_channel` (migration), as above.
 - The 16 `requireRoleFor` sites of the door, `deleteAttachment` and `streamEvents` (events_stream.go).
 - `my_files.go`: an inbox file has no readable place for anybody, so it is listed as a file in a
-  place the user cannot open, deletable by its uploader; the last commit teaches the files page
-  "In your inbox".
+  place the user cannot open, deletable by its uploader, with `in_inbox: true`, which the files
+  page shows as "In your inbox" (a link to `/inbox`; no ids or titles of the card are sent).
 
 **Reviewed, no change** (they read `boards` for something an inbox never has): `teams.go` and
 `board_members.go` (team owner and team shares), `board_ownership.go` (reached only through
@@ -5236,7 +5238,10 @@ is false), `tx_plan.go` (locks any board row), `events.go:notifyTeamBoards` (tea
   `board_kind` (`board` or `inbox`): `get_card` tells an inbox card by it alone, not by a missing
   slug, and then leaves out the board view and the links (`board` is "Inbox", `list` is empty);
   `update_card` with labels or members and `move_card` on an inbox card are tool errors that say
-  so; the other fields, `add_comment` and the checklist tools work.
+  so; the other fields, `add_comment` and the checklist tools work. `move_from_inbox`
+  (commit 7) takes the board by id, slug or title and the list by id or title like `move_card`,
+  checks with `board_kind` that the card is in the inbox, and answers with the reference, the
+  board and the list the card is in after the list's automation ran.
 - No capture by mail, no browser extension or share target (a later idea; the API route is what
   they would call).
 
