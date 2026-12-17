@@ -45,8 +45,9 @@ type Config struct {
 	TrelloAPIKey string `help:"Trello API key (a Power-Up key) for importing whole accounts from Trello." env:"TRELLO_API_KEY"`
 	PublicURL    string `help:"Address people reach Lanes at, e.g. https://lanes.example.com. Used in links in emails; an https address also makes the session cookie Secure." env:"PUBLIC_URL"`
 	// PushEnabled is an initial value: the stored setting wins. Empty means on when PublicURL is https.
-	PushEnabled  string `help:"Web Push notifications on or off until an instance admin stores a choice in the server settings; empty means on when the public URL is https. Push is always off without an https public URL." env:"PUSH_ENABLED" enum:"true,false," default:""`
-	MetricsToken string `help:"Bearer token that opens GET /metrics (Prometheus). Empty: the endpoint answers 404." env:"METRICS_TOKEN"`
+	PushEnabled    string `help:"Web Push notifications on or off until an instance admin stores a choice in the server settings; empty means on when the public URL is https. Push is always off without an https public URL." env:"PUSH_ENABLED" enum:"true,false," default:""`
+	PushExtraHosts string `help:"Host suffixes of push services besides Google, Mozilla, Apple and Microsoft, comma separated (for a self-hosted push server). An initial value: the stored setting wins." env:"PUSH_EXTRA_HOSTS"`
+	MetricsToken   string `help:"Bearer token that opens GET /metrics (Prometheus). Empty: the endpoint answers 404." env:"METRICS_TOKEN"`
 	// The OIDC settings win over the ones stored in the server settings, field by field: a value
 	// from the environment cannot be changed on the admin page.
 	OIDCIssuer       string `help:"Issuer address of the OIDC provider (its /.well-known/openid-configuration is read). Single sign-on needs the public URL too." env:"OIDC_ISSUER"`

@@ -22,6 +22,7 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 	"github.com/gentoomaniac/lanes/pkg/mcp"
 	"github.com/gentoomaniac/lanes/pkg/storage"
+	"github.com/gentoomaniac/lanes/pkg/webpush"
 )
 
 var (
@@ -89,6 +90,8 @@ func main() {
 		ctx.Fatalf("--database-url is required")
 	}
 	ctx.FatalIfErrorf(args.CheckTLS())
+	_, err := webpush.ParseExtraHosts(args.PushExtraHosts)
+	ctx.FatalIfErrorf(err, "--push-extra-hosts")
 	pool, err := db.Connect(runCtx, args.DatabaseURL)
 	ctx.FatalIfErrorf(err)
 	defer pool.Close()

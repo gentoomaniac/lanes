@@ -591,6 +591,8 @@ export interface ServerSettings {
   audit_retention_days: number;
   /** Whether browsers may get push notifications; false while the public URL is not https. */
   push_enabled: boolean;
+  /** Host suffixes of push services besides Google, Mozilla, Apple and Microsoft, comma separated. */
+  push_extra_hosts: string;
   /** Names the key of the push subscriptions; empty until the first browser asked for it. */
   vapid_key_id: string;
   /** The most actions a list automation may have when it is saved. */

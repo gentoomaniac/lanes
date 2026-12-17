@@ -384,6 +384,9 @@ func endAllAccess(ctx context.Context, tx pgx.Tx, userID string, unlinkIdentitie
 		return ended, err
 	}
 	ended.sessions = sessions.RowsAffected()
+	if err := dropPushSubscriptions(ctx, tx, userID); err != nil {
+		return ended, err
+	}
 	if err := revokeAPITokens(ctx, tx, userID); err != nil {
 		return ended, err
 	}

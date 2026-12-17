@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -130,8 +131,7 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		if !ok {
 			return errUnauthorized
 		}
-		if _, err = tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1 AND NOT `+secretMatches("$2"),
-			me.ID, hashToken(secret)); err != nil {
+		if err := endOtherSessions(r.Context(), tx, me.ID, secret); err != nil {
 			return err
 		}
 		// The password just changed, so the window of the old one ends.
@@ -148,6 +148,17 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	}
 	writeJSON(w, http.StatusOK, updated)
 	return nil
+}
+
+// endOtherSessions deletes every session of the user but the one the cookie value belongs to, and
+// the push subscriptions with them: the browser that changed the password gets its own back with
+// its next PUT, the other devices cannot.
+func endOtherSessions(ctx context.Context, tx pgx.Tx, userID, cookieValue string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND NOT `+secretMatches("$2"),
+		userID, hashToken(cookieValue)); err != nil {
+		return err
+	}
+	return dropPushSubscriptions(ctx, tx, userID)
 }
 
 // checkPasswordChange runs inside the update's transaction with the user row locked, so an admin's

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api } from "../api";
 import { FormError } from "../components/FormError";
 import { useConfirm } from "../components/Confirm";
@@ -41,6 +42,7 @@ export function PushSettings({ settings, save, onKeysReset }: Props) {
         The notifications are encrypted for the browser; the push service of the browser maker (Google, Mozilla, Apple or Microsoft) only passes them on. The server needs to reach
         those services over HTTPS.
       </p>
+      <ExtraHostsForm key={settings.push_extra_hosts} hosts={settings.push_extra_hosts} onSave={(hosts) => save({ push_extra_hosts: hosts })} />
       <div className="row">
         <button className="button" disabled={isBusy} onClick={() => void resetKeys()}>
           Reset push keys
@@ -49,5 +51,31 @@ export function PushSettings({ settings, save, onKeysReset }: Props) {
       </div>
       <FormError message={error} />
     </div>
+  );
+}
+
+/** Push services besides the known ones; changing them needs the password again. */
+function ExtraHostsForm({ hosts, onSave }: { hosts: string; onSave: (hosts: string) => Promise<unknown> }) {
+  const [value, setValue] = useState(hosts);
+  return (
+    <form
+      className="invite-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSave(value);
+      }}
+    >
+      <label>
+        More push services (host names, comma separated)
+        <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="push.example.com" autoComplete="off" spellCheck={false} />
+      </label>
+      <button type="submit" className="button primary" disabled={value.trim() === hosts}>
+        Save
+      </button>
+      <p className="hint">
+        For a self-hosted push server. A name also covers its subdomains. A host listed here gets a signed token that it can reuse for up to 12 hours, so add only hosts you trust. Changing
+        this needs your password again.
+      </p>
+    </form>
   );
 }

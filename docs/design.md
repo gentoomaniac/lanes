@@ -241,6 +241,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/notifications?unread=1&reason=&before=&limit=` | the user's notifications, newest first: `{notifications, has_more}`, `reason` keeps one of mention, added, due, chat, watching; see "Notifications" and "Personal notifications" |
 | `GET /api/notifications/unread-count` | `{unread}`, the badge |
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
+| `GET /api/me/push-subscriptions`, `PUT /api/me/push-subscriptions`, `DELETE /api/me/push-subscriptions/{id}` | session only: the caller's devices `[{id, label, created_at, last_success_at}]` (never endpoint or keys) / save or confirm this browser's subscription `{endpoint, keys: {p256dh, auth}, move?, old_endpoint?}` → `{id}` (idempotent; `400` for an endpoint that is not a push service, `409` `push_endpoint_taken` for another account's endpoint unless `move`, `409` `push_device_limit` at 10 devices, `410` `push_device_removed` for an endpoint removed from another device, `409` while push is off) / remove a device (`404` for another's; `?self=1` writes no tombstone), see "Web Push and mail copies" |
 | `GET /api/me/push/config` | session only (not in the OpenAPI document, like all `/api/me/push*` routes): `{enabled, vapid_public_key, key_id}`, the key a browser subscribes with; creates the key pair on first use; `{enabled: false}` while push is off, see "Web Push and mail copies" |
 | `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden}`, see "Browser notifications" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
@@ -249,7 +250,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET /api/admin/link-previews/cache` | instance admins: `{entries, image_files, size_bytes}` of the link preview cache |
 | `POST /api/admin/link-previews/cache/cleanup` | `{action: unused\|images\|all}` (instance admins, password confirmed, audited as `link_previews.cleaned`): one batch of at most 500 entries, answers `{handled, is_done}`; the client repeats it until `is_done` and then reads the cache numbers again; see "Link previews" |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, automation_actions_per_rule, default_color_theme, push_enabled, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `vapid_key_id` (see "Web Push and mail copies") and `version` and `commit` of the build (the settings pages show them next to the web app's own, baked into the bundle at image build time as `VITE_LANES_VERSION` and `VITE_LANES_COMMIT`, and warn when the two differ, so a partial upgrade is visible), see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, automation_actions_per_rule, default_color_theme, push_enabled, push_extra_hosts, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `vapid_key_id` (see "Web Push and mail copies") and `version` and `commit` of the build (the settings pages show them next to the web app's own, baked into the bundle at image build time as `VITE_LANES_VERSION` and `VITE_LANES_COMMIT`, and warn when the two differ, so a partial upgrade is visible), see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot`, the `bot_owner`'s name, `storage_used_bytes` and the own `storage_limit_mb`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password, storage_limit_mb}` (a bot takes only `deactivated` and `storage_limit_mb`: 400 for the others; `storage_limit_mb` is a number of MiB, 0 for unlimited, `null` for the server setting); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
@@ -3178,7 +3179,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
 exists. Every claim about code names the file it was read in.
 
-**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback) and 3 (the VAPID keys and the push switch).
+**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch) and 4 (the subscriptions).
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3265,7 +3266,7 @@ left to the worker, which can see windows (below). The one extra user switch is 
 - **Backup.** The private key sits in the database like the SMTP password and the Trello token key, so a
   restore keeps it and subscriptions survive.
 
-**Subscriptions (`push_subscriptions`).** Columns: `id uuid`, `user_id` (`references users on delete
+**Subscriptions (`push_subscriptions`; built, commit 4).** Columns: `id uuid`, `user_id` (`references users on delete
 cascade`, so deleting an account deletes its devices), `endpoint text unique` (at most 1024
 characters), `p256dh bytea` (65 bytes) and `auth bytea` (16 bytes, lengths checked), `label` (at most 80
 characters, "Firefox on Linux": browser and OS family from the `User-Agent` with a few string tests, no
@@ -3340,7 +3341,7 @@ version), `created_at`, `last_success_at`, `failures int` (consecutive).
   different: it is a receiver in a browser the user may not control. (Open question 5.)
 - **Cap.** 10 subscriptions per user (the 11th gets `409`, "remove a device first").
 
-**The endpoint is client-supplied: SSRF.** `PUT` is the only place an address enters.
+**The endpoint is client-supplied: SSRF (built: the check at subscribe time in commit 4, the guarded client in `webpush.NewClient`).** `PUT` is the only place an address enters.
 - At subscribe time: `https`, no userinfo or fragment, port empty or 443, a host name (no IP literal), at
   most 1024 characters, else `400`.
 - **Known push services only, by default.** An allowlist of host suffixes: `fcm.googleapis.com`,
@@ -3500,6 +3501,27 @@ created, and replaced by "Reset push keys" (`POST /api/admin/push/reset-keys`), 
 a pair is never half written; the stored public key must match the private one or reading fails. The
 `/api/me/push*` routes are session only and left out of `openapi.json` (the admin routes are too): only
 the page and its service worker call them.
+
+As built (`pkg/api/push_subscriptions.go`, `pkg/webpush/endpoint.go`): the PUT's database part is
+`savePushSubscription`, which the interleaving tests call in a transaction of their own; the cap of 10 is
+counted after the upsert under a per-user advisory lock. `move: true` does **not** override a tombstone
+(`410` stays; the page unsubscribes and subscribes again for a new endpoint). A
+`pushsubscriptionchange` PUT with `old_endpoint` renews the device in place: the row of the old endpoint gets the new
+endpoint and keys (same row id, so a removal that races it, under the same lock, removes the device and not
+just its old address); without such a row of the user, or with a tombstoned old endpoint, it answers `410`. A duplicate row of the new endpoint (the page's repair PUT came first) is deleted and the
+original row updated, so the device keeps its id; the new endpoint of another account answers `409`, also when it is saved by another account while the renewal runs (the unique
+index on `endpoint` decides, the deletes of the PUT path are scoped to the caller, and the transaction ends with nothing changed). The id the repair answered with for the duplicate row stays good: it becomes an alias of the original
+(`push_subscription_aliases`, removed with the device and after 90 days), and `DELETE` resolves aliases of the caller. Answers of a send
+(`404`/`410`, failures, last success, the delete at ten failures) match the row as the attempt saw it: id, owner, endpoint and
+`generation`, which a move, a renewal and changed keys raise, so an answer about an earlier state (a retired endpoint, the
+previous owner's browser) leaves the row alone. `endOtherSessions` (`profile.go`) is the password change's deletion of the
+other sessions plus `dropPushSubscriptions`, split out so that the race test can run it. `push_extra_hosts` is
+a `scalarSetting` with sudo; `PUSH_EXTRA_HOSTS` is checked at start. An entry needs at least two labels
+and must not be a public suffix (`co.uk`, `github.io`: `golang.org/x/net/publicsuffix`); the sudo session and the
+warning in the settings guard the rest. Removing a device takes the same per-user advisory lock as the PUT,
+so a PUT racing a removal sees the tombstone. "Reset push keys"
+also deletes the subscriptions and tombstones (`subscriptions_deleted` in the audit details). The
+`/api/me/push*` routes are not in `openapi.json`.
 
 ### 3. Mail copies
 

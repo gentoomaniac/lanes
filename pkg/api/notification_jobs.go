@@ -62,9 +62,9 @@ var dueSoonSQL = `
 	)
 	` + notifyOnCommitSQL
 
-// The cleanup statements delete a batch of notifications and delivery log rows older than 90 days,
-// and of reminders whose due date is long past (they cannot match the 24 hour window any more). Each returns
-// its row count.
+// The cleanup statements delete a batch of notifications, delivery log rows, push tombstones and
+// push aliases older than 90 days, and of reminders whose due date is long past (they cannot match the 24 hour
+// window any more). Each returns its row count.
 var (
 	cleanupNotificationsSQL = `WITH gone AS (
 	  DELETE FROM notifications WHERE id IN (
@@ -79,6 +79,14 @@ var (
 	cleanupDeliveriesSQL = `WITH gone AS (
 	  DELETE FROM notification_deliveries WHERE id IN (
 	    SELECT id FROM notification_deliveries WHERE created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
+	  RETURNING 1) SELECT count(*) FROM gone`
+	cleanupPushTombstonesSQL = `WITH gone AS (
+	  DELETE FROM push_endpoint_tombstones WHERE (user_id, endpoint_hash) IN (
+	    SELECT user_id, endpoint_hash FROM push_endpoint_tombstones WHERE created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
+	  RETURNING 1) SELECT count(*) FROM gone`
+	cleanupPushAliasesSQL = `WITH gone AS (
+	  DELETE FROM push_subscription_aliases WHERE alias_id IN (
+	    SELECT alias_id FROM push_subscription_aliases WHERE created_at < now() - interval '90 days' LIMIT ` + strconv.Itoa(cleanupBatchRows) + `)
 	  RETURNING 1) SELECT count(*) FROM gone`
 	cleanupRemindersSQL = `WITH gone AS (
 	  DELETE FROM due_reminders WHERE (card_id, due_at) IN (
@@ -100,6 +108,8 @@ func RunNotificationJobs(ctx context.Context, pool *pgxpool.Pool) error {
 		{countingBatch(cleanupChatActivitySQL), cleanupBatchRows},
 		{countingBatch(cleanupRemindersSQL), cleanupBatchRows},
 		{countingBatch(cleanupDeliveriesSQL), cleanupBatchRows},
+		{countingBatch(cleanupPushTombstonesSQL), cleanupBatchRows},
+		{countingBatch(cleanupPushAliasesSQL), cleanupBatchRows},
 	}
 	for _, job := range jobs {
 		for {

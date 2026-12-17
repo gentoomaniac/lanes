@@ -165,7 +165,16 @@ func (s *Server) resetPushKeys(w http.ResponseWriter, r *http.Request, me *user)
 		if newKeys, err = readVAPIDKeys(r.Context(), tx); err != nil {
 			return err
 		}
-		details := map[string]any{"new_key_id": newKeys.keyID}
+		// Every subscription is bound to the old key; the tombstones go with them, as no endpoint
+		// of the old key can come back.
+		deleted, err := tx.Exec(r.Context(), `DELETE FROM push_subscriptions`)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `DELETE FROM push_endpoint_tombstones`); err != nil {
+			return err
+		}
+		details := map[string]any{"new_key_id": newKeys.keyID, "subscriptions_deleted": deleted.RowsAffected()}
 		if oldKeys != nil {
 			details["old_key_id"] = oldKeys.keyID
 		}

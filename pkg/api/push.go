@@ -8,7 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const settingPushEnabled = "push_enabled"
+const (
+	settingPushEnabled    = "push_enabled"
+	settingPushExtraHosts = "push_extra_hosts"
+)
 
 // Values of PUSH_ENABLED: empty leaves the default, which follows the public URL.
 const (
@@ -84,6 +87,7 @@ type pushConfig struct {
 
 func (s *Server) registerPushRoutes() {
 	s.routeAuthed("GET /api/me/push/config", s.getPushConfig)
+	s.registerPushSubscriptionRoutes()
 	s.routeAuthed("POST /api/admin/push/reset-keys", s.resetPushKeys)
 }
 
