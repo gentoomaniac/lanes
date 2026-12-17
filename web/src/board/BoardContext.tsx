@@ -24,6 +24,8 @@ export interface BoardContextValue {
   patchBoard: (patch: BoardPatch) => Promise<void>;
   /** Refetches the board, e.g. after the server renumbered positions or a change failed. */
   reload: () => Promise<void>;
+  /** Marks the moment of a change of one's own; tells whether no refetch of the board began since (see newestRequest.ts). */
+  markBoardRequest: () => () => boolean;
   showError: (message: string) => void;
   /** Bumps when archived cards or lists came or went in this tab (not told by the live stream); the archive lane and panel refetch. */
   archiveVersion: number;

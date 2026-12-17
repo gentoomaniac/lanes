@@ -192,12 +192,13 @@ export function BoardPage() {
       setView: setLoadedView,
       patchBoard,
       reload,
+      markBoardRequest: beginBoardRequest.mark,
       showError: setToast,
       subscribe,
       archiveVersion,
       archiveChanged,
     };
-  }, [view, setLoadedView, patchBoard, reload, subscribe, archiveVersion, archiveChanged, isOffline]);
+  }, [view, setLoadedView, patchBoard, reload, beginBoardRequest, subscribe, archiveVersion, archiveChanged, isOffline]);
 
   const labels = view?.labels;
   const members = view?.members;

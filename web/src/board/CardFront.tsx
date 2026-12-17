@@ -11,7 +11,7 @@ import { LinkPreview, useShowsLinkPreviews } from "./LinkPreview";
 import { toReactionCounts } from "./model";
 
 export function CardFront({ card, index }: { card: CardSummary; index: number }) {
-  const { view, setView, canEdit, showError } = useBoard();
+  const { view, setView, canEdit, markBoardRequest, showError } = useBoard();
   const { isFiltering } = useBoardDisplay();
   const showsLinkPreviews = useShowsLinkPreviews();
   const linkPreview = showsLinkPreviews ? card.link_preview : null;
@@ -39,7 +39,7 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
       onKeyDown={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      <ReactionBar path={`/cards/${card.id}`} reactions={reactions} canReact={canEdit} onChange={setReactions} onError={showError} isOnCardFront />
+      <ReactionBar path={`/cards/${card.id}`} reactions={reactions} canReact={canEdit} onChange={setReactions} markRequest={markBoardRequest} onError={showError} isOnCardFront />
     </div>
   );
   const isChecklistDone = card.checklist_total > 0 && card.checklist_done === card.checklist_total;
