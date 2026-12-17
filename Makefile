@@ -79,8 +79,9 @@ check: fmt-check
 
 images:
 	version=$$(git describe --tags --always --dirty); \
-	podman build -t localhost/lanes-server:latest --build-arg VERSION="$${version#v}" --build-arg COMMIT="$$(git rev-parse --short HEAD)" -f deploy/Containerfile.server .
-	podman build -t localhost/lanes-web:latest -f deploy/Containerfile.web .
+	for image in server web; do \
+		podman build -t localhost/lanes-$$image:latest --build-arg VERSION="$${version#v}" --build-arg COMMIT="$$(git rev-parse --short HEAD)" -f deploy/Containerfile.$$image . || exit 1; \
+	done
 
 # The server image runs as user 65532, which rootless podman maps to a sub-uid; the files
 # directory has to belong to it (podman unshare runs chown inside the user namespace).

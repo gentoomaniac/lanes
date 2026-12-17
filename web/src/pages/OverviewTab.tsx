@@ -1,6 +1,8 @@
+import { BUILD_MISMATCH_WARNING, buildLabel, buildsDiffer } from "../buildInfo";
 import { formatBytes } from "../formatBytes";
 import type { AdminOverview } from "../types";
 import { useLoad } from "../useLoad";
+import { webBuild } from "../webBuild";
 
 function formatUptime(seconds: number): string {
   const days = Math.floor(seconds / 86400);
@@ -9,11 +11,6 @@ function formatUptime(seconds: number): string {
   if (days > 0) return `${days} d ${hours} h`;
   if (hours > 0) return `${hours} h ${minutes} min`;
   return `${minutes} min`;
-}
-
-function buildLabel(version: string, commit: string) {
-  if (!version || version === "dev" || version === "unknown") return "Development build";
-  return commit === "unknown" ? version : `${version} (commit ${commit.slice(0, 7)})`;
 }
 
 /** A few numbers about the instance; Prometheus gets more from /metrics. */
@@ -28,10 +25,12 @@ export function OverviewTab() {
     ["Files stored", formatBytes(overview.file_bytes)],
     ["Database size", formatBytes(overview.database_bytes)],
     ["Uptime", formatUptime(overview.uptime_seconds)],
-    ["Version", buildLabel(overview.version, overview.commit)],
+    ["Server", buildLabel(overview)],
+    ["Web app", buildLabel(webBuild)],
   ];
   return (
     <section className="admin-section">
+      {buildsDiffer(overview, webBuild) && <p className="warning-note">{BUILD_MISMATCH_WARNING}</p>}
       <dl className="overview-list">
         {rows.map(([label, value]) => (
           <div key={label}>

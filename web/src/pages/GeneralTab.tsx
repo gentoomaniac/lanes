@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { BUILD_MISMATCH_WARNING, buildLabel, buildsDiffer } from "../buildInfo";
+import { webBuild } from "../webBuild";
 import { FormError } from "../components/FormError";
 import { useAction } from "../useAction";
 import { api } from "../api";
@@ -111,14 +113,11 @@ export function GeneralTab() {
       <h2>Integrations</h2>
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       <FormError message={error} />
-      <p className="hint build-info">{buildLabel(settings.version, settings.commit)}</p>
+      <p className="hint build-info">Server: {buildLabel(settings)}</p>
+      <p className="hint build-info">Web app: {buildLabel(webBuild)}</p>
+      {buildsDiffer(settings, webBuild) && <p className="warning-note">{BUILD_MISMATCH_WARNING}</p>}
     </section>
   );
-}
-
-function buildLabel(version: string, commit: string) {
-  if (!version || version === "dev" || version === "unknown") return "Lanes development build";
-  return commit === "unknown" ? `Lanes ${version}` : `Lanes ${version} (commit ${commit.slice(0, 7)})`;
 }
 
 /** The colour theme of everybody who has not picked one: a preset, or a theme string. */
