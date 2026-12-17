@@ -49,11 +49,15 @@ type addChecklistOut struct {
 }
 
 func addChecklist(ctx context.Context, c *Client, in addChecklistIn) (addChecklistOut, error) {
-	if err := requireID("card_id", in.CardID); err != nil {
+	cardID, err := c.resolveCardID(ctx, in.CardID)
+	if err != nil {
+		return addChecklistOut{}, err
+	}
+	if err := requireID("card_id", cardID); err != nil {
 		return addChecklistOut{}, err
 	}
 	var list apiChecklist
-	if err := c.post(ctx, "/api/cards/"+in.CardID+"/checklists", map[string]string{"title": in.Title}, &list); err != nil {
+	if err := c.post(ctx, "/api/cards/"+cardID+"/checklists", map[string]string{"title": in.Title}, &list); err != nil {
 		return addChecklistOut{}, err
 	}
 	out := addChecklistOut{ID: list.ID, Title: list.Title}
@@ -191,7 +195,11 @@ func linkCards(ctx context.Context, c *Client, in linkCardsIn) (linkCardsOut, er
 	if err != nil {
 		return linkCardsOut{}, err
 	}
-	if err := requireID("other_card_id", in.OtherCardID); err != nil {
+	otherCardID, err := c.resolveCardID(ctx, in.OtherCardID)
+	if err != nil {
+		return linkCardsOut{}, err
+	}
+	if err := requireID("other_card_id", otherCardID); err != nil {
 		return linkCardsOut{}, err
 	}
 	types, err := fetchLinkTypes(ctx, c, card.BoardID)
@@ -219,7 +227,7 @@ func linkCards(ctx context.Context, c *Client, in linkCardsIn) (linkCardsOut, er
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	body := map[string]string{"link_type_id": linkTypeID, "other_card_id": in.OtherCardID, "direction": direction}
+	body := map[string]string{"link_type_id": linkTypeID, "other_card_id": otherCardID, "direction": direction}
 	if err := c.post(ctx, "/api/cards/"+card.ID+"/links", body, &link); err != nil {
 		return linkCardsOut{}, err
 	}
@@ -249,7 +257,11 @@ func postChatMessage(ctx context.Context, c *Client, in postChatMessageIn) (idOu
 		if channel.Kind != "board" || channel.BoardID == nil || *channel.BoardID != boardID {
 			continue
 		}
-		body := map[string]any{"body": in.Body}
+		text, err := c.tokenizeRefs(ctx, in.Body)
+		if err != nil {
+			return idOut{}, err
+		}
+		body := map[string]any{"body": text}
 		if in.ReplyTo != "" {
 			if err := requireID("reply_to", in.ReplyTo); err != nil {
 				return idOut{}, err
@@ -257,7 +269,7 @@ func postChatMessage(ctx context.Context, c *Client, in postChatMessageIn) (idOu
 			body["parent_id"] = in.ReplyTo
 		}
 		var message idOut
-		err := c.post(ctx, "/api/chat/channels/"+channel.ID+"/messages", body, &message)
+		err = c.post(ctx, "/api/chat/channels/"+channel.ID+"/messages", body, &message)
 		return message, err
 	}
 	return idOut{}, fmt.Errorf("you have no chat channel for this board")
