@@ -379,8 +379,12 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := requireSameIDs(r.Context(), tx, lockedBoardIDs, teamBoardsQuery, teamID); err != nil {
 			return err
 		}
-		// Before the rows go, while the team still has its members.
-		if err := emitOverviewHints(r.Context(), tx, eventTeamChanged, overviewAudience{TeamID: teamID}); err != nil {
+		// The members are named one by one: the servers resolve a team after the commit, when it is gone.
+		members, err := queryIDs(r.Context(), tx, `SELECT user_id FROM team_members WHERE team_id = $1`, teamID)
+		if err != nil {
+			return err
+		}
+		if err := emitOverviewHints(r.Context(), tx, eventTeamChanged, overviewAudience{UserIDs: members}); err != nil {
 			return err
 		}
 		if deleted, err = deleteTeamRows(r.Context(), tx, teamID); err != nil {
@@ -753,7 +757,7 @@ func insertTeamMember(r *http.Request, tx pgx.Tx, teamID, userID, role, actorID 
 		return err
 	}
 	// The team's boards are the new member's now.
-	if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, overviewAudience{UserIDs: []string{userID}}); err != nil {
+	if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{UserIDs: []string{userID}}); err != nil {
 		return err
 	}
 	return notifyTeamMembersChanged(r, tx, teamID, userID)

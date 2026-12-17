@@ -7,22 +7,22 @@ type eventType string
 
 // The types of event, the payload of a board's viewers.
 const (
-	eventAccessRevoked  eventType = "access.revoked" // only to the subscriber who lost access
-	eventOverviewGain   eventType = "overview.gain"  // to one user: they may have gained a board, see emitOverviewHints
-	eventTeamChanged    eventType = "team.changed"   // to one user: a team they are in, or were in, changed
-	eventBoardUpdated   eventType = "board.updated"
-	eventBoardDeleted   eventType = "board.deleted"
-	eventMembersChanged eventType = "members.changed"
-	eventListCreated    eventType = "list.created"
-	eventListUpdated    eventType = "list.updated"
-	eventListMoved      eventType = "list.moved"
-	eventListDeleted    eventType = "list.deleted"
-	eventCardCreated    eventType = "card.created"
-	eventCardUpdated    eventType = "card.updated"
-	eventCardMoved      eventType = "card.moved"
-	eventCardDeleted    eventType = "card.deleted"
-	eventCardLinks      eventType = "card.links"  // a link of the card was added or removed
-	eventCardDetail     eventType = "card.detail" // labels, members, checklists, comments
+	eventAccessRevoked   eventType = "access.revoked"   // only to the subscriber who lost access
+	eventOverviewChanged eventType = "overview.changed" // a hint for the overview streams of some users, see emitOverviewHints
+	eventTeamChanged     eventType = "team.changed"     // to one user: a team they are in, or were in, changed
+	eventBoardUpdated    eventType = "board.updated"
+	eventBoardDeleted    eventType = "board.deleted"
+	eventMembersChanged  eventType = "members.changed"
+	eventListCreated     eventType = "list.created"
+	eventListUpdated     eventType = "list.updated"
+	eventListMoved       eventType = "list.moved"
+	eventListDeleted     eventType = "list.deleted"
+	eventCardCreated     eventType = "card.created"
+	eventCardUpdated     eventType = "card.updated"
+	eventCardMoved       eventType = "card.moved"
+	eventCardDeleted     eventType = "card.deleted"
+	eventCardLinks       eventType = "card.links"  // a link of the card was added or removed
+	eventCardDetail      eventType = "card.detail" // labels, members, checklists, comments
 )
 
 // The types of chatEvent.

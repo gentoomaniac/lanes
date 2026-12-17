@@ -1,6 +1,15 @@
 package api
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
+
+// hint sends a hint to the user and lets the hub resolve it, which needs no database for a named user.
+func hint(h *hub, userID string, typ eventType) {
+	h.publish(event{Type: typ, Audience: &overviewAudience{UserIDs: []string{userID}}})
+	h.resolveHints(context.Background(), nil, nil)
+}
 
 func knownBoards(ids ...string) map[string]bool {
 	known := map[string]bool{}
@@ -19,7 +28,7 @@ func TestOverviewHearsOnlyOfKnownBoardsAndItsOwnHints(t *testing.T) {
 	for _, foreign := range []eventType{eventCardMoved, eventListUpdated, eventMembersChanged, eventBoardUpdated, eventBoardDeleted} {
 		h.publish(event{BoardID: "foreign", Type: foreign})
 	}
-	h.publish(event{UserID: "bob", Type: eventOverviewGain})
+	hint(h, "bob", eventOverviewChanged)
 	if isDirty, isStale := h.takeOverviewFlags(sub); isDirty || isStale {
 		t.Fatalf("foreign events set the flags: dirty %v, stale %v", isDirty, isStale)
 	}
@@ -32,7 +41,7 @@ func TestOverviewHearsOnlyOfKnownBoardsAndItsOwnHints(t *testing.T) {
 	if isDirty, isStale := h.takeOverviewFlags(sub); !isDirty || !isStale {
 		t.Fatalf("an access event of a known board: dirty %v, stale %v; want both", isDirty, isStale)
 	}
-	h.publish(event{UserID: "ada", Type: eventOverviewGain})
+	hint(h, "ada", eventOverviewChanged)
 	if isDirty, isStale := h.takeOverviewFlags(sub); isDirty || !isStale {
 		t.Fatalf("a hint: dirty %v, stale %v; want stale only", isDirty, isStale)
 	}
@@ -102,7 +111,7 @@ func TestSuspendedOverviewIgnoresEverything(t *testing.T) {
 
 	h.suspendOverview(sub)
 	h.publish(event{BoardID: "mine", Type: eventBoardUpdated})
-	h.publish(event{UserID: "ada", Type: eventOverviewGain})
+	hint(h, "ada", eventOverviewChanged)
 
 	if isDirty, isStale := h.takeOverviewFlags(sub); isDirty || isStale || len(h.byKnown) != 0 {
 		t.Fatalf("a suspended stream follows: dirty %v, stale %v, index %v", isDirty, isStale, h.byKnown)
@@ -115,7 +124,7 @@ func TestStreamsWithoutATopicAreNotOverviews(t *testing.T) {
 	plain, _ := h.subscribe("ada", "", "", overviewNone)
 
 	h.publish(event{BoardID: "board", Type: eventBoardUpdated})
-	h.publish(event{UserID: "ada", Type: eventOverviewGain})
+	hint(h, "ada", eventOverviewChanged)
 
 	if plain.overview != nil {
 		t.Fatal("a stream without a topic has an overview")

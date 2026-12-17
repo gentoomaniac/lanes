@@ -57,6 +57,9 @@ type Server struct {
 	maxOverviewKnown    int
 	testOverviewTicks   func() <-chan time.Time
 	testOverviewQueried func(userID string)
+	// testOverviewHintTicks and testOverviewResolved are hooks of tests for the resolving of hints.
+	testOverviewHintTicks func() <-chan time.Time
+	testOverviewResolved  func()
 	// metrics are the Prometheus series served at /metrics, see metrics.go.
 	metrics    *metrics
 	statsCache statsCache
@@ -213,6 +216,10 @@ type Options struct {
 	// stream follows (0: the default).
 	OverviewQueried  func(userID string)
 	OverviewKnownCap int
+	// OverviewHintTicks replaces the timer that resolves the overview hints (called once, returns
+	// the channel whose values trigger it), OverviewResolved is called for each query it runs.
+	OverviewHintTicks func() <-chan time.Time
+	OverviewResolved  func()
 }
 
 // NewWithOptions is New with the settings that only tests change.
@@ -305,6 +312,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	s.loginByUnknownEmail.maxKeys = lim.LoginUnknownEmailKeys
 	s.afterLogoutCommit = opts.AfterLogoutCommit
 	s.testOverviewTicks, s.testOverviewQueried = opts.OverviewTicks, opts.OverviewQueried
+	s.testOverviewHintTicks, s.testOverviewResolved = opts.OverviewHintTicks, opts.OverviewResolved
 	s.maxOverviewKnown = cmp.Or(opts.OverviewKnownCap, defaultMaxOverviewKnown)
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
 	s.push = newPushDeliverer(s, opts.PushForTests)
@@ -312,6 +320,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		s.push.start(ctx) // before the listener: the hub's callback is not changed once it runs
 	}
 	s.workers.start("event listener", func() { s.hub.listen(ctx, pool) })
+	s.workers.start("overview hints", func() { s.resolveOverviewHints(ctx) })
 	if !opts.NoWorkers {
 		s.workers.start("notification jobs", func() { runNotificationJobs(ctx, pool, s.metrics) })
 		s.workers.start("mail digests", func() { s.runMailDigests(ctx) })

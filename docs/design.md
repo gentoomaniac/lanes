@@ -510,11 +510,11 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   team), `list.created|updated|moved|deleted`, `card.created|updated|moved|deleted`, `card.detail`
   (card labels, members, checklists, comments, reactions), `card.links` (card links). `card_id` on
   `card.detail` is left out when the handler did not resolve it (checklist items, comment edits);
-  clients treat that as "any card". `overview.gain` is a hint to one user (`user_id`, no board) that
-  they may have gained a board, sent by the handlers that can give one; only the overview streams
-  of that user act on it, see "Live board overview and cards page". `team.changed` is such a hint too: a
-  team the user is in, or was in, changed (created, renamed, deleted, a member added, removed or with
-  another role).
+  clients treat that as "any card". `overview.changed` is a hint (an `audience`: users, a team or the visitors of a
+  board; no board id) that some users may have gained or lost a board, sent by the handlers that can
+  change that; only the overview streams of the audience act on it, see "Live board overview and
+  cards page". `team.changed` is such a hint too: a team the user is in, or was in, changed
+  (created, renamed, deleted, a member added, removed or with another role).
   Stars are not events: nobody else's view shows them.
 - **Receiving.** Each server process keeps one dedicated connection that `LISTEN`s on
   `board_events`, `chat_events`, `user_events` and `notification_events`, and fans events out in process to the open
@@ -646,27 +646,32 @@ needed caps and an overflow check for the boards nobody knew. It was replaced by
   since every board in it would be a known one: the stream holds a **dirty flag**. An event of
   the access kinds (`board.updated`, `board.deleted`, `members.changed`) also sets the **stale
   flag**: the user may have lost the board, so the known set is loaded again at the next tick.
-- **Hints.** What can *give* a user a board names the users it gives it to: the handler sends
-  `overview.gain` (`emitOverviewHints`, in its transaction, through the same `board_events`
-  channel, with a `user_id` and no board) to exactly them, and the hub hands it to that user's
-  overview streams through `hub.byOwner`, setting their stale flag. Who is named, by path:
-  member added (that user), team added to a board (that team's members), ownership transfer
-  (the new owner, or the new owner team's members; the old owner stays an editor and knows the
-  board), board created (the creator, or the team's members for a team board), the admin
-  joining a board (the admin), a Trello import (the importer or the team's members, and the people
-  mapped onto the board), a visibility change (the users who visited the board, from
-  `board_visits`, since a widened board joins their recent row), a visit (the visitor: the row
-  of a board they opened in another tab changed their recent boards; the write is already throttled to once
-  a minute per board) and a user added to a team (that user, for the team's boards).
-  A new way of gaining access must send `overview.gain` to those who gain; the tests of each path
-  pin it. Registration and OIDC account creation add a *new* user to a team without a hint,
-  harmlessly: a new user has no stream and loads `known` at open.
+- **Hints.** What can *give* a user a board tells that user: the handler sends
+  `overview.changed` (`emitOverviewHints`, in its transaction, through the same `board_events`
+  channel) with an **audience** and no board, and the hub marks the overview streams of the
+  audience stale. The audience is a description, never a list of everybody: `users` (explicit,
+  at most 100 per notification), `team` (its members) or `board_visitors` (the users who visited a
+  board), so a team of 500 is one notification. Each server resolves the descriptions it received
+  against **the users who have an overview stream on that server**, once per `overviewHintWindow`
+  (200 ms) for all hints together: no query at all when no such user exists, otherwise one for
+  all teams and one for all board visitors, restricted to those users. A hint to a user without a
+  stream here costs nothing. Who is named, by path: member added (that user), team added to a
+  board (that team), ownership transfer (the new owner, or the new owner team), board created
+  (the creator, or the team), the admin joining a board (the admin), a Trello import (the importer
+  or the team, and the people mapped onto the board), a visibility change (the visitors, since a
+  widened board joins their recent row), a visit (the visitor: the row of a board they opened in
+  another tab changed their recent boards; the write is already throttled to once a minute per
+  board) and a user added to a team (that user, for the team's boards). A new way of gaining
+  access must send `overview.changed` to those who gain; the tests of each path pin it.
+  Registration and OIDC account creation add a *new* user to a team without a hint, harmlessly: a
+  new user has no stream and loads `known` at open. The group sync of a login goes through
+  `insertTeamMember`, which sends it.
 - **Teams** (the home page's team sections, the team boards page, the cards page's `GET /api/teams`
-  for its scope select): `team.changed` (`eventTeamChanged`) is a hint like `overview.gain`, sent to
-  the members of the team and to the person added or removed, by `createTeam`, `patchTeam`,
+  for its scope select): `team.changed` (`eventTeamChanged`) is a hint like `overview.changed`, sent to
+  the team (its audience) and to the person added or removed, by `createTeam`, `patchTeam`,
   `deleteTeam` (to the members it had, before the rows go) and `notifyTeamMembersChanged` (member
   added, role changed, removed or left). It sets the dirty flag of both topics. The user added to a
-  team also gets `overview.gain`, since the team's boards become theirs. Nothing about teams is
+  team also gets `overview.changed`, since the team's boards become theirs. Nothing about teams is
   kept in `known`: the hint is addressed, so nothing needs checking.
 - **Flush schedule.** Each overview stream looks at its flags on a fixed schedule: stream open +
   k x window (`overviewWindow`, 1 s), as a `time.Ticker` case in the stream's existing `select`

@@ -402,7 +402,7 @@ func (s *Server) patchAdminBoard(w http.ResponseWriter, r *http.Request, me *use
 		}
 		if body.Visibility != nil && *body.Visibility != wasVisibility {
 			// Widened, the board joins the recent boards of those who visited it.
-			if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, overviewAudience{VisitedBoardID: boardID}); err != nil {
+			if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{VisitedBoardID: boardID}); err != nil {
 				return err
 			}
 		}
@@ -460,7 +460,7 @@ func (s *Server) joinAdminBoard(w http.ResponseWriter, r *http.Request, me *user
 			if err := addBoardEditor(r.Context(), tx, boardID, me.ID); err != nil {
 				return err
 			}
-			if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, overviewAudience{UserIDs: []string{me.ID}}); err != nil {
+			if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{UserIDs: []string{me.ID}}); err != nil {
 				return err
 			}
 			if err := logAdminActivity(r.Context(), tx, boardID, me.ID, activityAdminJoined, struct{}{}); err != nil {

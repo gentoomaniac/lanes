@@ -334,7 +334,7 @@ func (s *Server) createBoard(w http.ResponseWriter, r *http.Request, me *user) (
 		if body.OwnerTeamID != nil {
 			who = overviewAudience{TeamID: *body.OwnerTeamID}
 		}
-		if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, who); err != nil {
+		if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, who); err != nil {
 			return err
 		}
 		if body.OwnerTeamID != nil {
@@ -730,7 +730,7 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		}
 		if body.Visibility != nil && *body.Visibility != before.Visibility {
 			// Widened, the board joins the recent boards of those who visited it.
-			if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, overviewAudience{VisitedBoardID: boardID}); err != nil {
+			if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{VisitedBoardID: boardID}); err != nil {
 				return err
 			}
 		}
