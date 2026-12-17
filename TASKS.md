@@ -12,8 +12,7 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 2. **SSO single logout and group claims** (LT-113; user 2026-12-17: build the design doc's "not
    built" items, except syncs to other services): the plan in docs/design.md is approved (Opus,
    four rounds); build it in its 8 commits with Sol reviews. The back-channel commit waits for the
-   provider's logout-token shape (LT-121, question 8). Then MCP resources and prompts (LT-111),
-   plan approved (Opus, two rounds), build in its 6 commits.
+   provider's logout-token shape (LT-121, question 8).
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
