@@ -56,6 +56,9 @@ services:
     build:
       context: .
       dockerfile: deploy/Containerfile.web
+      args:
+        VERSION: ${LANES_VERSION:-dev}
+        COMMIT: ${LANES_COMMIT:-unknown}
     environment:
       LANES_SERVER_ADDR: server:8000
     networks:

@@ -6,7 +6,10 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+# Vite bakes VITE_* variables into the bundle; the settings pages compare them with the server's.
+ARG VERSION=dev
+ARG COMMIT=unknown
+RUN VITE_LANES_VERSION="$VERSION" VITE_LANES_COMMIT="$COMMIT" npm run build
 
 FROM docker.io/library/nginx:stable
 # The nginx image renders /etc/nginx/templates/*.template into conf.d at start, substituting

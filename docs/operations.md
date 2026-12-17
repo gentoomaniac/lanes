@@ -142,6 +142,8 @@ docker compose up -d
 ```
 
 The server and the web container must run the same release, which is why one variable sets both.
+The General tab of the server settings and the admin Overview show the version and commit of
+both the server and the web app, and warn when they differ (a partial upgrade).
 The server applies the database migrations when it starts.
 
 ## Disk space
