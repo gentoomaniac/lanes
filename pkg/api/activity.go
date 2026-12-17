@@ -18,9 +18,11 @@ const notificationChannel = "notification_events"
 // in the transaction of the mutation.
 type activityEntry struct {
 	BoardID, TeamID, CardID, ChatMessageID *string
-	ActorID                                string
-	Kind                                   activityKind
-	Data                                   any
+	// ActorID is the person who did it; empty for a change nobody made (the automation of a team
+	// board, see "Team-owned automation" in docs/design.md): the row has no user then.
+	ActorID string
+	Kind    activityKind
+	Data    any
 	// Direct are the users the activity is about (added to a card, mentioned): they are
 	// notified whether or not they watch anything.
 	Direct []string
@@ -91,7 +93,7 @@ const notifyOnCommitSQL = `SELECT pg_notify('` + notificationChannel + `',
 
 // recordActivity writes the activity row and, in the same statement, the notifications for the
 // direct recipients and, for watcherKinds, the watchers of the card, its list and its board.
-// Never the actor, and only users who can read the object. Every recipient gets a pg_notify
+// Never the actor (if there is one), and only users who can read the object. Every recipient gets a pg_notify
 // that is delivered on commit.
 func recordActivity(ctx context.Context, tx pgx.Tx, e activityEntry) error {
 	data, err := json.Marshal(e.Data)
@@ -103,7 +105,7 @@ func recordActivity(ctx context.Context, tx pgx.Tx, e activityEntry) error {
 	_, err = tx.Exec(ctx,
 		`WITH a AS (
 		   INSERT INTO activity (board_id, team_id, card_id, chat_message_id, user_id, kind, data)
-		   VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, board_id, team_id, card_id, chat_message_id, user_id, kind
+		   VALUES ($1, $2, $3, $4, nullif($5, '')::uuid, $6, $7) RETURNING id, board_id, team_id, card_id, chat_message_id, user_id, kind
 		 ), recipients AS (
 		   SELECT d.user_id FROM unnest($8::uuid[]) AS d(user_id)
 		   UNION
@@ -116,7 +118,7 @@ func recordActivity(ctx context.Context, tx pgx.Tx, e activityEntry) error {
 		 ), inserted AS (
 		   INSERT INTO notifications (user_id, activity_id)
 		   SELECT r.user_id, a.id FROM a CROSS JOIN recipients r
-		   WHERE r.user_id <> a.user_id AND r.user_id <> ALL($11::uuid[]) AND `+canReadSQL("r.user_id")+`
+		   WHERE r.user_id IS DISTINCT FROM a.user_id AND r.user_id <> ALL($11::uuid[]) AND `+canReadSQL("r.user_id")+`
 		   RETURNING id, user_id
 		 )
 		 `+notifyOnCommitSQL,

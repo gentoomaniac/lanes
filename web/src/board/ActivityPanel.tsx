@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Avatar, botLabel } from "../components/Avatar";
+import { AutomationAvatar } from "../components/AutomationAvatar";
 import { SidePanel } from "../components/SidePanel";
 import { useOnline } from "../online";
 import type { BoardActivityItem } from "../types";
@@ -7,7 +8,7 @@ import { useOpenCard } from "./archive";
 import { useBoard } from "./BoardContext";
 import { useBoardPanels } from "./BoardPanels";
 import { useActivityFeed } from "./card/useActivityFeed";
-import { describeChange } from "./card/describeChange";
+import { automationActorLabel, describeChange } from "./card/describeChange";
 import { formatDateTime } from "./dates";
 import { useRefreshOnEvent } from "./useRefreshOnEvent";
 import "./archive.css";
@@ -45,10 +46,11 @@ export function ActivityPanel() {
       {!isLoading && !error && !isOffline && items.length === 0 && <p className="hint">No activity yet.</p>}
       <ul className="archive-items">
         {items.map((item) => {
-          const author = item.user_name ?? "Someone";
+          const automation = automationActorLabel(item, view);
+          const author = automation ?? item.user_name ?? "Someone";
           return (
             <li key={item.id} className="archive-item">
-              <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} size="sm" bot={item.bot} />
+              {automation ? <AutomationAvatar size="sm" title={automation} /> : <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} size="sm" bot={item.bot} />}
               <div className="archive-item-main">
                 <strong>{botLabel(author, item.bot)}</strong> {describeChange(item, view, "a card")}
                 {item.card_id && item.card_title && (
