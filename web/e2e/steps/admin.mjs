@@ -143,7 +143,7 @@ export const adminSso = defineStep("admin-sso", "admin single sign-on settings: 
   // the generic provider's secret is stored here.
   await goToSettingsPage("/admin/sso");
   await page.waitForSelector(".admin-section");
-  if ((await page.$$(".admin-section")).length !== 3) problems.push("single sign-on tab: want a form for each of the three providers");
+  if ((await page.$$(".admin-section")).length !== 4) problems.push("single sign-on tab: want a form for each of the three providers and one for teams from groups");
   if (!(await page.$eval('input[placeholder="https://id.example.com/realms/main"]', (el) => el.disabled))) problems.push("single sign-on tab: the issuer from the environment can be edited");
   await page.type('.admin-section input[type="password"]', "e2e-secret");
   await clickText(".admin-section button", "Save");
@@ -153,6 +153,23 @@ export const adminSso = defineStep("admin-sso", "admin single sign-on settings: 
   if (!oidcSettings.oidc_client_secret_set || JSON.stringify(oidcSettings).includes("e2e-secret")) problems.push("admin: the single sign-on secret was not saved, or is shown");
   await shot("05s-admin-sso-light");
   await apiSend("PATCH", "/admin/settings", { oidc_client_secret: "" });
+
+  // Teams from groups: the claim and one mapping to a team are saved with the groups form's own button.
+  await apiSend("POST", "/teams", { name: "E2E groups" });
+  await page.reload();
+  await page.waitForSelector('input[placeholder="groups"]');
+  await page.type('input[placeholder="groups"]', "groups");
+  await clickText("button", "Add mapping");
+  await page.type('input[aria-label="Group"]', "e2e-staff");
+  await page.locator('form:has(input[placeholder="groups"]) button.primary').click();
+  await page.waitForSelector('form:has(input[placeholder="groups"]) .form-ok');
+  const groupMappings = await api("/admin/oidc/group-mappings");
+  if ((await api("/admin/settings")).oidc_groups_claim !== "groups" || groupMappings.mappings.length !== 1 || groupMappings.mappings[0].group !== "e2e-staff") {
+    problems.push("single sign-on tab: the groups claim and its mapping were not saved");
+  }
+  await shot("05t-admin-sso-groups-light");
+  await apiSend("PATCH", "/admin/settings", { oidc_groups_claim: "" });
+  await apiSend("PUT", "/admin/oidc/group-mappings", { mappings: [] });
 });
 
 export const adminAuditLog = defineStep("admin-audit-log", "admin audit log tab lists the setting changes, without secrets", ["server-invite", "admin-creates-user", "admin-email", "admin-sso"], async (ctx) => {

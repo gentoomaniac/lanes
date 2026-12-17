@@ -294,6 +294,11 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 				return err
 			}
 		}
+		if current.GroupsClaim != "" && body.GroupsClaim != nil && *body.GroupsClaim == "" {
+			if err := endGroupGrants(r.Context(), tx); err != nil {
+				return err
+			}
+		}
 		for _, patch := range clientPatches {
 			_, current, err := s.loadClientProvider(r.Context(), tx, patch.providerID)
 			if err != nil {

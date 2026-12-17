@@ -75,6 +75,7 @@ func (s *Server) registerOIDCRoutes() {
 	s.routeAuthed("DELETE /api/me/identities/{provider}", s.unlinkIdentity)
 	s.routeAuthed("POST /api/me/identities/{provider}/link", s.startLinkIdentity)
 	s.routeAuthed("POST /api/me/sudo/oidc", s.startOIDCReauth)
+	s.registerGroupMappingRoutes()
 }
 
 // oidcDiscovery caches the discovery documents and keys of the issuers in use: the generic
@@ -415,6 +416,8 @@ type oidcClaims struct {
 	// the OIDC providers have them. The token is kept for the sign-out, see recordSessionOIDC.
 	IssuedAt time.Time `json:"-"`
 	IDToken  string    `json:"-"`
+	// Groups is read only for a login with the generic provider while oidc_groups_claim is set.
+	Groups claimedGroups `json:"-"`
 }
 
 // isFreshSignIn tells whether the person signed in at the provider just now. A login through a
@@ -465,6 +468,13 @@ func verifiedOIDCClaims(ctx context.Context, settings providerSettings, provider
 		return oidcClaims{}, err
 	}
 	claims.IssuedAt, claims.IDToken = idToken.IssuedAt, rawIDToken
+	if pending.purpose == purposeLogin && settings.syncsGroups() {
+		var allClaims map[string]json.RawMessage
+		if err := idToken.Claims(&allClaims); err != nil {
+			return oidcClaims{}, err
+		}
+		claims.Groups = readGroupsClaim(allClaims, settings.GroupsClaim)
+	}
 	if subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(pending.nonce)) != 1 {
 		return oidcClaims{}, claimsRefusal("the nonce of the ID token is not the one of this login")
 	}
@@ -532,15 +542,23 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 	// Linking and re-authenticating lock the person's row for update at once: it is what they
 	// take later, and a share lock upgraded to it deadlocks with a concurrent sudo.
 	var plannedUserID string
+	var plannedSync groupSyncPlan
 	plan := func() (txPlan, error) {
 		var err error
 		if plannedUserID, err = s.oidcUserToLock(r.Context(), pending, settings, claims); err != nil {
 			return txPlan{}, err
 		}
 		plan, err := s.signupPlan(r.Context(), pending.inviteHash)
+		if err != nil {
+			return txPlan{}, err
+		}
 		if plannedUserID != "" {
 			plan.Users = rowLocks{plannedUserID: lockNoKeyUpdate}
 		}
+		if pending.purpose != purposeLogin {
+			return plan, nil
+		}
+		plan, plannedSync, err = s.planGroupSync(r.Context(), plan, settings, claims, plannedUserID)
 		return plan, err
 	}
 	err = s.inTxReplanned(withoutAuthentication(r.Context()), plan, func(tx pgx.Tx) error {
@@ -578,6 +596,9 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 			}
 		}
 		if err := s.requireSettingsInForce(r.Context(), tx, settings); err != nil {
+			return err
+		}
+		if err := s.syncGroups(r, tx, settings, claims, userID, plannedSync); err != nil {
 			return err
 		}
 		if err := s.recordSessionOIDC(r.Context(), tx, settings, claims, token); err != nil {

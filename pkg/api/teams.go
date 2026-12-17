@@ -505,7 +505,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 		if body.Role == teamRoleOwner && actorRole != teamRoleOwner {
 			return errForbidden
 		}
-		if err := insertTeamMember(r, tx, teamID, userID, body.Role, me.ID); err != nil {
+		if err := insertTeamMember(r, tx, teamID, userID, body.Role, me.ID, false); err != nil {
 			return err
 		}
 		err = recordAudit(r.Context(), tx, auditEntry{
@@ -592,7 +592,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 				return err
 			}
 		}
-		if err := setTeamMemberRole(r, tx, teamID, targetID, body.Role); err != nil {
+		if err := setTeamMemberRole(r, tx, teamID, targetID, body.Role, false); err != nil {
 			return err
 		}
 		err = recordAudit(r.Context(), tx, auditEntry{
@@ -635,6 +635,8 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 			return txPlan{}, err
 		}
 		plan := teamChangePlan(teamID)
+		// The exclusion of a removed group-given member refers to their row.
+		plan.Users = rowLocks{targetID: lockKeyShare}
 		return plan.readBoards(teamBoards...), nil
 	}
 	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
@@ -655,7 +657,7 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 				return err
 			}
 		}
-		if removedIDs, err = removeTeamMember(r, tx, teamID, targetID); err != nil {
+		if removedIDs, err = removeTeamMember(r, tx, teamID, targetID, false); err != nil {
 			return err
 		}
 		return recordAudit(r.Context(), tx, auditEntry{
@@ -688,9 +690,9 @@ func teamRolesOf(ctx context.Context, tx pgx.Tx, teamID, actorID, targetID strin
 }
 
 // hasAnotherOwner tells whether the team keeps an owner when leavingUserID is not one.
-func hasAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID string) (bool, error) {
+func hasAnotherOwner(ctx context.Context, q querier, teamID, leavingUserID string) (bool, error) {
 	var otherOwners int
-	err := tx.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner' AND user_id <> $2`,
+	err := q.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner' AND user_id <> $2`,
 		teamID, leavingUserID).Scan(&otherOwners)
 	return otherOwners > 0, err
 }
@@ -709,13 +711,15 @@ func requireAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID s
 // The changes of a team's membership that the team handlers share with other writers (the group
 // sync of a login). The caller holds the team lock of teamChangePlan, has checked who may do the
 // change (and that a leaving owner is not the last one, requireAnotherOwner) and writes its own
-// audit row.
+// audit row. byGroups is true for a change of the group sync of a login, which is the only writer
+// of the oidc_granted flag; a person's own change (byGroups false) takes the row over from the
+// sync, see "Origin of a grant" in docs/design.md.
 
 // insertTeamMember adds the user to the team and tells them and the team's boards. actorID is the
 // person who did it, empty for a change that no person made.
-func insertTeamMember(r *http.Request, tx pgx.Tx, teamID, userID, role, actorID string) error {
-	if _, err := tx.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`,
-		teamID, userID, role); err != nil {
+func insertTeamMember(r *http.Request, tx pgx.Tx, teamID, userID, role, actorID string, byGroups bool) error {
+	if _, err := tx.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role, oidc_granted) VALUES ($1, $2, $3, $4)`,
+		teamID, userID, role, byGroups); err != nil {
 		return err
 	}
 	err := recordActivity(r.Context(), tx, activityEntry{
@@ -728,10 +732,13 @@ func insertTeamMember(r *http.Request, tx pgx.Tx, teamID, userID, role, actorID 
 	return notifyTeamMembersChanged(r, tx, teamID, userID)
 }
 
-// setTeamMemberRole gives the member another role.
-func setTeamMemberRole(r *http.Request, tx pgx.Tx, teamID, userID, role string) error {
-	_, err := tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
-		teamID, userID, role)
+// setTeamMemberRole gives the member another role. A role set by hand is a manual one from then
+// on (the sync leaves the row alone); the sync's own change keeps the row its own, and a role it
+// can now give needs no more "kept" mark.
+func setTeamMemberRole(r *http.Request, tx pgx.Tx, teamID, userID, role string, byGroups bool) error {
+	_, err := tx.Exec(r.Context(),
+		`UPDATE team_members SET role = $3, oidc_granted = oidc_granted AND $4, oidc_kept = false WHERE team_id = $1 AND user_id = $2`,
+		teamID, userID, role, byGroups)
 	if err != nil {
 		return err
 	}
@@ -740,14 +747,23 @@ func setTeamMemberRole(r *http.Request, tx pgx.Tx, teamID, userID, role string) 
 
 // removeTeamMember removes the member with their bots, drops the watches on the team's boards
 // that nobody may read any more (the caller has these boards in its plan, see
-// txPlan.readBoards) and returns the ids removed.
-func removeTeamMember(r *http.Request, tx pgx.Tx, teamID, userID string) ([]string, error) {
+// txPlan.readBoards) and returns the ids removed. A person who takes away a right the groups gave
+// leaves an exclusion, so that the next login does not give it again; the caller then holds the
+// user FOR KEY SHARE (lockKeyShare in the plan), which the foreign key of the exclusion needs.
+func removeTeamMember(r *http.Request, tx pgx.Tx, teamID, userID string, byGroups bool) ([]string, error) {
 	// A person's bots go with them: a team that took in a bot because of its owner has no
 	// reason to keep it once the owner is gone.
 	rows, err := tx.Query(r.Context(),
-		`DELETE FROM team_members WHERE team_id = $1
-		   AND (user_id = $2 OR user_id IN (SELECT id FROM users WHERE bot_owner_user_id = $2))
-		 RETURNING user_id`, teamID, userID)
+		`WITH removed AS (
+		   DELETE FROM team_members WHERE team_id = $1
+		     AND (user_id = $2 OR user_id IN (SELECT id FROM users WHERE bot_owner_user_id = $2))
+		   RETURNING user_id, oidc_granted
+		 ), excluded AS (
+		   INSERT INTO oidc_group_exclusions (user_id, team_id)
+		   SELECT user_id, $1 FROM removed WHERE oidc_granted AND NOT $3
+		   ON CONFLICT DO NOTHING
+		 )
+		 SELECT user_id FROM removed`, teamID, userID, byGroups)
 	if err != nil {
 		return nil, err
 	}

@@ -15,10 +15,13 @@ const (
 	settingOIDCName         = "oidc_name"
 	settingOIDCScopes       = "oidc_scopes"
 	settingOIDCRPLogout     = "oidc_rp_logout"
+	settingOIDCGroupsClaim  = "oidc_groups_claim"
 
 	defaultOIDCName   = "SSO"
 	defaultOIDCScopes = "openid email profile"
 	maxOIDCNameRunes  = 40
+	// maxGroupsClaimBytes is the longest name of the claim that holds the groups.
+	maxGroupsClaimBytes = 100
 )
 
 // oidcCallbackPath is appended to the public URL to get the redirect address the provider is
@@ -40,6 +43,10 @@ type oidcSettings struct {
 	// RPLogout makes a logout from Lanes end the session at the provider too (see
 	// "Single logout" in docs/design.md).
 	RPLogout bool `json:"oidc_rp_logout"`
+	// GroupsClaim names the claim of the ID token that holds the person's groups; empty is off.
+	// It has no environment variable: a value the environment fixes could not be switched off in
+	// the page, and switching it off takes rights away (see "Group claims" in docs/design.md).
+	GroupsClaim string `json:"oidc_groups_claim"`
 	// EnvFields names the fields (issuer, client_id, client_secret, name, scopes, rp_logout) that
 	// the environment fixes; the admin page cannot change them.
 	EnvFields []string `json:"oidc_env_fields"`
@@ -84,6 +91,7 @@ func (s *Server) loadOIDCSettings(ctx context.Context, q querier) (oidcSettings,
 		{"name", settingOIDCName, &o.Name, s.cfg.OIDCName},
 		{"scopes", settingOIDCScopes, &o.Scopes, s.cfg.OIDCScopes},
 		{"rp_logout", settingOIDCRPLogout, &rpLogout, s.cfg.OIDCRPLogout},
+		{"groups_claim", settingOIDCGroupsClaim, &o.GroupsClaim, ""},
 	})
 	if err != nil {
 		return oidcSettings{}, err
@@ -108,6 +116,7 @@ type oidcPatch struct {
 	Name         *string `json:"oidc_name"`
 	Scopes       *string `json:"oidc_scopes"`
 	RPLogout     *bool   `json:"oidc_rp_logout"`
+	GroupsClaim  *string `json:"oidc_groups_claim"`
 }
 
 // provider is the patch in the shape every login provider's settings share.
@@ -124,6 +133,7 @@ func (p oidcPatch) provider() providerPatch {
 		{"name", settingOIDCName, p.Name},
 		{"scopes", settingOIDCScopes, p.Scopes},
 		{"rp_logout", settingOIDCRPLogout, rpLogout},
+		{"groups_claim", settingOIDCGroupsClaim, p.GroupsClaim},
 	}}
 }
 
@@ -141,6 +151,9 @@ func (p *oidcPatch) validate() error {
 	}
 	if p.Name != nil && len([]rune(*p.Name)) > maxOIDCNameRunes {
 		return badRequest("oidc_name must be at most 40 characters")
+	}
+	if p.GroupsClaim != nil && (len(*p.GroupsClaim) > maxGroupsClaimBytes || strings.ContainsAny(*p.GroupsClaim, " \t")) {
+		return badRequest("oidc_groups_claim must be a claim name of at most 100 bytes without spaces")
 	}
 	if p.Scopes != nil && *p.Scopes != "" && !strings.Contains(" "+*p.Scopes+" ", " openid ") {
 		return badRequest("oidc_scopes must include openid")

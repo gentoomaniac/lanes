@@ -3,6 +3,7 @@ import { api, errorMessage } from "../api";
 import { CopyButton } from "../components/CopyField";
 import { FormError } from "../components/FormError";
 import { ProviderIcon } from "../components/ProviderIcon";
+import { OidcGroups } from "./OidcGroups";
 import type { ServerSettings } from "../types";
 import { useLoad } from "../useLoad";
 
@@ -14,6 +15,7 @@ export function OidcSettings() {
   return (
     <>
       <OidcForm settings={settings} onSaved={setSettings} />
+      <OidcGroups settings={settings} onSaved={setSettings} />
       <ClientForm
         provider="google"
         title="Google"

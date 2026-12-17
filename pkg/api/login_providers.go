@@ -83,6 +83,8 @@ type providerSettings struct {
 	RedirectURL string
 	// RPLogout is set for the generic provider only: Google's sign-out is the Google account's.
 	RPLogout bool
+	// GroupsClaim is set for the generic provider only (see "Group claims" in docs/design.md).
+	GroupsClaim string
 }
 
 // isEnabled tells whether the login button can work. The client secret is optional for the
@@ -107,7 +109,7 @@ func (s *Server) providerSettings(ctx context.Context, q querier, id string) (pr
 		o, err := s.loadOIDCSettings(ctx, q)
 		return providerSettings{
 			ID: id, Name: o.Name, Issuer: o.Issuer, ClientID: o.ClientID, ClientSecret: o.ClientSecret,
-			Scopes: o.Scopes, RedirectURL: o.redirectURL(), RPLogout: o.RPLogout,
+			Scopes: o.Scopes, RedirectURL: o.redirectURL(), RPLogout: o.RPLogout, GroupsClaim: o.GroupsClaim,
 		}, err
 	case googleProviderID, githubProviderID:
 		provider, _, err := s.loadClientProvider(ctx, q, id)

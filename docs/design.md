@@ -81,7 +81,7 @@ sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_un
 api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, created_at, expires_at NULL,
            last_used_at NULL, revoked_at NULL)
 teams(id, name, description, created_at)
-team_members(team_id, user_id, role: owner|admin|member, pk(team_id,user_id))
+team_members(team_id, user_id, role: owner|admin|member, oidc_granted, oidc_kept, pk(team_id,user_id))  -- the flags: see "Single logout and group claims"
 boards(id, title, kind: board|inbox, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
        background, color_theme, archived, is_template, link_previews_enabled, created_at)      -- exactly one of owner_user_id and owner_team_id is set;
                                                                                               -- kind 'inbox' is a personal inbox, see "Personal inbox"
@@ -126,6 +126,8 @@ oidc_logins(cookie_hash pk, provider, purpose, user_id, session_id NULL, state, 
 session_oidc(session_id pk -> sessions.id cascade, issuer, subject, sid NULL, id_token_iat, id_token NULL, id_token_epoch NULL)
 session_oidc_epoch(is_only_row pk, epoch, is_rp_logout_on)  -- one row, see "Single logout and group claims"
         -- the OIDC login of a session, only while oidc_rp_logout is on; see "Single logout and group claims"
+oidc_group_mappings(id pk, group_name, team_id NULL -> teams cascade, role NULL)  -- group -> team role, see "Single logout and group claims"
+oidc_group_exclusions(user_id -> users cascade, team_id NULL -> teams cascade, created_at)  -- tombstones of a right taken away by hand
 ```
 
 For notifications (see "Notifications"): `watches(user_id, object_kind: card|list|board,
@@ -265,6 +267,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/forgot`, `POST /api/auth/reset` | public, "forgot password" while email is on: `{email}` always answers `202`; `{token, password}` sets the password, see "Email" |
 | `GET /api/admin/boards?q=&owner_team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
 | `GET /api/admin/teams` | instance admins only: `[{id, name}]` of all teams, for the boards panel |
+| `GET`/`PUT /api/admin/oidc/group-mappings` | instance admins only (`PUT` needs sudo mode): the groups of the OIDC provider mapped to team roles, `{mappings: [{group, team_id, role}], granted_members}`; `PUT` replaces the whole list and records `oidc.group_mappings_changed`, see "Single logout and group claims" |
 | `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` (`visibility: world` and a transfer need the password confirmed, see "Confirming the password"; 403 `password_required`) / delete / join as editor |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled, default_color_theme, login_providers: [{id, name}]}` for the login and register pages (the instance's colour theme, so even the login page wears it; the providers make the "Sign in with ..." buttons) |
 | `GET /api/auth/oidc/start?provider=&next=&invite=`, `GET /api/auth/oidc/callback` | browser redirects of the OIDC login, see "Login with OIDC"; not in openapi.json; a failure goes to `/login?oidc_error=<code>` |
@@ -1950,8 +1953,9 @@ matching), oidc_identities.go (identities API), oidc_settings.go (settings); the
 
 ### Single logout and group claims (partly built)
 
-**Build status:** commits 1 to 3 of "Commit plan" are built (test support, discovery guard,
-RP-initiated logout); everything else below is still planned. Deviations of the build from the
+**Build status:** commits 1 to 3, 5 and 6 of "Commit plan" are built (test support, discovery
+guard, RP-initiated logout, the team membership functions, the group sync for teams); the
+back-channel logout (4), instance admin from groups (7) and the small follow-up (8) are still planned. Deviations of the build from the
 plan are marked "(built: ...)" where they apply.
 
 Asked by the user on 2026-12-17 (card LT-113, from the "not built" list above). Both are login
@@ -2217,7 +2221,7 @@ without a public URL like `oidc_redirect_url`) and, where asked, "session requir
 - **Record every verified token, matched or not.** Table `oidc_logout_tokens(issuer, jti, sid
   null, sub null, iat, expires_at, primary key (issuer, jti))` with indexes on `(issuer, sid)` and
   `(issuer, sub)` for the callback's lookup and one on `expires_at` for the cleanup (its own
-  migration 00062, in the back-channel commit). The `INSERT ... ON CONFLICT DO NOTHING` runs in the same transaction as
+  own migration, in the back-channel commit, with the next free number when it is built). The `INSERT ... ON CONFLICT DO NOTHING` runs in the same transaction as
   the session delete, so a token is either applied and recorded or neither. It serves two
   purposes:
   - **Replay.** A token whose `jti` is known is answered `200` and does nothing (the provider
@@ -2332,8 +2336,11 @@ avoid typing blind, `session_oidc.groups` keeps the first 200 groups (255 bytes 
 session's login and `GET /api/admin/oidc/my-groups` (instance admins; the caller's own current
 session; empty without one) feeds the form's suggestions. Nobody else's groups are ever shown.
 
-**Origin of a grant, and what a manual change does.** Columns and a table (migration 00063 for
-teams, 00064 for admin):
+**Origin of a grant, and what a manual change does.** Columns and a table (migration 00062 for
+teams, the next free number for admin; built: 00062 holds the two flags and both tables in their
+final shape, with the CHECK "team and role both set or both null" and both partial unique indexes,
+so the admin commit adds only `users.admin_from_groups`, and the mapping `PUT` refuses a row without
+a team until then):
 
 - `team_members.oidc_granted boolean not null default false`: the row was made by a sync;
   `team_members.oidc_kept boolean not null default false`: a sync wanted to remove it and could not
@@ -2524,6 +2531,39 @@ page states it next to the switch.
 are and apply again with the account. A person without an account yet is synced in the
 transaction that creates it. Bots never log in and are never touched.
 
+**Built (commit 6), where the code differs from or adds to the text above:**
+
+- A claim that is JSON `null` counts as absent (no groups). An array with an entry that is not a
+  string is unreadable (`type`). go-oidc refuses an ID token whose `_claim_names` has no matching
+  `_claim_sources` while it verifies it, so such a token is a refused login, not an unreadable
+  claim; Entra sends both.
+- `oidc.groups_synced` is written when a membership was added, changed, removed or newly kept.
+  Clearing an exclusion or a "kept" mark is bookkeeping and writes no audit row. Its details name
+  teams and roles (`added`, `changed` with `from` and `to`, `removed`, `kept` with the reason
+  `last_owner`), never groups.
+- The diff and its locks: every team the sync writes (rows, flags, exclusions) is planned FOR
+  UPDATE, not only the teams that change members, so that a team handler and a sync of the same
+  person take turns; a team that is gone when the plan locks it is `errPlanStale` (`txPlan.teamsMayVanish`),
+  not a 404, as the mappings that named it go with it. A team that the new account joins in the
+  same transaction (an invite's team) counts as an ordinary membership in the planned diff, so
+  the invite's team stays manual and the plan does not go stale on it.
+- The sync runs after `requireSettingsInForce` and before the session's SSO row is stored; the
+  claim name is part of `providerSettings`, so a login that read another claim is refused with the
+  other settings.
+- Team handlers: `insertTeamMember`, `setTeamMemberRole` and `removeTeamMember` take `byGroups`.
+  A role set by hand clears both flags (also when it sets the same role), a removal by hand writes
+  the exclusion in the same statement, and the sync's own removal writes none. The removal handler
+  plans the removed user `lockKeyShare`, which the foreign key of the exclusion needs.
+- The mapping `GET` and `PUT` answer `{mappings, granted_members}`; the count feeds the confirm
+  text of the page when the claim is emptied. A `PUT` that changes nothing writes nothing and
+  records nothing. Emptying the claim runs `endGroupGrants` in the settings `PATCH`, after the
+  settings are stored and under the provider lock, with no team lock.
+- The team activity row and notice of a group-given membership have no actor, like the
+  automation's; the notification list shows its system icon.
+- Web: "Teams from groups" is a section of its own on the Single sign-on tab; its one Save stores
+  the claim (`PATCH /api/admin/settings`) and then the table (`PUT`), and asks the password through
+  the usual sudo dialog. The suggestions list of the caller's groups (`my-groups`) is commit 8.
+
 #### 3. Security analysis
 
 - **Token validation.** A logout token goes through go-oidc's `VerifyLogout` (signature, issuer,
@@ -2658,7 +2698,9 @@ transaction that creates it. Bots never log in and are never touched.
 #### 5. Commit plan
 
 Each commit builds, passes `make check` alone, carries its docs and reverts alone. A setting comes
-with the commit that uses it.
+with the commit that uses it. Migrations are numbered in the order the commits are built (goose
+must not see one out of order later), so the back-channel commit takes the next free number when it
+comes, whatever number the plan once named for it.
 
 1. (Built.) Test support: the fake provider's discovery fields, a counting JWKS endpoint, `logoutToken`,
    `sid` and `groups` in claims (no production code).
@@ -2668,18 +2710,18 @@ with the commit that uses it.
    page switch, the store at login and the update at re-authentication, the logout answer after
    the commit, the web redirect, docs.
 4. Back-channel logout: `oidc_backchannel_logout` with env var and switch, `oidc_logout_tokens`
-   (migration 00062), the route and its wrapper, the key guard, validation, limits, the login
+   (its own migration, the next free number), the route and its wrapper, the key guard, validation, limits, the login
    and re-authentication refusal, push drop, audit kind, metric, docs. The provider token shapes
    are checked first (see the top).
 5. (Built.) Refactor: team member add and remove (with the last-owner and watch parts) into transaction
    functions that the handlers use; no behaviour change.
-6. Group sync for teams: migration 00063 (flags, mappings, exclusions), `oidc_groups_claim`
+6. (Built.) Group sync for teams: migration 00062 (flags, mappings, exclusions), `oidc_groups_claim`
    (settings only), the mapping `GET/PUT` with its lock plan, the sync with its plan and locks,
    the exclusions and ownership rules in the team handlers, turning off, audit, the page's Groups
    block without the admin target.
-7. Instance admin from groups: migration 00064 (`admin_from_groups`), `oidc_groups_grant_admin`
-   (settings only), the admin target (the CHECK of migration 00063 refuses mapping rows without a
-   team until 00064 relaxes it), the two admin rules with every reader of `is_admin` and every
+7. Instance admin from groups: a migration with the next free number (`admin_from_groups`),
+   `oidc_groups_grant_admin` (settings only), the admin target (the mapping `PUT` refuses rows
+   without a team until then), the two admin rules with every reader of `is_admin` and every
    response body that returns it, the revoke cases, the lock plans of the settings `PATCH`.
 8. `my-groups` suggestions and a "via SSO" label on team members (small follow-up).
 
@@ -2855,6 +2897,10 @@ log should also contain setting changes, not only board activity".
   - `bot.created`, `bot.updated` (`name` and `disabled` as old and new), `bot.deleted`;
   - `oidc.linked` (`issuer`, `by`: link, or verified_email when a login linked an account
     without a password), `oidc.unlinked`;
+  - `oidc.groups_synced` (a login's group sync changed the person's teams: `added`, `changed`,
+    `removed`, `kept`, by team id; actor and target the person), `oidc.groups_unreadable` (`reason`:
+    `type`, `too_many` or `overage`; the sync was skipped), `oidc.group_mappings_changed` (`before`
+    and `after`, the whole list; target the setting `oidc_groups_claim`);
   - `invite.created` (`team_id`, `expires_in_hours`, `max_uses`, `emails` the count), `invite.claimed`
     (anonymous: the sign-up that follows is its own `account.registered` row, which names the
     invite), `invite.revoked`.
