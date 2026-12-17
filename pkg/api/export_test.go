@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
 // ReserveTrelloDailyBytes reserves bytes from the day's download budget, like an import does.
@@ -87,3 +89,13 @@ func RecordActivityWithoutActor(ctx context.Context, pool *pgxpool.Pool, boardID
 	}
 	return tx.Commit(ctx)
 }
+
+// MailDigestRunner sends the mail digests of a database the way the job does every minute.
+type MailDigestRunner struct{ digester *mailDigester }
+
+func NewMailDigestRunner(pool *pgxpool.Pool, cfg config.Config) *MailDigestRunner {
+	return &MailDigestRunner{digester: newMailDigester(&Server{db: pool, cfg: cfg, metrics: newMetrics(cfg)})}
+}
+
+// Run is one run of the job.
+func (r *MailDigestRunner) Run(ctx context.Context) error { return r.digester.run(ctx) }

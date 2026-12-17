@@ -53,7 +53,7 @@ func TestSettingsResponsesAndAuditEntriesStayAsRecorded(t *testing.T) {
 	snapshot["patched"] = admin.expect(http.StatusOK, "PATCH", path, obj{
 		"registration_mode": "open", "max_upload_mb": 7, "storage_limit_mb": 50, "trello_api_key": "  stored-key ",
 		"link_previews_enabled": false, "link_preview_cache_mb": 64, "link_preview_image_max_kb": 256, "default_color_theme": "",
-		"audit_retention_days": 30, "automation_actions_per_rule": 12, "automation_rules_per_list": 3,
+		"audit_retention_days": 30, "notification_mail_enabled": false, "automation_actions_per_rule": 12, "automation_rules_per_list": 3,
 		"smtp_host": " mail.example.com ", "smtp_port": 2525, "smtp_username": "mailer", "smtp_password": "smtp-secret-value",
 		"smtp_from_address": "lanes@example.com", "smtp_from_name": "Lanes", "smtp_reply_to": "admin@example.com", "smtp_tls": "tls", "public_url": "https://lanes.example.com/",
 		"oidc_issuer": "https://id.example.com/", "oidc_client_id": "lanes", "oidc_client_secret": "oidc-secret-value",

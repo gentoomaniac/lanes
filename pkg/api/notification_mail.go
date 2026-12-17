@@ -29,6 +29,9 @@ const (
 // mailConfirmedSQL is true while the address that a link confirmed is still the account's.
 const mailConfirmedSQL = `coalesce(notification_mail_confirmed_email = email, false) AS mail_confirmed`
 
+// mailRefusedSQL is true while the copies are off because the mail server refused the address.
+const mailRefusedSQL = `(notification_mail_refused_at IS NOT NULL AND NOT mail_notifications) AS mail_refused`
+
 // mailDigestMinuteChoices are the delays a user may pick between a notification and its mail.
 var mailDigestMinuteChoices = []int{5, 10, 30, 60}
 
@@ -60,10 +63,28 @@ func (p patchNotificationSettingsRequest) validateMail(auth authResult) error {
 	return nil
 }
 
-// mailSinceAssignment sets notification_mail_since when the patch turns copies on, so that what
-// happened while they were off is never mailed. param is the placeholder of mail_notifications.
-func mailSinceAssignment(param int) string {
-	return fmt.Sprintf(`notification_mail_since = CASE WHEN coalesce($%d, mail_notifications) AND NOT mail_notifications THEN now() ELSE notification_mail_since END`, param)
+// mailTurnedOnAssignments are the assignments that go with a patch turning copies on: the time
+// is noted, so that what happened while they were off is never mailed, and the refusals of the
+// mail server are forgotten. param is the placeholder of mail_notifications.
+func mailTurnedOnAssignments(param int) []string {
+	isTurnedOn := fmt.Sprintf(`coalesce($%d, mail_notifications) AND NOT mail_notifications`, param)
+	return []string{
+		`notification_mail_since = CASE WHEN ` + isTurnedOn + ` THEN now() ELSE notification_mail_since END`,
+		`notification_mail_refused_at = CASE WHEN ` + isTurnedOn + ` THEN NULL ELSE notification_mail_refused_at END`,
+		`notification_mail_refusals = CASE WHEN ` + isTurnedOn + ` THEN 0 ELSE notification_mail_refusals END`,
+		`notification_mail_first_refusal_at = CASE WHEN ` + isTurnedOn + ` THEN NULL ELSE notification_mail_first_refusal_at END`,
+	}
+}
+
+// mailCopiesAreAvailable tells whether the server can send mail copies: mail is set up and the
+// admin has not turned the digests off.
+func (s *Server) mailCopiesAreAvailable(ctx context.Context) (bool, error) {
+	isOn, err := readSetting[bool](ctx, s, s.db, settingNotificationMail)
+	if err != nil || !isOn {
+		return false, err
+	}
+	settings, err := s.loadMailSettings(ctx, s.db)
+	return settings.isEnabled(), err
 }
 
 // requireConfirmedMailAddress fails with errMailAddressUnconfirmed unless the address of the user

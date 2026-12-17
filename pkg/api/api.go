@@ -63,6 +63,8 @@ type Server struct {
 	signOutMails *rateLimiter
 	// mailConfirmations caps the address confirmation mails per user and day, see notification_mail.go.
 	mailConfirmations *rateLimiter
+	// unsubscribeByIP caps the requests to the unsubscribe link of mail copies per client address.
+	unsubscribeByIP *rateLimiter
 	// tokenLimit caps the requests of one API token, see api_tokens.go.
 	tokenLimit *rateLimiter
 	// resetByUser and resetByIP cap the "forgot password" requests, see password_reset.go.
@@ -231,6 +233,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		mailLimit:                 newRateLimiter(mailsPerUserPerHour, rateWindow),
 		signOutMails:              newRateLimiter(signOutMailsPerUserPerHour, rateWindow),
 		mailConfirmations:         newAccountRateLimiter(mailConfirmationsPerUserPerDay, mailConfirmationWindow),
+		unsubscribeByIP:           newRateLimiter(unsubscribesPerAddressPerHour, rateWindow),
 		tokenLimit:                newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
 		resetByUser:               newRateLimiter(resetMailsPerUserPerHour, rateWindow),
 		resetByIP:                 newRateLimiter(resetRequestsPerIPPerHour, rateWindow),
@@ -284,6 +287,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	s.workers.start("event listener", func() { s.hub.listen(ctx, pool) })
 	if !opts.NoWorkers {
 		s.workers.start("notification jobs", func() { runNotificationJobs(ctx, pool, s.metrics) })
+		s.workers.start("mail digests", func() { s.runMailDigests(ctx) })
 		s.startTrelloImportWorkers(ctx)
 		s.startLinkPreviewWorkers(ctx)
 		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })
@@ -350,6 +354,7 @@ func (s *Server) registerRoutes() {
 	s.registerNotificationRoutes()
 	s.registerPushRoutes()
 	s.registerNotificationMailRoutes()
+	s.registerNotificationMailLinkRoutes()
 	s.registerChatRoutes()
 	s.registerTrelloImportRoutes()
 	s.registerTrelloAccountRoutes()

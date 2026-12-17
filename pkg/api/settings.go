@@ -56,6 +56,9 @@ type serverSettings struct {
 	// PushExtraHosts are host suffixes, comma separated, of push services besides the known ones
 	// (Google, Mozilla, Apple, Microsoft); empty for none.
 	PushExtraHosts string `json:"push_extra_hosts"`
+	// NotificationMailEnabled turns the mail copies of notifications (the digests) on or off for
+	// everyone; they are sent only while mail is set up.
+	NotificationMailEnabled bool `json:"notification_mail_enabled"`
 	// VAPIDKeyID names the key of the push subscriptions, empty until the first browser asks for
 	// it. It is read only; the key itself never leaves the server.
 	VAPIDKeyID string `json:"vapid_key_id"`
@@ -184,6 +187,8 @@ type settingsPatch struct {
 	AuditRetentionDays    *int    `json:"audit_retention_days"`
 	PushEnabled           *bool   `json:"push_enabled"`
 	PushExtraHosts        *string `json:"push_extra_hosts"`
+
+	NotificationMailEnabled *bool `json:"notification_mail_enabled"`
 
 	AutomationActionsPerRule *int `json:"automation_actions_per_rule"`
 	AutomationRulesPerList   *int `json:"automation_rules_per_list"`

@@ -18,6 +18,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | empty | SMTP login; no username means no authentication |
 | `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
 | `SMTP_REPLY_TO` | empty | Reply-To address of outgoing mail; none is set while empty. An initial value, the stored setting wins |
+| `NOTIFICATION_MAIL_ENABLED` | empty (on) | Mail copies of notifications (the digests) on (`true` or empty) or off (`false`) until an instance admin stores a choice in the server settings. They are sent only while mail is set up. See [Mail copies of notifications](#mail-copies-of-notifications) |
 | `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
 | `TLS_SELF_SIGNED` (`--tls-self-signed`) | `false` | Lanes serves HTTPS itself with a self-signed certificate; see [Serving HTTPS yourself](#serving-https-yourself) |
 | `TLS_CERT`, `TLS_KEY` | empty | Serve HTTPS with this certificate chain and private key (PEM files) instead |
@@ -137,6 +138,32 @@ board names off a lock screen.
   "only when the Lanes tab is hidden" is on (Safari and every iPhone browser always show them).
 - **Ending access ends push.** Signing out everywhere, a password change or reset and the
   deactivation of an account delete the account's subscriptions.
+
+## Mail copies of notifications
+
+People who turn them on in their profile (Notifications) get their unread notifications by mail, in
+one digest, after a delay of 5, 10, 30 or 60 minutes (the default is 10). It needs mail to be set up
+(the `SMTP_*` settings above) and the digests switched on in the server settings
+(`notification_mail_enabled`, initially `NOTIFICATION_MAIL_ENABLED`); an operator with a small SMTP quota can turn the digests off there.
+
+- **Only to a confirmed address.** Registration does not verify the address, so turning copies on
+  first mails a link to the address of the account (at most 3 a day per person, besides the 50
+  mails an hour); only after the link was used do copies go there. The page the link opens needs
+  the person to be logged in. A changed address is not confirmed, which ends the copies.
+- **What is mailed.** Notifications that are unread when the digest leaves, newer than the
+  moment the copies were turned on and at most 7 days old, of the kinds the person chose
+  (mentions, added to something, due soon, card updates). Chat messages are never mailed, mentions
+  in chat are. Access is checked again for every entry; what a person lost access to is dropped.
+  At most 24 digests per person and day. Deactivated accounts and bots get nothing.
+- **Sender.** The sender address and name of the SMTP settings. There is no `Reply-To` unless you
+  set `smtp_reply_to` (`SMTP_REPLY_TO`) next to them. Every digest has `List-Unsubscribe`
+  headers (one click, RFC 8058) and a link in its footer; both only turn that person's copies off.
+- **Refused addresses.** When the mail server answers with a permanent error for the address (a 5xx
+  reply to `RCPT TO`) in 3 digests in a row, the first at least 24 hours before the third (a full
+  mailbox answers like that too), the copies of that person are turned off and their profile says why. Timeouts and temporary errors are retried and count for nothing. Bounces that
+  arrive later at the sender address are not read.
+- **The link key.** The links in the mails are signed with a key that the server makes the first
+  time and keeps in the database (`mail_link_key`); it is in your backups and no route returns it.
 
 ## Single sign-on (OIDC)
 

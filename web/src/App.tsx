@@ -14,6 +14,7 @@ import { AuditLogTab } from "./pages/AuditLogTab";
 import { BoardsTab } from "./pages/BoardsTab";
 import { ForcedPasswordChange } from "./pages/ForcedPasswordChange";
 import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordReset";
+import { UnsubscribePage } from "./pages/UnsubscribePage";
 import { GeneralTab } from "./pages/GeneralTab";
 import { HomePage } from "./pages/HomePage";
 import { ImportTrelloPage } from "./pages/ImportTrelloPage";
@@ -85,6 +86,7 @@ export function App() {
         <Route path="/register" element={<AuthPage mode="register" />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/unsubscribe" element={<UnsubscribePage />} />
         <Route element={<AppShell />}>
           <Route path="/b/:boardId" element={<BoardEntry />}>
             <Route path="c/:cardId" element={<CardEntry />} />

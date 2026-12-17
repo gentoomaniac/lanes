@@ -2,6 +2,7 @@ package templates
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/mail"
@@ -99,4 +100,44 @@ func NotificationMailConfirmation(site Site, name, link string) (mail.Message, e
 		Outro:  []string{"If this was not you, ignore this mail. Nothing is sent to this address until the link is used."},
 		Reason: "You got this mail because someone turned on mail copies of notifications for the Lanes account with this address.",
 	})
+}
+
+// DigestEntry is one notification of a digest: a sentence, where it leads, and the board or team
+// it belongs to, which groups the entries.
+type DigestEntry struct {
+	Group string
+	Text  string
+	URL   string
+}
+
+// NotificationDigest mails the notifications a person has not read yet. more counts those left
+// out of entries. openURL leads into the app, unsubscribeURL to the page that turns the copies off.
+func NotificationDigest(site Site, name string, entries []DigestEntry, more int, openURL, unsubscribeURL string) (mail.Message, error) {
+	subject := fmt.Sprintf("%d new notifications in Lanes", len(entries)+more)
+	if len(entries) == 1 && more == 0 {
+		subject = entries[0].Text
+	}
+	var sections []Section
+	for _, entry := range entries {
+		item := Item{Text: entry.Text, URL: entry.URL}
+		i := slices.IndexFunc(sections, func(section Section) bool { return section.Title == entry.Group })
+		if i < 0 {
+			sections = append(sections, Section{Title: entry.Group})
+			i = len(sections) - 1
+		}
+		sections[i].Items = append(sections[i].Items, item)
+	}
+	if more > 0 {
+		sections = append(sections, Section{Items: []Item{{Text: fmt.Sprintf("and %d more", more)}}})
+	}
+	msg, err := message(site, subject, Content{
+		Preheader:      "What happened while you were away.",
+		Heading:        "Your notifications",
+		Intro:          []string{"Hello " + name + ",", "This is what you have not read yet:"},
+		Sections:       sections,
+		Button:         &Button{Label: "Open Lanes", URL: openURL},
+		Reason:         "You get this because mail copies are on in your notification settings.",
+		UnsubscribeURL: unsubscribeURL,
+	})
+	return msg, err
 }
