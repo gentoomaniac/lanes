@@ -16,7 +16,8 @@ const (
 	activityBoardMemberAdded         activityKind = "board_member_added"
 	activityBoardSlugChanged         activityKind = "board_slug_changed"
 	activityBoardThemeChanged        activityKind = "board_theme_changed"
-	activityBoardTransferred         activityKind = "board_transferred" // the owner handed the board over
+	activityBoardTransferred         activityKind = "board_transferred"     // the owner handed the board over
+	activityCardAddedFromInbox       activityKind = "card_added_from_inbox" // a card was moved out of its owner's inbox into this board
 	activityCardArchived             activityKind = "card_archived"
 	activityCardCreated              activityKind = "card_created"
 	activityCardDescriptionChanged   activityKind = "card_description_changed"

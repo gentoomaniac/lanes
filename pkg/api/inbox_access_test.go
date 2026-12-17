@@ -86,7 +86,7 @@ func (e *env) exec(query string, args ...any) {
 // door functions of door_internal_test.go.
 var doorRoutes = map[string]bool{
 	"GET /api/cards/{id}": true, "PATCH /api/cards/{id}": true, "DELETE /api/cards/{id}": true,
-	"POST /api/cards/{id}/move":     true,
+	"POST /api/cards/{id}/move": true, "POST /api/inbox/cards/{id}/move": true,
 	"GET /api/cards/{id}/comments":  true,
 	"POST /api/cards/{id}/comments": true,
 	"PATCH /api/comments/{id}":      true, "DELETE /api/comments/{id}": true,

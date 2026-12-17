@@ -21,6 +21,8 @@ export function describe(entry: NotificationEntry): Description {
       return say(entry.reason === "mention" ? "mentioned you in a comment on" : "commented on", card);
     case "card_created":
       return say("added the card", card);
+    case "card_added_from_inbox":
+      return say("added from their inbox", card);
     case "list_created":
       return say("added the list", quoted(entry.data.title) || "a list");
     case "card_moved":

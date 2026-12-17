@@ -35,7 +35,7 @@ type activityEntry struct {
 var watcherKinds = map[activityKind]bool{
 	activityCardCreated: true, activityListCreated: true, activityCommentAdded: true, activityCardMoved: true,
 	activityCardDueChanged: true, activityCardDescriptionChanged: true, activityChecklistItemDone: true,
-	activityAttachmentAdded: true, activityCardArchived: true, activityCardRestored: true,
+	activityAttachmentAdded: true, activityCardArchived: true, activityCardRestored: true, activityCardAddedFromInbox: true,
 }
 
 // changeKindsSQL lists the kinds that are only a change someone made (a SQL list of literals):

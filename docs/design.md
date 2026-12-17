@@ -231,6 +231,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET/DELETE /api/background-photos/{id}` | download / delete (library managers; 409 while a board uses it) |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
 | `GET /api/inbox?archived=` | my personal inbox, see "Personal inbox": `{board_id, list_id, cards, archived_count}`, the open cards newest first (the archived ones with `archived=true`); `board_id` and `list_id` are null until the first add, and a read makes nothing. People only (`403` for a bot) |
+| `POST /api/inbox/cards/{id}/move` | `{list_id, placement?: top\|bottom}` moves a card out of my inbox into a list of a board where I am an editor or owner: the only way a card changes boards; it keeps its text, checklists, comments, files and history and takes the board's next number; `200` with the card; `409` for an archived card; see "Moving a card out of the inbox" |
 | `POST /api/inbox/cards` | `{title, description?, placement?: top\|bottom}` adds a card to my inbox, which it makes on first use; `201` with the card as `POST /api/lists/{id}/cards`; people only, write scope |
 | `GET /api/refs/{ref}?board_id=` | resolves `LT` or `LT-42` (or a bare `42` with `board_id`) to board and card, members only; see "Card numbers and board slugs" |
 | `GET /api/boards/{id}/archived?kind=&q=&limit=&before=` | archived lists and cards, or one page of a kind, see below |
@@ -4262,9 +4263,11 @@ room. Critical path (Sol review): slug lookups, reference resolution and the acc
 - `cards.number NOT NULL` (no default, so a new insert path that forgets it fails in tests) with
   `UNIQUE (board_id, number)`, and `boards.next_card_number`. Numbers come from the counter, never
   `max(number) + 1` on an existing board, so a hard-deleted card's number is never reused.
-  Archiving and moving between lists keep the number; cards do not move between boards.
+  Archiving and moving between lists keep the number; cards do not move between boards, but out of
+  a personal inbox (see "Personal inbox"), which takes the next number of the board.
 - Insert paths: card create (`cards.go`, inside the board transaction, so under the board lock)
-  and a card from a template card (`templates.go`, same transaction) take the next number. Bulk
+  and a card from a template card (`templates.go`, same transaction) take the next number, and
+  so do a card added to an inbox and a card moved out of it (`inbox.go`, `inbox_move.go`). Bulk
   paths only ever fill a board created in the same transaction, so they number directly and set
   the counter to max + 1: a board copy or a board from a template with
   `row_number() OVER (ORDER BY l.position, c.position, c.id)` (lists first, so numbers run list
@@ -5015,8 +5018,8 @@ disconnect cleans the rows.
 
 Decided by the user on LT-23 (2026-12-17); this is the plan, built in seven commits. Built so far:
 migration 51 (the data model, the closed access function and the door function in SQL), the
-door in Go, and capture (`GET /api/inbox`, `POST /api/inbox/cards`, `ensureInbox`). The decisions
-are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
+door in Go, capture (`GET /api/inbox`, `POST /api/inbox/cards`, `ensureInbox`) and the move out
+(`POST /api/inbox/cards/{id}/move`). The decisions are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
 the user sees, with no members, that cannot be a board shared by mistake; **(3)** capture by a
 quick-add field on the page and by an MCP tool `add_to_inbox` with its API route, no mail capture;
 **(4)** "Move to board…": the user picks a board and a list where they are editor; the card keeps
@@ -5285,7 +5288,18 @@ its one exception.
 - **References.** `#card:<id>` tokens in the card's text stay as written and show as hidden cards
   to those who may not read the target, as always.
 - **An archived card cannot be moved**: `409` "unarchive it first" (default; the target's
-  count of open cards and the arrival rules are about open cards).
+  count of open cards and the arrival rules are about open cards). The check runs in the locked
+  transaction next to `requireSameIDs`, so a card that was archived while the request waited
+  gets the `409` as well.
+- **Built as** `moveInboxCard` (inbox_move.go): the door for the card, then a check that the
+  card is on an inbox (the door also opens cards of boards where the caller is an editor, and
+  this route is for the inbox: `404` otherwise), then `requireTargetList`, the one closed
+  `requireRoleFor` of the route. `placement` defaults to the bottom, as in an automation. The
+  answer is the card as it is on the board (`200`, the card detail), after the list's automation
+  ran. The plan makes the lists' board known by a read without a lock and
+  `requireSameIDs` on the list; a card that is no longer in the inbox is `404` in the locked
+  transaction (not a stale plan), which is what a second move of one card gets. The
+  automation's events (`card.updated`) may reach the board's stream before `card.created`.
 - **Moving into the inbox** has no route.
 
 ### Account lifecycle

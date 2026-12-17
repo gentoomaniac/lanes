@@ -26,6 +26,8 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
       const added = view ? `added ${card} to ${listTitle(data.list_id)}` : `added ${card}`;
       return data.template_id ? `${added} from a template` : added;
     }
+    case "card_added_from_inbox":
+      return view ? `added ${card} to ${listTitle(data.list_id)} from their inbox` : `added ${card} from their inbox`;
     case "board_created_from_template":
       return "created this board from a template";
     case "card_moved":
