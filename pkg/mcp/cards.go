@@ -266,11 +266,13 @@ func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
 	if err != nil {
 		return getCardOut{}, err
 	}
-	view, err := c.board(ctx, card.BoardID)
-	if err != nil {
-		return getCardOut{}, err
+	out := getCardOut{
+		ID: card.ID, Ref: card.Ref, Title: card.Title, BoardID: card.BoardID, ListID: card.ListID, Archived: card.Archived,
+		Description: card.Description, DueComplete: card.DueComplete, CommentsTotal: card.CommentCount,
 	}
-	var links []struct {
+	// An inbox card has no board to read and its links are closed: the board view and the links
+	// are left out. It is told by the board kind of the card, not by what it lacks.
+	type cardLink struct {
 		Name  string `json:"name"`
 		Other struct {
 			Hidden     bool   `json:"hidden"`
@@ -280,14 +282,18 @@ func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
 			ListTitle  string `json:"list_title"`
 		} `json:"other"`
 	}
-	if err := c.get(ctx, "/api/cards/"+card.ID+"/links", nil, &links); err != nil {
-		return getCardOut{}, err
-	}
-
-	out := getCardOut{
-		ID: card.ID, Ref: card.Ref, Title: card.Title, Board: view.Board.Title, BoardID: card.BoardID,
-		List: view.listTitle(card.ListID), ListID: card.ListID, Archived: card.Archived,
-		Description: card.Description, DueComplete: card.DueComplete, CommentsTotal: card.CommentCount,
+	var links []cardLink
+	if card.BoardKind == boardKindInbox {
+		out.Board = "Inbox"
+	} else {
+		view, err := c.board(ctx, card.BoardID)
+		if err != nil {
+			return getCardOut{}, err
+		}
+		if err := c.get(ctx, "/api/cards/"+card.ID+"/links", nil, &links); err != nil {
+			return getCardOut{}, err
+		}
+		out.Board, out.List = view.Board.Title, view.listTitle(card.ListID)
 	}
 	if card.DueAt != nil {
 		out.Due = *card.DueAt
@@ -494,6 +500,9 @@ func updateCard(ctx context.Context, c *Client, in updateCardIn) (updateCardOut,
 
 	var addLabels, removeLabels, addMembers, removeMembers []string
 	if len(in.AddLabels)+len(in.RemoveLabels)+len(in.AddMembers)+len(in.RemoveMembers) > 0 {
+		if card.BoardKind == boardKindInbox {
+			return updateCardOut{}, errInboxCard
+		}
 		view, err := c.board(ctx, card.BoardID)
 		if err != nil {
 			return updateCardOut{}, err
@@ -541,6 +550,9 @@ func moveCard(ctx context.Context, c *Client, in moveCardIn) (moveCardOut, error
 	card, err := c.card(ctx, in.CardID)
 	if err != nil {
 		return moveCardOut{}, err
+	}
+	if card.BoardKind == boardKindInbox {
+		return moveCardOut{}, errInboxCard
 	}
 	view, err := c.board(ctx, card.BoardID)
 	if err != nil {

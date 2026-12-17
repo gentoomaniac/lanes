@@ -105,10 +105,13 @@ type apiReaction struct {
 
 type apiCardDetail struct {
 	apiCardSummary
-	Reactions   []apiReaction `json:"reactions"`
-	BoardID     string        `json:"board_id"`
-	Description string        `json:"description"`
-	Labels      []apiLabel    `json:"labels"`
+	Reactions []apiReaction `json:"reactions"`
+	BoardID   string        `json:"board_id"`
+	// BoardKind is "inbox" for a card of the caller's personal inbox, which has no board view
+	// and no links to read.
+	BoardKind   string     `json:"board_kind"`
+	Description string     `json:"description"`
+	Labels      []apiLabel `json:"labels"`
 	Members     []struct {
 		UserID string `json:"user_id"`
 		Name   string `json:"name"`
@@ -130,6 +133,9 @@ type apiCardDetail struct {
 		SizeBytes   int64  `json:"size_bytes"`
 	} `json:"attachments"`
 }
+
+// boardKindInbox is the board_kind of a card of the caller's personal inbox.
+const boardKindInbox = "inbox"
 
 func (c *Client) board(ctx context.Context, id string) (*apiBoardView, error) {
 	var view apiBoardView

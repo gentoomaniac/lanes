@@ -88,19 +88,29 @@ func (s *Server) registerInboxRoutes() {
 // order; the open cards are limited by the budget of open cards already.
 const maxArchivedInboxCards = 200
 
+// inboxExcerptChars is how much of a description the inbox listing carries: the page and the
+// tool show the first line, which the card summary does not have.
+const inboxExcerptChars = 200
+
+// inboxCard is a card of the inbox listing.
+type inboxCard struct {
+	cardSummary
+	DescriptionExcerpt string `json:"description_excerpt" doc:"The first characters of the description, Markdown as written."`
+}
+
 // inboxView is what GET /api/inbox answers.
 type inboxView struct {
 	BoardID *string `json:"board_id" doc:"The inbox board, which the event stream of the page follows; null until the first card was added."`
 	ListID  *string `json:"list_id" doc:"The inbox's one list; null until the first card was added."`
 	// Cards are the open cards, newest first, or the archived ones with archived=true.
-	Cards         []cardSummary `json:"cards"`
-	ArchivedCount int           `json:"archived_count"`
+	Cards         []inboxCard `json:"cards"`
+	ArchivedCount int         `json:"archived_count"`
 }
 
 // getInbox lists the cards of the caller's inbox. An account that never used it gets an empty
 // answer and nothing is made.
 func (s *Server) getInbox(w http.ResponseWriter, r *http.Request, me *user) error {
-	view := inboxView{Cards: []cardSummary{}}
+	view := inboxView{Cards: []inboxCard{}}
 	boardID, listID, err := findInbox(r.Context(), s.db, me.ID)
 	if err != nil {
 		return err
@@ -114,11 +124,31 @@ func (s *Server) getInbox(w http.ResponseWriter, r *http.Request, me *user) erro
 	}
 	view.BoardID, view.ListID = &boardID, &listID
 	isArchivedList := r.URL.Query().Get("archived") == "true"
-	if view.Cards, err = queryCards(r.Context(), s.db, `c.board_id = $1 AND c.archived = $2`, boardID, isArchivedList); err != nil {
+	summaries, err := queryCards(r.Context(), s.db, `c.board_id = $1 AND c.archived = $2`, boardID, isArchivedList)
+	if err != nil {
 		return err
 	}
-	if isArchivedList && len(view.Cards) > maxArchivedInboxCards {
-		view.Cards = view.Cards[:maxArchivedInboxCards]
+	if isArchivedList && len(summaries) > maxArchivedInboxCards {
+		summaries = summaries[:maxArchivedInboxCards]
+	}
+	rows, err := s.db.Query(r.Context(),
+		`SELECT id::text, left(description, $3) FROM cards WHERE board_id = $1 AND archived = $2`, boardID, isArchivedList, inboxExcerptChars)
+	if err != nil {
+		return err
+	}
+	excerpts := map[string]string{}
+	for rows.Next() {
+		var cardID, excerpt string
+		if err := rows.Scan(&cardID, &excerpt); err != nil {
+			return err
+		}
+		excerpts[cardID] = excerpt
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, summary := range summaries {
+		view.Cards = append(view.Cards, inboxCard{cardSummary: summary, DescriptionExcerpt: excerpts[summary.ID]})
 	}
 	err = s.db.QueryRow(r.Context(), `SELECT count(*) FROM cards WHERE board_id = $1 AND archived`, boardID).Scan(&view.ArchivedCount)
 	if err != nil {
