@@ -454,6 +454,18 @@ knows nothing about it.
   dragged. Cards can still be created; a new card that does not match is hidden.
   The table and calendar views (see "Board views") show the same filtered cards, and `?view=` stays
   in the query when the filter changes.
+- **Drag to the edge on a phone.** `@hello-pangea/dnd` follows only the closest scroll container of
+  a list, and it scrolls only that one at the edge. With scrolling lists (desktop) a card cannot
+  push the board sideways, and a board that scrolled under it would leave the library with stale
+  list positions. So on phones (up to 600 px) the board is the one scroll container, in both
+  directions (`.board-canvas` overflow auto, lists as tall as their cards, `.list-cards` without its
+  own scroll); the library then scrolls it to the left, right, top and bottom edge itself and
+  tracks it. Scroll snapping is off while a drag runs (`.board-canvas.dragging`), as it would pull
+  the board back to a list edge. The e2e step `drag-edge-scroll` drags a card with a touch long
+  press to a list that is off screen. The cost: a long list on a phone scrolls the whole board, so its
+  header and "Add a card" scroll away with it. Screens wider than 600 px (landscape phones, tablets)
+  keep the desktop behaviour. Desktop is unchanged: a list wider than the window is rare
+  there and the lists keep their own scroll.
 - **Shortcuts** (`useShortcut`): `/` focuses the search box, `f` opens the filter panel, `Esc`
   closes the panel, the search dropdown or a dialog. They do not fire while typing in an input,
   textarea or select, with modifier keys, or while a dialog is open.

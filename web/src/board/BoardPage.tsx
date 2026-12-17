@@ -127,6 +127,7 @@ export function BoardPage() {
     return () => void listeners.current.delete(listener);
   }, []);
   const isDragging = useRef(false);
+  const [isDragActive, setIsDragActive] = useState(false);
   const isRefetchQueued = useRef(false);
   const refetchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -231,6 +232,7 @@ export function BoardPage() {
 
   /** Optimistic move: apply locally, tell the server, refetch if it renumbered or failed. */
   const handleDragEnd = async ({ type, draggableId, source, destination }: DropResult) => {
+    setIsDragActive(false);
     try {
       if (!destination || (destination.droppableId === source.droppableId && destination.index === source.index)) return;
       if (type === "LIST") {
@@ -280,10 +282,16 @@ export function BoardPage() {
                   </p>
                 )}
                 {viewKind === "board" ? (
-                  <DragDropContext onDragStart={() => (isDragging.current = true)} onDragEnd={(result) => void handleDragEnd(result)}>
+                  <DragDropContext
+                    onDragStart={() => {
+                      isDragging.current = true;
+                      setIsDragActive(true);
+                    }}
+                    onDragEnd={(result) => void handleDragEnd(result)}
+                  >
                     <Droppable droppableId="board" type="LIST" direction="horizontal">
                       {(provided) => (
-                        <div ref={provided.innerRef} {...provided.droppableProps} className="board-canvas">
+                        <div ref={provided.innerRef} {...provided.droppableProps} className={`board-canvas ${isDragActive ? "dragging" : ""}`}>
                           {sortedLists(view.lists).map((list, index) => (
                             <ListColumn key={list.id} list={list} index={index} templateCards={templateCards} />
                           ))}

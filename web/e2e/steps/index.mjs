@@ -28,6 +28,7 @@ export const steps = [
   cards.board,
   cards.listsAndCards,
   cards.dragCard,
+  cards.dragEdgeScroll,
   cards.cardDetail,
   cards.cardEdit,
   cards.checklistComment,

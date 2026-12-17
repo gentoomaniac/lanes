@@ -551,8 +551,29 @@
     scroll-snap-type: x proximity;
   }
 
+  /* Snapping would pull the board back to a list edge while the drag library scrolls it. */
+  .board-canvas.dragging {
+    scroll-snap-type: none;
+  }
+
   .list-slot {
     scroll-snap-align: start;
+  }
+
+  /* The board is the one scroll container, in both directions. The drag library follows only the
+     closest scroll container of a list, so with scrolling lists it would not notice the board
+     scrolling sideways under a dragged card and would drop it into the wrong list. As the one
+     container the board is also what it scrolls when a card is dragged to an edge. */
+  .board-canvas {
+    overflow: auto;
+  }
+
+  .list-slot {
+    max-height: none;
+  }
+
+  .list-cards {
+    overflow: visible;
   }
 }
 
