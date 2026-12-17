@@ -103,12 +103,8 @@ export const cardNumbers = defineStep(
 
     // Renaming the slug keeps the old one as an alias.
     await page.goto(`${baseUrl}/b/${board.id}/settings/owner`);
-    await page.waitForSelector('input[aria-label="Short name"]');
-    await page.focus('input[aria-label="Short name"]');
-    await page.keyboard.down("Control");
-    await page.keyboard.press("a");
-    await page.keyboard.up("Control");
-    await page.type('input[aria-label="Short name"]', "tasks");
+    // A locator acts on the current input; the page renders again once the settings are loaded.
+    await page.locator('input[aria-label="Short name"]').fill("tasks");
     await clickText(".settings-section .row .button", "Rename");
     await page.waitForFunction((slug) => [...document.querySelectorAll(".settings-section code")].some((code) => code.textContent === slug), {}, slug);
     await shot("numbers-slug-light");
