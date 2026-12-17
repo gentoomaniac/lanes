@@ -14,3 +14,9 @@ export function withArrived<T extends { id: string }>(page: T[], current: T[], a
   }
   return [...page, ...missing.values()];
 }
+
+/** The page with each of the messages put in place of the one with its id; those it lacks are not added. */
+export function withReplaced<T extends { id: string }>(page: T[], replacements: T[]): T[] {
+  const replacementById = new Map(replacements.map((item) => [item.id, item]));
+  return page.map((item) => replacementById.get(item.id) ?? item);
+}

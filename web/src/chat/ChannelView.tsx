@@ -20,7 +20,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
   const beginMessageRequest = useMemo(newestRequestPerKeyGuard, [channel.id]);
   // A history page that was requested before a message was fetched on its own would replace
   // that message with older data.
-  const { messages, hasMore, error, refresh, loadOlder, update, append, markRequest: markHistoryRequest } = useMessageHistory(
+  const { messages, hasMore, error, refresh, loadOlder, update, replace, append, markRequest: markHistoryRequest } = useMessageHistory(
     `/chat/channels/${channel.id}/messages`,
     beginMessageRequest.since,
   );
@@ -46,7 +46,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
       const isNewTopLevel = event.type === "message.created" && !event.parent_id;
       const isNewest = beginMessageRequest(shownId);
       api.get<ChatMessage>(`/chat/messages/${shownId}`).then(
-        (message) => isNewest() && (isNewTopLevel ? append(message) : update((current) => replaceMessage(current, message))),
+        (message) => isNewest() && (isNewTopLevel ? append(message) : replace(message)),
         () => {},
       );
     }

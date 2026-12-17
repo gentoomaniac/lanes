@@ -2017,7 +2017,10 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
   `ChannelView` adds it with the hook's `append`, which notes it for every fetch in flight, and
   the page that lands is followed by the messages that arrived after its fetch began and that it
   lacks, in arrival order (`withArrived`; message ids are not ordered, so ids cannot tell them
-  from messages the page legitimately dropped). `ThreadView` needs none of this: every reply
+  from messages the page legitimately dropped). A message fetched on its own (an edit, a deletion, a new reply count) after the page
+  was requested is put in the page again, also before the first page is there, since the page
+  may predate it (`replace`, `withReplaced`); one fetched before stays as the page has it, as
+  does the answer to the user's own edit, which the event that follows heals. `ThreadView` needs none of this: every reply
   event and its own send refetch the whole thread, which outdates the fetch in flight, and the
   newer fetch starts after the reply exists. `MessageItem` has
   reply, edit and delete (own messages), `MessageScroller` adds the day separators.

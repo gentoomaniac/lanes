@@ -4,7 +4,7 @@ import { newestRequestGuard } from "../newestRequest";
 import { withNewestPage, withOlderPage, type BackwardPages } from "../olderKept";
 import { keepChanged } from "./keepChanged";
 import type { ChatMessage, MessagePage } from "./types";
-import { withArrived } from "./withArrived";
+import { withArrived, withReplaced } from "./withArrived";
 
 /**
  * The messages of a channel or the replies of a thread, newest at the end, as read from `path`
@@ -32,6 +32,8 @@ export function useMessageHistory(path: string, watchMessages?: () => (id: strin
   // Nothing is kept while no fetch is in flight, which is what keeps the indexes fetches take
   // into the array valid.
   const arrivals = useRef<ChatMessage[]>([]);
+  // The messages fetched on their own and put in with `replace` in the same window.
+  const replacements = useRef<ChatMessage[]>([]);
   const fetchesInFlight = useRef(0);
 
   const watchMessagesRef = useRef(watchMessages);
@@ -41,21 +43,28 @@ export function useMessageHistory(path: string, watchMessages?: () => (id: strin
     const isNewest = beginRequest();
     const isMessageChanged = watchMessagesRef.current?.() ?? (() => false);
     const arrivalsBefore = arrivals.current.length;
+    const replacementsBefore = replacements.current.length;
     fetchesInFlight.current++;
     try {
       const page = await api.get<MessagePage>(path);
       if (!isNewest()) return;
       setError("");
       const arrived = arrivals.current.slice(arrivalsBefore);
+      const replaced = replacements.current.slice(replacementsBefore);
       setHistory((current) => {
         const kept = keepChanged(page.messages, current?.items ?? [], isMessageChanged);
-        const newest = { items: withArrived(kept, current?.items ?? [], arrived), hasOlder: page.has_more };
+        // Only a message fetched after the page began is newer than it (also while there is no list to keep it from).
+        const items = withReplaced(withArrived(kept, current?.items ?? [], arrived), replaced.filter((message) => isMessageChanged(message.id)));
+        const newest = { items, hasOlder: page.has_more };
         return isResync ? newest : withNewestPage(current, newest);
       });
     } catch (problem) {
       if (isNewest()) setError(errorMessage(problem));
     } finally {
-      if (--fetchesInFlight.current === 0) arrivals.current = [];
+      if (--fetchesInFlight.current === 0) {
+        arrivals.current = [];
+        replacements.current = [];
+      }
     }
   }, [path, beginRequest]);
 
@@ -77,15 +86,17 @@ export function useMessageHistory(path: string, watchMessages?: () => (id: strin
   const update = (change: (messages: ChatMessage[]) => ChatMessage[]) =>
     setHistory((current) => current && { ...current, items: change(current.items) });
 
+  /** Puts in a message that was fetched on its own, where the list has it. */
+  const replace = (message: ChatMessage) => {
+    if (fetchesInFlight.current > 0) replacements.current.push(message);
+    update((current) => withReplaced(current, [message]));
+  };
+
   /** Adds a new message at the end, or replaces it if the list has it already. */
   const append = (message: ChatMessage) => {
     if (fetchesInFlight.current > 0) arrivals.current.push(message);
-    update((current) =>
-      current.some((existing) => existing.id === message.id)
-        ? current.map((existing) => (existing.id === message.id ? message : existing))
-        : [...current, message],
-    );
+    update((current) => (current.some((existing) => existing.id === message.id) ? withReplaced(current, [message]) : [...current, message]));
   };
 
-  return { messages: history?.items ?? null, hasMore: history?.hasOlder ?? false, error, refresh, loadOlder, update, append, markRequest: beginRequest.mark };
+  return { messages: history?.items ?? null, hasMore: history?.hasOlder ?? false, error, refresh, loadOlder, update, replace, append, markRequest: beginRequest.mark };
 }
