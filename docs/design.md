@@ -3939,9 +3939,9 @@ scheduled rules** ("leave out everything else", at the top of this section): the
 the only rules with a card-adding trigger, and the clean-up described here is the one thing that runs
 without a request. The questions were put to the user on the board; the answers below are the defaults
 taken and may still change (see "Open questions" at the end of this subsection). Every claim about code
-names the file. **Built so far (commits 1 to 4 of the commit plan at the end): the entry time of a card in
-its list (migration 00052), the storage and routes of the clean-up (migration 00053, the template copy),
-the sweep and the interface. MCP is still planned.**
+names the file. **Built in the five commits of the commit plan at the end: the entry time of a card in its
+list (migration 00052), the storage and routes of the clean-up (migration 00053, the template copy), the
+sweep, the interface and MCP.**
 The text describes the code as it is; where the code differs from the plan it says "as built".
 
 **What the user gets.**
@@ -4263,7 +4263,7 @@ rests on a stale number. A hint says that cards restored before the feature was 
   it. It does not age a card: the hourly sweep would have to be started by an e2e-only HTTP route (the
   first one there would be), and the Go tests cover the sweep with SQL time travel.
 
-**7. MCP** (`pkg/mcp`). `get_board` shows `cleanup_after_days` on a list that has a clean-up, next to
+**7. MCP** (built; `pkg/mcp`). `get_board` shows `cleanup_after_days` on a list that has a clean-up, next to
 `has_automation` and omitted when there is none, so an agent knows that cards left in that list are
 archived (`boardListOut` and `apiList` in `pkg/mcp/boards.go` and `apitypes.go`). **No tool saves or
 deletes a clean-up**, for the reason arrival rules have none ("How it works", 7): standing behaviour that

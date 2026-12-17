@@ -55,6 +55,8 @@ type apiList struct {
 	IsDone   bool   `json:"is_done"`
 	// HasAutomation: a card added to the list triggers a stored rule, see "List automation" in docs/design.md.
 	HasAutomation bool `json:"has_automation"`
+	// CleanupDays: cards that have been in the list for more than this many days are archived; nil: no clean-up.
+	CleanupDays *int `json:"cleanup_days"`
 }
 
 type apiCardSummary struct {
