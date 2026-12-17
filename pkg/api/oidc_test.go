@@ -15,8 +15,11 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
 )
@@ -35,6 +38,14 @@ type fakeIdP struct {
 	// beforeToken, when set, runs when the token endpoint is called, before it answers: a test
 	// holds the callback there while it changes the settings.
 	beforeToken func()
+
+	// endSessionEndpoint and backchannelLogoutSupported are what discovery says about logout;
+	// a test sets them before the first request that reads the discovery document. An empty
+	// endSessionEndpoint leaves the field out, as providers without logout support do.
+	endSessionEndpoint         string
+	backchannelLogoutSupported bool
+	// jwksFetches counts the requests of the key endpoint.
+	jwksFetches atomic.Int64
 
 	mu    sync.Mutex
 	codes map[string]fakeCode
@@ -59,7 +70,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	idp.server = httptest.NewServer(mux)
 	t.Cleanup(idp.server.Close)
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		document := map[string]any{
 			"issuer":                                idp.server.URL,
 			"authorization_endpoint":                idp.server.URL + "/authorize",
 			"token_endpoint":                        idp.server.URL + "/token",
@@ -67,9 +78,17 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 			"id_token_signing_alg_values_supported": []string{"RS256"},
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
-		})
+		}
+		if idp.endSessionEndpoint != "" {
+			document["end_session_endpoint"] = idp.endSessionEndpoint
+		}
+		if idp.backchannelLogoutSupported {
+			document["backchannel_logout_supported"] = true
+		}
+		_ = json.NewEncoder(w).Encode(document)
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
+		idp.jwksFetches.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]any{
 			"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "test",
 			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
@@ -122,6 +141,30 @@ func (idp *fakeIdP) token(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "unused", "token_type": "Bearer", "id_token": signToken(signer, claims)})
+}
+
+// backchannelLogoutEvent is the member of a logout token's events claim that names its kind.
+const backchannelLogoutEvent = "http://schemas.openid.net/event/backchannel-logout"
+
+// logoutToken signs a valid back-channel logout token for the provider's client; claims override
+// or, as nil, remove its claims, and key signs it instead of the provider's key.
+func (idp *fakeIdP) logoutToken(claims map[string]any, key *rsa.PrivateKey) string {
+	jti := make([]byte, 16)
+	_, _ = rand.Read(jti)
+	token := map[string]any{
+		"iss": idp.server.URL, "aud": fakeClientID, "sub": "subject-1",
+		"iat": time.Now().Unix(), "exp": time.Now().Add(2 * time.Minute).Unix(),
+		"jti":    base64.RawURLEncoding.EncodeToString(jti),
+		"events": map[string]any{backchannelLogoutEvent: map[string]any{}},
+	}
+	for name, value := range claims {
+		if value == nil {
+			delete(token, name)
+		} else {
+			token[name] = value
+		}
+	}
+	return signToken(cmp.Or(key, idp.key), token)
 }
 
 func signToken(key *rsa.PrivateKey, claims map[string]any) string {
@@ -978,5 +1021,36 @@ func TestOIDCLoginsAreCounted(t *testing.T) {
 		if !strings.Contains(body, series) {
 			t.Errorf("no %q in the exposition", series)
 		}
+	}
+}
+
+// TestFakeIdPServesLogoutSupport keeps the fake honest for the logout tests: its discovery says
+// what the test set, its logout token passes go-oidc's check and the key endpoint is counted.
+func TestFakeIdPServesLogoutSupport(t *testing.T) {
+	t.Parallel()
+	idp := newFakeIdP(t)
+	idp.endSessionEndpoint = idp.server.URL + "/logout"
+	idp.backchannelLogoutSupported = true
+	provider, err := oidc.NewProvider(t.Context(), idp.server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var discovered struct {
+		EndSession           string `json:"end_session_endpoint"`
+		BackchannelSupported bool   `json:"backchannel_logout_supported"`
+	}
+	if err := provider.Claims(&discovered); err != nil || discovered.EndSession != idp.endSessionEndpoint || !discovered.BackchannelSupported {
+		t.Fatalf("discovery says %+v (%v)", discovered, err)
+	}
+
+	verifier := provider.Verifier(&oidc.Config{ClientID: fakeClientID})
+	if _, err := verifier.VerifyLogout(t.Context(), idp.logoutToken(map[string]any{"sid": "session-1"}, nil)); err != nil {
+		t.Fatalf("the logout token is refused: %v", err)
+	}
+	if idp.jwksFetches.Load() != 1 {
+		t.Fatalf("keys fetched %d times, want 1", idp.jwksFetches.Load())
+	}
+	if _, err := verifier.VerifyLogout(t.Context(), idp.logoutToken(map[string]any{"events": nil}, nil)); err == nil {
+		t.Fatal("a logout token without events is accepted")
 	}
 }
