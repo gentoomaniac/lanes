@@ -485,3 +485,5 @@
 111. **Chat messages during a history load** (2026-12-17, review finding). Messages that arrive while a history page loads (events or your own send) are kept after the page; messages refetched after the page began replace its copy, also during the first load. e2e step `chat-history-race`.
 
 112. **lanes-web version in the settings** (2026-12-17, user request). The web image carries its version and commit; General and Overview show server and web app builds and warn when they differ.
+
+113. **List clean-up after N days** (2026-12-17, LT-107). Archives cards that have been in a list for N days; hourly sweep as the setter, no watcher notices, confirm before archiving at once. Migrations 00052, 00053.
