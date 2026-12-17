@@ -32,8 +32,8 @@ var operationDocs = map[string]operationDoc{
 		ID: "getBoardAccess", Desc: "Tell which of the given boards the user can still open. The app uses it to delete saved copies of boards it lost access to.",
 		Query: []queryParam{{"boards", "string", "Comma-separated board ids, at most 200."}}, Response: boardAccessResponse{},
 	},
-	"GET /api/me/notification-settings":   {ID: "getNotificationSettings", Desc: "Get which things the user watches automatically and which events their browser shows as desktop notifications.", Response: notificationSettings{}},
-	"PATCH /api/me/notification-settings": {ID: "updateNotificationSettings", Desc: "Change the watching and desktop notification switches; absent fields stay as they are.", Body: patchNotificationSettingsRequest{}, Response: notificationSettings{}},
+	"GET /api/me/notification-settings":   {ID: "getNotificationSettings", Desc: "Get which things the user watches automatically, which events their browser shows as desktop notifications and the mail copy switches (mail_confirmed is read only).", Response: notificationSettings{}},
+	"PATCH /api/me/notification-settings": {ID: "updateNotificationSettings", Desc: "Change the watching, desktop notification and mail copy switches; absent fields stay as they are. Turning mail copies on or changing the other mail_ fields needs the login session (403 with an API token); a token may turn copies off. Turning copies on while the address is not confirmed changes nothing, mails a confirmation link and answers 409 with confirmation_sent.", Body: patchNotificationSettingsRequest{}, Response: notificationSettings{}},
 
 	// API tokens
 	"POST /api/me/sign-out-everywhere": {ID: "signOutEverywhere", Desc: "Breach button: end every session of the user (this one too), their API tokens, the tokens of their personal bots and the invite links they made; unlink_providers also unlinks Google, GitHub and single sign-on logins (409 without a password). Needs a confirmed password (403 password_required, see confirmPassword). Mails the user while email is on. Not available with an API token.", Body: signOutEverywhereRequest{}, Status: http.StatusNoContent},

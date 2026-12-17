@@ -33,6 +33,9 @@ func WritePreviews(dir string, site Site) error {
 		{"invite-team", func() (mail.Message, error) {
 			return Invite(site, "Grace Hopper", "Platform", site.URL+"/register?invite=sample", expiresAt)
 		}},
+		{"notification-mail-confirmation", func() (mail.Message, error) {
+			return NotificationMailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample")
+		}},
 		{"test", func() (mail.Message, error) { return Test(site) }},
 	}
 

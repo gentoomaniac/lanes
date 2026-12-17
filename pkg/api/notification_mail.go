@@ -1,0 +1,179 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/rs/zerolog/log"
+
+	"github.com/gentoomaniac/lanes/pkg/mail/templates"
+)
+
+// Mail copies of notifications, see "Web Push and mail copies" in docs/design.md. This file holds
+// the address confirmation and the user's switches; the digests are in mail_digests.go.
+
+const (
+	mailConfirmationTTL = 24 * time.Hour
+	// mailConfirmationsPerUserPerDay is on top of mailsPerUserPerHour, so that the switch cannot
+	// be used to mail an address over and over.
+	mailConfirmationsPerUserPerDay = 3
+	mailConfirmationWindow         = 24 * time.Hour
+)
+
+// mailConfirmedSQL is true while the address that a link confirmed is still the account's.
+const mailConfirmedSQL = `coalesce(notification_mail_confirmed_email = email, false) AS mail_confirmed`
+
+// mailDigestMinuteChoices are the delays a user may pick between a notification and its mail.
+var mailDigestMinuteChoices = []int{5, 10, 30, 60}
+
+var (
+	errInvalidMailConfirmation  = badRequest("this confirmation link is invalid or has expired")
+	errTooManyMailConfirmations = newError(http.StatusTooManyRequests, "too many confirmation mails today, try again tomorrow")
+	// errMailAddressUnconfirmed makes the PATCH that turns copies on send the confirmation instead.
+	errMailAddressUnconfirmed = errors.New("the address for mail copies is not confirmed")
+)
+
+func (s *Server) registerNotificationMailRoutes() {
+	s.routeAuthed("POST /api/me/notification-mail/confirm", s.confirmNotificationMail)
+}
+
+// validateMail checks the mail fields of a notification settings patch. Copies can be turned off
+// with a token, but everything else about them is the login session's: a receiver for the
+// account's notifications must not be planted with a stolen token.
+func (p patchNotificationSettingsRequest) validateMail(auth authResult) error {
+	isOnlyTurningOff := p.MailNotifications != nil && !*p.MailNotifications &&
+		p.MailMentions == nil && p.MailAdded == nil && p.MailDueSoon == nil && p.MailCardUpdates == nil && p.MailDigestMinutes == nil
+	hasMailField := p.MailNotifications != nil || p.MailMentions != nil || p.MailAdded != nil ||
+		p.MailDueSoon != nil || p.MailCardUpdates != nil || p.MailDigestMinutes != nil
+	if auth.usesToken() && hasMailField && !isOnlyTurningOff {
+		return errTokenNotAllowed
+	}
+	if p.MailDigestMinutes != nil && !slices.Contains(mailDigestMinuteChoices, *p.MailDigestMinutes) {
+		return badRequest("mail_digest_minutes must be 5, 10, 30 or 60")
+	}
+	return nil
+}
+
+// mailSinceAssignment sets notification_mail_since when the patch turns copies on, so that what
+// happened while they were off is never mailed. param is the placeholder of mail_notifications.
+func mailSinceAssignment(param int) string {
+	return fmt.Sprintf(`notification_mail_since = CASE WHEN coalesce($%d, mail_notifications) AND NOT mail_notifications THEN now() ELSE notification_mail_since END`, param)
+}
+
+// requireConfirmedMailAddress fails with errMailAddressUnconfirmed unless the address of the user
+// was confirmed. The caller has the user row locked.
+func requireConfirmedMailAddress(ctx context.Context, tx pgx.Tx, userID string) error {
+	var isConfirmed bool
+	err := tx.QueryRow(ctx, `SELECT `+mailConfirmedSQL+` FROM users WHERE id = $1`, userID).Scan(&isConfirmed)
+	if err != nil {
+		return err
+	}
+	if !isConfirmed {
+		return errMailAddressUnconfirmed
+	}
+	return nil
+}
+
+// answerWithMailConfirmation mails the confirmation link and answers the PATCH that asked for
+// copies with 409 and confirmation_sent, as nothing was changed.
+func (s *Server) answerWithMailConfirmation(w http.ResponseWriter, r *http.Request, m *mailer, userID string) error {
+	if err := s.sendMailConfirmation(r.Context(), m, userID); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":             "confirm your address first: a link was mailed to it",
+		"confirmation_sent": true,
+	})
+	return nil
+}
+
+// sendMailConfirmation stores a new token for the address of the account, replacing the old one,
+// and mails the link to that address, never to one from the request.
+func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID string) error {
+	if !s.mailConfirmations.allow(userID, 1) {
+		return errTooManyMailConfirmations
+	}
+	if !s.mailLimit.allow(userID, 1) {
+		return errTooManyMails
+	}
+	var email, name, token string
+	err := s.inTxPlanned(ctx, txPlan{Users: rowLocks{userID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT email, name FROM users WHERE id = $1 AND NOT deactivated AND NOT is_bot`, userID).Scan(&email, &name); err != nil {
+			return err
+		}
+		var err error
+		if token, err = newToken(); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`INSERT INTO notification_mail_confirmations (user_id, token_hash, email, expires_at)
+			 VALUES ($1, $2, $3, now() + make_interval(secs => $4))
+			 ON CONFLICT (user_id) DO UPDATE SET token_hash = $2, email = $3, expires_at = excluded.expires_at`,
+			userID, hashToken(token), email, mailConfirmationTTL.Seconds())
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	msg, err := templates.NotificationMailConfirmation(m.site(), name, m.link("/settings/preferences?confirm-mail="+url.QueryEscape(token)))
+	if err != nil {
+		return err
+	}
+	msg.To = email
+	if err := m.Send(ctx, msg); err != nil {
+		log.Warn().Err(err).Str("user", userID).Msg("mail address confirmation failed")
+		return newError(http.StatusBadGateway, "could not send the confirmation mail")
+	}
+	return nil
+}
+
+type confirmNotificationMailRequest struct {
+	Token string `json:"token"`
+}
+
+// confirmNotificationMail uses the token of the mail. It works once, only for the user it was
+// made for and only while the account still has the address it was sent to. It confirms the
+// address and does not turn copies on: the page does that next, as the person asked.
+func (s *Server) confirmNotificationMail(w http.ResponseWriter, r *http.Request, me *user) error {
+	var body confirmNotificationMailRequest
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if !isTokenShaped(body.Token) {
+		return errInvalidMailConfirmation
+	}
+	err := s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+		var email string
+		err := tx.QueryRow(r.Context(),
+			`DELETE FROM notification_mail_confirmations
+			 WHERE user_id = $1 AND token_hash = $2 AND expires_at > now() RETURNING email`,
+			me.ID, hashToken(body.Token)).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errInvalidMailConfirmation
+		}
+		if err != nil {
+			return err
+		}
+		done, err := tx.Exec(r.Context(),
+			`UPDATE users SET notification_mail_confirmed_email = $2 WHERE id = $1 AND email = $2 AND NOT deactivated`,
+			me.ID, email)
+		if err != nil {
+			return err
+		}
+		if done.RowsAffected() == 0 {
+			return errInvalidMailConfirmation
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

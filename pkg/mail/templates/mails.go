@@ -84,3 +84,19 @@ func Test(site Site) (mail.Message, error) {
 		Reason:    "You got this mail because an admin asked Lanes to send a test mail to their own address.",
 	})
 }
+
+// NotificationMailConfirmation mails the link that confirms the address for mail copies of
+// notifications.
+func NotificationMailConfirmation(site Site, name, link string) (mail.Message, error) {
+	return message(site, "Confirm your address for Lanes notifications", Content{
+		Preheader: "Confirm this address to get your notifications by mail.",
+		Heading:   "Confirm your address",
+		Intro: []string{
+			"Hello " + name + ",",
+			"You asked for a copy of your Lanes notifications by mail. Use this button within 24 hours to confirm that this address is yours.",
+		},
+		Button: &Button{Label: "Confirm address", URL: link},
+		Outro:  []string{"If this was not you, ignore this mail. Nothing is sent to this address until the link is used."},
+		Reason: "You got this mail because someone turned on mail copies of notifications for the Lanes account with this address.",
+	})
+}

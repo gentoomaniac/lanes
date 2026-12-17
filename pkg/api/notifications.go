@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -306,6 +307,14 @@ type notificationSettings struct {
 	// PushShowText says whether push notifications carry the text; off, they only say that there is
 	// a new notification.
 	PushShowText bool `json:"push_show_text"`
+	// The mail copies, see notification_mail.go. MailConfirmed is read only.
+	MailNotifications bool `json:"mail_notifications"`
+	MailMentions      bool `json:"mail_mentions"`
+	MailAdded         bool `json:"mail_added"`
+	MailDueSoon       bool `json:"mail_due_soon"`
+	MailCardUpdates   bool `json:"mail_card_updates"`
+	MailDigestMinutes int  `json:"mail_digest_minutes"`
+	MailConfirmed     bool `json:"mail_confirmed"`
 }
 
 type patchNotificationSettingsRequest struct {
@@ -320,21 +329,38 @@ type patchNotificationSettingsRequest struct {
 	BrowserDueSoon       *bool `json:"browser_due_soon"`
 	BrowserOnlyHidden    *bool `json:"browser_only_hidden"`
 	PushShowText         *bool `json:"push_show_text"`
+	MailNotifications    *bool `json:"mail_notifications"`
+	MailMentions         *bool `json:"mail_mentions"`
+	MailAdded            *bool `json:"mail_added"`
+	MailDueSoon          *bool `json:"mail_due_soon"`
+	MailCardUpdates      *bool `json:"mail_card_updates"`
+	MailDigestMinutes    *int  `json:"mail_digest_minutes"`
 }
 
-// notificationSettingColumns lists the columns in the field order of the two structs above.
+// notificationSettingColumns lists the columns in the field order of the two structs above; the
+// read-only mail_confirmed follows them in the first.
 var notificationSettingColumns = []string{
 	settingWatchCreatedBoards, settingWatchCreatedCards, settingWatchCardsAddedTo,
 	"browser_notifications", "browser_chat_messages", "browser_mentions", "browser_card_updates",
 	"browser_added", "browser_due_soon", "browser_only_hidden", "push_show_text",
+	"mail_notifications", "mail_mentions", "mail_added", "mail_due_soon", "mail_card_updates", "mail_digest_minutes",
 }
+
+// notificationSettingSelect is what the responses read: the columns and the state of the address.
+var notificationSettingSelect = strings.Join(notificationSettingColumns, ", ") + ", " + mailConfirmedSQL
 
 func (n *notificationSettings) fields() []any {
 	return []any{
 		&n.WatchCreatedBoards, &n.WatchCreatedCards, &n.WatchCardsAddedTo,
 		&n.BrowserNotifications, &n.BrowserChatMessages, &n.BrowserMentions, &n.BrowserCardUpdates,
 		&n.BrowserAdded, &n.BrowserDueSoon, &n.BrowserOnlyHidden, &n.PushShowText,
+		&n.MailNotifications, &n.MailMentions, &n.MailAdded, &n.MailDueSoon, &n.MailCardUpdates, &n.MailDigestMinutes,
 	}
+}
+
+// selectedFields are the targets of a query of notificationSettingSelect.
+func (n *notificationSettings) selectedFields() []any {
+	return append(n.fields(), &n.MailConfirmed)
 }
 
 func (p *patchNotificationSettingsRequest) fields() []any {
@@ -342,14 +368,15 @@ func (p *patchNotificationSettingsRequest) fields() []any {
 		p.WatchCreatedBoards, p.WatchCreatedCards, p.WatchCardsAddedTo,
 		p.BrowserNotifications, p.BrowserChatMessages, p.BrowserMentions, p.BrowserCardUpdates,
 		p.BrowserAdded, p.BrowserDueSoon, p.BrowserOnlyHidden, p.PushShowText,
+		p.MailNotifications, p.MailMentions, p.MailAdded, p.MailDueSoon, p.MailCardUpdates, p.MailDigestMinutes,
 	}
 }
 
 func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request, me *user) error {
 	var settings notificationSettings
 	err := s.db.QueryRow(r.Context(),
-		`SELECT `+strings.Join(notificationSettingColumns, ", ")+` FROM users WHERE id = $1`, me.ID).
-		Scan(settings.fields()...)
+		`SELECT `+notificationSettingSelect+` FROM users WHERE id = $1`, me.ID).
+		Scan(settings.selectedFields()...)
 	if err != nil {
 		return err
 	}
@@ -362,17 +389,37 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
+	if err := body.validateMail(authOf(r.Context())); err != nil {
+		return err
+	}
+	isTurningMailOn := body.MailNotifications != nil && *body.MailNotifications
+	var m *mailer
+	if isTurningMailOn {
+		var err error
+		if m, err = s.requireMailer(r.Context()); err != nil {
+			return err
+		}
+	}
 	assignments := make([]string, len(notificationSettingColumns))
 	for i, column := range notificationSettingColumns {
 		assignments[i] = fmt.Sprintf("%s = coalesce($%d, %s)", column, i+2, column)
 	}
+	assignments = append(assignments, mailSinceAssignment(slices.Index(notificationSettingColumns, "mail_notifications")+2))
 	var settings notificationSettings
 	err := s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+		if isTurningMailOn {
+			if err := requireConfirmedMailAddress(r.Context(), tx, me.ID); err != nil {
+				return err
+			}
+		}
 		return tx.QueryRow(r.Context(),
-			`UPDATE users SET `+strings.Join(assignments, ", ")+` WHERE id = $1 RETURNING `+strings.Join(notificationSettingColumns, ", "),
+			`UPDATE users SET `+strings.Join(assignments, ", ")+` WHERE id = $1 RETURNING `+notificationSettingSelect,
 			append([]any{me.ID}, body.fields()...)...).
-			Scan(settings.fields()...)
+			Scan(settings.selectedFields()...)
 	})
+	if errors.Is(err, errMailAddressUnconfirmed) {
+		return s.answerWithMailConfirmation(w, r, m, me.ID)
+	}
 	if err != nil {
 		return err
 	}
