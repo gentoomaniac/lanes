@@ -197,6 +197,7 @@ export function CardModal() {
         >
           <div className="card-dialog-title">
             <h2>
+              {card.marker && <span className="card-marker">{card.marker}</span>}
               <InlineEdit label="card title" isMultiline value={card.title} isReadOnly={!canEdit} onSave={(title) => void patchCard({ title })} />
             </h2>
             <div className="card-location">

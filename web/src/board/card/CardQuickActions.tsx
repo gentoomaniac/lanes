@@ -3,6 +3,7 @@ import { api } from "../../api";
 import { Icon, type IconName } from "../../components/Icon";
 import { MemberIdentity } from "../../components/MemberIdentity";
 import { Popover } from "../../components/Popover";
+import { EmojiPicker } from "../../reactions/EmojiPicker";
 import type { CardDetail, Label } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { PALETTE } from "../colors";
@@ -28,7 +29,7 @@ interface CardQuickActionsProps {
   onDelete: () => void;
 }
 
-/** The buttons under the card title: members, labels, dates, checklist, files, cover, watch, template and archive. */
+/** The buttons under the card title: members, labels, dates, checklist, files, cover, watch, marker, template and archive. */
 export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onChooseFiles, onDelete }: CardQuickActionsProps) {
   const { view, canEdit, canWatch } = useBoard();
   const attempt = useAttempt();
@@ -159,6 +160,31 @@ export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onCho
         >
           <Icon name="eye" size={16} /> {card.watching ? "Watching" : "Watch"}
         </button>
+      )}
+      {canEdit && (
+        <Popover button={card.marker ? <>{card.marker} Marker</> : "Marker"} buttonClassName={`button quick-action ${card.marker ? "active" : ""}`} title="Marker">
+          {(closePopover) => (
+            <div className="stack">
+              <EmojiPicker
+                onPick={(emoji) => {
+                  closePopover();
+                  void patchCard({ marker: emoji });
+                }}
+              />
+              {card.marker && (
+                <button
+                  className="button"
+                  onClick={() => {
+                    closePopover();
+                    void patchCard({ marker: null });
+                  }}
+                >
+                  Remove marker
+                </button>
+              )}
+            </div>
+          )}
+        </Popover>
       )}
       {canEdit && (
         <button

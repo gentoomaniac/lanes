@@ -55,6 +55,7 @@ export function toSummary(detail: CardDetail): CardSummary {
     cover_color: detail.cover_color,
     archived: detail.archived,
     is_template: detail.is_template,
+    marker: detail.marker,
     label_ids: detail.labels.map((label) => label.id),
     member_ids: detail.members.map((member) => member.user_id),
     checklist_total: detail.checklists.reduce((sum, checklist) => sum + checklist.items.length, 0),

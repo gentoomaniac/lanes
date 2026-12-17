@@ -95,6 +95,11 @@ export const cardEdit = defineStep("card-edit", "edit description, labels, membe
   const coverSaved = waitForApi("PATCH", "/cards/");
   await page.click('.popover [aria-label="Cover blue"]');
   await coverSaved;
+  await clickText(".quick-action", "Marker");
+  const markerSaved = waitForApi("PATCH", "/cards/");
+  await page.click('.popover .emoji-button[title="check mark button"]');
+  await markerSaved;
+  await page.waitForSelector(".card-dialog-title .card-marker");
 });
 
 export const checklistComment = defineStep("checklist-comment", "checklist and comment", ["card-edit"], async (ctx) => {
@@ -249,6 +254,7 @@ export const cardFront = defineStep("card-front", "close the dialog and check th
   if (!front.includes("1/2")) problems.push(`card front misses the checklist badge: "${front}"`);
   if (!front.includes("2")) problems.push(`card front misses the attachment count: "${front}"`);
   if (!(await page.$(".card-front .card-cover-image"))) problems.push("card front does not show the cover image");
+  if (!(await page.$(".card-front .card-title .card-marker"))) problems.push("card front does not show the marker");
   await shot("05-board-with-badges");
 });
 

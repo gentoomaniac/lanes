@@ -2759,7 +2759,8 @@ features, not the look one to one:
 - Quick actions row (built, `.card-quick-actions`): one grid of buttons under the header, two
   per row on phones. Editors get Members, Labels, Dates, Checklist (these four open the picker as
   a popover), Attachment (opens the file chooser; dropping files anywhere on the card works too),
-  Cover and Archive; members of the board get Watch / Watching (pressed state, tooltip says that
+  Cover, Marker (a popover with the emoji picker and "Remove marker"; the emoji shows in front of the title on the card
+  front, in this header and in Linked cards) and Archive; members of the board get Watch / Watching (pressed state, tooltip says that
   watching the list or board notifies too). An archived card shows Restore and Delete for good
   instead of the editing buttons. Linking cards stays in the Linked cards section ("+"), which is
   where the picker for it lives.
@@ -3559,7 +3560,7 @@ has none). The import runs no trigger (decision 1).
 
 1. **Card marker, backend (built).** Migration 00047, `cardSummary` and `linkedCard`, `PATCH` with `marker`,
    template copies, OpenAPI, MCP `update_card`, tests; design "Data model" and "Templates", `docs/mcp.md`.
-2. **Card marker, interface.** Card front, dialog header, quick action, "Linked cards"; unit tests and a marker check inside an
+2. **Card marker, interface (built).** Card front, dialog header, quick action, "Linked cards"; unit tests and a marker check inside an
    existing `cards` e2e step (no new step yet).
 3. **Share the card helpers.** `addLabelToCard`, `addMemberToCard`, `copyCardTo` out of the handlers, no
    behaviour change (the existing tests are the proof).

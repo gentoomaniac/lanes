@@ -74,7 +74,12 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
                 ))}
               </div>
             )}
-            {!linkPreview?.is_title && <div className="card-title">{card.title}</div>}
+            {(card.marker || !linkPreview?.is_title) && (
+              <div className="card-title">
+                {card.marker && <span className="card-marker">{card.marker}</span>}
+                {!linkPreview?.is_title && card.title}
+              </div>
+            )}
             <div className="card-footer">
               {card.number > 0 && (
                 <span className="card-number" title={card.ref}>
