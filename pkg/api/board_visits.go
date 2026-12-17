@@ -54,7 +54,7 @@ func (s *Server) recordBoardVisit(ctx context.Context, me *user, boardID string)
 			return err
 		}
 		// The recent boards of the visitor's other tabs changed; nobody else's did.
-		return emitOverviewHints(ctx, tx, eventOverviewChanged, overviewAudience{UserIDs: []string{me.ID}})
+		return emitOverviewHints(ctx, tx, eventOverviewVisited, overviewAudience{UserIDs: []string{me.ID}})
 	})
 	if err != nil {
 		log.Warn().Err(err).Str("user", me.ID).Msg("recording a board visit failed")

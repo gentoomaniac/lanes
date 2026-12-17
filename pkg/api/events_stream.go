@@ -74,11 +74,16 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 	defer s.hub.unsubscribe(sub)
 	isOverviewSuspended := false
 	if topic != overviewNone {
-		known, err := s.loadOverviewBoards(r.Context(), topic, userID)
+		release, err := s.waitForOverviewLoad(r.Context(), sub)
+		if release == nil {
+			return err // the stream is gone, or the server is too busy
+		}
+		known, isOverCap, err := s.loadOverviewBoards(r.Context(), topic, userID)
+		release()
 		if err != nil {
 			return err
 		}
-		if isOverviewSuspended = len(known) > s.maxOverviewKnown; isOverviewSuspended {
+		if isOverviewSuspended = isOverCap; isOverviewSuspended {
 			s.hub.suspendOverview(sub)
 		} else {
 			s.hub.setOverviewKnown(sub, known)

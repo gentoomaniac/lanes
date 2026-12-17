@@ -789,7 +789,17 @@ func (s *Server) deleteBoardAfter(r *http.Request, boardID string, recheck func(
 		if err := tx.QueryRow(r.Context(), `SELECT title FROM boards WHERE id = $1`, boardID).Scan(&title); err != nil {
 			return err
 		}
-		var err error
+		// Its members and the recent visitors who can still read it, listed, since the servers resolve a hint after the commit,
+		// when the board is gone.
+		members, err := queryIDs(r.Context(), tx,
+			`SELECT m.user_id::text FROM boards b, LATERAL (`+boardMemberIDsSQL+`) m WHERE b.id = $1 AND m.user_id IS NOT NULL
+			 UNION SELECT user_id::text FROM board_visits WHERE board_id = $1 AND `+boardRoleAtLeastSQL("board_id", "user_id", roleReader), boardID)
+		if err != nil {
+			return err
+		}
+		if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{UserIDs: members}); err != nil {
+			return err
+		}
 		if keys, err = deleteAttachmentRows(r.Context(), tx, `board_id = $1`, boardID); err != nil {
 			return err
 		}

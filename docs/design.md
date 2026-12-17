@@ -646,26 +646,48 @@ needed caps and an overflow check for the boards nobody knew. It was replaced by
   since every board in it would be a known one: the stream holds a **dirty flag**. An event of
   the access kinds (`board.updated`, `board.deleted`, `members.changed`) also sets the **stale
   flag**: the user may have lost the board, so the known set is loaded again at the next tick.
-- **Hints.** What can *give* a user a board tells that user: the handler sends
-  `overview.changed` (`emitOverviewHints`, in its transaction, through the same `board_events`
-  channel) with an **audience** and no board, and the hub marks the overview streams of the
-  audience stale. The audience is a description, never a list of everybody: `users` (explicit,
-  at most 100 per notification), `team` (its members) or `board_visitors` (the users who visited a
-  board), so a team of 500 is one notification. Each server resolves the descriptions it received
-  against **the users who have an overview stream on that server**, once per `overviewHintWindow`
-  (200 ms) for all hints together: no query at all when no such user exists, otherwise one for
-  all teams and one for all board visitors, restricted to those users. A hint to a user without a
-  stream here costs nothing. Who is named, by path: member added (that user), team added to a
-  board (that team), ownership transfer (the new owner, or the new owner team), board created
-  (the creator, or the team), the admin joining a board (the admin), a Trello import (the importer
-  or the team, and the people mapped onto the board), a visibility change (the visitors, since a
-  widened board joins their recent row), a visit (the visitor: the row of a board they opened in
-  another tab changed their recent boards; the write is already throttled to once a minute per
-  board) and a user added to a team (that user, for the team's boards). A new way of gaining
-  access must send `overview.changed` to those who gain; the tests of each path pin it.
-  Registration and OIDC account creation add a *new* user to a team without a hint, harmlessly: a
-  new user has no stream and loads `known` at open. The group sync of a login goes through
-  `insertTeamMember`, which sends it.
+- **Hints.** What can *give* a user a board, or take one away, tells that user: the
+  handler sends `overview.changed` (`emitOverviewHints`, in its transaction, through the same
+  `board_events` channel) with an **audience** and no board, and the hub marks the overview
+  streams of the audience stale. The audience is a description, never a list of everybody:
+  `users` (explicit, at most 100 per notification), `team` (its members) or `board_visitors` (the
+  users who visited a board), so a team of 500 is one notification. Each server resolves the
+  descriptions it received against **the users who have an overview stream on that server**,
+  once per `overviewHintWindow` (200 ms) for all hints together: no query at all when no such
+  user exists, otherwise one for all teams and one for all board visitors, restricted to those
+  users. A hint to a user without a stream here costs nothing: the users with no overview stream
+  are dropped from an explicit list before it is kept, so they cannot fill the cap. The pending
+  hints are a set (the same hint twice is one) of at most 1,000; past that, and when a query fails
+  or takes longer than 5 s, every overview stream here is told to load again
+  (`markAllOverviews`: stale, not dirty, so a frame comes only if that stream's own boards changed
+  and what happens to other people's boards still frames nobody). The queries run without the
+  hub's lock; the marks are applied under one lock. A description is resolved after the commit, so one that names rows the change deleted
+  (the members of a deleted team or board) lists the users instead. Who is named, by path:
+  - *gain*: member added (that user), team added to a board (that team), ownership transfer by the
+    owner or by an admin (the new owner, or the new owner team), board created (the creator, or the
+    team), the admin joining a board (the admin), a Trello import, file or account (the importer or
+    the team, and the people mapped onto the board), a user added to a team (that user, for the
+    team's boards; the group sync of a login goes through `insertTeamMember` too) and a visibility
+    change (the visitors, since a widened board joins their recent row);
+  - *loss*: member removed (that user), team removed from a board (that team), user removed from a
+    team or leaving it, by hand or by the group sync (that user and the bots that went with them),
+    a visibility change (the visitors again, since a narrowed board leaves their row), board
+    deleted (its members, also through teams, and the recent visitors who can still read it,
+    listed) and team deleted (`team.changed` to its members, listed; `overview.changed`, which
+    frames only a stream whose set of boards changed, to the people who had its boards through
+    other teams or directly and to the visitors who can still read them, listed);
+  - `overview.visited`, to the visitor only: the row of recent boards of their other tabs changed,
+    so the `boards` topic also gets the dirty flag, a frame at the next tick even when the board
+    was already known (the `cards` topic reloads and finds nothing).
+  A card event of a board that the next load of `known` drops is no reason for a frame: the
+  stream remembers which known boards had events (only known boards can, so at most as many as the
+  cap), and the load drops the causes that are not known any more.
+  A new way of changing who has a board must send `overview.changed` to those it concerns; the
+  tests of each path pin it. Registration and OIDC account creation add a *new* user to a team
+  without a hint, harmlessly: a new user has no stream and loads `known` at open.
+  The hints are what makes a revoke safe while a stream is loading `known`: a board event finds a
+  stream only once it is indexed by its snapshot, but a hint reaches it through `hub.byOwner`
+  from the moment it subscribed, sets the stale flag, and the next tick loads again.
 - **Teams** (the home page's team sections, the team boards page, the cards page's `GET /api/teams`
   for its scope select): `team.changed` (`eventTeamChanged`) is a hint like `overview.changed`, sent to
   the team (its audience) and to the person added or removed, by `createTeam`, `patchTeam`,
@@ -677,14 +699,40 @@ needed caps and an overflow check for the boards nobody knew. It was replaced by
   k x window (`overviewWindow`, 1 s), as a `time.Ticker` case in the stream's existing `select`
   (not a sleep; `Options.OverviewTicks` replaces it in tests). An idle stream wakes once a second
   and finds both flags clear. On a tick:
-  1. If the dirty flag is set, the frame is written **at once**, with no query before it.
+  1. If the dirty flag is set, the frame is written **at once**, with no query before it. While
+     the stream is stale (a load is due), the events of boards are not a reason for a frame yet,
+     since the board may be one the user just lost: they wait for the load, which drops the ones
+     that are gone, and a frame follows if a cause remains or the set changed. A change that is
+     no board's event (a team, a visit) frames at once.
   2. Then, if the stale flag is set, `known` is loaded again (the one query of the stream, at most
-     once per tick however many hints came). If it differs from the old set, the user gained or
-     lost a board: a frame is written unless one was just written for this tick.
+     once per tick however many hints came, under a 5 s deadline: a load that fails or is late
+     ends the stream and the client resyncs). If it differs from the old set, the user gained or
+     lost a board: a frame is written unless one was just written for this tick. A server runs at
+     most 4 such loads at once (`maxConcurrentOverviewLoads`); a stream that finds no slot asks
+     again at its next tick, and the first load of a stream that opens waits for a slot, ending
+     with the stream if the hub drops it, the server stops or 10 s pass (a real timer: it is not
+     tested on its own, the other ends of the same wait are). A stream that finds no slot for 10 s
+     (`overviewDeferralLimit`, on the server's clock) ends and the client resyncs. The slot is
+     given back as soon as the load returns.
   So a burst of events is one frame and at most one query per stream and window; the stream is
   never dropped because of a burst (the flags cannot fill up).
 - **Cap.** `known` holds at most `maxOverviewKnown` (10,000) boards, so the memory of a stream is
-  bounded. A user who has more cannot be followed: the stream sends one frame
+  bounded, and the load never reads more than one more than that from any path. The candidates
+  come from the indexed paths only (`overviewLoadSQL`: `boards(owner_user_id)` without the owner's
+  inbox, `board_members(user_id)`, `board_member_teams` and `boards(owner_team_id)` through
+  `team_members(user_id)` and, for the boards page, `board_visits` by its primary key). Each path is
+  cut at the limit **as it is read**, before anything is deduplicated, so no sort or hash sees
+  more than the limit of rows of a path; the rows are then deduplicated and `board_access_level`,
+  which stays the authority, is applied to those only. If any path hit its limit, its rows may be
+  only some of the user's boards and the set cannot be shown to be complete, so the user counts as
+  over the cap, even when the boards, counted once, would fit (two teams that share many boards).
+  That is the same suspension as for a user who has more boards than the cap. An `EXPLAIN ANALYZE`
+  on 20,000 boards: a user with no memberships reads 0 rows (index scan on
+  `boards_owner_user_id_idx`), the owner reads 101 for a cap of 100, and a user in two teams that
+  share 5,000 boards reads 101 rows of `board_member_teams` and deduplicates 101 rows (no sort
+  at all, a hash aggregate over at most five times the limit), 2.9 ms, and is over the cap. So a
+  user with millions of boards costs neither the query nor the map more than the cap does. A user
+  who cannot be followed: the stream sends one frame
   `{"topic": ..., "suspended": true}`, clears its `known` and stops looking at events and hints
   (the rest of the stream, chat and bell, goes on). The client then reloads its page every 60 s
   (`FALLBACK_INTERVAL_MS`) instead of on frames. Nobody is known to have that many boards.
@@ -706,7 +754,9 @@ needed caps and an overflow check for the boards nobody knew. It was replaced by
   reaches the stream, so it cannot set a flag, cost a query or move a tick. The frame for a known
   board is written before the query of any hint on the same tick, so the load a hint causes
   does not delay it. A hint costs the user it is addressed to one query on their own stream at
-  its next tick; its sender is a person who just gave them something.
+  its next tick; its sender is a person who just gave them something or took something away. A hint also waits
+  for the resolver of its server (up to 200 ms) before it reaches the stream, which is a delay and
+  tells nothing: the same for everybody.
 - A revoked membership ends delivery in the sense that matters (see above). Deactivated users and
   revoked tokens lose all their streams through the existing `user_events` path; the ping's
   `stillAuthenticated` check stays.
