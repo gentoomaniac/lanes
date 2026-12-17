@@ -234,7 +234,7 @@ func TestListNamesAreResolvedWithClearErrors(t *testing.T) {
 	if failure := tools.fails("rename_list", obj{"list": "Done", "title": "Finished"}); !strings.Contains(failure, "board") {
 		t.Errorf("a list by title needs its board: %q", failure)
 	}
-	if failure := tools.fails("get_card", obj{"card_id": "not-an-id"}); !strings.Contains(failure, "not a card id") {
+	if failure := tools.fails("get_card", obj{"card_id": "not-an-id"}); !strings.Contains(failure, "not a card id or a reference") {
 		t.Errorf("bad card id: %q", failure)
 	}
 	if failure := tools.fails("add_comment", obj{"card_id": "../boards", "body": "x"}); !strings.Contains(failure, "not an id") {

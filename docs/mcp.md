@@ -62,8 +62,11 @@ The container image contains the binary, so no install is needed there either:
 ## Tools
 
 Boards and lists can be named by title instead of id (case does not matter; an ambiguous title
-is an error that asks for the id). Cards are addressed by id, which `get_board` and
-`search_cards` return. Errors come back as tool errors with the API's message, for example
+is an error that asks for the id), boards also by their slug (`LT`; a word that is one board's
+slug and another's title is ambiguous too). Cards are addressed by id or by their reference
+`LT-42`, which `get_board` and `search_cards` return next to the id; slugs and references only
+resolve for boards you are a member of. In descriptions, comments and chat messages written with
+the tools, `#LT-42` becomes a link to that card. Errors come back as tool errors with the API's message, for example
 "not found" for a board you cannot see.
 
 | Tool | What it does |

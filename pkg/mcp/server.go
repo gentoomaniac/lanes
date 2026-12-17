@@ -43,7 +43,8 @@ const toolTimeout = 30 * time.Second
 
 const instructions = `Lanes is a Trello-like board tool. Boards hold lists, lists hold cards.
 Start with list_boards, then get_board to see lists and cards. Boards and lists can be named by
-title instead of id; cards are always addressed by id (from get_board or search_cards).
+title instead of id, boards also by slug (like LT). Cards are addressed by id or by reference like LT-42 (from
+get_board or search_cards). Write #LT-42 in a description, comment or chat message to link a card.
 Descriptions and comments are Markdown. Dates are RFC 3339 (2026-12-31T17:00:00Z) or YYYY-MM-DD.`
 
 // NewServer returns the MCP server with all Lanes tools.

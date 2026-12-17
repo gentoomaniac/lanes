@@ -60,6 +60,7 @@ type searchCardsIn struct {
 
 type foundCardOut struct {
 	ID      string   `json:"id"`
+	Ref     string   `json:"ref,omitempty"`
 	Title   string   `json:"title"`
 	Board   string   `json:"board"`
 	BoardID string   `json:"board_id"`
@@ -82,6 +83,7 @@ func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsO
 	}
 	var found []struct {
 		ID         string     `json:"id"`
+		Ref        string     `json:"ref"`
 		Title      string     `json:"title"`
 		BoardID    string     `json:"board_id"`
 		BoardTitle string     `json:"board_title"`
@@ -100,7 +102,7 @@ func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsO
 		if len(out.Cards) == limit {
 			break
 		}
-		entry := foundCardOut{ID: card.ID, Title: card.Title, Board: card.BoardTitle, BoardID: card.BoardID, List: card.ListTitle}
+		entry := foundCardOut{ID: card.ID, Ref: card.Ref, Title: card.Title, Board: card.BoardTitle, BoardID: card.BoardID, List: card.ListTitle}
 		for _, l := range card.Labels {
 			entry.Labels = append(entry.Labels, labelText(l))
 		}
@@ -193,6 +195,7 @@ type getCardIn struct {
 
 type getCardOut struct {
 	ID            string          `json:"id"`
+	Ref           string          `json:"ref,omitempty"`
 	Title         string          `json:"title"`
 	Board         string          `json:"board"`
 	BoardID       string          `json:"board_id"`
@@ -275,7 +278,7 @@ func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
 	}
 
 	out := getCardOut{
-		ID: card.ID, Title: card.Title, Board: view.Board.Title, BoardID: card.BoardID,
+		ID: card.ID, Ref: card.Ref, Title: card.Title, Board: view.Board.Title, BoardID: card.BoardID,
 		List: view.listTitle(card.ListID), ListID: card.ListID, Archived: card.Archived,
 		Description: card.Description, DueComplete: card.DueComplete, CommentsTotal: card.CommentCount,
 	}
@@ -329,6 +332,7 @@ type createCardIn struct {
 
 type createCardOut struct {
 	ID    string `json:"id"`
+	Ref   string `json:"ref,omitempty"`
 	Title string `json:"title"`
 	List  string `json:"list"`
 }
@@ -357,7 +361,9 @@ func createCard(ctx context.Context, c *Client, in createCardIn) (createCardOut,
 	}
 	patch := map[string]any{}
 	if in.Description != "" {
-		patch["description"] = in.Description
+		if patch["description"], err = c.tokenizeRefs(ctx, in.Description); err != nil {
+			return createCardOut{}, err
+		}
 	}
 	if in.Due != "" {
 		due, err := parseDue(in.Due)
@@ -369,13 +375,15 @@ func createCard(ctx context.Context, c *Client, in createCardIn) (createCardOut,
 
 	body := map[string]string{"title": in.Title}
 	if in.TemplateCard != "" {
-		body["template_id"] = in.TemplateCard
+		if body["template_id"], err = c.resolveCardID(ctx, in.TemplateCard); err != nil {
+			return createCardOut{}, err
+		}
 	}
 	var card apiCardDetail
 	if err := c.post(ctx, "/api/lists/"+list.ID+"/cards", body, &card); err != nil {
 		return createCardOut{}, err
 	}
-	out := createCardOut{ID: card.ID, Title: card.Title, List: list.Title}
+	out := createCardOut{ID: card.ID, Ref: card.Ref, Title: card.Title, List: list.Title}
 	if err := applyCardChanges(ctx, c, card.ID, patch, labelIDs, nil, memberIDs, nil); err != nil {
 		return out, fmt.Errorf("card %s was created, but not completely: %w", card.ID, err)
 	}
@@ -444,7 +452,9 @@ func updateCard(ctx context.Context, c *Client, in updateCardIn) (updateCardOut,
 		patch["title"] = *in.Title
 	}
 	if in.Description != nil {
-		patch["description"] = *in.Description
+		if patch["description"], err = c.tokenizeRefs(ctx, *in.Description); err != nil {
+			return updateCardOut{}, err
+		}
 	}
 	if in.DueComplete != nil {
 		patch["due_complete"] = *in.DueComplete
@@ -545,11 +555,19 @@ type idOut struct {
 }
 
 func addComment(ctx context.Context, c *Client, in addCommentIn) (idOut, error) {
-	if err := requireID("card_id", in.CardID); err != nil {
+	cardID, err := c.resolveCardID(ctx, in.CardID)
+	if err != nil {
+		return idOut{}, err
+	}
+	if err := requireID("card_id", cardID); err != nil {
+		return idOut{}, err
+	}
+	body, err := c.tokenizeRefs(ctx, in.Body)
+	if err != nil {
 		return idOut{}, err
 	}
 	var comment idOut
-	err := c.post(ctx, "/api/cards/"+in.CardID+"/comments", map[string]string{"body": in.Body}, &comment)
+	err = c.post(ctx, "/api/cards/"+cardID+"/comments", map[string]string{"body": body}, &comment)
 	return comment, err
 }
 

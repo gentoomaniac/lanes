@@ -48,6 +48,7 @@ type listBoardsIn struct {
 
 type boardOut struct {
 	ID         string `json:"id"`
+	Slug       string `json:"slug,omitempty" jsonschema:"short name of the board, also accepted as board; its cards are LT-42"`
 	Title      string `json:"title"`
 	Visibility string `json:"visibility"`
 	Team       string `json:"team,omitempty"`
@@ -76,7 +77,7 @@ func listBoards(ctx context.Context, c *Client, in listBoardsIn) (listBoardsOut,
 	end := min(start+limit, len(all))
 	out := listBoardsOut{Boards: []boardOut{}, Total: len(all), More: end < len(all)}
 	for _, b := range all[start:end] {
-		entry := boardOut{ID: b.ID, Title: b.Title, Visibility: b.Visibility, Team: b.Team, Starred: b.Starred, Template: b.IsTemplate}
+		entry := boardOut{ID: b.ID, Slug: b.Slug, Title: b.Title, Visibility: b.Visibility, Team: b.Team, Starred: b.Starred, Template: b.IsTemplate}
 		if b.TeamID != nil {
 			entry.TeamID = *b.TeamID
 		}
@@ -93,6 +94,7 @@ type getBoardIn struct {
 
 type boardCardOut struct {
 	ID             string   `json:"id"`
+	Ref            string   `json:"ref,omitempty" jsonschema:"the card's reference like LT-42, also accepted as card_id"`
 	Title          string   `json:"title"`
 	Labels         []string `json:"labels,omitempty"`
 	Due            string   `json:"due,omitempty"`
@@ -114,6 +116,7 @@ type boardListOut struct {
 
 type getBoardOut struct {
 	ID         string           `json:"id"`
+	Slug       string           `json:"slug,omitempty"`
 	Title      string           `json:"title"`
 	Visibility string           `json:"visibility"`
 	MyRole     string           `json:"my_role"`
@@ -150,7 +153,7 @@ func getBoard(ctx context.Context, c *Client, in getBoardIn) (getBoardOut, error
 
 	labelNames := map[string]string{}
 	out := getBoardOut{
-		ID: view.Board.ID, Title: view.Board.Title, Visibility: view.Board.Visibility, MyRole: view.MyRole,
+		ID: view.Board.ID, Slug: view.Board.Slug, Title: view.Board.Title, Visibility: view.Board.Visibility, MyRole: view.MyRole,
 		Labels: []labelOut{}, Members: []boardMemberOut{}, Lists: []boardListOut{},
 	}
 	for _, l := range view.Labels {
@@ -193,7 +196,8 @@ func getBoard(ctx context.Context, c *Client, in getBoardIn) (getBoardOut, error
 
 func boardCard(card apiCardSummary, labelNames, memberNames map[string]string) boardCardOut {
 	out := boardCardOut{
-		ID: card.ID, Title: card.Title, DueComplete: card.DueComplete, HasDescription: card.HasDescription,
+		Ref: card.Ref,
+		ID:  card.ID, Title: card.Title, DueComplete: card.DueComplete, HasDescription: card.HasDescription,
 		Comments: card.CommentCount, Blocked: card.Blocked,
 	}
 	if card.DueAt != nil {
@@ -229,6 +233,7 @@ type createBoardIn struct {
 
 type createBoardOut struct {
 	ID         string `json:"id"`
+	Slug       string `json:"slug,omitempty"`
 	Title      string `json:"title"`
 	Visibility string `json:"visibility"`
 }
@@ -253,7 +258,7 @@ func createBoard(ctx context.Context, c *Client, in createBoardIn) (createBoardO
 	if err := c.post(ctx, "/api/boards", body, &board); err != nil {
 		return createBoardOut{}, err
 	}
-	return createBoardOut{ID: board.ID, Title: board.Title, Visibility: board.Visibility}, nil
+	return createBoardOut{ID: board.ID, Slug: board.Slug, Title: board.Title, Visibility: board.Visibility}, nil
 }
 
 type updateBoardIn struct {
@@ -278,7 +283,7 @@ func updateBoard(ctx context.Context, c *Client, in updateBoardIn) (createBoardO
 	if err := c.patch(ctx, "/api/boards/"+boardID, patch, &board); err != nil {
 		return createBoardOut{}, err
 	}
-	return createBoardOut{ID: board.ID, Title: board.Title, Visibility: board.Visibility}, nil
+	return createBoardOut{ID: board.ID, Slug: board.Slug, Title: board.Title, Visibility: board.Visibility}, nil
 }
 
 // labelPalette are the colours the web app offers for labels; the API accepts any text.

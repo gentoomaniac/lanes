@@ -15,6 +15,7 @@ import (
 type apiBoard struct {
 	ID         string  `json:"id"`
 	Title      string  `json:"title"`
+	Slug       string  `json:"slug"`
 	TeamID     *string `json:"owner_team_id"`
 	Visibility string  `json:"visibility"`
 	Archived   bool    `json:"archived"`
@@ -56,6 +57,7 @@ type apiList struct {
 
 type apiCardSummary struct {
 	ID             string   `json:"id"`
+	Ref            string   `json:"ref"`
 	ListID         string   `json:"list_id"`
 	Title          string   `json:"title"`
 	Position       float64  `json:"position"`
@@ -136,8 +138,12 @@ func (c *Client) board(ctx context.Context, id string) (*apiBoardView, error) {
 }
 
 func (c *Client) card(ctx context.Context, id string) (*apiCardDetail, error) {
+	id, err := c.resolveCardID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	if !isID(id) {
-		return nil, fmt.Errorf("card_id %q is not a card id; find ids with get_board or search_cards", id)
+		return nil, fmt.Errorf("card_id %q is not a card id or a reference like LT-42; find cards with get_board or search_cards", id)
 	}
 	var card apiCardDetail
 	if err := c.get(ctx, "/api/cards/"+id, nil, &card); err != nil {
@@ -175,13 +181,18 @@ type boardWithTeam struct {
 	Team string
 }
 
-// resolveBoard turns a board id or title into an id.
+// resolveBoard turns a board id, slug or title into an id. A word that is the slug of one board
+// and the title of another is ambiguous: the tool says so and asks for the id.
 func (c *Client) resolveBoard(ctx context.Context, ref string) (string, error) {
 	if isID(ref) {
 		return ref, nil
 	}
 	if ref == "" {
-		return "", fmt.Errorf("board is required (an id or a title)")
+		return "", fmt.Errorf("board is required (an id, a slug or a title)")
+	}
+	slugBoardID, err := c.resolveBoardSlug(ctx, ref)
+	if err != nil {
+		return "", err
 	}
 	all, err := c.boards(ctx)
 	if err != nil {
@@ -193,9 +204,15 @@ func (c *Client) resolveBoard(ctx context.Context, ref string) (string, error) {
 			matches = append(matches, b)
 		}
 	}
+	if slugBoardID != "" && (len(matches) == 0 || (len(matches) == 1 && matches[0].ID == slugBoardID)) {
+		return slugBoardID, nil
+	}
+	if slugBoardID != "" {
+		matches = append(matches, boardWithTeam{apiBoard: apiBoard{ID: slugBoardID}})
+	}
 	switch len(matches) {
 	case 0:
-		return "", fmt.Errorf("no board titled %q; see list_boards", ref)
+		return "", fmt.Errorf("no board titled %q (and none with that slug); see list_boards", ref)
 	case 1:
 		return matches[0].ID, nil
 	}
@@ -203,7 +220,7 @@ func (c *Client) resolveBoard(ctx context.Context, ref string) (string, error) {
 	for i, b := range matches {
 		ids[i] = b.ID
 	}
-	return "", fmt.Errorf("%d boards are titled %q, use an id: %s", len(matches), ref, strings.Join(ids, ", "))
+	return "", fmt.Errorf("%d boards are named %q by slug or title, use an id: %s", len(matches), ref, strings.Join(ids, ", "))
 }
 
 // findList turns a list id or title into the list. A title needs the board; an id does not.

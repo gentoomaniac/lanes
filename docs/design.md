@@ -3571,6 +3571,12 @@ the issue title. Needs a token with the `project` scope and care for GraphQL rat
   board_id} | null}`, null for a card the reader may not read or that is gone, one rule
   `readableCardRefs` for chat, descriptions and comments: reader role or more, so also logged-out
   readers of a world board). Notifications carry `card.ref`. Notification mails never name cards.
+- MCP: `resolveBoard` tries an id, then a slug, then a title; a word that is one board's slug and
+  another's title is an error that lists the ids. Card ids also take `LT-42` (`resolveCardID`,
+  through `GET /api/refs`), and unknown ones answer like ones on boards without a role. The write
+  tools (descriptions, comments, chat) turn `#LT-42` (with the `#`, so `ISO-8601` stays text) into
+  `#card:<id>` when it names a card of a board the user is a member of. The tools show `slug` and
+  `ref`.
 - The Trello import keeps `idShort` and numbers the rest above the largest one in export order;
   a board copy rewrites `#card:<id>` that point into the copied set (`pointCopiedRefsToCopies`).
 
