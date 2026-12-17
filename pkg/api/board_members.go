@@ -142,7 +142,7 @@ func (s *Server) addBoardMember(w http.ResponseWriter, r *http.Request, me *user
 		if err := notifyMembersChanged(r, tx, boardID, userID); err != nil {
 			return err
 		}
-		if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, overviewAudience{UserIDs: []string{userID}}); err != nil {
+		if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{UserIDs: []string{userID}}); err != nil {
 			return err
 		}
 		saved, err = loadBoardMember(r.Context(), tx, boardID, userID)
@@ -318,7 +318,7 @@ func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) 
 		if err := notifyMembersChanged(r, tx, boardID, ""); err != nil {
 			return err
 		}
-		if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, overviewAudience{TeamID: teamID}); err != nil {
+		if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, overviewAudience{TeamID: teamID}); err != nil {
 			return err
 		}
 		saved, err = loadBoardTeam(r.Context(), tx, boardID, teamID)

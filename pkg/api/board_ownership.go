@@ -113,7 +113,7 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 		} else {
 			who.TeamID = *target.TeamID
 		}
-		if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, who); err != nil {
+		if err := emitOverviewHints(r.Context(), tx, eventOverviewChanged, who); err != nil {
 			return err
 		}
 		return notifyBoardAccessChanged(r, tx, boardID)

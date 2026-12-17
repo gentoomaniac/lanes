@@ -82,7 +82,11 @@ type hub struct {
 	// byKnown holds the overview streams by each board they know, so that a board's event finds
 	// them without looking at the others.
 	byKnown subscriberSets
-	count   int
+	// overviewCount is how many overview streams each user has here; a server without any ignores
+	// the hints. hints are the ones received since resolveHints last ran.
+	overviewCount map[string]int
+	hints         []event
+	count         int
 
 	// listening is closed once LISTEN is active for the first time, so that a stream is only
 	// reported as open when it can receive events.
@@ -96,7 +100,7 @@ type hub struct {
 }
 
 func newHub() *hub {
-	return &hub{byOwner: make(subscriberSets), byBoard: make(subscriberSets), byKnown: make(subscriberSets), listening: make(chan struct{})}
+	return &hub{byOwner: make(subscriberSets), byBoard: make(subscriberSets), byKnown: make(subscriberSets), overviewCount: make(map[string]int), listening: make(chan struct{})}
 }
 
 // subscribe registers a stream for the user (opened with the token, if any), the board (empty
@@ -119,6 +123,9 @@ func (h *hub) subscribe(userID, tokenID, boardID string, topic overviewTopic) (*
 	}
 	h.count++
 	h.byOwner.add(userID, sub)
+	if sub.overview != nil {
+		h.overviewCount[userID]++
+	}
 	if boardID != "" {
 		h.byBoard.add(boardID, sub)
 	}
@@ -149,6 +156,11 @@ func (h *hub) remove(sub *subscriber) {
 		h.byBoard.remove(sub.boardID, sub)
 	}
 	h.unindexKnown(sub)
+	if sub.overview != nil {
+		if h.overviewCount[sub.userID]--; h.overviewCount[sub.userID] == 0 {
+			delete(h.overviewCount, sub.userID)
+		}
+	}
 	close(sub.done)
 }
 
@@ -191,12 +203,10 @@ func (h *hub) send(sub *subscriber, e any) {
 func (h *hub) publish(e event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if e.UserID != "" {
-		// A hint for one user: only their overview streams.
-		for sub := range h.byOwner[e.UserID] {
-			if sub.overview != nil {
-				sub.overview.mark(e)
-			}
+	if e.Audience != nil {
+		// A hint: kept for resolveHints, unless no stream here could be one of its audience.
+		if len(h.overviewCount) > 0 {
+			h.hints = append(h.hints, e)
 		}
 		return
 	}

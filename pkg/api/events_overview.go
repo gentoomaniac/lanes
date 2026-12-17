@@ -4,7 +4,11 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"slices"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog/log"
 )
 
 // An overview stream tells a page that lists boards (the home page, the team boards page) or
@@ -27,6 +31,8 @@ const (
 	// overviewWindow is the fixed period of the flush of every overview stream: the first flush
 	// is one window after the stream opened, the next one window after that.
 	overviewWindow = time.Second
+	// overviewHintWindow is how often a server resolves the hints it received, all of them at once.
+	overviewHintWindow = 200 * time.Millisecond
 	// defaultMaxOverviewKnown is how many boards a stream follows at most, which bounds its memory.
 	defaultMaxOverviewKnown = 10000
 )
@@ -77,10 +83,10 @@ type overviewState struct {
 func (o *overviewState) mark(e event) {
 	switch {
 	case o.isSuspended:
-	case e.Type == eventOverviewGain:
+	case e.Type == eventOverviewChanged:
 		o.isStale = true
 	case e.Type == eventTeamChanged:
-		o.isDirty = true
+		o.isDirty, o.isStale = true, true
 	case o.topic.reactsTo(e.Type):
 		o.isDirty = true
 		o.isStale = o.isStale || changesAccess(e.Type)
@@ -220,4 +226,104 @@ func (s *Server) overviewTicks(topic overviewTopic) (<-chan time.Time, func()) {
 	}
 	ticker := time.NewTicker(overviewWindow)
 	return ticker.C, ticker.Stop
+}
+
+// resolveHints turns the hints received since the last call into marks on the overview streams of
+// the users they are for, with at most one query for all teams and one for all board visitors, and
+// none when no overview stream on this server belongs to anybody the hints could name. A hint
+// that cannot be resolved marks every overview stream here: they load again, which is slower
+// but never wrong. onQuery is called for each query.
+func (h *hub) resolveHints(ctx context.Context, pool *pgxpool.Pool, onQuery func()) {
+	h.mu.Lock()
+	hints := h.hints
+	h.hints = nil
+	owners := slices.Collect(maps.Keys(h.overviewCount))
+	h.mu.Unlock()
+	if len(hints) == 0 || len(owners) == 0 {
+		return
+	}
+	var teams, boards []string
+	for _, hint := range hints {
+		if hint.Audience.TeamID != "" {
+			teams = append(teams, hint.Audience.TeamID)
+		}
+		if hint.Audience.VisitedBoardID != "" {
+			boards = append(boards, hint.Audience.VisitedBoardID)
+		}
+	}
+	usersOfTeam, err := h.ownersOf(ctx, pool, onQuery, teams, owners,
+		`SELECT team_id::text, user_id::text FROM team_members WHERE team_id = ANY($1::uuid[]) AND user_id = ANY($2::uuid[])`)
+	var usersOfBoard map[string][]string
+	if err == nil {
+		usersOfBoard, err = h.ownersOf(ctx, pool, onQuery, boards, owners,
+			`SELECT board_id::text, user_id::text FROM board_visits WHERE board_id = ANY($1::uuid[]) AND user_id = ANY($2::uuid[])`)
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err != nil {
+		log.Error().Err(err).Msg("resolve overview hints")
+		for _, subs := range h.byOwner {
+			for sub := range subs {
+				if sub.overview != nil {
+					sub.overview.mark(event{Type: eventTeamChanged})
+				}
+			}
+		}
+		return
+	}
+	for _, hint := range hints {
+		users := slices.Concat(hint.Audience.UserIDs, usersOfTeam[hint.Audience.TeamID], usersOfBoard[hint.Audience.VisitedBoardID])
+		for _, user := range users {
+			for sub := range h.byOwner[user] {
+				if sub.overview != nil {
+					sub.overview.mark(hint)
+				}
+			}
+		}
+	}
+}
+
+// ownersOf asks which of the owners belong to each of the ids (teams or boards) by the query,
+// which answers rows of (id, user), or nothing when there are no ids.
+func (h *hub) ownersOf(ctx context.Context, pool *pgxpool.Pool, onQuery func(), ids, owners []string, query string) (map[string][]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if onQuery != nil {
+		onQuery()
+	}
+	rows, err := pool.Query(ctx, query, ids, owners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	users := make(map[string][]string)
+	for rows.Next() {
+		var id, user string
+		if err := rows.Scan(&id, &user); err != nil {
+			return nil, err
+		}
+		users[id] = append(users[id], user)
+	}
+	return users, rows.Err()
+}
+
+// resolveOverviewHints runs resolveHints every overviewHintWindow until the server stops.
+func (s *Server) resolveOverviewHints(ctx context.Context) {
+	ticks := s.testOverviewHintTicks
+	if ticks == nil {
+		ticker := time.NewTicker(overviewHintWindow)
+		defer ticker.Stop()
+		ticks = func() <-chan time.Time { return ticker.C }
+	}
+	tick := ticks()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick:
+			s.hub.resolveHints(ctx, s.db, s.testOverviewResolved)
+		}
+	}
 }

@@ -19,10 +19,13 @@ type flushControl struct {
 	// loads counts, by user, the loads of what an overview stream knows: its only query.
 	mu    sync.Mutex
 	loads map[string]int
+	// hintTick fires the resolving of the hints a server received; resolves counts its queries.
+	hintTick chan time.Time
+	resolves int
 }
 
 func newFlushControl() *flushControl {
-	return &flushControl{ticks: make(chan chan time.Time, 16), loads: map[string]int{}}
+	return &flushControl{ticks: make(chan chan time.Time, 16), loads: map[string]int{}, hintTick: make(chan time.Time)}
 }
 
 // loadsOf is how many times the user's overview streams loaded what they know so far.
@@ -39,6 +42,12 @@ func (f *flushControl) option() envOption {
 			defer f.mu.Unlock()
 			f.loads[userID]++
 		}
+		o.OverviewHintTicks = func() <-chan time.Time { return f.hintTick }
+		o.OverviewResolved = func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.resolves++
+		}
 		o.OverviewTicks = func() <-chan time.Time {
 			tick := make(chan time.Time)
 			f.ticks <- tick
@@ -47,11 +56,19 @@ func (f *flushControl) option() envOption {
 	})
 }
 
+// resolveHints makes the server resolve the hints it has received. The second tick is taken only
+// after the first resolve is done.
+func (f *flushControl) resolveHints() {
+	f.hintTick <- time.Now()
+	f.hintTick <- time.Now()
+}
+
 // overviewStream is a stream with an overview topic whose flushes the test controls.
 type overviewStream struct {
 	*eventStream
-	topic string
-	tick  chan time.Time
+	topic   string
+	tick    chan time.Time
+	flushes *flushControl
 }
 
 // openOverview opens the client's stream with the topic and returns it with nothing pending: what
@@ -59,7 +76,7 @@ type overviewStream struct {
 func (f *flushControl) openOverview(c *client, topic string) *overviewStream {
 	c.t.Helper()
 	stream := c.mustOpenSettled("", topic)
-	s := &overviewStream{eventStream: stream, topic: topic, tick: <-f.ticks}
+	s := &overviewStream{eventStream: stream, topic: topic, tick: <-f.ticks, flushes: f}
 	s.expectFrames(-1)
 	return s
 }
@@ -88,7 +105,8 @@ func (s *eventStream) takeOverviewFrames() (frames []obj) {
 // frames it made. A negative count only drops them.
 func (s *overviewStream) expectFrames(want int) {
 	s.t.Helper()
-	s.sync() // the hub has queued every event sent before
+	s.sync() // the hub has seen every event sent before
+	s.flushes.resolveHints()
 	s.tick <- time.Now()
 	s.sync() // the flush is done and its frames have arrived
 	got := len(s.takeOverviewFrames())
@@ -398,6 +416,39 @@ func TestBurstOfEventsIsOneFrameAndKeepsTheStream(t *testing.T) {
 
 	f.ada.expect(http.StatusOK, "PATCH", "/api/boards/"+boardID, obj{"title": "Renamed"})
 	stream.expectFrames(1)
+}
+
+// Hints that name a team are resolved against the database only where an overview stream could be
+// one of its members, and all of a window's hints with one query.
+func TestHintsAreResolvedOnlyWhereTheyCanMatterAndTogether(t *testing.T) {
+	t.Parallel()
+	f := newOverviewFixture(t)
+	team := id(f.ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	f.ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": f.bob.id, "role": "member"})
+	resolves := func() int {
+		f.flushes.mu.Lock()
+		defer f.flushes.mu.Unlock()
+		return f.flushes.resolves
+	}
+
+	// No overview stream on this server: nothing to resolve for, so no query.
+	chat := f.ada.mustOpenStream("")
+	createBoard(f.ada, obj{"title": "First", "owner_team_id": team})
+	chat.sync()
+	f.flushes.resolveHints()
+	if got := resolves(); got != 0 {
+		t.Fatalf("%d resolve queries without an overview stream", got)
+	}
+
+	// One with a member of the team: two hints of one window are one query.
+	stream := f.flushes.openOverview(f.bob, "boards")
+	before := resolves()
+	createBoard(f.ada, obj{"title": "Second", "owner_team_id": team})
+	createBoard(f.ada, obj{"title": "Third", "owner_team_id": team})
+	stream.expectFrames(1)
+	if got := resolves() - before; got != 1 {
+		t.Fatalf("%d resolve queries for two hints, want 1", got)
+	}
 }
 
 // A visit in another tab changes the visitor's recent boards, and nobody else's.

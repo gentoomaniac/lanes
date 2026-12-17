@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -45,47 +46,71 @@ func (b *boardEvents) next() obj {
 	return event
 }
 
-// hintedUsers collects n events of the type and returns the users they are for.
-func (b *boardEvents) hintedUsers(typ string, n int) map[string]bool {
+// hint is the audience of the next event, which must be a hint of the type and carry nothing else.
+func (b *boardEvents) hint(typ string) (users []string, team string) {
 	b.e.t.Helper()
-	users := map[string]bool{}
-	for range n {
-		event := b.next()
-		if event["type"] != typ {
-			b.e.t.Fatalf("got %v, want %s", event, typ)
-		}
-		if len(event) != 2 {
-			b.e.t.Fatalf("hint %v carries more than its type and user", event)
-		}
-		users[event["user_id"].(string)] = true
+	event := b.next()
+	audience, _ := event["audience"].(obj)
+	if event["type"] != typ || audience == nil || len(event) != 2 {
+		b.e.t.Fatalf("got %v, want only a %s hint with its audience", event, typ)
 	}
-	return users
+	list, _ := audience["users"].([]any)
+	for _, user := range list {
+		users = append(users, user.(string))
+	}
+	team, _ = audience["team"].(string)
+	return users, team
 }
 
 func TestCreateBoardHintsItsOwners(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ada, bob := e.register("ada"), e.register("bob")
-	cy := e.register("cy")
 	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": bob.id, "role": "member"})
 	next := e.boardEventsListener()
 
 	createBoard(ada, obj{"title": "Personal"})
-	if got := next.hintedUsers("overview.gain", 1); !got[ada.id] || len(got) != 1 {
-		t.Fatalf("a personal board hints %v, want only its creator", got)
+	if users, hinted := next.hint("overview.changed"); !slices.Equal(users, []string{ada.id}) || hinted != "" {
+		t.Fatalf("a personal board hints users %v, team %q; want only its creator", users, hinted)
 	}
 
 	createBoard(bob, obj{"title": "Team", "owner_team_id": team})
-	if got := next.hintedUsers("overview.gain", 2); !got[ada.id] || !got[bob.id] || got[cy.id] {
-		t.Fatalf("a team board hints %v, want the team's members", got)
+	if users, hinted := next.hint("overview.changed"); len(users) != 0 || hinted != team {
+		t.Fatalf("a team board hints users %v, team %q; want the team", users, hinted)
+	}
+}
+
+// A hint names the members of a team by the team: one notification, however many they are.
+func TestHintForABigTeamIsOneNotification(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada := e.register("ada")
+	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Everybody"}))
+	if _, err := e.pool.Exec(t.Context(),
+		`WITH members AS (INSERT INTO users (email, name, password_hash) SELECT 'm' || n || '@example.com', 'm' || n, 'x'
+		                  FROM generate_series(1, 500) n RETURNING id)
+		 INSERT INTO team_members (team_id, user_id, role) SELECT $1, id, 'member' FROM members`, team); err != nil {
+		t.Fatal(err)
+	}
+	next := e.boardEventsListener()
+
+	createBoard(ada, obj{"title": "For all", "owner_team_id": team})
+	createBoard(ada, obj{"title": "Mine"})
+
+	if _, hinted := next.hint("overview.changed"); hinted != team {
+		t.Fatalf("the team board's hint is for team %q", hinted)
+	}
+	// The next event is the one of the second board: the first sent nothing more.
+	if users, _ := next.hint("overview.changed"); !slices.Equal(users, []string{ada.id}) {
+		t.Fatalf("the next hint is for %v, want the creator of the second board", users)
 	}
 }
 
 func TestTrelloImportHintsTheOwnersOfTheNewBoard(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	ada, bob, cy := e.register("ada"), e.register("bob"), e.register("cy")
+	ada, bob := e.register("ada"), e.register("bob")
 	team := id(ada.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
 	ada.expect(http.StatusCreated, "POST", "/api/teams/"+team+"/members", obj{"user_id": bob.id, "role": "member"})
 	next := e.boardEventsListener()
@@ -94,14 +119,14 @@ func TestTrelloImportHintsTheOwnersOfTheNewBoard(t *testing.T) {
 	if status, _, _ := ada.importTrelloFile(export, nil); status != http.StatusCreated {
 		t.Fatalf("import: status %d", status)
 	}
-	if got := next.hintedUsers("overview.gain", 1); !got[ada.id] || len(got) != 1 {
-		t.Fatalf("an imported board hints %v, want only the importer", got)
+	if users, hinted := next.hint("overview.changed"); !slices.Equal(users, []string{ada.id}) || hinted != "" {
+		t.Fatalf("an imported board hints users %v, team %q; want only the importer", users, hinted)
 	}
 
 	if status, _, _ := ada.importTrelloFile(export, obj{"owner_team_id": team}); status != http.StatusCreated {
 		t.Fatalf("team import: status %d", status)
 	}
-	if got := next.hintedUsers("overview.gain", 2); !got[ada.id] || !got[bob.id] || got[cy.id] {
-		t.Fatalf("an imported team board hints %v, want the team's members", got)
+	if users, hinted := next.hint("overview.changed"); !slices.Equal(users, []string{ada.id}) || hinted != team {
+		t.Fatalf("an imported team board hints users %v, team %q; want the importer and the team", users, hinted)
 	}
 }

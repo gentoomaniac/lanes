@@ -43,9 +43,9 @@ type event struct {
 	Type    eventType `json:"type"`
 	CardID  string    `json:"card_id,omitempty"`
 	ListID  string    `json:"list_id,omitempty"`
-	// UserID makes the event a hint for the overview streams of that one user (overview.gain), which
-	// has no board.
-	UserID string `json:"user_id,omitempty"`
+	// Audience makes the event a hint for the overview streams of the users it describes
+	// (overview.changed and the like), which has no board.
+	Audience *overviewAudience `json:"audience,omitempty"`
 	// ClientID is the X-Client-Id of the request that caused the change, so that this tab can
 	// ignore its own events.
 	ClientID string `json:"client_id,omitempty"`
@@ -81,31 +81,40 @@ func clientID(r *http.Request) string {
 	return id
 }
 
-// overviewAudience says whom an overview hint is for: the users listed, the members of a team and
-// the users who visited a board. Any part may be empty.
+// maxHintUsers is how many explicit users one hint names, which keeps its payload far below the
+// limit of a notification.
+const maxHintUsers = 100
+
+// overviewAudience says whom an overview hint is for, as a description that each server resolves
+// against the users whose overview streams it holds: the users listed, the members of a team and
+// the users who visited a board. Any part may be empty. A hint never names the members of a team
+// or the visitors of a board one by one: a team of 500 is one notification.
 type overviewAudience struct {
-	UserIDs        []string
-	TeamID         string
-	VisitedBoardID string
+	UserIDs        []string `json:"users,omitempty"`
+	TeamID         string   `json:"team,omitempty"`
+	VisitedBoardID string   `json:"board_visitors,omitempty"`
 }
 
-// emitOverviewHints sends a hint of the type to the overview streams of each user of the audience,
-// in the transaction of the change like emitBoardEvent. A change that can give users a board
-// they did not know (a member added, a board created for a team, ...) names exactly those users:
-// the overview streams of everybody else never hear of it, which is what keeps them from doing
-// any work for the changes of others.
+// emitOverviewHints sends a hint of the type for the audience in the transaction of the change,
+// like emitBoardEvent: one notification, or one more for each hundred explicit users. A change
+// that can give or take boards names exactly the users it concerns, so that the overview streams
+// of everybody else never hear of it and do no work for the changes of others.
 func emitOverviewHints(ctx context.Context, tx pgx.Tx, typ eventType, who overviewAudience) error {
-	userIDs := who.UserIDs
-	if userIDs == nil {
-		userIDs = []string{}
+	users := who.UserIDs
+	for isFirst := true; isFirst || len(users) > 0; isFirst = false {
+		part := overviewAudience{UserIDs: users[:min(len(users), maxHintUsers)]}
+		if isFirst {
+			part.TeamID, part.VisitedBoardID = who.TeamID, who.VisitedBoardID
+		}
+		users = users[len(part.UserIDs):]
+		if len(part.UserIDs) == 0 && part.TeamID == "" && part.VisitedBoardID == "" {
+			return nil
+		}
+		if err := emitBoardEvent(ctx, tx, "", event{Type: typ, Audience: &part}); err != nil {
+			return err
+		}
 	}
-	_, err := tx.Exec(ctx,
-		`SELECT pg_notify($1, json_build_object('type', $2::text, 'user_id', u.id)::text)
-		 FROM (SELECT unnest($3::uuid[]) AS id
-		       UNION SELECT user_id FROM team_members WHERE team_id = $4::uuid
-		       UNION SELECT user_id FROM board_visits WHERE board_id = $5::uuid) AS u`,
-		notifyChannel, string(typ), userIDs, emptyAsNull(who.TeamID), emptyAsNull(who.VisitedBoardID))
-	return err
+	return nil
 }
 
 // importedBoardAudience is who gets the board of a Trello import: its owner (the importer, or the
@@ -116,13 +125,6 @@ func importedBoardAudience(importerID string, teamID *string, memberIDs []string
 		who.TeamID = *teamID
 	}
 	return who
-}
-
-func emptyAsNull(id string) any {
-	if id == "" {
-		return nil
-	}
-	return id
 }
 
 // notifyTeamBoards sends an event of the given type for every board of the team.
