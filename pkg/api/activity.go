@@ -28,6 +28,10 @@ type activityEntry struct {
 	// a recipient, except those in ExceptUsers (they got a mention of the same message).
 	AllChatReaders bool
 	ExceptUsers    []string
+	// NoWatchers leaves the watchers of a watcherKind out: the entry is for the feeds only. A change
+	// that many cards share (the clean-up of a list) would otherwise send each watcher a notice per
+	// card.
+	NoWatchers bool
 }
 
 // watcherKinds are the kinds that also notify the watchers of the card, its list and its board.
@@ -116,7 +120,7 @@ func recordActivity(ctx context.Context, tx pgx.Tx, e activityEntry) error {
 		   RETURNING id, user_id
 		 )
 		 `+notifyOnCommitSQL,
-		e.BoardID, e.TeamID, e.CardID, e.ChatMessageID, e.ActorID, e.Kind, data, direct, watcherKinds[e.Kind], e.AllChatReaders, except)
+		e.BoardID, e.TeamID, e.CardID, e.ChatMessageID, e.ActorID, e.Kind, data, direct, watcherKinds[e.Kind] && !e.NoWatchers, e.AllChatReaders, except)
 	return err
 }
 

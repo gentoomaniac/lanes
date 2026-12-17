@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -44,4 +45,27 @@ func RoutePatterns() []string {
 		patterns = append(patterns, rt.pattern)
 	}
 	return patterns
+}
+
+// SweepListCleanups runs the clean-up of the lists as the worker does, until no board has a card
+// left to archive or ctx ends.
+func SweepListCleanups(ctx context.Context, pool *pgxpool.Pool) error {
+	return (&Server{db: pool}).sweepListCleanups(ctx)
+}
+
+// SweepListCleanupsWithin is SweepListCleanups with a shorter time for each board.
+func SweepListCleanupsWithin(ctx context.Context, pool *pgxpool.Pool, boardTimeout time.Duration) error {
+	return (&Server{db: pool, listCleanupBoardTimeout: boardTimeout}).sweepListCleanups(ctx)
+}
+
+// ListCleanupRound runs one round of the sweep: the boards it worked on, and those of them that
+// are finished for the run.
+func ListCleanupRound(ctx context.Context, pool *pgxpool.Pool, dropped []string) (boards, finished []string, err error) {
+	return (&Server{db: pool}).listCleanupRound(ctx, dropped)
+}
+
+// CleanUpListBoard archives the overdue cards of one board, as a round does, whatever the hint of
+// the round would have said, and returns how many.
+func CleanUpListBoard(ctx context.Context, pool *pgxpool.Pool, boardID string) (int, error) {
+	return (&Server{db: pool}).cleanUpListBoard(ctx, boardID)
 }

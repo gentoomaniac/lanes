@@ -66,6 +66,17 @@ always works). A high value costs time: every card that arrives in the list runs
 one transaction that holds the board locked, so at the maxima (10 rules of 50 actions) a single arrival
 can take 500 to 1,500 statements, during which nobody else changes that board.
 
+**List clean-up.** A list may have a clean-up: cards that have been in it for more than N days (1 to 365,
+counted from when the card entered the list) are archived. If cards disappear from a board, look at the
+list's "Automation" dialog. A background job checks the clean-ups every hour (and once at start), with
+the rights of the person who saved the clean-up: it does nothing if that person is deactivated or no
+longer an editor of the board, and nothing on boards that are archived or templates. It archives at most
+50 cards per board and round and goes on with the next round until nothing is left or 30 seconds are
+over, so a list with a thousand old cards is emptied within one run. The archived cards can be restored
+(and then stay for N more days), nobody is notified, and each card keeps its "archived" entry in the
+activity. The interval, the cap and the 30 seconds are fixed, not settings, and there is no
+environment variable.
+
 The SMTP variables and `PUBLIC_URL` are initial values: instance admins change them on the
 "Email" tab of the server settings (with a "Send test mail" button), and the stored values win.
 The SMTP password is write-only there (never shown again) and stored in plain text in the
@@ -315,7 +326,7 @@ The series (all `lanes_` except the Go and process ones):
 | `lanes_http_requests_in_flight` | Requests being answered, live streams included |
 | `lanes_event_streams_open` | Open live event streams (Server-Sent Events) |
 | `lanes_db_pool_*` | Database pool: connections by state, maximum, takes, waits, wait time |
-| `lanes_job_runs_total{job,result}` | Runs of the notification jobs, link preview fetches and Trello imports (`ok`, `error`, or the import's final status) |
+| `lanes_job_runs_total{job,result}` | Runs of the notification jobs, the list clean-up, link preview fetches and Trello imports (`ok`, `error`, or the import's final status) |
 | `lanes_users{state}`, `lanes_boards`, `lanes_cards`, `lanes_file_bytes`, `lanes_database_bytes` | Instance counts and sizes, read from the database at most every 30 seconds; `lanes_users` counts people only (bots are not counted), the others count everything, bots' boards and files included |
 | `lanes_build_info{version,commit}` | The running build, value 1 |
 | `go_*`, `process_*` | Go runtime and process statistics |

@@ -93,6 +93,8 @@ type Server struct {
 	anonymousBoardReads       chan struct{}
 	anonymousBoardReadWait    time.Duration
 	anonymousBoardSendTimeout time.Duration
+	// listCleanupBoardTimeout is how long the list clean-up works on one board; zero: the default.
+	listCleanupBoardTimeout time.Duration
 	// bodyReadTimeout and uploadReadTimeout are the absolute deadlines for reading request
 	// bodies, see wrap.
 	bodyReadTimeout, uploadReadTimeout time.Duration
@@ -274,6 +276,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		s.startLinkPreviewWorkers(ctx)
 		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })
 		s.workers.start("audit log cleanup", func() { s.cleanUpAuditLog(ctx) })
+		s.workers.start("list clean-up", func() { s.runListCleanups(ctx) })
 		s.workers.start("draft attachment cleanup", func() { s.cleanUpDraftAttachments(ctx) })
 	}
 	s.registerRoutes()
