@@ -36,3 +36,12 @@ func ReactionGroupsFor(ctx context.Context, pool *pgxpool.Pool, column, itemID, 
 	groups, err := reactionsOfOne(ctx, pool, column, itemID, readerID)
 	return len(groups), err
 }
+
+// RoutePatterns lists the registered routes ("GET /api/cards/{id}") of a server that has them all.
+func RoutePatterns() []string {
+	var patterns []string
+	for _, rt := range registeredServer().routes {
+		patterns = append(patterns, rt.pattern)
+	}
+	return patterns
+}

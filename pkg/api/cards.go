@@ -298,7 +298,7 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
+	if _, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
 		return err
 	}
 	// A mutation answers with loadCardDetail in its own transaction instead.
@@ -416,7 +416,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -446,6 +446,16 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 	dismissed, err := normalizeAddresses(body.DismissLinkPreviews)
 	if err != nil {
 		return err
+	}
+	if body.IsTemplate != nil && *body.IsTemplate {
+		// Templates make cards of their own board; an inbox has no other card to make.
+		isInbox, err := isInboxBoard(r.Context(), s.db, boardID)
+		if err != nil {
+			return err
+		}
+		if isInbox {
+			return badRequest("a card of the inbox cannot be a template")
+		}
 	}
 	var saved cardDetail
 	var unusedPreviewKeys []string
@@ -611,7 +621,7 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -647,7 +657,7 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}

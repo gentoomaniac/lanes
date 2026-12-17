@@ -156,7 +156,7 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
+	if _, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
 		return err
 	}
 	limit, err := pageLimit(r, commentPageSize, commentPageSize)
@@ -180,7 +180,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -290,7 +290,7 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, me *user)
 
 // requireOwnComment allows only the author, and only while they can still comment on the board.
 func (s *Server) requireOwnComment(r *http.Request, me *user, commentID string) (boardID string, err error) {
-	boardID, err = s.requireRoleFor(r.Context(), me, kindComment, commentID, roleEditor)
+	boardID, _, err = s.requireCardRoleFor(r.Context(), me, kindComment, commentID, roleEditor)
 	if err != nil {
 		return "", err
 	}

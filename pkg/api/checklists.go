@@ -82,7 +82,7 @@ func (s *Server) createChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func (s *Server) patchChecklist(w http.ResponseWriter, r *http.Request, me *user
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindChecklist, checklistID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func (s *Server) deleteChecklist(w http.ResponseWriter, r *http.Request, me *use
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindChecklist, checklistID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func (s *Server) createChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindChecklist, checklistID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindChecklist, checklistID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -257,7 +257,7 @@ func (s *Server) patchChecklistItem(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindItem, itemID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindItem, itemID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -311,7 +311,7 @@ func (s *Server) deleteChecklistItem(w http.ResponseWriter, r *http.Request, me 
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindItem, itemID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindItem, itemID, roleEditor)
 	if err != nil {
 		return err
 	}

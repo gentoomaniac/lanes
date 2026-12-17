@@ -5012,9 +5012,8 @@ disconnect cleans the rows.
 ## Personal inbox (planned)
 
 Decided by the user on LT-23 (2026-12-17); this is the plan, built in seven commits. Built so far:
-migration 51 (the data model, the closed access function and the door function in SQL). The
-decisions are
-the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
+migration 51 (the data model, the closed access function and the door function in SQL) and the
+door in Go. The decisions are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
 the user sees, with no members, that cannot be a board shared by mistake; **(3)** capture by a
 quick-add field on the page and by an MCP tool `add_to_inbox` with its API route, no mail capture;
 **(4)** "Move to board…": the user picks a board and a list where they are editor; the card keeps
@@ -5089,30 +5088,46 @@ nothing on a list of a few dozen boards) and the door below.
   door's handlers need, and a handler that wrongly asked for `roleOwner` fails instead of
   working. Because the activity setting is pinned to `true` for editors, `canSeeBoardActivity`
   answers yes for the owner.
-- **Go**: `boardRoleOf` stays as it is (closed). A new `inboxRoleOf` calls the second function.
-  `requireRoleFor` stays closed too. A new `requireCardRoleFor(kind, id, minRole)` next to it
-  resolves the board like `requireRoleFor` and accepts the larger of the two answers; it
-  records the grant in the access log with a flag, so `recheckAccess` in the transaction asks
-  the same pair (an owner whose access is gone fails there; a deactivated owner or a revoked
-  session or token is caught earlier, by `recheckAuthentication`, as on any board). It is used
-  by exactly the handlers that make sense on a private card. **16 `requireRoleFor` call sites**
-  (counted with `grep requireRoleFor`): `getCard`, `patchCard`, `deleteCard` and `moveCard`
-  (cards.go, 4; the move stays within the board, which is the one list); `listComments`,
-  `createComment`, `patchComment` and `deleteComment` (comments.go, 3 sites); the checklist and
-  item routes (checklists.go, 6); `uploadAttachment` and `downloadAttachment` (attachments.go,
-  2); and `listCardActivity` (card_activity.go, 1). Two more handlers do not use
-  `requireRoleFor` and get the board-level form of the door, like `streamEvents`:
-  `deleteAttachment` (attachments.go reads `a.board_id` and calls `requireBoardRole` with
-  editor) and the event stream. **Each door handler must use the role that
-  `requireCardRoleFor` returned and call no closed check again.** Two places do:
-  `listCardActivity` calls `boardRoleOf` itself (card_activity.go:71) and would get 0, force
-  `onlyComments` and show the owner no history, so it takes the returned role; `loadCardDetail`
-  calls `boardRoleOf` for the card's e-mail blanking (cards.go:385) and gets 0 for the inbox,
-  which only hides member e-mails: harmless, an inbox card has no members. **Closed
-  on inbox cards**, because they need other people, boards or labels: card labels and members,
-  card links, reactions, watching, link preview dismissals and images, list automation, and
-  templates (`copyCardTo` only copies within a board). `patchCard` refuses `is_template` on an
-  inbox card (400); the cover, marker, due date, description and archive stay.
+- **Go** (built): `boardRoleOf` stays as it is (closed). `inboxRoleOf` calls the second function,
+  and `boardOrInboxRoleOf` returns the larger of the two answers. `requireRoleFor` and
+  `requireBoardRole` stay closed too. `requireCardRoleFor(kind, id, minRole)` resolves the board
+  like `requireRoleFor` and returns the board id and the role of the larger answer
+  (`requireBoardOrInboxRole` is its board-level form); the grant is recorded in the access log
+  with a flag, so `recheckAccess` in the transaction asks the same pair (an owner whose access
+  is gone fails there; a deactivated owner or a revoked session or token is caught earlier, by
+  `recheckAuthentication`, as on any board). It is used by exactly the handlers that make sense
+  on a private card. **16 `requireRoleFor` call sites**: `getCard`, `patchCard`, `deleteCard`
+  and `moveCard` (cards.go, 4; the move stays within the board, which is the one list);
+  `listComments`, `createComment` and `requireOwnComment`, the check of `patchComment` and
+  `deleteComment` (comments.go, 3 sites); the checklist and item routes (checklists.go, 6);
+  `uploadAttachment` and `downloadAttachment` (attachments.go, 2); and `listCardActivity`
+  (card_activity.go, 1). Two more handlers do not use `requireRoleFor` and use the board-level
+  form of the door: `deleteAttachment` (attachments.go reads `a.board_id` and asks for editor)
+  and the event stream `streamEvents` (before the stream and for each event). **Each door
+  handler uses the role that the door returned and calls no closed check besides.** The door's grant is bound to the object as well (see "The object stays on the board it was checked for"): a request admitted while a card is in the inbox is refused with `409` when the card has moved to a board by the time of its transaction, whoever the caller is there.
+  `listCardActivity` used to call `boardRoleOf` itself, which answers 0 for an inbox, would
+  force `onlyComments` and show the owner no history, so it takes the returned role. The rule
+  is about the handler's own access decision: the helpers that a door handler calls
+  (`loadCardDetail`, which blanks member e-mails by `boardRoleOf`, `cardComments`,
+  `readableCardRefs`) stay closed by design, so a `#card:` link to an inbox card shows as a hidden
+  card even to its owner, and the static test (`door_internal_test.go`) looks only at the handler
+  bodies. That test lists the door functions in one table (`doorFunctions`) and fails when a
+  function outside it asks the door, when a door function asks a closed check, and when the
+  table names a function that is gone; closed is the default of every other function, so it
+  needs no list. **Closed on inbox cards**, because they need other people, boards or
+  labels: card labels and members, card links, reactions, watching, link preview dismissals
+  and images, list automation, and templates (`copyCardTo` only copies within a board).
+  `patchCard` refuses `is_template` on an inbox card (400); the cover, marker, due date,
+  description and archive stay.
+- **Routes that never ask the access function** are the ones that could have reached an inbox
+  without the door, and the isolation test found one the plan had not: the admin routes load a
+  board through `adminBoardSelect` (the list, and the answer of patch and join), which leaves
+  inboxes out (`FROM (SELECT * FROM boards WHERE kind = 'board') b`), but `DELETE
+  /api/admin/boards/{id}` deleted by id. `requireOrdinaryBoard` (inbox.go) now starts the
+  transaction of admin patch, admin join and `deleteBoardAfter` (the one deleting function of
+  the owner's and the admin's route): an inbox answers 404 there. The overview's and the
+  metrics' board and card counts (one function, `loadInstanceStats`) leave inboxes and their
+  cards out.
 - **Events.** `?board=<id>` of the event stream (`streamEvents`) accepts an inbox board for its
   owner through the same pair (the `requireBoardRole` before the stream and the per-event
   `boardRoleOf` become the pair for this one route), so the page updates in several tabs of the
@@ -5363,9 +5378,12 @@ team the owner left, a bot of the owner and a logged-out visitor:
 - **Guards:** `access_matrix_test.go` gets the `inbox` owner kind (every relation x endpoint
   group answers "no access", but for the owner on the door's routes);
   `card_arrival_guard_internal_test.go` and `notify_guard_internal_test.go` name the new insert
-  and move; a static test that every `requireRoleFor`, `requireCardRoleFor` and `requireBoardRole` call
-  site is in one table of "closed" or "door", and that a door handler contains no other
-  `requireBoardRole` or `boardRoleOf` call (so `listCardActivity` cannot silently get 0 again).
+  and move; a static test (`door_internal_test.go`, built) that only the functions in its table of
+  door functions ask the door and that none of them calls `requireRoleFor`, `requireBoardRole`
+  or `boardRoleOf` (so `listCardActivity` cannot silently get 0 again); and the route test of
+  `inbox_access_test.go` (built), which probes every route under an object prefix with the ids
+  of an inbox as each kind of person and compares the answer with that for an id that does not
+  exist, and fails for a route under a new prefix until it is classified.
 - **Migration** (`pkg/db`): up, down and up; `board_access_level` of every existing board is
   unchanged (a matrix against the old function, in the style of migration 14's tests); the
   `CHECK`s and triggers refuse the shapes above; the cost of the access function was measured

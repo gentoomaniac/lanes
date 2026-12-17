@@ -85,7 +85,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleEditor)
 	if err != nil {
 		return err
 	}
@@ -244,7 +244,7 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request, me *
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindAttachment, attachmentID, roleReader); err != nil {
+	if _, _, err := s.requireCardRoleFor(r.Context(), me, kindAttachment, attachmentID, roleReader); err != nil {
 		return err
 	}
 	var filename, contentType string
@@ -319,9 +319,10 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireBoardRole(r.Context(), me, boardID, roleEditor); err != nil {
+	if _, err := s.requireBoardOrInboxRole(r.Context(), me, boardID, roleEditor); err != nil {
 		return err
 	}
+	recordObjectBoard(r.Context(), objectBoard{kind: kindAttachment, objectID: attachmentID, boardID: boardID})
 	if isDraft && (uploaderID == nil || *uploaderID != me.ID) {
 		return errNotFound
 	}

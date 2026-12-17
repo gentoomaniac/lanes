@@ -65,6 +65,32 @@ func boardRoleOf(ctx context.Context, db querier, userID, boardID string) (board
 	return boardRole(level), err
 }
 
+// inboxRoleOf is the role the door of a personal inbox gives: editor to the owner of an inbox
+// board, none to everybody else and for every other board (see "Personal inbox" in
+// docs/design.md). boardRoleOf stays closed for an inbox; only the handlers of a card that make
+// sense on a private card ask this as well, through boardOrInboxRoleOf.
+func inboxRoleOf(ctx context.Context, db querier, userID, boardID string) (boardRole, error) {
+	var userParam *string
+	if userID != "" {
+		userParam = &userID
+	}
+	var level int
+	err := db.QueryRow(ctx, `SELECT inbox_access_level($1, $2)`, boardID, userParam).Scan(&level)
+	return boardRole(level), err
+}
+
+// boardOrInboxRoleOf is the larger of the two answers: what the user may do on the board, or at
+// the door of the inbox it is. A handler that uses the door takes the role from here (or from
+// the require functions that return it) and makes no access decision of its own.
+func boardOrInboxRoleOf(ctx context.Context, db querier, userID, boardID string) (boardRole, error) {
+	role, err := boardRoleOf(ctx, db, userID, boardID)
+	if err != nil {
+		return roleNone, err
+	}
+	doorRole, err := inboxRoleOf(ctx, db, userID, boardID)
+	return max(role, doorRole), err
+}
+
 // boardRoleAtLeastSQL is a condition that holds when the user has at least minRole on the
 // board; board and user are SQL expressions (for example "b.id" and "$1::uuid").
 func boardRoleAtLeastSQL(board, user string, minRole boardRole) string {
@@ -100,6 +126,8 @@ type objectBoard struct {
 type accessCheck struct {
 	userID, boardID string
 	minRole         boardRole
+	// atDoor says the grant counted the door of an inbox, so the recheck asks the same pair.
+	atDoor bool
 }
 
 type accessLogKey struct{}
@@ -221,7 +249,11 @@ func recheckAccess(ctx context.Context, tx pgx.Tx, boardID string) error {
 		if boardID != "" && check.boardID != boardID {
 			continue
 		}
-		role, err := boardRoleOf(ctx, tx, check.userID, check.boardID)
+		roleOf := boardRoleOf
+		if check.atDoor {
+			roleOf = boardOrInboxRoleOf
+		}
+		role, err := roleOf(ctx, tx, check.userID, check.boardID)
 		switch {
 		case err != nil:
 			return err
@@ -239,17 +271,32 @@ func recheckAccess(ctx context.Context, tx pgx.Tx, boardID string) error {
 // requireBoardRole fails unless me has at least minRole on the board. Users without any access
 // get a 404 so that board ids do not leak; logged-out visitors are asked to log in.
 func (s *Server) requireBoardRole(ctx context.Context, me *user, boardID string, minRole boardRole) (boardRole, error) {
+	return s.requireRole(ctx, me, boardID, minRole, false)
+}
+
+// requireBoardOrInboxRole is requireBoardRole for the routes of a card that work on the cards of
+// a personal inbox too: the owner of an inbox passes as an editor. See "The door" in
+// docs/design.md.
+func (s *Server) requireBoardOrInboxRole(ctx context.Context, me *user, boardID string, minRole boardRole) (boardRole, error) {
+	return s.requireRole(ctx, me, boardID, minRole, true)
+}
+
+func (s *Server) requireRole(ctx context.Context, me *user, boardID string, minRole boardRole, atDoor bool) (boardRole, error) {
 	userID := ""
 	if me != nil {
 		userID = me.ID
 	}
-	role, err := boardRoleOf(ctx, s.db, userID, boardID)
+	roleOf := boardRoleOf
+	if atDoor {
+		roleOf = boardOrInboxRoleOf
+	}
+	role, err := roleOf(ctx, s.db, userID, boardID)
 	if err != nil {
 		return roleNone, err
 	}
 	switch {
 	case role >= minRole && role != roleNone:
-		recordAccess(ctx, accessCheck{userID: userID, boardID: boardID, minRole: minRole})
+		recordAccess(ctx, accessCheck{userID: userID, boardID: boardID, minRole: minRole, atDoor: atDoor})
 		return role, nil
 	case me == nil:
 		return roleNone, errUnauthorized
@@ -290,15 +337,22 @@ var boardIDQueries = [...]string{
 	kindRule:       `SELECT l.board_id FROM list_automations a JOIN lists l ON l.id = a.list_id WHERE a.id = $1`,
 }
 
-// requireRoleFor is requireBoardRole for the board that owns the list, card, label, checklist,
-// item, comment, attachment or automation rule with the given id. It returns that board's id.
-func (s *Server) requireRoleFor(ctx context.Context, me *user, kind objectKind, objectID string, minRole boardRole) (string, error) {
+// boardOf finds the board of the list, card, label, checklist, item, comment, attachment or
+// automation rule with the given id.
+func (s *Server) boardOf(ctx context.Context, me *user, kind objectKind, objectID string) (string, error) {
 	var boardID string
 	err := s.db.QueryRow(ctx, boardIDQueries[kind], objectID).Scan(&boardID)
 	if errors.Is(err, pgx.ErrNoRows) && me == nil {
 		// Same answer as for an object on a board that needs a login, so that ids cannot be probed.
 		return "", errUnauthorized
 	}
+	return boardID, err
+}
+
+// requireRoleFor is requireBoardRole for the board that owns the object with the given id. It
+// returns that board's id. It is closed for an inbox, like every board check.
+func (s *Server) requireRoleFor(ctx context.Context, me *user, kind objectKind, objectID string, minRole boardRole) (string, error) {
+	boardID, err := s.boardOf(ctx, me, kind, objectID)
 	if err != nil {
 		return "", err
 	}
@@ -307,4 +361,21 @@ func (s *Server) requireRoleFor(ctx context.Context, me *user, kind objectKind, 
 	}
 	recordObjectBoard(ctx, objectBoard{kind: kind, objectID: objectID, boardID: boardID})
 	return boardID, nil
+}
+
+// requireCardRoleFor is requireRoleFor with the door of the inbox: the owner of an inbox card
+// passes as an editor. Only the handlers that make sense on a private card use it (they are the
+// door functions of door_internal_test.go), and they take the role from here instead of
+// asking the board again, which would answer 0 for the inbox.
+func (s *Server) requireCardRoleFor(ctx context.Context, me *user, kind objectKind, objectID string, minRole boardRole) (string, boardRole, error) {
+	boardID, err := s.boardOf(ctx, me, kind, objectID)
+	if err != nil {
+		return "", roleNone, err
+	}
+	role, err := s.requireBoardOrInboxRole(ctx, me, boardID, minRole)
+	if err != nil {
+		return "", roleNone, err
+	}
+	recordObjectBoard(ctx, objectBoard{kind: kind, objectID: objectID, boardID: boardID})
+	return boardID, role, nil
 }

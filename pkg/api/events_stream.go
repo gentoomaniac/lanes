@@ -55,7 +55,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		if boardID, err = parseID(boardID); err != nil {
 			return err
 		}
-		if _, err := s.requireBoardRole(r.Context(), me, boardID, roleReader); err != nil {
+		if _, err := s.requireBoardOrInboxRole(r.Context(), me, boardID, roleReader); err != nil {
 			return err
 		}
 	}
@@ -115,7 +115,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 				// event that is sent therefore committed before the access was revoked (the
 				// revocation commits after this read saw access): it is older than the loss,
 				// which is allowed. Every event committed later finds the access gone.
-				role, err := boardRoleOf(r.Context(), s.db, userID, boardID)
+				role, err := boardOrInboxRoleOf(r.Context(), s.db, userID, boardID)
 				if err != nil {
 					return nil
 				}
