@@ -90,7 +90,7 @@ board_stars(board_id, user_id)
 board_visits(user_id, board_id, visited_at, pk(user_id,board_id))
 lists(id, board_id, title, position, archived, is_done)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
-      start_at, cover_color, cover_attachment_id NULL, archived, is_template, created_by, created_at, updated_at)
+      start_at, cover_color, cover_attachment_id NULL, marker NULL, archived, is_template, created_by, created_at, updated_at)
 labels(id, board_id, name, color)
 card_labels(card_id, label_id)
 card_members(card_id, user_id)
@@ -202,7 +202,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/lists/{id}/move` | `{index}` |
 | `POST /api/lists/{id}/cards` | `{title}` (appended), or `{template_id, title?}`: a copy of a template card of the same board, see "Templates" |
 | `GET /api/cards/{id}` | card with checklists, comments, labels, members |
-| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, archived, is_template, dismiss_link_previews}` (`dismiss_link_previews`: at most three addresses the card gets no preview for, stored with the same save; see "Link previews") |
+| `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, marker, archived, is_template, dismiss_link_previews}` (`marker`: one emoji or `null`, see "List automation"; `dismiss_link_previews`: at most three addresses the card gets no preview for, stored with the same save; see "Link previews") |
 | `DELETE /api/cards/{id}` | delete for good (only archived cards) |
 | `POST /api/cards/{id}/move` | `{list_id, index}` |
 | `PUT/DELETE /api/cards/{id}/labels/{labelId}` | add/remove label |
@@ -388,7 +388,7 @@ created_by, created_at, updated_at`, `labels: [{id, name, color}]`,
 only the newest 50, `comment_count` says how many there are).
 Checklist create/PATCH return the checklist (with items), item create/PATCH the item, comment
 create/PATCH the comment. `PATCH /api/cards/{id}` accepts `null` for `due_at`, `start_at` and
-`cover_color` to clear them. Adding a label needs a label of the card's board; adding a member
+`cover_color` to clear them (and `marker`). Adding a label needs a label of the card's board; adding a member
 needs a user with access to the board. Only comment authors can edit or delete their comments,
 and commenting needs the `member` role.
 
@@ -3165,7 +3165,9 @@ are the normal ones.
   statement of the copy has a database `statement_timeout` of the copy's deadline, because the request's
   context only closes the client's connection while Postgres runs on and holds the share lock. The answer is
   read with the request's own context, so a copy that committed just before the deadline still answers. A
-  card copy is one card; a user may make 200 per hour (`429`, `limits.CardCopiesPerUserPerHour`).
+  card copy is one card; a user may make 200 per hour (`429`, `limits.CardCopiesPerUserPerHour`). The marker
+  of a card (`cards.marker`, see "List automation") is copied with the card, by a card from a template card and by a board
+  from a template, like the cover colour.
 - **MCP.** `create_board` takes `template` (a board id or title) and `keep_due_dates`, `create_card` takes
   `template_card`, `update_board` and `update_card` take `is_template`, and `list_boards` marks templates
   (`template`), which the client reads from the `templates` group of the listing.
@@ -3555,7 +3557,7 @@ has none). The import runs no trigger (decision 1).
 
 **11. Commit plan.** Atomic; each commit passes `make check` on its own and carries its docs:
 
-1. **Card marker, backend.** Migration 00047, `cardSummary` and `linkedCard`, `PATCH` with `marker`,
+1. **Card marker, backend (built).** Migration 00047, `cardSummary` and `linkedCard`, `PATCH` with `marker`,
    template copies, OpenAPI, MCP `update_card`, tests; design "Data model" and "Templates", `docs/mcp.md`.
 2. **Card marker, interface.** Card front, dialog header, quick action, "Linked cards"; unit tests and a marker check inside an
    existing `cards` e2e step (no new step yet).

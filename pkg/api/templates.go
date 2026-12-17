@@ -65,11 +65,11 @@ func copyChecklists(ctx context.Context, tx pgx.Tx, cards idPairs) error {
 // open template of the board.
 func copyTemplateCard(ctx context.Context, tx pgx.Tx, boardID, listID, templateID, title, creatorID string) (cardID, copiedTitle string, err error) {
 	var templateTitle, description string
-	var coverColor *string
+	var coverColor, marker *string
 	err = tx.QueryRow(ctx,
-		`SELECT c.title, c.description, c.cover_color FROM cards c JOIN lists l ON l.id = c.list_id
+		`SELECT c.title, c.description, c.cover_color, c.marker FROM cards c JOIN lists l ON l.id = c.list_id
 		 WHERE c.id = $1 AND c.board_id = $2 AND c.is_template AND NOT c.archived AND NOT l.archived`,
-		templateID, boardID).Scan(&templateTitle, &description, &coverColor)
+		templateID, boardID).Scan(&templateTitle, &description, &coverColor, &marker)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", badRequest("template_id must be a template card of this board")
 	}
@@ -88,9 +88,9 @@ func copyTemplateCard(ctx context.Context, tx pgx.Tx, boardID, listID, templateI
 		return "", "", err
 	}
 	err = tx.QueryRow(ctx,
-		`INSERT INTO cards (list_id, board_id, number, title, description, cover_color, position, created_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-		listID, boardID, number, title, description, coverColor, position, creatorID).Scan(&cardID)
+		`INSERT INTO cards (list_id, board_id, number, title, description, cover_color, marker, position, created_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		listID, boardID, number, title, description, coverColor, marker, position, creatorID).Scan(&cardID)
 	if err != nil {
 		return "", "", err
 	}
@@ -253,14 +253,14 @@ func (s *Server) copyTemplateBoard(ctx context.Context, tx pgx.Tx, templateID, b
 		`WITH src AS (
 		   SELECT c.id AS old_id, gen_random_uuid() AS new_id, m.new_id AS list_id, c.title, c.description, c.position,
 		          CASE WHEN $4 THEN c.due_at END AS due_at, CASE WHEN $4 THEN c.start_at END AS start_at,
-		          c.cover_color, c.is_template, c.link_urls,
+		          c.cover_color, c.marker, c.is_template, c.link_urls,
 		          row_number() OVER (ORDER BY l.position, c.position, c.id) AS number
 		   FROM cards c JOIN lists l ON l.id = c.list_id
 		        JOIN unnest($1::uuid[], $2::uuid[]) AS m(old_id, new_id) ON m.old_id = c.list_id
 		   WHERE NOT c.archived
 		 ), ins AS (
-		   INSERT INTO cards (id, list_id, board_id, number, title, description, position, due_at, start_at, cover_color, is_template, link_urls, created_by)
-		   SELECT new_id, list_id, $3, number, title, description, position, due_at, start_at, cover_color, is_template, link_urls, $5 FROM src
+		   INSERT INTO cards (id, list_id, board_id, number, title, description, position, due_at, start_at, cover_color, marker, is_template, link_urls, created_by)
+		   SELECT new_id, list_id, $3, number, title, description, position, due_at, start_at, cover_color, marker, is_template, link_urls, $5 FROM src
 		 )
 		 SELECT old_id, new_id FROM src`, lists.Old, lists.New, boardID, keepDueDates, creatorID)
 	if err != nil {

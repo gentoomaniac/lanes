@@ -28,6 +28,7 @@ type searchResult struct {
 	ListID     string  `json:"list_id"`
 	ListTitle  string  `json:"list_title"`
 	Labels     []label `json:"labels"`
+	Marker     *string `json:"marker"`
 }
 
 func (s *Server) registerSearchRoutes() {
@@ -61,7 +62,8 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 			`SELECT c.id, c.number, `+cardRefSQL("c")+`, c.title, b.id, b.title, l.id, l.title,
 			        coalesce((SELECT json_agg(json_build_object('id', lb.id, 'name', lb.name, 'color', lb.color)
 			                                  ORDER BY lb.color, lb.id)
-			                  FROM card_labels cl JOIN labels lb ON lb.id = cl.label_id WHERE cl.card_id = c.id), '[]')
+			                  FROM card_labels cl JOIN labels lb ON lb.id = cl.label_id WHERE cl.card_id = c.id), '[]'),
+			        c.marker
 			 FROM boards b
 			 JOIN cards c ON c.board_id = b.id
 			 JOIN lists l ON l.id = c.list_id

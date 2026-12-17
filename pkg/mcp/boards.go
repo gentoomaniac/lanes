@@ -96,6 +96,7 @@ type boardCardOut struct {
 	ID             string   `json:"id"`
 	Ref            string   `json:"ref,omitempty" jsonschema:"the card's reference like LT-42, also accepted as card_id"`
 	Title          string   `json:"title"`
+	Marker         string   `json:"marker,omitempty"`
 	Labels         []string `json:"labels,omitempty"`
 	Due            string   `json:"due,omitempty"`
 	DueComplete    bool     `json:"due_complete,omitempty"`
@@ -202,6 +203,9 @@ func boardCard(card apiCardSummary, labelNames, memberNames map[string]string) b
 	}
 	if card.DueAt != nil {
 		out.Due = *card.DueAt
+	}
+	if card.Marker != nil {
+		out.Marker = *card.Marker
 	}
 	for _, id := range card.LabelIDs {
 		out.Labels = append(out.Labels, labelNames[id])

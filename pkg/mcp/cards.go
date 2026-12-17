@@ -37,7 +37,7 @@ func registerCardTools(server *mcp.Server, clients ClientSource) {
 		false, createCard)
 	addTool(server, clients, "update_card",
 		"Change a card. Only the fields you pass change. Use add_labels/remove_labels and add_members/remove_members to change "+
-			"labels and members; archived=true takes the card off the board; is_template marks it as a template for new cards.",
+			"labels and members; archived=true takes the card off the board; is_template marks it as a template for new cards; marker sets or clears the card's emoji.",
 		false, updateCard)
 	addTool(server, clients, "move_card",
 		"Move a card to another list of its board (list by id or title), to the bottom unless you say otherwise. "+
@@ -66,6 +66,7 @@ type foundCardOut struct {
 	BoardID string   `json:"board_id"`
 	List    string   `json:"list"`
 	Labels  []string `json:"labels,omitempty"`
+	Marker  string   `json:"marker,omitempty"`
 }
 
 type searchCardsOut struct {
@@ -89,6 +90,7 @@ func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsO
 		BoardTitle string     `json:"board_title"`
 		ListTitle  string     `json:"list_title"`
 		Labels     []apiLabel `json:"labels"`
+		Marker     *string    `json:"marker"`
 	}
 	if err := c.get(ctx, "/api/search", query, &found); err != nil {
 		return searchCardsOut{}, err
@@ -103,6 +105,9 @@ func searchCards(ctx context.Context, c *Client, in searchCardsIn) (searchCardsO
 			break
 		}
 		entry := foundCardOut{ID: card.ID, Ref: card.Ref, Title: card.Title, Board: card.BoardTitle, BoardID: card.BoardID, List: card.ListTitle}
+		if card.Marker != nil {
+			entry.Marker = *card.Marker
+		}
 		for _, l := range card.Labels {
 			entry.Labels = append(entry.Labels, labelText(l))
 		}
@@ -202,6 +207,7 @@ type getCardOut struct {
 	List          string          `json:"list"`
 	ListID        string          `json:"list_id"`
 	Archived      bool            `json:"archived,omitempty"`
+	Marker        string          `json:"marker,omitempty" jsonschema:"the card's emoji marker"`
 	Description   string          `json:"description,omitempty"`
 	Labels        []string        `json:"labels,omitempty"`
 	Members       []string        `json:"members,omitempty"`
@@ -284,6 +290,9 @@ func getCard(ctx context.Context, c *Client, in getCardIn) (getCardOut, error) {
 	}
 	if card.DueAt != nil {
 		out.Due = *card.DueAt
+	}
+	if card.Marker != nil {
+		out.Marker = *card.Marker
 	}
 	for _, l := range card.Labels {
 		out.Labels = append(out.Labels, labelText(l))
@@ -431,6 +440,7 @@ type updateCardIn struct {
 	DueComplete   *bool    `json:"due_complete,omitempty" jsonschema:"mark the due date as done"`
 	Archived      *bool    `json:"archived,omitempty" jsonschema:"true archives the card, false restores it"`
 	IsTemplate    *bool    `json:"is_template,omitempty" jsonschema:"true marks the card as a template for new cards of the board, false unmarks it"`
+	Marker        *string  `json:"marker,omitempty" jsonschema:"one emoji that shows in front of the card's title, for example ✅; an empty string clears it"`
 	AddLabels     []string `json:"add_labels,omitempty" jsonschema:"label names or ids of the board"`
 	RemoveLabels  []string `json:"remove_labels,omitempty"`
 	AddMembers    []string `json:"add_members,omitempty" jsonschema:"board members, by name, email or user id"`
@@ -464,6 +474,13 @@ func updateCard(ctx context.Context, c *Client, in updateCardIn) (updateCardOut,
 	}
 	if in.IsTemplate != nil {
 		patch["is_template"] = *in.IsTemplate
+	}
+	if in.Marker != nil {
+		if *in.Marker == "" {
+			patch["marker"] = nil
+		} else {
+			patch["marker"] = *in.Marker
+		}
 	}
 	if in.Due != nil {
 		if *in.Due == "" {

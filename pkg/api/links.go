@@ -37,6 +37,7 @@ type linkedCard struct {
 	ListID     string `json:"list_id,omitempty"`
 	ListTitle  string `json:"list_title,omitempty"`
 	Done       *bool  `json:"done,omitempty"`
+	Marker     string `json:"marker,omitempty"`
 }
 
 func (s *Server) registerLinkRoutes() {
@@ -51,7 +52,7 @@ func cardLinks(ctx context.Context, db querier, viewerID *string, cardID string,
 	rows, err := db.Query(ctx,
 		`SELECT k.id, t.id, CASE WHEN k.from_card_id = $2 THEN t.outward_name ELSE t.inward_name END,
 		        CASE WHEN k.from_card_id = $2 THEN 'outward' ELSE 'inward' END, t.blocks_target,
-		        oc.id, `+cardRefSQL("oc")+`, oc.title, b.id, b.title, l.id, l.title, `+cardIsDone("oc", "l")+`,
+		        oc.id, `+cardRefSQL("oc")+`, oc.title, b.id, b.title, l.id, l.title, `+cardIsDone("oc", "l")+`, coalesce(oc.marker, ''),
 		        `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader)+`
 		 FROM card_links k
 		 JOIN link_types t ON t.id = k.link_type_id
@@ -70,7 +71,7 @@ func cardLinks(ctx context.Context, db querier, viewerID *string, cardID string,
 		var other linkedCard
 		var isDone, canRead bool
 		err := rows.Scan(&link.ID, &link.LinkTypeID, &link.Name, &link.Direction, &link.BlocksTarget,
-			&other.ID, &other.Ref, &other.Title, &other.BoardID, &other.BoardTitle, &other.ListID, &other.ListTitle, &isDone, &canRead)
+			&other.ID, &other.Ref, &other.Title, &other.BoardID, &other.BoardTitle, &other.ListID, &other.ListTitle, &isDone, &other.Marker, &canRead)
 		if err != nil {
 			return nil, err
 		}
