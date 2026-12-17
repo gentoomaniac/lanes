@@ -243,15 +243,16 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` | mark one (own only, else 404) or all as read; `204` |
 | `GET /api/me/push-subscriptions`, `PUT /api/me/push-subscriptions`, `DELETE /api/me/push-subscriptions/{id}` | session only: the caller's devices `[{id, label, created_at, last_success_at}]` (never endpoint or keys) / save or confirm this browser's subscription `{endpoint, keys: {p256dh, auth}, move?, old_endpoint?}` → `{id}` (idempotent; `400` for an endpoint that is not a push service, `409` `push_endpoint_taken` for another account's endpoint unless `move`, `409` `push_device_limit` at 10 devices, `410` `push_device_removed` for an endpoint removed from another device, `409` while push is off) / remove a device (`404` for another's; `?self=1` writes no tombstone), see "Web Push and mail copies" |
 | `GET /api/me/push/config` | session only (not in the OpenAPI document, like all `/api/me/push*` routes): `{enabled, vapid_public_key, key_id}`, the key a browser subscribes with; creates the key pair on first use; `{enabled: false}` while push is off, see "Web Push and mail copies" |
-| `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden, push_show_text}`, and the mail copy fields `{mail_notifications (off by default), mail_mentions, mail_added, mail_due_soon, mail_card_updates, mail_digest_minutes (5, 10, 30 or 60), mail_confirmed (read only)}`; a token may change the watch and desktop fields and turn copies off, but turning them on or changing another `mail_*` field is session only (`403`), and turning them on with an unconfirmed address changes nothing, mails the confirmation and answers `409 {confirmation_sent: true}`, see "Browser notifications" and "Web Push and mail copies" |
+| `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden, push_show_text}`, and the mail copy fields `{mail_notifications (off by default), mail_mentions, mail_added, mail_due_soon, mail_card_updates, mail_digest_minutes (5, 10, 30 or 60), mail_confirmed, mail_refused (copies were switched off by refusals of the mail server) and mail_available (mail is set up and the digests are on), all three read only}`; a token may change the watch and desktop fields and turn copies off, but turning them on or changing another `mail_*` field is session only (`403`), and turning them on with an unconfirmed address changes nothing, mails the confirmation and answers `409 {confirmation_sent: true}`, see "Browser notifications" and "Web Push and mail copies" |
 | `POST /api/me/notification-mail/confirm` | session only (not in the OpenAPI document): `{token}` from the confirmation mail confirms the address for mail copies → `204`; `400` for a token that is wrong, used, expired, another user's or for an address the account no longer has; the page then turns copies on, see "Web Push and mail copies" |
+| `GET /api/notification-mail/unsubscribe?token=`, `POST /api/notification-mail/unsubscribe?token=` | no login, cookie or CSRF header (the token in the link of a mail is the only authority; not in the OpenAPI document): `GET` answers `303` to the app page `/unsubscribe?token=` and changes nothing; `POST` (the one-click `List-Unsubscribe=One-Click` of RFC 8058, or the page's button) turns that user's mail copies off → `200`, `400` for a token that is forged, of another version or for another address, `429` per client address (120 an hour), see "Web Push and mail copies" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
 | `GET /api/me/events?board=` | the SSE stream of a tab: chat events and, with `board`, that board's change events, see Live updates |
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET /api/admin/link-previews/cache` | instance admins: `{entries, image_files, size_bytes}` of the link preview cache |
 | `POST /api/admin/link-previews/cache/cleanup` | `{action: unused\|images\|all}` (instance admins, password confirmed, audited as `link_previews.cleaned`): one batch of at most 500 entries, answers `{handled, is_done}`; the client repeats it until `is_done` and then reads the cache numbers again; see "Link previews" |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, automation_actions_per_rule, default_color_theme, push_enabled, push_extra_hosts, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `vapid_key_id` (see "Web Push and mail copies") and `version` and `commit` of the build (the settings pages show them next to the web app's own, baked into the bundle at image build time as `VITE_LANES_VERSION` and `VITE_LANES_COMMIT`, and warn when the two differ, so a partial upgrade is visible), see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, automation_actions_per_rule, default_color_theme, push_enabled, push_extra_hosts, notification_mail_enabled, smtp_* (with smtp_reply_to), public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `vapid_key_id` (see "Web Push and mail copies") and `version` and `commit` of the build (the settings pages show them next to the web app's own, baked into the bundle at image build time as `VITE_LANES_VERSION` and `VITE_LANES_COMMIT`, and warn when the two differ, so a partial upgrade is visible), see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot`, the `bot_owner`'s name, `storage_used_bytes` and the own `storage_limit_mb`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password, storage_limit_mb}` (a bot takes only `deactivated` and `storage_limit_mb`: 400 for the others; `storage_limit_mb` is a number of MiB, 0 for unlimited, `null` for the server setting); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
@@ -3185,7 +3186,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
 exists. Every claim about code names the file it was read in.
 
-**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push is complete (LT-116). The mail copies (commits 7 to 10, LT-115): commits 7 (the message headers, the recipient error and `smtp_reply_to`) and 8 (the address confirmation) are built.
+**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push is complete (LT-116). The mail copies (commits 7 to 10, LT-115): commits 7 (the message headers, the recipient error and `smtp_reply_to`), 8 (the address confirmation) and 9 (the digest, the unsubscribe link and the settings API) are built; commit 10 (the page and the admin card) is not.
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3651,7 +3652,8 @@ from off. The link of the mail leads to `/settings/preferences?confirm-mail=` (w
   is set (new nullable columns). The send holds no transaction (as with every mail: "Sending goes through
   ... after the database transaction is done"). The job is one goroutine, so two runs never overlap.
 - **Failures.** Only a **permanent `5xx` for the recipient** (the `RCPT TO` reply, as a typed error from
-  `pkg/mail`) counts: after 3 such runs for one user the rows are given up on (`mailed_at` set, outcome
+  `pkg/mail`) counts: after 3 such runs for one user, the first at least 24 hours before the third (a full mailbox
+  is also a `5xx` and gets a day to be emptied), the rows are given up on (`mailed_at` set, outcome
   `dropped`) and `mail_notifications` is switched off, and the settings page says why. A transient failure
   (a timeout, `4xx`, a connection error) counts for nothing: the next run tries again, the rows stay pending
   until the 7-day bound, and the failure is a `failed` log row and a warning.
@@ -3710,6 +3712,45 @@ shows (titles, 140-character excerpts), built from the same loaded entries.
   permanent recipient refusal at send time counts (above). Later bounces (a dead address) are not seen: a
   limitation.
 - **Sent log.** One `notification_deliveries` row per digest.
+
+As built (commit 9; `pkg/api/mail_digests.go`, `mail_unsubscribe.go`, migration 00060): the job is
+`mailDigester.run`, started as the worker "mail digests" and run every minute; `Server.runMailDigests` records it
+in `lanes_job_runs_total`. One run reads `notification_mail_enabled` and `loadMailer` (nothing happens while
+either says no, and the notifications wait for their 7 days), then picks up to 200 due users with one query
+(`dueMailUsersSQL`: the recipient conditions, which include the cap of 24 sent rows of the last 24 hours and the
+wait after a failed mail, so that users who cannot be mailed never use up the 200, and a pending row at least the
+delay old), then **reads everything again per user** (`digest`) after reading the switch and the mail settings again
+(turning the digests off or changing the SMTP settings stops the batch that is running): the recipient conditions, the pending
+rows (at most 1000, oldest first), which of them the user can read now (`canReadSQL` in a query of ids only), and
+the first 20 of those as entries with `notificationQuery`, as the bell would show them. Rows that fail the access
+check are marked `mailed_at` before anything else. The user is due when the oldest readable row is old enough.
+There is no message kept between runs, so a retry after a failed send is built from what is true then. The marking
+after a send names the ids that were mailed (`markSent`), so notifications made while the mail was on its way stay
+pending. The `pending` conditions (`pendingMailSQL`) use `notificationReasonSQL`: a chat mention is a mention, a
+chat message maps to no switch. `notification_mail_since` must be set (a user cannot have copies on without it).
+The mail (`templates.NotificationDigest`) uses a new part of the layout, `Section`s of lines with links and the
+unsubscribe link in the footer, in HTML and text; its entries are sentences (`describeNotification`, with the
+actor's name in front) grouped by board, team or "Lanes", each linked to the app path of the entry (`/b/<board>/c/<card>`,
+the plan's `?card=` form is not the app's; a chat entry leads to `/`). The headers are `List-Unsubscribe`,
+`List-Unsubscribe-Post`, `Auto-Submitted: auto-generated` and `Precedence: bulk`; no `Reply-To` unless
+`smtp_reply_to` is set. **Failures:** a `*mail.RecipientRefusedError` adds one to `users.notification_mail_refusals`
+(reset by a delivery, like `notification_mail_first_refusal_at`), and the third in a row, the first of them at least
+24 hours ago, marks all pending rows handled, switches the copies off, sets
+`notification_mail_refused_at` (`mail_refused` in the settings; turning copies on clears it) and logs a `dropped`
+row; every refusal and every other failure logs a `failed` row. A user whose mail failed is left alone for 5
+minutes, after a refusal for an hour (`users.notification_mail_retry_at`, in the database and in the query that
+picks the users), so that a mail server that is down is not asked about every user every minute and one user
+whose mail fails cannot starve the others; this is an addition to the plan. The logs carry the user id
+and the status code of the server's reply, never its text, which can repeat the address. The settings API gets
+`mail_available` and `mail_refused`. **Unsubscribe:** `routeLinkToken` (`mail_unsubscribe.go`) wraps a handler
+with the request log, the client address and the access log, `Cache-Control: private, no-store`, the body limit
+and timeout and the limiter `unsubscribeByIP` (120 an hour per client address, higher than the other
+unauthenticated limits because mailbox providers send one-click requests of many people from a few addresses);
+it never reads a cookie, never asks for the CSRF header and has no `serve`. The token is
+`base64url(0x01 || user id (16 bytes) || HMAC-SHA256(mail_link_key, 0x01 || "unsubscribe" || user id || confirmed address))`;
+the key is made by `mailLinkKey` (a direct `server_settings` row, `INSERT ... ON CONFLICT DO NOTHING` and read
+back, like `tokenCipher`, not in `settingDefs`). The `POST` ignores its body: the token is what counts, and the only
+effect is `UPDATE users SET mail_notifications = false` for that user. `/api/notification-mail/` is not in `openapi.json`.
 
 **Server settings.** The SMTP keys stay. New ordinary settings (`settingDefs` rows and PATCH fields):
 `smtp_reply_to`, `push_enabled`, `push_extra_hosts` (sudo), `notification_mail_enabled` (admin kill switch

@@ -75,6 +75,8 @@ type Server struct {
 	messages []Received
 	// recipientReply, when set, is the whole reply to RCPT TO, such as "550 no such user".
 	recipientReply string
+	// onRecipient runs at every RCPT TO, before the reply.
+	onRecipient func()
 }
 
 // New starts a server whose connection security is one of the mail.TLS* modes.
@@ -106,6 +108,15 @@ func (s *Server) RefuseRecipients(reply string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recipientReply = reply
+}
+
+// OnRecipient makes the server call fn at every RCPT TO, before it answers, so that a test can
+// change the world while a mail is on its way. fn runs on the server's goroutine: it must not
+// stop the test.
+func (s *Server) OnRecipient(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onRecipient = fn
 }
 
 // WaitForMessages blocks until n messages arrived (for mail the server sends in the background).
@@ -179,8 +190,11 @@ func (s *Server) serve(conn net.Conn) {
 		case "RCPT":
 			current.To = addressIn(argument)
 			s.mu.Lock()
-			refusal := s.recipientReply
+			refusal, hook := s.recipientReply, s.onRecipient
 			s.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
 			if refusal != "" {
 				reply("%s", refusal)
 				continue

@@ -18,6 +18,7 @@
     "link_previews_enabled": false,
     "mail_enabled": true,
     "max_upload_mb": 7,
+    "notification_mail_enabled": false,
     "oidc_client_id": "lanes",
     "oidc_client_secret_set": true,
     "oidc_enabled": true,
@@ -120,6 +121,13 @@
         "old": null
       },
       "target": "link_preview_image_max_kb"
+    },
+    {
+      "details": {
+        "new": false,
+        "old": null
+      },
+      "target": "notification_mail_enabled"
     },
     {
       "details": {
@@ -290,6 +298,7 @@
     "link_previews_enabled": false,
     "mail_enabled": false,
     "max_upload_mb": 7,
+    "notification_mail_enabled": false,
     "oidc_client_id": "lanes",
     "oidc_client_secret_set": false,
     "oidc_enabled": true,
@@ -334,6 +343,7 @@
     "link_previews_enabled": true,
     "mail_enabled": false,
     "max_upload_mb": 3,
+    "notification_mail_enabled": true,
     "oidc_client_id": "",
     "oidc_client_secret_set": false,
     "oidc_enabled": false,
@@ -378,6 +388,7 @@
     "link_previews_enabled": false,
     "mail_enabled": true,
     "max_upload_mb": 7,
+    "notification_mail_enabled": false,
     "oidc_client_id": "lanes",
     "oidc_client_secret_set": true,
     "oidc_enabled": true,
@@ -487,6 +498,7 @@
     "link_previews_enabled": false,
     "mail_enabled": true,
     "max_upload_mb": 7,
+    "notification_mail_enabled": false,
     "oidc_client_id": "lanes",
     "oidc_client_secret_set": true,
     "oidc_enabled": true,

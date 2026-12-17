@@ -128,6 +128,12 @@ export const adminEmail = defineStep("admin-email", "admin email settings and th
   await forgotPage.click("button.primary");
   await forgotPage.waitForSelector(".form-error");
   await forgotPage.screenshot({ path: `${shotsDir}/05o-reset-password-invalid.png` });
+  // The unsubscribe page of the mail copies: opening it changes nothing, the button asks, a forged link is refused.
+  await forgotPage.goto(`${baseUrl}/unsubscribe?token=not-a-real-token`);
+  await forgotPage.waitForSelector("button.primary");
+  await forgotPage.click("button.primary");
+  await forgotPage.waitForSelector(".form-error");
+  await forgotPage.screenshot({ path: `${shotsDir}/05p-unsubscribe-invalid.png` });
   await forgotPage.close();
 });
 

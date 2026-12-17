@@ -33,6 +33,14 @@ func WritePreviews(dir string, site Site) error {
 		{"invite-team", func() (mail.Message, error) {
 			return Invite(site, "Grace Hopper", "Platform", site.URL+"/register?invite=sample", expiresAt)
 		}},
+		{"notification-digest", func() (mail.Message, error) {
+			entries := []DigestEntry{
+				{Group: "Roadmap", Text: "Grace Hopper commented on LT-42 Release plan", URL: site.URL + "/b/1/c/1"},
+				{Group: "Roadmap", Text: "Grace Hopper added you to LT-43 Ship it", URL: site.URL + "/b/1/c/2"},
+				{Group: "Home", Text: "LT-7 Pay rent is due soon", URL: site.URL + "/b/2/c/3"},
+			}
+			return NotificationDigest(site, "Ada Lovelace", entries, 4, site.URL+"/", site.URL+"/unsubscribe?token=sample")
+		}},
 		{"notification-mail-confirmation", func() (mail.Message, error) {
 			return NotificationMailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample")
 		}},

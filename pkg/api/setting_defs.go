@@ -63,6 +63,7 @@ var settingDefs = []settingDef{
 	{settingPublicURL, settingPlain},
 	{settingPushEnabled, settingPlain},
 	{settingPushExtraHosts, settingPlain},
+	{settingNotificationMail, settingPlain},
 
 	{settingOIDCIssuer, settingPlain},
 	{settingOIDCClientID, settingPlain},
@@ -278,4 +279,10 @@ var scalarSettings = []settingField{
 		patched: func(p *settingsPatch) **string { return &p.PushExtraHosts },
 	},
 	pushEnabledSetting{},
+	scalarSetting[bool]{
+		key:      settingNotificationMail,
+		fallback: func(s *Server) bool { return s.cfg.NotificationMailEnabled != "false" },
+		shown:    func(r *serverSettings) *bool { return &r.NotificationMailEnabled },
+		patched:  func(p *settingsPatch) **bool { return &p.NotificationMailEnabled },
+	},
 }

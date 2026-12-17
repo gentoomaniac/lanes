@@ -48,7 +48,9 @@ type Config struct {
 	// PushEnabled is an initial value: the stored setting wins. Empty means on when PublicURL is https.
 	PushEnabled    string `help:"Web Push notifications on or off until an instance admin stores a choice in the server settings; empty means on when the public URL is https. Push is always off without an https public URL." env:"PUSH_ENABLED" enum:"true,false," default:""`
 	PushExtraHosts string `help:"Host suffixes of push services besides Google, Mozilla, Apple and Microsoft, comma separated (for a self-hosted push server). An initial value: the stored setting wins." env:"PUSH_EXTRA_HOSTS"`
-	MetricsToken   string `help:"Bearer token that opens GET /metrics (Prometheus). Empty: the endpoint answers 404." env:"METRICS_TOKEN"`
+	// NotificationMailEnabled is an initial value: the stored setting wins. Empty means on.
+	NotificationMailEnabled string `help:"Mail copies of notifications (the digests) on or off until an instance admin stores a choice in the server settings; empty means on. They are sent only while mail is set up." env:"NOTIFICATION_MAIL_ENABLED" enum:"true,false," default:""`
+	MetricsToken            string `help:"Bearer token that opens GET /metrics (Prometheus). Empty: the endpoint answers 404." env:"METRICS_TOKEN"`
 	// The OIDC settings win over the ones stored in the server settings, field by field: a value
 	// from the environment cannot be changed on the admin page.
 	OIDCIssuer       string `help:"Issuer address of the OIDC provider (its /.well-known/openid-configuration is read). Single sign-on needs the public URL too." env:"OIDC_ISSUER"`

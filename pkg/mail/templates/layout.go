@@ -31,17 +31,33 @@ type Button struct {
 	URL   string
 }
 
+// Section is a titled list of lines, each one optionally a link; the title may be empty.
+type Section struct {
+	Title string
+	Items []Item
+}
+
+// Item is one line of a Section. Without a URL it is plain text.
+type Item struct {
+	Text string
+	URL  string
+}
+
 // Content is everything one mail says. Every field is plain text; the layout escapes it.
 type Content struct {
 	// Preheader is the preview line some clients show after the subject.
 	Preheader string
 	Heading   string
 	// Intro comes before the button, Outro (the small print) after it.
-	Intro  []string
-	Button *Button
-	Outro  []string
+	Intro []string
+	// Sections come after the intro and before the button.
+	Sections []Section
+	Button   *Button
+	Outro    []string
 	// Reason tells why the recipient got the mail; it goes in the footer.
 	Reason string
+	// UnsubscribeURL, when set, adds a line to the footer that leads to turning the mails off.
+	UnsubscribeURL string
 }
 
 //go:embed layout.html.tmpl
@@ -75,6 +91,18 @@ func renderText(site Site, content Content) string {
 	for _, paragraph := range content.Intro {
 		out.WriteString(wrap(paragraph, textWidth) + "\n\n")
 	}
+	for _, section := range content.Sections {
+		if section.Title != "" {
+			out.WriteString(section.Title + "\n" + strings.Repeat("-", utf8.RuneCountInString(section.Title)) + "\n")
+		}
+		for _, item := range section.Items {
+			out.WriteString("* " + strings.ReplaceAll(wrap(item.Text, textWidth-2), "\n", "\n  ") + "\n")
+			if item.URL != "" {
+				out.WriteString("  " + item.URL + "\n")
+			}
+		}
+		out.WriteString("\n")
+	}
 	if content.Button != nil {
 		out.WriteString(content.Button.Label + ":\n" + content.Button.URL + "\n\n")
 	}
@@ -82,6 +110,9 @@ func renderText(site Site, content Content) string {
 		out.WriteString(wrap(paragraph, textWidth) + "\n\n")
 	}
 	out.WriteString("--\nLanes: " + site.URL + "\n" + wrap(content.Reason, textWidth) + "\n")
+	if content.UnsubscribeURL != "" {
+		out.WriteString("Turn off these mails:\n" + content.UnsubscribeURL + "\n")
+	}
 	return out.String()
 }
 

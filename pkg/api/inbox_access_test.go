@@ -121,7 +121,7 @@ var unaddressedRoutes = map[string]bool{
 // search, notifications, refs: see the tests that look for an inbox card in them).
 var unrelatedPrefixes = map[string]bool{
 	"admin": true, "auth": true, "chat": true, "import": true, "bots": true, "invites": true, "teams": true,
-	"healthz": true, "openapi.json": true, "me": true, "users": true, "notifications": true, "search": true, "refs": true,
+	"healthz": true, "openapi.json": true, "me": true, "users": true, "notifications": true, "notification-mail": true, "search": true, "refs": true,
 }
 
 // madeUpID is the id of an object that does not exist.
