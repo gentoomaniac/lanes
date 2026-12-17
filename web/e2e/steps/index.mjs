@@ -15,6 +15,7 @@ import * as appearance from "./appearance.mjs";
 import * as linkPreviews from "./link-previews.mjs";
 import * as trelloImport from "./trello-import.mjs";
 import * as cardNumbers from "./card-numbers.mjs";
+import * as automation from "./automation.mjs";
 
 export const steps = [
   auth.manifest,
@@ -46,6 +47,7 @@ export const steps = [
   cards.search,
   cards.filterByLabel,
   cards.cardLinks,
+  automation.automation,
   boardSettings.boardBackgroundArchive,
   boardSettings.deleteArchivedList,
   boardSettings.archiveLaneAndPanel,

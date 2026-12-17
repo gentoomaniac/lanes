@@ -250,6 +250,18 @@
   color: var(--text-muted);
 }
 
+.list-automation-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  color: var(--text-muted);
+}
+
+.list-automation-mark.is-paused {
+  color: var(--warning);
+}
+
 .list-done-mark {
   flex: none;
   display: inline-flex;

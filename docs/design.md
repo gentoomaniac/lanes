@@ -3155,8 +3155,9 @@ are the normal ones.
   colour, labels, checklists with unchecked items, positions and the template mark of card templates, and
   the due and start dates with `keep_due_dates` (`due_complete` is always reset). Not copied: members and
   teams, comments, attachments (so no cover image), activity, chat, card links, watches, stars, the
-  visibility (the new board is `members` unless the request says otherwise) and the template mark of the
-  board. The creator is the owner, as for any new board. `copyTemplateBoard` copies each kind with one
+  automations of the lists (they run with the rights of a person, who did not set them on the new board,
+  see "List automation"), the visibility (the new board is `members` unless the request says otherwise)
+  and the template mark of the board. The creator is the owner, as for any new board. `copyTemplateBoard` copies each kind with one
   statement (`INSERT ... SELECT` over `unnest`ed old and new ids), so a 5,000 card template is a handful of
   statements. The counts of the content limits are checked against the template (lists, labels and open
   cards, `400` with the usual message) and everything is one transaction, so a refused copy leaves nothing
@@ -3193,16 +3194,15 @@ are the normal ones.
   of the card dialog. Below the "Add a card" composer of every list, "From template…" (only when the board has
   template cards) opens a menu of them; picking one creates the copy at the end of that list at once.
 
-## List automation (planned)
+## List automation
 
 Asked for by the user on 2026-12-17 (0.7.0), inspired by the "Automation" entry of Trello's list menu.
 **Scope: one trigger, "when a card is added to this list", with a list of actions.** Nothing else from
 Trello's automation (user: "leave out everything else"): no scheduled or sorting rules, no other triggers,
-no buttons, no general rule builder. This section was the plan; it is reviewed before work starts and
-becomes the description of what was built as the commits land. **Built so far:** the marker (commits 1 and 2),
-the shared card helpers (3), the storage and routes of the rule (4) and the run (5); the interface for rules
-follows, and what the text says about it is still the plan. Every claim about existing code names the
-file; names that do not exist yet are marked *new*.
+no buttons, no general rule builder. Built in 0.7.0 as the plan said (reviewed before work started, in six
+commits: the marker, its interface, the shared card helpers, the rule's storage and routes, the run and
+the interface for rules); where the code differs from the plan the text says so. Every claim about code
+names the file.
 
 ### What the user gets
 
@@ -3227,7 +3227,7 @@ file; names that do not exist yet are marked *new*.
   steps (and the steps it skipped, with the reason). The people the automation adds to a card are notified
   like for a manual add.
 
-### Decisions
+### How it works
 
 **1. What counts as "added to the list"** (the trigger). A card is added when, in a request of a user, it
 is **created in the list** (`createCard`, `pkg/api/cards.go`; also from a template card, which goes through
@@ -3381,7 +3381,7 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
   `runListAutomation`: the arrival of a card by an automation (its move, its copy) triggers nothing. So there
   is no loop of two lists that send cards to each other, and no chain whose length anybody has to bound. A
   user who wants "A, then B's actions" puts B's actions in A's rule. The dialog says so.
-- **Work per trigger is bounded.** At most `AutomationActionsPerList` (*new* in `budgets.Counts`,
+- **Work per trigger is bounded.** At most `AutomationActionsPerList` (in `budgets.Counts`,
   `pkg/budgets/budgets.go`, default 10, a field so tests can shrink it; 400 at save) actions per rule, and
   one rule per list, so a trigger runs at most 10 small statements plus a few activity rows and at most
   three kinds of event. Stored rows: at most `ListsPerBoard` (1,000) lists times 10 actions per board.
@@ -3402,7 +3402,7 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
   (`allow(me.ID, copies)`): a user with fewer copies left than the rule makes gets none, with the same
   reason. A copy from a template card in the same createCard keeps its own `allow(me.ID, 1)`. Accepted: a card that moved or was
   archived between the read and the lock, or a setter who lost their rights, costs an allowance that is not
-  given back (rare, and only against the user's own hourly allowance). A rule holds **at most `AutomationCopiesPerList` (*new*, default 3) copy actions** within
+  given back (rare, and only against the user's own hourly allowance). A rule holds **at most `AutomationCopiesPerList` (default 3) copy actions** within
   its 10 actions, so one arrival makes at most 3 cards, each counted against `OpenCardsPerBoard` (a copy
   beyond the board's limit is skipped and the move stands). The copies trigger nothing, so there is no
   fan-out beyond those 3.
@@ -3478,9 +3478,9 @@ stay in step. `PUT` and `DELETE` need a `write` token (mutations, `admitToken`).
 **8. Interface.**
 
 - **List menu** (`ListColumn.tsx`, `Popover` with `menu-item`s): "Automation…" with a bolt icon, for
-  editors, between "Mark as Done list" and "Archive this list". The icon comes in through `make icons`
-  (`web/scripts/make-icons.mjs`).
-- **Dialog** `ListAutomationDialog.tsx` (*new*, `web/src/board/`, on `components/Dialog.tsx`): title
+  editors, between "Mark as Done list" and "Archive this list". The bolt (like the up and down arrows of the
+  dialog) is a path in `components/Icon.tsx`, not a file made by `make icons`, which only renders the app icons.
+- **Dialog** `ListAutomationDialog.tsx` (`web/src/board/`, on `components/Dialog.tsx`): title
   "When a card is added to «list»", the rows, "Add action" (a menu of the eleven kinds), each row with the
   pickers its kind needs (list select for move and copy, the board's labels, the board's members with "Join"
   for yourself, a number of days, the `web/src/emoji` picker for the marker), up and down, remove; "Save",
@@ -3578,12 +3578,15 @@ has none). The import runs no trigger (decision 1).
    activity kind and its frontend text, events, `moveResult.automation_ran` with the client reload, the copy allowance, MCP `move_card`, the guard
    test and all the trigger, action, rights, loop and lock tests; this section turns from plan into
    description.
-6. **Interface for rules.** Bolt icon, list menu entry, dialog, list header mark; the e2e
+6. **Interface for rules (built).** Bolt icon, list menu entry, dialog, list header mark; the e2e
    step `automation.mjs`; the "Templates" and "Trello import" sections say what is and is not carried over.
 
 Commits 1 and 2 are useful alone (the marker works without automation), so they can land first.
 
-### Open points (the defaults are taken)
+### Decisions
+
+The user's choices for the points that were open when the feature was planned; each took the default below
+and may still be changed on the board.
 
 1. **Restoring a card from the archive** does not trigger (decision 1). Default: no. The alternative,
    "restore triggers", would make a rule that archives re-archive restored cards.
@@ -3625,7 +3628,9 @@ Asked for by the user on 2026-12-15: an importer to move data over from Trello. 
   and items (order, state), comments from `actions` of type `commentCard` (author = the mapped
   Lanes user, or the importing user with an "Originally by <full name>" prefix when the author
   isn't mapped; `created_at` = the Trello date), card members and label assignments. Note that
-  Trello exports may cut off old actions, so very old comments can be missing.
+  Trello exports may cut off old actions, so very old comments can be missing. Not imported: Butler
+  rules (they are not in the board export; set up the list's "Automation…" again by hand, see "List
+  automation") and the card marker, which Trello does not have.
 - **People:** Trello exports carry no email addresses. A preview step lists the Trello members
   with their full name and username; each can be mapped to an existing Lanes user (suggested by
   name) or skipped. Mapped users become board members (role member) and card members.
