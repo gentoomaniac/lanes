@@ -160,7 +160,7 @@ function MegabytesForm({ label, min = 1, max, megabytes, onSave }: { label: stri
   const [value, setValue] = useState(String(megabytes));
   return (
     <form
-      className="invite-form"
+      className="invite-form megabytes-form"
       onSubmit={(e) => {
         e.preventDefault();
         void onSave(Number(value));
