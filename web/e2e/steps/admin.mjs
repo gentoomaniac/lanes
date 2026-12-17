@@ -171,6 +171,11 @@ export const adminOverview = defineStep("admin-overview", "server settings: /adm
   const { page } = ctx;
   await page.goto(`${baseUrl}/admin`);
   await page.waitForFunction(() => location.pathname === "/admin/overview");
+  await page.waitForSelector(".overview-list");
+  const overviewText = await page.$eval(".overview-list", (el) => el.textContent);
+  for (const label of ["Seen", "Logins, 24 h", "Notifications", "Push, 7 days", "Mail, 7 days"]) {
+    if (!overviewText.includes(label)) ctx.problems.push(`admin overview: no "${label}" row`);
+  }
   await page.click(".settings-close");
   await page.waitForFunction(() => !location.pathname.startsWith("/admin"));
 });
