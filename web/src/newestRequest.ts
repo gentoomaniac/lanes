@@ -31,6 +31,11 @@ export function newestRequestGuard(): RequestGuard {
 export interface KeyedRequestGuard {
   (key: string): () => boolean;
   mark: (key: string) => () => boolean;
+  /**
+   * Notes the moment for all keys at once. The function it returns tells whether a request
+   * for the key has begun since, also for a key that had none before.
+   */
+  since: () => (key: string) => boolean;
 }
 
 /**
@@ -47,7 +52,17 @@ export function newestRequestPerKeyGuard(): KeyedRequestGuard {
     }
     return guard;
   };
-  const begin = (key: string) => guardOf(key)();
+  // Counts the requests of all keys, and the count of each key's latest, for `since`.
+  let begins = 0;
+  const lastBegin = new Map<string, number>();
+  const begin = (key: string) => {
+    lastBegin.set(key, ++begins);
+    return guardOf(key)();
+  };
   begin.mark = (key: string) => guardOf(key).mark();
+  begin.since = () => {
+    const at = begins;
+    return (key: string) => (lastBegin.get(key) ?? 0) > at;
+  };
   return begin;
 }
