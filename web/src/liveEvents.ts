@@ -12,6 +12,14 @@ import { retryDelayMs } from "./retryDelay.ts";
 /** Not sent by the server: the stream was down, so events may have been missed. */
 export const RESYNC = { type: "resync" };
 
+/** What an overview topic frame says: the page's lists changed, refetch them. Nothing else is in a frame. */
+export type OverviewTopic = "boards" | "cards";
+export interface OverviewFrame {
+  topic: OverviewTopic;
+  /** The user knows too many boards to follow: the page reloads on a timer instead. */
+  suspended?: boolean;
+}
+
 /** A hidden tab gives its connection back after this long and resyncs when it is shown again. */
 const HIDDEN_CLOSE_MS = 5 * 60 * 1000;
 
@@ -28,9 +36,15 @@ interface BoardFollower extends Follower<BoardEvent> {
   isRefused: boolean;
 }
 
+interface OverviewFollower extends Follower<OverviewFrame | typeof RESYNC> {
+  topic: OverviewTopic;
+}
+
 // A tab shows one board page and one chat at a time, and the notification bell and the notifications page together.
+// It shows one overview page (home, team boards or cards) at a time as well.
 let board: BoardFollower | null = null;
 let chat: Follower<ChatEvent> | null = null;
+let overview: OverviewFollower | null = null;
 const notifications = new Set<Follower<NotificationFrame | typeof RESYNC>>();
 let source: EventSource | null = null;
 let isSuspended = false;
@@ -62,6 +76,22 @@ export function followChat(onEvent: (event: ChatEvent) => void): () => void {
   return () => {
     if (chat !== follower) return;
     chat = null;
+    reopenSoon();
+  };
+}
+
+/**
+ * Sends the frames of an overview topic to onEvent until the returned function is called. Unlike
+ * the other followers it also gets RESYNC on the first open: the page loaded before the stream
+ * was there, so a change in between would be missed.
+ */
+export function followOverview(topic: OverviewTopic, onEvent: (event: OverviewFrame | typeof RESYNC) => void): () => void {
+  const follower: OverviewFollower = { topic, onEvent, hasOpened: true };
+  overview = follower;
+  reopenSoon();
+  return () => {
+    if (overview !== follower) return;
+    overview = null;
     reopenSoon();
   };
 }
@@ -116,14 +146,19 @@ function reopen() {
   source = null;
   if (isSuspended) return;
   const followedBoard = board?.isRefused ? null : board;
-  if (!followedBoard && !chat && notifications.size === 0) return;
-  const opened = new EventSource(followedBoard ? `/api/me/events?board=${encodeURIComponent(followedBoard.boardId)}` : "/api/me/events");
+  if (!followedBoard && !chat && !overview && notifications.size === 0) return;
+  // A refused board is left out of the URL; the overview stays, it needs no board.
+  const query = [
+    followedBoard && `board=${encodeURIComponent(followedBoard.boardId)}`,
+    overview && `overview=${overview.topic}`,
+  ].filter(Boolean);
+  const opened = new EventSource(query.length > 0 ? `/api/me/events?${query.join("&")}` : "/api/me/events");
   source = opened;
 
   // A follower that was there before this stream may have missed events while it was closed,
   // also on a mere board switch, so it resyncs (the chat reloads its channels then).
   opened.onopen = () => {
-    for (const follower of [board, chat, ...notifications]) {
+    for (const follower of [board, chat, overview, ...notifications]) {
       if (follower?.hasOpened) follower.onEvent(RESYNC);
       if (follower) follower.hasOpened = true;
     }
@@ -142,6 +177,7 @@ function reopen() {
     // a growing pause.
     if (opened.readyState !== EventSource.CLOSED) return;
     chat?.onEvent(RESYNC);
+    overview?.onEvent(RESYNC);
     notifications.forEach((follower) => follower.onEvent(RESYNC));
     if (followedBoard) followedBoard.isRefused = true;
     board?.onEvent(RESYNC);
@@ -159,6 +195,7 @@ function reopen() {
     const event: ChatEvent = JSON.parse(message.data);
     chat?.onEvent(event);
   });
+  opened.addEventListener("overview", (message) => overview?.onEvent(JSON.parse(message.data)));
   opened.addEventListener("notification", (message) => {
     const frame: NotificationFrame = JSON.parse(message.data);
     notifications.forEach((follower) => follower.onEvent(frame));

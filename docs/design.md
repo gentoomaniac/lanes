@@ -554,7 +554,8 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   copied into the events that request causes, so the tab can skip its own events (its optimistic
   updates are already applied). Streams do not need the header.
 - **Frontend stream.** `web/src/liveEvents.ts` owns the tab's one `EventSource`. The board page
-  follows its board (`followBoard`), the chat follows the user's chat events (`followChat`); a
+  follows its board (`followBoard`), the chat follows the user's chat events (`followChat`), an
+  overview page its topic (`followOverview`, see "Live board overview and cards page"); a
   tab has at most one of each. A change of either (another board, a login) reopens the stream
   with the new URL, once after React's effects settled. Every follower gets `{type: "resync"}`
   on each open after its first one, so it refetches what it may have missed, and also when the
@@ -588,7 +589,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
 ### Live board overview and cards page
 
 For LT-123 (user report 2026-12-17: the board overview does not update by itself, and the cards
-page presumably neither). Built so far: the hints for the other ways to gain a board, the stream's `?overview=` topic with the hub, the flush and the frame. Before this, the home page (`HomePage`, `GET /api/boards`),
+page presumably neither). Built so far: the server side, and the client's follower and hook (`followOverview`, `useOverviewReload`). Before this, the home page (`HomePage`, `GET /api/boards`),
 the team boards page (`TeamBoardsPage`, the same answer) and the cards page (`CardsPage`,
 `GET /api/me/cards`) fetched when they opened and after the user's own changes. Live before: the
 board page (`?board=` on the tab's stream), the inbox (it follows its inbox board with
