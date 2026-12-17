@@ -147,15 +147,34 @@ func (b *boardsResource) dropBoards(int) bool {
 }
 
 func readInbox(ctx context.Context, c *Client, _ string) ([]byte, error) {
+	resource, err := fetchInbox(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return marshalWithinCap(ctx, resource, "list_inbox", resource.dropCards)
+}
+
+// fetchInbox reads the newest maxInboxPage cards of the inbox.
+func fetchInbox(ctx context.Context, c *Client) (*inboxResource, error) {
 	out, err := listInbox(ctx, c, listInboxIn{Limit: maxInboxPage})
 	if err != nil {
 		return nil, err
 	}
-	resource := inboxResource{listInboxOut: out}
+	resource := &inboxResource{listInboxOut: out}
 	if out.Total > len(out.Cards) {
 		resource.Truncated, resource.Note = true, fmt.Sprintf("only the newest %d cards are listed; list_inbox with an offset reads the rest", maxInboxPage)
 	}
-	return json.Marshal(resource)
+	return resource, nil
+}
+
+// dropCards halves the cards, from the end, and says whether there was a card to drop.
+func (i *inboxResource) dropCards(int) bool {
+	if len(i.Cards) == 0 {
+		return false
+	}
+	i.Cards = i.Cards[:len(i.Cards)/2]
+	i.Truncated, i.Note = true, "cards were left out to fit the size limit; list_inbox reads the inbox in pages"
+	return true
 }
 
 func readBoard(ctx context.Context, c *Client, uri string) ([]byte, error) {
@@ -219,6 +238,7 @@ func (b *boardResource) fitBudget(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The note of a cut is not in rest yet.
 	budget := maxResourceBytes - len(rest) - truncationNoteBytes
 	for cardsTotal > budget {
 		if err := ctx.Err(); err != nil {
@@ -294,16 +314,21 @@ func (c *cardResource) cut(excessBytes int) bool {
 	case len(c.Comments) > 0:
 		c.Comments = c.Comments[1:]
 	case c.Description != "":
-		keep := max(len(c.Description)-excessBytes, 0)
-		for keep > 0 && !utf8.RuneStart(c.Description[keep]) {
-			keep--
-		}
-		c.Description = c.Description[:keep]
+		c.Description = cutTail(c.Description, excessBytes)
 	default:
 		return false
 	}
 	c.Truncated, c.Note = true, "comments and the end of the description were left out to fit the size limit; get_card has the latest comments"
 	return true
+}
+
+// cutTail takes about excessBytes off the end of text, on a character boundary.
+func cutTail(text string, excessBytes int) string {
+	keep := max(len(text)-excessBytes, 0)
+	for keep > 0 && !utf8.RuneStart(text[keep]) {
+		keep--
+	}
+	return text[:keep]
 }
 
 // marshalPassed is called for every pass of marshalWithinCap over the whole document; a test

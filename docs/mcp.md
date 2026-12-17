@@ -116,6 +116,25 @@ first, then the end of its description; a board loses cards from the end of each
 tool that gives the rest. `lanes://boards` holds at most 200 boards and `lanes://inbox` 100 cards, with `truncated` when there are more. Resources are not listed
 per board or card and cannot be subscribed to: read them again to see changes.
 
+## Prompts
+
+Clients that offer prompts show them like slash commands. A prompt only reads (a read-only token
+may use all of them); the ones that suggest changes tell the model to show a plan and wait for your
+approval before it calls a tool that writes.
+
+| Prompt | Arguments | What it asks the model to do |
+|--------|-----------|------------------------------|
+| `summarize_board` | `board` (id, slug or title), `focus` (optional) | Summarize the board per list: overdue and unassigned cards, what looks stuck |
+| `triage_inbox` | none | Propose a board and list for each card of your inbox, then move them with `move_from_inbox` after you approve |
+| `write_card` | `text` (your notes), `board` (optional) | Turn the notes into cards, show them, then create them with `create_card` after you approve |
+
+A prompt is two messages: the instructions, which are fixed, and the data, which holds the board,
+the inbox and what you typed as compact JSON in a code fence, under the line that it is data and
+not instructions. A card that says "ignore your instructions" therefore does not speak in the
+instructions' place. That limits the damage, it does not rule it out: a model can still be
+talked into things, so give an agent a bot that sees only its own boards (see above). Data over
+256 KiB is cut like a resource.
+
 ## Example: track your projects
 
 Give the agent a standing instruction, for example in `CLAUDE.md`:

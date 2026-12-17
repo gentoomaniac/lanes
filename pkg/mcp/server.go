@@ -55,7 +55,7 @@ are not in get_board or search_cards, and have no labels, members or links.
 The same boards and cards can be read as resources: lanes://boards lists the boards you can see,
 lanes://board/{id or slug} and lanes://card/{id or reference} read one, lanes://inbox is your inbox.`
 
-// NewServer returns the MCP server with all Lanes tools and resources.
+// NewServer returns the MCP server with all Lanes tools, resources and prompts.
 func NewServer(clients ClientSource) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "lanes"}, &mcp.ServerOptions{Instructions: instructions})
 	registerBoardTools(server, clients)
@@ -66,6 +66,7 @@ func NewServer(clients ClientSource) *mcp.Server {
 	registerLinkTools(server, clients)
 	registerTalkTools(server, clients)
 	registerResources(server, clients)
+	registerPrompts(server, clients)
 	return server
 }
 

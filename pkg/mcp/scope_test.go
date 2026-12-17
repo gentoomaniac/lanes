@@ -21,9 +21,9 @@ func newReadTokenFixture(tools *toolSession) readTokenFixture {
 }
 
 // TestAReadTokenReadsWithEveryReadToolAndChangesNothing: over /mcp, every tool that says it is
-// read-only works with a read token, as does every resource, and every other tool is refused
-// for the token's scope. The tables must name every tool, so a new tool cannot be added without
-// this check.
+// read-only works with a read token, as does every resource and prompt, and every other tool is
+// refused for the token's scope. The tables must name every tool and prompt, so a new one cannot
+// be added without this check.
 func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 	s := newStack(t)
 	ada := s.register("ada")
@@ -80,6 +80,23 @@ func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 	}
 	for _, uri := range []string{"lanes://boards", "lanes://inbox", "lanes://board/" + fixture.board, "lanes://card/" + fixture.card} {
 		tools.resource(uri)
+	}
+	prompts := map[string]map[string]string{
+		"summarize_board": {"board": fixture.board},
+		"triage_inbox":    nil,
+		"write_card":      {"text": "notes", "board": fixture.board},
+	}
+	listedPrompts, err := tools.session.ListPrompts(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range listedPrompts.Prompts {
+		if _, ok := prompts[prompt.Name]; !ok {
+			t.Errorf("the prompt %s has no row in prompts", prompt.Name)
+		}
+	}
+	for name, args := range prompts {
+		tools.prompt(name, args)
 	}
 	for name, args := range writes {
 		if failure := tools.fails(name, args); !strings.Contains(failure, "read scope") {
