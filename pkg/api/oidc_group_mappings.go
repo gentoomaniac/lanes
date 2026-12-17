@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -44,6 +45,38 @@ type groupMappingsResponse struct {
 func (s *Server) registerGroupMappingRoutes() {
 	s.routeAuthed("GET /api/admin/oidc/group-mappings", s.getGroupMappings)
 	s.routeAuthed("PUT /api/admin/oidc/group-mappings", s.putGroupMappings)
+	s.routeAuthed("GET /api/admin/oidc/my-groups", s.getMyGroups)
+}
+
+// getMyGroups lists the groups that the admin's own session was signed in with, to suggest names
+// in the mapping form instead of typing them blind. Nobody else's groups are ever shown; a
+// session that did not come from the provider (or came before the groups were read) has none.
+func (s *Server) getMyGroups(w http.ResponseWriter, r *http.Request, me *user) error {
+	if err := requireInstanceAdmin(me); err != nil {
+		return err
+	}
+	groups := []string{}
+	secret, _ := sessionSecretOf(r) // the admin check below fails without a session
+	err := s.inTx(r.Context(), func(tx pgx.Tx) error {
+		if err := s.requireActiveAdminTx(r, tx, me); err != nil {
+			return err
+		}
+		err := tx.QueryRow(r.Context(),
+			`SELECT o.groups FROM sessions s JOIN session_oidc o ON o.session_id = s.id
+			 WHERE `+secretMatches("$1")+` AND s.user_id = $2 AND s.expires_at > now() AND o.groups IS NOT NULL`,
+			hashToken(secret), me.ID).Scan(&groups)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Groups []string `json:"groups"`
+	}{groups})
+	return nil
 }
 
 // mappedTeamsQuery selects the teams that the mappings name.

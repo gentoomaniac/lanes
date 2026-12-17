@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import { useConfirm } from "../components/Confirm";
 import { FormError } from "../components/FormError";
-import type { GroupMapping, GroupMappings, NamedRef, ServerSettings, TeamRole } from "../types";
+import type { GroupMapping, GroupMappings, MyGroups, NamedRef, ServerSettings, TeamRole } from "../types";
 import { useAction } from "../useAction";
 import { useLoad } from "../useLoad";
 import { LOCAL_ADMIN_ONLY, useIsAdminViaSSO } from "./localAdminOnly";
@@ -13,6 +13,8 @@ const roles: TeamRole[] = ["member", "admin", "owner"];
 export function OidcGroups({ settings, onSaved }: { settings: ServerSettings; onSaved: (settings: ServerSettings) => void }) {
   const { data: loaded, error: loadError } = useLoad<GroupMappings>("/admin/oidc/group-mappings");
   const { data: teams, error: teamsError } = useLoad<NamedRef[]>("/admin/teams");
+  // Only suggestions: the form works without them.
+  const { data: mine } = useLoad<MyGroups>("/admin/oidc/my-groups");
   if (!loaded || !teams) {
     return (
       <section className="admin-section stack">
@@ -21,10 +23,22 @@ export function OidcGroups({ settings, onSaved }: { settings: ServerSettings; on
       </section>
     );
   }
-  return <GroupsForm settings={settings} onSaved={onSaved} loaded={loaded} teams={teams} />;
+  return <GroupsForm settings={settings} onSaved={onSaved} loaded={loaded} teams={teams} suggestions={mine?.groups ?? []} />;
 }
 
-function GroupsForm({ settings, onSaved, loaded, teams }: { settings: ServerSettings; onSaved: (settings: ServerSettings) => void; loaded: GroupMappings; teams: NamedRef[] }) {
+function GroupsForm({
+  settings,
+  onSaved,
+  loaded,
+  teams,
+  suggestions,
+}: {
+  settings: ServerSettings;
+  onSaved: (settings: ServerSettings) => void;
+  loaded: GroupMappings;
+  teams: NamedRef[];
+  suggestions: string[];
+}) {
   const isViaSSO = useIsAdminViaSSO();
   const [claim, setClaim] = useState(settings.oidc_groups_claim);
   const [grantAdmin, setGrantAdmin] = useState(settings.oidc_groups_grant_admin);
@@ -48,7 +62,7 @@ function GroupsForm({ settings, onSaved, loaded, teams }: { settings: ServerSett
       if (mappings.some((m) => !m.group)) {
         throw new Error("Every mapping needs a group.");
       }
-      // Without the switch the admin target is not offered, and the server drops those rows.
+      // The server refuses a mapping to Instance admin while the switch is off, so the page leaves those out.
       const toSave = grantAdmin ? mappings : mappings.filter((m) => m.team_id !== "");
       const isEmptying = settings.oidc_groups_claim !== "" && claim.trim() === "";
       if (isEmptying) {
@@ -82,7 +96,9 @@ function GroupsForm({ settings, onSaved, loaded, teams }: { settings: ServerSett
         if (!isConfirmed) return;
       }
       if (claim !== settings.oidc_groups_claim || grantAdmin !== settings.oidc_groups_grant_admin) {
-        onSaved(await api.patch<ServerSettings>("/admin/settings", { oidc_groups_claim: claim, oidc_groups_grant_admin: grantAdmin }));
+        const patch: Partial<ServerSettings> = { oidc_groups_claim: claim };
+        if (grantAdmin !== settings.oidc_groups_grant_admin) patch.oidc_groups_grant_admin = grantAdmin;
+        onSaved(await api.patch<ServerSettings>("/admin/settings", patch));
       }
       const saved = await api.put<GroupMappings>("/admin/oidc/group-mappings", { mappings: toSave });
       setMappings(saved.mappings);
@@ -104,7 +120,7 @@ function GroupsForm({ settings, onSaved, loaded, teams }: { settings: ServerSett
         Map only groups that your identity administrators alone can change, never a claim built from something people edit themselves: whoever can put themselves in a mapped group gets
         its team access. Group names are matched exactly (case, spaces and all); where your provider offers group ids or full paths, use them, as a name can be re-created by someone else
         after a rename. The provider must put the groups into the ID token: add the scope or mapper that does it (Keycloak: a Group Membership mapper with "Add to ID token") and, for a
-        scope, to the scopes above.
+        scope, to the scopes above. The group field suggests the groups you were signed in with, when you signed in with this provider after the claim was set.
       </p>
       <label>
         Claim of the ID token with the groups
@@ -120,9 +136,14 @@ function GroupsForm({ settings, onSaved, loaded, teams }: { settings: ServerSett
         token), and a person who left the group loses it at their next SSO sign-in. An admin whose right you take away by hand stays without it while the group still gives it. There is always a
         local admin besides them: the last admin who signs in by other means cannot be removed. Turning the switch off takes the right from everyone a group made admin.
       </p>
+      <datalist id="oidc-my-groups">
+        {suggestions.map((group) => (
+          <option key={group} value={group} />
+        ))}
+      </datalist>
       {mappings.map((mapping, index) => (
         <div className="row" key={index}>
-          <input aria-label="Group" value={mapping.group} maxLength={255} placeholder="Group" onChange={(e) => change(index, { group: e.target.value })} />
+          <input aria-label="Group" list="oidc-my-groups" value={mapping.group} maxLength={255} placeholder="Group" onChange={(e) => change(index, { group: e.target.value })} />
           <select aria-label="Team" value={mapping.team_id} onChange={(e) => setTarget(index, e.target.value)}>
             <option value="" disabled={!grantAdmin}>
               Instance admin

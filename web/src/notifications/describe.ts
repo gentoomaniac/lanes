@@ -49,6 +49,7 @@ export function describe(entry: NotificationEntry): Description {
     case "board_member_added":
       return say("added you to the board", entry.board?.title ?? "a board");
     case "team_member_added":
+      if (entry.data.via === "groups") return say("You were added to the team", entry.team?.title ?? "a team", "through your sign-in groups");
       return say("added you to the team", entry.team?.title ?? "a team");
     case "chat_mentioned":
       return say("mentioned you in the chat of", entry.board?.title ?? entry.team?.title ?? "a channel", quoted(entry.data.excerpt));

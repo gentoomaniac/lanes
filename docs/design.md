@@ -270,6 +270,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/admin/boards?q=&owner_team_id=&visibility=&archived=&user_id=&relation=&cursor=` | instance admins only: all boards, metadata only, see "Admin boards panel" |
 | `GET /api/admin/teams` | instance admins only: `[{id, name}]` of all teams, for the boards panel |
 | `GET`/`PUT /api/admin/oidc/group-mappings` | instance admins only (`PUT` needs sudo mode): the groups of the OIDC provider mapped to team roles or, with neither team nor role, to instance admin, `{mappings: [{group, team_id, role}], granted_members, granted_admins}`; `PUT` replaces the whole list and records `oidc.group_mappings_changed`, see "Single logout and group claims" |
+| `GET /api/admin/oidc/my-groups` | instance admins only: `{groups: [...]}`, the groups (first 200) that the caller's own current session was signed in with, empty for any other session; feeds the suggestions of the mapping form |
 | `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` (`visibility: world` and a transfer need the password confirmed, see "Confirming the password"; 403 `password_required`) / delete / join as editor |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled, default_color_theme, login_providers: [{id, name}]}` for the login and register pages (the instance's colour theme, so even the login page wears it; the providers make the "Sign in with ..." buttons) |
 | `GET /api/auth/oidc/start?provider=&next=&invite=`, `GET /api/auth/oidc/callback` | browser redirects of the OIDC login, see "Login with OIDC"; not in openapi.json; a failure goes to `/login?oidc_error=<code>` |
@@ -360,7 +361,7 @@ user may lose access to. The one exception is an attachment of a `world` board (
 no-cache`: kept, but revalidated on every use).
 
 **Teams**: `{id, name, description, created_at, my_role, members?}`; `GET /api/teams/{id}` (and the
-member endpoints) include `members: [{user_id, name, email, avatar_color, avatar_url, role}]`. Deleting a team
+member endpoints) include `members: [{user_id, name, email, avatar_color, avatar_url, role, via_sso}]` (`via_sso`: the groups of the person's sign-in gave the membership). Deleting a team
 deletes its boards. Member add/change returns the whole team.
 
 **Boards**: `{id, title, owner_user_id|null, owner_team_id|null, created_by, visibility, background,
@@ -1955,9 +1956,9 @@ matching), oidc_identities.go (identities API), oidc_settings.go (settings); the
 
 ### Single logout and group claims (partly built)
 
-**Build status:** commits 1 to 3 and 5 to 7 of "Commit plan" are built (test support, discovery
+**Build status:** commits 1 to 3 and 5 to 8 of "Commit plan" are built (test support, discovery
 guard, RP-initiated logout, the team membership functions, the group sync for teams, instance admin
-from groups); the back-channel logout (4) and the small follow-up (8) are still planned. Deviations of the build from the
+from groups, the suggestions and the "via SSO" notice and label); the back-channel logout (4) is still planned. Deviations of the build from the
 plan are marked "(built: ...)" where they apply.
 
 Asked by the user on 2026-12-17 (card LT-113, from the "not built" list above). Both are login
@@ -2691,6 +2692,26 @@ transaction that creates it. Bots never log in and are never touched.
   many admins lose the right), the target "Instance admin" in the row's team select (disabled
   while the switch is off) and the Users tab marks group-given admins "admin via SSO".
 
+**Built (commit 8), where the code differs from or adds to the text above:**
+
+- `session_oidc.groups` (migration 00066, written by commit 7, see there) goes with the session and
+  is shown to nobody but its own holder. A re-authentication does not touch it.
+- `GET /api/admin/oidc/my-groups` answers `{groups}` for the caller's own current session
+  (cookie), `[]` without a row or without groups, 403 for a person who is no active admin (rule a,
+  so a group admin sees theirs); the Groups section's group fields suggest them (a `datalist`).
+- `GET /api/teams/{id}` members have `via_sso`, the `oidc_granted` flag, and the team page shows a
+  "via SSO" badge. The flag is no secret from a team's members: the page already shows who is in
+  the team.
+- **The notice of a membership that the sync made** says where it came from. Its activity row has
+  `data.via = "groups"` (the sync's `insertTeamMember` writes it; a membership made earlier by a
+  build of commit 6 has no actor and no `via` and keeps the old wording). The notification text,
+  in the bell, the notification page and the desktop notification (`notification_text.go` and
+  `describe.ts`, kept in step by `testdata/notification_wording.json`), is, with the title
+  "Lanes" as for every entry without an actor:
+  **"You were added to the team *Platform* through your sign-in groups"**
+  (action "You were added to the team", the team's name as subject, suffix "through your sign-in
+  groups"); a membership that a person added still reads "*Ada* added you to the team *Platform*".
+
 #### 3. Security analysis
 
 - **Token validation.** A logout token goes through go-oidc's `VerifyLogout` (signature, issuer,
@@ -2850,7 +2871,7 @@ comes, whatever number the plan once named for it.
    `oidc_groups_grant_admin` (settings only), the admin target (the mapping `PUT` refuses rows
    without a team until then), the two admin rules with every reader of `is_admin` and every
    response body that returns it, the revoke cases, the lock plans of the settings `PATCH`.
-8. `my-groups` suggestions and a "via SSO" label on team members (small follow-up).
+8. (Built.) `my-groups` suggestions and a "via SSO" label on team members (small follow-up).
 
 Order: 1 first; 3 before 4; 2 before 4; 5 before 6; 6 before 7. Reviews: Sonnet for each, GPT 6.1 Sol
 for 4, 6 and 7 (they decide who is signed out and who gets rights), Opus for this plan.

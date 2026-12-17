@@ -160,6 +160,11 @@ export function TeamMembersPage() {
             ) : (
               <span className="role-badge">{member.role}</span>
             )}
+            {member.via_sso && (
+              <span className="role-badge" title="The groups of their sign-in gave this membership">
+                via SSO
+              </span>
+            )}
             {(canManageMember(team.my_role, member) || member.user_id === user.id) && (
               <button className="button" onClick={() => void leaveOrRemove(member)}>
                 {member.user_id === user.id ? "Leave" : "Remove"}

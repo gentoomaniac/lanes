@@ -176,6 +176,9 @@ func describeNotification(n notification) (action, subject, suffix string) {
 		if n.Team != nil {
 			team = n.Team.Title
 		}
+		if data["via"] == teamMemberViaGroups {
+			return "You were added to the team", team, "through your sign-in groups"
+		}
 		return "added you to the team", team, ""
 	case activityChatMentioned:
 		return "mentioned you in the chat of", chatPlace(), quoted(data["excerpt"])

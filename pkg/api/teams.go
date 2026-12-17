@@ -38,6 +38,8 @@ type teamMember struct {
 	// BotOwnerKind is you, person, your_team or team, see botOwnerColumns.
 	BotOwnerKind string `json:"bot_owner_kind,omitempty" enum:"you,person,your_team,team"`
 	Role         string `json:"role" enum:"owner,admin,member"`
+	// ViaSSO says that the groups of the person's sign-in gave the membership.
+	ViaSSO bool `json:"via_sso"`
 }
 
 func (s *Server) registerTeamRoutes() {
@@ -210,7 +212,7 @@ func loadTeam(ctx context.Context, db querier, teamID, myRole string) (team, err
 		return team{}, err
 	}
 	rows, err := db.Query(ctx,
-		`SELECT u.id, u.name, u.email, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, `+botOwnerColumns("u.", "$2::uuid", true)+`, tm.role
+		`SELECT u.id, u.name, u.email, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, `+botOwnerColumns("u.", "$2::uuid", true)+`, tm.role, tm.oidc_granted
 		 FROM team_members tm JOIN users u ON u.id = tm.user_id
 		 WHERE tm.team_id = $1 ORDER BY lower(u.name)`, teamID, viewerOf(ctx))
 	if err != nil {
@@ -219,7 +221,7 @@ func loadTeam(ctx context.Context, db querier, teamID, myRole string) (team, err
 	defer rows.Close()
 	for rows.Next() {
 		var m teamMember
-		if err := rows.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &m.IsBot, &m.BotOwnerKind, &m.BotOwner, &m.Role); err != nil {
+		if err := rows.Scan(&m.UserID, &m.Name, &m.Email, &m.AvatarColor, &m.AvatarURL, &m.IsBot, &m.BotOwnerKind, &m.BotOwner, &m.Role, &m.ViaSSO); err != nil {
 			return team{}, err
 		}
 		t.Members = append(t.Members, m)
@@ -715,6 +717,9 @@ func requireAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID s
 // of the oidc_granted flag; a person's own change (byGroups false) takes the row over from the
 // sync, see "Origin of a grant" in docs/design.md.
 
+// teamMemberViaGroups is the "via" of the activity row of a membership that the group sync made.
+const teamMemberViaGroups = "groups"
+
 // insertTeamMember adds the user to the team and tells them and the team's boards. actorID is the
 // person who did it, empty for a change that no person made.
 func insertTeamMember(r *http.Request, tx pgx.Tx, teamID, userID, role, actorID string, byGroups bool) error {
@@ -722,9 +727,13 @@ func insertTeamMember(r *http.Request, tx pgx.Tx, teamID, userID, role, actorID 
 		teamID, userID, role, byGroups); err != nil {
 		return err
 	}
+	data := map[string]any{"user_id": userID, "role": role}
+	if byGroups {
+		// The notice says so: nobody added the person, their sign-in groups did.
+		data["via"] = teamMemberViaGroups
+	}
 	err := recordActivity(r.Context(), tx, activityEntry{
-		TeamID: &teamID, ActorID: actorID, Kind: activityTeamMemberAdded,
-		Data: map[string]any{"user_id": userID, "role": role}, Direct: []string{userID},
+		TeamID: &teamID, ActorID: actorID, Kind: activityTeamMemberAdded, Data: data, Direct: []string{userID},
 	})
 	if err != nil {
 		return err

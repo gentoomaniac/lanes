@@ -250,7 +250,9 @@ rights away.
    userinfo endpoint is not asked): an array of strings, or one string. Names are never split on
    commas.
 2. Enter the name of the claim (often `groups`) and add a mapping for each group: the exact
-   group name, a team and a role (`member`, `admin` or `owner`). Names are matched exactly, case
+   group name (the field suggests the groups of your own SSO session, once you signed in with the
+   provider after the claim was set; Lanes keeps up to 200 of them with the session and shows
+   them to nobody else), a team and a role (`member`, `admin` or `owner`). Names are matched exactly, case
    and spaces included, with no pattern. Where your provider offers group ids or full paths
    (Entra ID object ids, Keycloak's full path), use them: a name can be created again by someone
    else after a group was renamed or deleted. Several groups for one team give the highest role.
@@ -272,6 +274,8 @@ What to know:
   membership an ordinary one. Removing a group-given member by hand, or leaving the team,
   keeps the person out for as long as the group still gives that team; once it does not, a
   later sign-in after rejoining the group gives the team again.
+- A person that a group put into a team gets a notice "You were added to the team X through
+  your sign-in groups", and the team's member list marks the membership "via SSO".
 - A sign-in never removes or demotes the last owner of a team. The row stays and the audit log
   says so once (`oidc.groups_synced`, `kept`) until the team has another owner.
 - A person whose claim is missing counts as being in no group, so their group-given teams go at
