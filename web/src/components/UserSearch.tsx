@@ -24,10 +24,10 @@ export function UserSearch({ excludedUserIds, isPeopleOnly, onPick }: UserSearch
   const found = useDebouncedSearch<User>(trimmed ? `/users?q=${encodeURIComponent(trimmed)}` : null);
   // The caller builds a new array on every render; a string keeps the candidates (and the highlight) steady.
   const excludedKey = excludedUserIds.join(",");
-  const candidates = useMemo(
-    () => (found ?? []).filter((user) => !excludedKey.split(",").includes(user.id) && !(isPeopleOnly && user.is_bot)),
-    [found, excludedKey, isPeopleOnly],
-  );
+  const candidates = useMemo(() => {
+    const excludedIds = new Set(excludedKey.split(","));
+    return (found ?? []).filter((user) => !excludedIds.has(user.id) && !(isPeopleOnly && user.is_bot));
+  }, [found, excludedKey, isPeopleOnly]);
 
   const pick = (user: User) => {
     onPick(user);
