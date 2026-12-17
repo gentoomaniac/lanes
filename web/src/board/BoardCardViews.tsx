@@ -14,6 +14,8 @@ function toViewCard(card: CardSummary, view: BoardView, canEdit: boolean): ViewC
     boardTitle: view.board.title,
     listTitle: view.lists.find((list) => list.id === card.list_id)?.title ?? "",
     title: card.title,
+    number: card.number,
+    ref: card.ref,
     dueAt: card.due_at,
     dueComplete: card.due_complete,
     labels: view.labels.filter((label) => card.label_ids.includes(label.id)),

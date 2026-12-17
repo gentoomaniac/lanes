@@ -14,7 +14,7 @@ function quoted(value: unknown): string {
 }
 
 export function describe(entry: NotificationEntry): Description {
-  const card = entry.card?.title ?? "a deleted card";
+  const card = entry.card ? [entry.card.ref, entry.card.title].filter(Boolean).join(" ") : "a deleted card";
   const say = (action: string, subject: string, suffix = ""): Description => ({ action, subject, suffix });
   switch (entry.kind) {
     case "comment_added":

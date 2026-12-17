@@ -9,6 +9,7 @@ import { UserSearch } from "../components/UserSearch";
 import { VISIBILITIES, VISIBILITY_NAMES } from "../components/visibility";
 import type { AdminBoard, AdminBoardPage, AdminUser, NamedRef, User, Visibility } from "../types";
 import { useLoad } from "../useLoad";
+import { ReservedSlugs } from "./ReservedSlugs";
 import { useCursorListing } from "./useCursorListing";
 import { UserFilter } from "./UserFilter";
 
@@ -149,6 +150,8 @@ export function BoardsTab() {
           Load more
         </button>
       )}
+
+      <ReservedSlugs />
 
       {dialog?.kind === "join" && (
         <ConfirmJoin

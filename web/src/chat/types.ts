@@ -1,7 +1,7 @@
 // Shapes of the chat API, see "Chat" in docs/design.md.
 
 import type { BotInfo } from "../components/Avatar";
-import type { Reaction } from "../types";
+import type { CardTokenRefs, Reaction } from "../types";
 
 export interface ChatChannel {
   id: string;
@@ -19,7 +19,7 @@ export interface ChatChannel {
 
 /** What the reader may know about the ids in a message body; a card they cannot read is null. */
 export interface ChatRefs {
-  cards: Record<string, { title: string; board_id: string } | null>;
+  cards: CardTokenRefs;
   users: Record<string, { name: string; avatar_color: string; avatar_url: string | null; bot?: BotInfo | null }>;
 }
 

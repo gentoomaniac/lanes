@@ -5,6 +5,8 @@ import type { BotInfo } from "../components/Avatar";
 export interface NotificationTarget {
   id: string;
   title: string;
+  /** The reference of a card, like LT-42. */
+  ref?: string;
 }
 
 export interface NotificationEntry {

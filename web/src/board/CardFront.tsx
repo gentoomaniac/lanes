@@ -76,6 +76,11 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
             )}
             {!linkPreview?.is_title && <div className="card-title">{card.title}</div>}
             <div className="card-footer">
+              {card.number > 0 && (
+                <span className="card-number" title={card.ref}>
+                  #{card.number}
+                </span>
+              )}
               {card.watching && (
                 <span className="badge" title="You are watching this card">
                   <Icon name="eye" />

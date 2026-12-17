@@ -94,7 +94,10 @@ export function matchesFilter(card: CardSummary, filter: CardFilter, { labels, m
   const keyword = filter.keyword.trim().toLowerCase();
   if (keyword) {
     const haystack = [card.title, ...cardLabels.map((label) => label.name), ...cardMembers.map((member) => member.name)];
-    if (!haystack.some((text) => text.toLowerCase().includes(keyword))) return false;
+    // The number of the card (42, #42) or its reference (LT-42) finds it, besides the words; a
+    // copy saved for offline reading before cards had them has neither.
+    const isReference = [String(card.number), (card.ref ?? "").toLowerCase()].includes(keyword.replace(/^#/, ""));
+    if (!isReference && !haystack.some((text) => text.toLowerCase().includes(keyword))) return false;
   }
   if (filter.labels.length) {
     const hasWanted = filter.labels.some((wanted) => (wanted === NONE ? card.label_ids.length === 0 : card.label_ids.includes(wanted)));

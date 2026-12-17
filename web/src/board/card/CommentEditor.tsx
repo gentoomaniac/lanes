@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { api } from "../../api";
+import { EditRefs } from "../../components/editRefs";
 import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
+import { useCardTokenPicker } from "../../components/useCardTokenPicker";
 import type { ActivityItem, Attachment, Comment } from "../../types";
-import { useAttempt } from "../BoardContext";
+import { useAttempt, useBoard } from "../BoardContext";
 import { AttachFilesButton, CommentFiles } from "./CommentFiles";
 import { useCommentDrafts } from "./useCommentDrafts";
 
@@ -20,17 +22,31 @@ interface CommentEditorProps {
 /** The edit box of one comment. It is mounted per comment, so its text and uploads never leak into another edit. */
 export function CommentEditor({ item, cardId, onSaved, onCancel, removeFile, onFileRemoved }: CommentEditorProps) {
   const attempt = useAttempt();
-  const [body, setBody] = useState(item.body ?? "");
+  const { view } = useBoard();
+  const [editRefs] = useState(() => new EditRefs());
+  const [body, setBody] = useState(() => editRefs.load(item.body ?? "", item.refs ?? {}));
   const { uploads, drafts, draftIds, forget } = useCommentDrafts(cardId, setBody);
+  const tokens = useCardTokenPicker(setBody, view.board.id, editRefs);
 
   const save = uploads.afterUploads(() => {
     if (!body.trim()) return;
-    void attempt(async () => onSaved(await api.patch<Comment>(`/comments/${item.id}`, { body: body.trim(), attachment_ids: draftIds })));
+    void attempt(async () => onSaved(await api.patch<Comment>(`/comments/${item.id}`, { body: editRefs.store(body.trim()), attachment_ids: draftIds })));
   });
 
+  const submitOnShortcut = onSubmitShortcut(save);
   return (
     <div className="stack">
-      <textarea aria-label="Edit comment" rows={3} value={body} autoFocus onChange={(e) => setBody(e.target.value)} {...uploads.fieldProps} onKeyDown={onSubmitShortcut(save)} />
+      <textarea
+        aria-label="Edit comment"
+        rows={3}
+        value={body}
+        autoFocus
+        onChange={(e) => setBody(e.target.value)}
+        {...uploads.fieldProps}
+        {...tokens.fieldProps}
+        onKeyDown={(event) => tokens.handleKeyDown(event) || submitOnShortcut(event)}
+      />
+      {tokens.picker}
       {uploads.status}
       <CommentFiles
         attachments={[...(item.attachments ?? []).filter((file) => !file.is_deleted), ...drafts]}

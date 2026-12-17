@@ -199,7 +199,7 @@ export const browserNotifications = defineStep("browser-notifications", "browser
   const leader = tabsOfOther[hasShown[0] ? 0 : 1];
   const follower = tabsOfOther[hasShown[0] ? 1 : 0];
   const shown = await leader.evaluate(() => window.__shown.map((n) => `${n.title}: ${n.body}`));
-  if (!shown[0]?.includes("Erin E2E: commented on Ship it")) problems.push(`browser notifications: the leader showed ${JSON.stringify(shown)}`);
+  if (!shown[0]?.includes("Erin E2E: commented on SB-3 Ship it")) problems.push(`browser notifications: the leader showed ${JSON.stringify(shown)}`);
 
   // The leader closes; the other tab takes the lock over.
   await leader.close();

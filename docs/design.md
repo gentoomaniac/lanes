@@ -3438,12 +3438,12 @@ sync Trello on updates". Builds on the account import (same connection, same map
    values to choose from. Other choices: Trello wins, Lanes wins, newest wins.
 3. **Unlink** turns a linked board into a normal Lanes board.
 
-### Card numbers and board slugs (planned)
+### Card numbers and board slugs
 
 The user on 2026-12-16: cards with long titles are hard to address in chat and to talk about; a
-number helps, and a GitHub Project sync could carry it. Planned after the refactorings; the plan
-was reviewed by Sonnet and by Opus against the code. Critical path (Sol review): slug lookups,
-reference resolution and the access checks on both.
+number helps, and a GitHub Project sync could carry it. Built to this plan, which was reviewed by
+Sonnet and by Opus against the code; "Decisions taken while building" below lists where it left
+room. Critical path (Sol review): slug lookups, reference resolution and the access checks on both.
 
 **Board slugs**
 - 2 to 10 letters and digits, starting with a letter; stored upper case, looked up and typed case
@@ -3577,10 +3577,32 @@ the issue title. Needs a token with the `project` scope and care for GraphQL rat
   tools (descriptions, comments, chat) turn `#LT-42` (with the `#`, so `ISO-8601` stays text) into
   `#card:<id>` when it names a card of a board the user is a member of. The tools show `slug` and
   `ref`.
+- Web: `/b/LT`, `/b/LT/42` and `/b/<board>/c/42` are looked up through `GET /api/refs` (`RefRoutes.tsx`)
+  and replace the address with the id form (`/b/<id>` or `/b/<id>/c/<id>`), which is what the
+  "Copy link" button of the card dialog copies, so that a link also works for readers who are no
+  members; "Copy LT-42" copies the reference. A page that cannot resolve says so and, for a visitor
+  who is logged out, offers the login. The card face shows a muted `#42` first in its footer, the table a `#`
+  column (`LT-42` in the workspace table across boards), the card links and the notifications the
+  reference. The board filter and the top bar search find `42`, `#42` and `LT-42`; the top bar
+  hands the open board to the search for a bare number.
+- **Not as planned: the editors keep their textarea.** The `#` picker (`useCardTokenPicker`) works
+  in the textarea of the description, of a new comment and of a comment being edited: it
+  searches like the chat's (`42` on the board that is open, `LT-42`, title words). The editor
+  shows a reference as `#LT-42`, entirely in the client (`EditRefs`, one per edit): on load every
+  `#card:<id>` that the `refs` of the answer resolve becomes `#<ref>`; a hidden or gone token stays
+  as it is, which maps back unchanged. A pick inserts `#LT-42` too. On save only the `#LT-42` of
+  tokens loaded in this edit or picks made in it go back to `#card:<id>` (an edit-local map from
+  ref text to id); anything else that was typed, `#XY-1` included, stays text. The view, the
+  Markdown preview, comments and chat show chips (`MessageBody`, the chat's). Moving the editors
+  to the chat composer's contenteditable would have meant mapping the caret of the DOM selection
+  to text offsets for the file placeholders of `useFileUploads` (which work on `selectionStart` of
+  a textarea); that is a step of its own. Typed `LT-42` is never converted.
+- Board settings, "Owner and visibility", has the "Short name" section (rename, list and drop
+  the aliases); the admin Boards tab lists the reserved names with a release button.
 - The Trello import keeps `idShort` and numbers the rest above the largest one in export order;
   a board copy rewrites `#card:<id>` that point into the copied set (`pointCopiedRefsToCopies`).
 
-**Tests to write:** concurrent creates get distinct numbers; copy, template and import numbering
+**Tests** (`card_numbers_test.go`, `board_slugs_test.go`, `refs_test.go`, `refs_display_test.go`, `pkg/db/card_numbers_test.go`, `pkg/mcp/refs_test.go`, `web/e2e/card-numbers.mjs`): concurrent creates get distinct numbers; copy, template and import numbering
 (list order, `idShort`); the backfill order and slug suggestion with odd titles; identical
 answers for an unknown slug or number and for a board the caller has no role on (routes, refs,
 search, MCP, logged out); a rename keeps old references and links working; alias cap, swap and

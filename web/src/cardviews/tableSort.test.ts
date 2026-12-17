@@ -10,6 +10,8 @@ const card = (title: string, fields: Partial<ViewCard> = {}): ViewCard => ({
   boardTitle: "Board",
   listTitle: "List",
   title,
+  number: 1,
+  ref: "B-1",
   dueAt: null,
   dueComplete: false,
   labels: [],
@@ -27,6 +29,12 @@ test("cards without a due date sort last in both directions", () => {
   const cards = [card("none"), card("late", { dueAt: "2030-02-01T00:00:00Z" }), card("early", { dueAt: "2030-01-01T00:00:00Z" })];
   assert.deepEqual(titles(sortCards(cards, "due", "asc")), ["early", "late", "none"]);
   assert.deepEqual(titles(sortCards(cards, "due", "desc")), ["late", "early", "none"]);
+});
+
+test("card numbers sort as numbers, not as text", () => {
+  const cards = [card("ten", { number: 10 }), card("two", { number: 2 }), card("one", { number: 1 })];
+  assert.deepEqual(titles(sortCards(cards, "number", "asc")), ["one", "two", "ten"]);
+  assert.deepEqual(titles(sortCards(cards, "number", "desc")), ["ten", "two", "one"]);
 });
 
 test("titles sort without regard to case, and ties fall back to the title", () => {

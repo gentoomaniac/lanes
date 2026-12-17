@@ -122,6 +122,23 @@
   font-size: 12px;
 }
 
+/* The reference of a card (LT-42), in the card dialog, pickers, links and the table. */
+.card-ref {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The picker of the # in a description or comment box sits right under it. */
+.card-token-picker {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
 .archived-banner {
   margin: 8px 0 0;
   padding: 8px 12px;

@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { api, errorMessage } from "../../api";
 import { ApiError } from "../../httpResult";
 import { newestRequestGuard } from "../../newestRequest";
+import { CopyButton } from "../../components/CopyField";
 import { Dialog } from "../../components/Dialog";
 import { Icon, type IconName } from "../../components/Icon";
 import { InlineEdit } from "../../components/InlineEdit";
@@ -202,6 +203,12 @@ export function CardModal() {
               <span className="hint">
                 {view.board.title} · <strong>{list?.title}</strong>
               </span>
+              {/* The link keeps the id route, which also opens for readers who are no members. */}
+              <span className="card-ref" title="The card's number on this board">
+                {card.ref}
+              </span>
+              <CopyButton text={card.ref} label={`Copy ${card.ref}`} />
+              <CopyButton text={`${window.location.origin}/b/${card.board_id}/c/${card.id}`} label="Copy link" />
               {canEdit && (
                 <Popover button={<><Icon name="move" size={14} /> Move</>} buttonClassName="button" title="Move to list">
                   {(closePopover) => (

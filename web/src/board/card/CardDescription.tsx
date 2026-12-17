@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { MessageBody } from "../../chat/MessageBody";
+import { EditRefs } from "../../components/editRefs";
 import { extractLinkUrls } from "../linkPreviewUrls";
 import { LinkPreviewPlaceholder, useShowsLinkPreviews } from "../LinkPreview";
 import type { CardDetail } from "../../types";
-import { Markdown } from "../../components/Markdown";
 import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
+import { useCardTokenPicker } from "../../components/useCardTokenPicker";
 import { useFileUploads } from "../../components/useFileUploads";
 import type { UploadFile } from "../../components/useFileUploads";
 
@@ -18,19 +20,28 @@ interface CardDescriptionProps {
 
 /** Rendered Markdown that opens an editor with Write and Preview tabs and a placeholder for each link preview to come. */
 export function CardDescription({ card, canEdit, uploadFile, onSave }: CardDescriptionProps) {
-  const { description } = card;
+  const { description, refs } = card;
   const showsLinkPreviews = useShowsLinkPreviews();
   const [draft, setDraft] = useState<string | null>(null);
   const [isPreview, setIsPreview] = useState(false);
   // Addresses whose placeholder was crossed out; the card does not get a preview for them once saved.
   const [removedLinks, setRemovedLinks] = useState<string[]>([]);
+  // The references of the open edit, shown as #LT-42 in the text and stored as tokens.
+  const editRefs = useRef(new EditRefs());
+  const openEditor = () => {
+    editRefs.current = new EditRefs();
+    setDraft(editRefs.current.load(description, refs));
+  };
   // An upload that ends after the editor was closed has no text to put its reference into.
-  const uploads = useFileUploads((update) => setDraft((current) => (current === null ? null : typeof update === "function" ? update(current) : update)), uploadFile);
+  const setDraftText: Dispatch<SetStateAction<string>> = (update) =>
+    setDraft((current) => (current === null ? null : typeof update === "function" ? update(current) : update));
+  const uploads = useFileUploads(setDraftText, uploadFile);
+  const tokens = useCardTokenPicker(setDraftText, card.board_id, editRefs.current);
 
   if (draft === null) {
     if (!description) {
       return canEdit ? (
-        <button className="description-placeholder" onClick={() => setDraft("")}>
+        <button className="description-placeholder" onClick={openEditor}>
           Add a more detailed description…
         </button>
       ) : (
@@ -38,8 +49,9 @@ export function CardDescription({ card, canEdit, uploadFile, onSave }: CardDescr
       );
     }
     return (
-      <div className={canEdit ? "description-view editable" : "description-view"} onClick={canEdit ? () => setDraft(description) : undefined}>
-        <Markdown source={description} />
+      // A click on a reference opens the card, which MessageBody has answered by then.
+      <div className={canEdit ? "description-view editable" : "description-view"} onClick={canEdit ? (event) => !event.defaultPrevented && openEditor() : undefined}>
+        <MessageBody body={description} refs={{ cards: refs, users: {} }} className="" />
       </div>
     );
   }
@@ -51,7 +63,7 @@ export function CardDescription({ card, canEdit, uploadFile, onSave }: CardDescr
   };
 
   const save = async () => {
-    await onSave(draft, removedLinks);
+    await onSave(editRefs.current.store(draft), removedLinks);
     closeEditor();
   };
   const linkPlaceholders = showsLinkPreviews ? extractLinkUrls(card.title, draft, [...card.dismissed_link_previews, ...removedLinks]) : [];
@@ -69,17 +81,21 @@ export function CardDescription({ card, canEdit, uploadFile, onSave }: CardDescr
         </button>
       </div>
       {isPreview ? (
-        <div className="description-preview">{draft ? <Markdown source={draft} /> : <p className="hint">Nothing to preview.</p>}</div>
+        <div className="description-preview">
+          {draft ? <MessageBody body={editRefs.current.store(draft)} refs={{ cards: { ...refs, ...editRefs.current.cards() }, users: {} }} className="" /> : <p className="hint">Nothing to preview.</p>}
+        </div>
       ) : (
         <textarea
           aria-label="Description"
           rows={8}
           value={draft}
           autoFocus
-          placeholder="Markdown is supported; paste or drop files to attach them"
+          placeholder="Markdown is supported; # links a card; paste or drop files to attach them"
           {...uploads.fieldProps}
+          {...tokens.fieldProps}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
+            if (tokens.handleKeyDown(event)) return;
             submitOnShortcut(event);
             if (event.key === "Escape") {
               event.stopPropagation();
@@ -104,6 +120,7 @@ export function CardDescription({ card, canEdit, uploadFile, onSave }: CardDescr
           })}
         </div>
       )}
+      {!isPreview && tokens.picker}
       {uploads.status}
       <div className="row">
         <button className="button primary" title={withSubmitShortcut("Save")} onClick={saveAfterUploads}>

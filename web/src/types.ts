@@ -270,6 +270,7 @@ export interface Comment {
   edited_at: string | null;
   attachments: Attachment[];
   reactions: Reaction[];
+  refs: CardTokenRefs;
 }
 
 /** A comment (`kind` "comment", with `body`) or a recorded change (`kind` is the activity kind, `data` its details). The actor fields are null once the account is gone. */
@@ -290,6 +291,8 @@ export interface ActivityItem {
   attachments: Attachment[];
   /** Of a comment; recorded changes have none. */
   reactions?: Reaction[];
+  /** Of the tokens in a comment. */
+  refs?: CardTokenRefs;
 }
 
 /** A page of a card's activity, newest first; `has_more` says that older items exist, `changes_included` that recorded changes may be among them (not for comments only, and not for people who may not see them). */
@@ -351,9 +354,22 @@ export interface Attachment {
   is_deleted: boolean;
 }
 
+/** What a reader may know of a card that a #card:<id> token names: its reference and title. */
+export interface CardTokenRef {
+  number: number;
+  ref: string;
+  title: string;
+  board_id: string;
+}
+
+/** The tokens of a text by card id; a card the reader may not read (or that is gone) is null. */
+export type CardTokenRefs = Record<string, CardTokenRef | null>;
+
 export interface CardDetail extends CardSummary {
   board_id: string;
   description: string;
+  /** Of the tokens in the description. */
+  refs: CardTokenRefs;
   created_by: string;
   created_at: string;
   labels: Label[];
@@ -379,6 +395,8 @@ export interface MoveResult {
 /** A card found by the global search, with where it lives. */
 export interface SearchResult {
   id: string;
+  number: number;
+  ref: string;
   title: string;
   board_id: string;
   board_title: string;
@@ -660,6 +678,8 @@ export interface LinkType {
 export interface LinkedCard {
   hidden: boolean;
   id?: string;
+  /** The reference like LT-42; left out for a hidden card. */
+  ref?: string;
   title?: string;
   board_id?: string;
   board_title?: string;

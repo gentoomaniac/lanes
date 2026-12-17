@@ -7,6 +7,9 @@ export interface ViewCard {
   boardTitle: string;
   listTitle: string;
   title: string;
+  /** The card's number on its board, and its reference with the board's slug. */
+  number: number;
+  ref: string;
   dueAt: string | null;
   dueComplete: boolean;
   labels: { name: string; color: string }[];
@@ -23,6 +26,8 @@ export interface ViewCard {
 export interface WorkspaceCard {
   id: string;
   title: string;
+  number: number;
+  ref: string;
   board_id: string;
   board_title: string;
   list_id: string;
@@ -49,6 +54,8 @@ export function fromWorkspaceCard(card: WorkspaceCard): ViewCard {
     boardTitle: card.board_title,
     listTitle: card.list_title,
     title: card.title,
+    number: card.number,
+    ref: card.ref,
     dueAt: card.due_at,
     dueComplete: card.due_complete,
     labels: card.labels,
