@@ -970,8 +970,8 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   visibility menu for the owner and is static for others.
 - Board settings (`board/BoardSettingsPage.tsx`, see "Board settings page") show to every member: owner (team or person),
   visibility, transfer, people (role select and remove for editors, "Leave" for oneself), teams
-  (add one of my teams with a role) and, for editors, the danger zone with delete disabled for
-  non-owners. Disabled owner-only controls carry "Only the board owner can change this".
+  (add one of my teams with a role) and, for every member but a reader, the danger zone with
+  delete disabled for non-owners. Disabled owner-only controls carry "Only the board owner can change this".
   `TransferBoardDialog` hands the board to a person or one of my teams.
 - Readers (a logged-in non-member or a visitor) see a notice, no board menu, star or watch.
   The top bar search has "Include public boards".
@@ -1429,12 +1429,12 @@ matching), oidc_identities.go (identities API), oidc_settings.go (settings); the
   Our own refusals (`claimsRefusal`) are logged by their text.
 - **Not built:** single logout, group claims.
 
-## Metrics, audit log and board activity (planned)
+## Metrics, audit log and board activity
 
 Asked by the user on 2026-12-15.
 
 - **Disabling accounts and bots.** Instance admins can already deactivate people (Users tab);
-  bots get the same switch when bot accounts are built, and deactivating a bot stops its
+  bots get the same switch, and deactivating a bot stops its
   tokens at once (like `user.revoked` for sessions).
 - **Server metrics** (built). `GET /metrics` in Prometheus format, with the series listed in
   [configuration.md](configuration.md#metrics): requests by route pattern, method and status with
@@ -4183,8 +4183,6 @@ Accepted for now (low impact, found in review 2026-12-15):
   to the mail server) and is also readable from the process environment when set there. Protect
   database access and backups like the password of any service account. It is never sent to the
   browser.
-- There is no storage quota: any board member can fill the disk by uploading many files (each
-  at most `MAX_UPLOAD_MB`). A per-user or instance quota comes with the server settings.
 - nginx streams request bodies to the server (`proxy_request_buffering off`) and has no
   `limit_req` on uploads; rate limiting is left to a front proxy.
 - A login that checked the old password just before a password change can still create a
