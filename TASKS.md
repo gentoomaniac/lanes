@@ -9,7 +9,10 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    cards mirror as issues in one repo, added to a GitHub Project (v2), push only. Plan: "GitHub
    Projects sync (planned)" in docs/design.md. Step 0 is a spike against GitHub with the user's
    token and a scratch repo and project (a user task on the board); building waits for it.
-2. **SSO group claims and back-channel logout** (LT-113; user 2026-12-17: build the design doc's
+2. **Live board overview and cards page** (LT-123; user 2026-12-17: "The board overview doesn't
+   update automatically. And I'd guess the cards overview not either?!"): plan approved (Opus, two
+   rounds), build in its 6 commits with Sonnet and Sol reviews (live events must not reveal boards).
+3. **SSO group claims and back-channel logout** (LT-113; user 2026-12-17: build the design doc's
    "not built" items, except syncs to other services): RP-initiated logout is built (commits 1 to
    3 of the plan). Next the group commits (refactor, team sync, admin from groups, suggestions),
    with Sol reviews. The back-channel commit waits for the provider's logout-token shape
