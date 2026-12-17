@@ -64,6 +64,7 @@ export const steps = [
   chat.chatHiddenCard,
   chat.chatImage,
   chat.chatTyping,
+  chat.chatHistoryRace,
   reactions.reactions,
   notifications.notifications,
   notifications.notificationsPage,
