@@ -177,6 +177,8 @@ export const reconnect = defineStep("reconnect", "reconnect: the page that faile
       history.pushState({}, "", "/");
       dispatchEvent(new PopStateEvent("popstate"));
     });
+  // Typing into the login page waits until the app has noticed it is online again; its state lags behind the connection.
+  const waitUntilOnline = () => page.waitForSelector("html:not([data-offline])", { timeout: 20000 });
   await setOffline(true);
   await goHomeInTheApp();
   await page.waitForSelector(".page-message.form-error");
@@ -217,6 +219,7 @@ export const reconnect = defineStep("reconnect", "reconnect: the page that faile
   await page.waitForSelector("html[data-offline]", { timeout: 10000 });
   await page.deleteCookie(...(await page.cookies()));
   await setOffline(false);
+  await waitUntilOnline();
   await page.waitForSelector('input[type="email"]', { timeout: 20000 });
   await typeInto('input[type="email"]', email);
   await typeInto('input[type="password"]', "correct horse battery");
@@ -239,6 +242,7 @@ export const reconnect = defineStep("reconnect", "reconnect: the page that faile
   await page.waitForSelector("html[data-offline]", { timeout: 10000 });
   await page.deleteCookie(...(await page.cookies()));
   await setOffline(false);
+  await waitUntilOnline();
   await logInAgain();
   await page.waitForSelector(".settings-page", { timeout: 10000 });
 
