@@ -14,6 +14,7 @@ import * as admin from "./admin.mjs";
 import * as appearance from "./appearance.mjs";
 import * as linkPreviews from "./link-previews.mjs";
 import * as trelloImport from "./trello-import.mjs";
+import * as cardNumbers from "./card-numbers.mjs";
 
 export const steps = [
   auth.manifest,
@@ -54,6 +55,7 @@ export const steps = [
   boardSettings.secondUser,
   views.tableAndCalendar,
   views.workspaceCards,
+  cardNumbers.cardNumbers,
   liveUpdates.liveUpdates,
   liveUpdates.liveStreamRetry,
   chat.chat,

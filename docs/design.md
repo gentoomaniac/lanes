@@ -3602,7 +3602,7 @@ the issue title. Needs a token with the `project` scope and care for GraphQL rat
 - The Trello import keeps `idShort` and numbers the rest above the largest one in export order;
   a board copy rewrites `#card:<id>` that point into the copied set (`pointCopiedRefsToCopies`).
 
-**Tests** (`card_numbers_test.go`, `board_slugs_test.go`, `refs_test.go`, `refs_display_test.go`, `pkg/db/card_numbers_test.go`, `pkg/mcp/refs_test.go`, `web/e2e/card-numbers.mjs`): concurrent creates get distinct numbers; copy, template and import numbering
+**Tests** (`card_numbers_test.go`, `board_slugs_test.go`, `refs_test.go`, `refs_display_test.go`, `pkg/db/card_numbers_test.go`, `pkg/mcp/refs_test.go`, `web/e2e/steps/card-numbers.mjs`): concurrent creates get distinct numbers; copy, template and import numbering
 (list order, `idShort`); the backfill order and slug suggestion with odd titles; identical
 answers for an unknown slug or number and for a board the caller has no role on (routes, refs,
 search, MCP, logged out); a rename keeps old references and links working; alias cap, swap and
