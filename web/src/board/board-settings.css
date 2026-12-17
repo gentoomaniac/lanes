@@ -25,3 +25,8 @@
   gap: 8px;
   font-weight: 600;
 }
+
+/* The old names of a board: the name takes the room the Drop button leaves. */
+.member-row code {
+  flex: 1;
+}

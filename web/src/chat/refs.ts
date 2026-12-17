@@ -1,7 +1,7 @@
 import type { ChatRefs } from "./types";
 
-// Message bodies hold references as #card:<id> and @user:<id>; the server resolves the ids
-// per reader (see "Chat" in docs/design.md), so titles and names come from `refs`.
+// Message bodies, card descriptions and comments hold references as #card:<id> and @user:<id>; the server resolves the ids
+// per reader (see "Chat" in docs/design.md), so references, titles and names come from `refs`.
 const REF_PATTERN = /(#card|@user):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
 
 export type BodyPart = { text: string } | { kind: "card" | "user"; id: string; token: string };
@@ -37,7 +37,8 @@ export function buildChip(part: Extract<BodyPart, { kind: string }>, refs: ChatR
   if (part.kind === "card") {
     const card = refs.cards[part.id];
     chip.className = card ? "chat-chip chat-chip-card" : "chat-chip chat-chip-hidden";
-    chip.textContent = card ? `#${card.title}` : "#hidden card";
+    chip.textContent = card ? `#${card.ref}` : "#hidden card";
+    if (card) chip.title = card.title;
     if (card) {
       chip.dataset.href = `/b/${card.board_id}/c/${part.id}`;
       chip.setAttribute("role", "link");

@@ -35,6 +35,8 @@ type workspaceMember struct {
 type workspaceCard struct {
 	ID             string            `json:"id"`
 	Title          string            `json:"title"`
+	Number         int               `json:"number"`
+	Ref            string            `json:"ref"`
 	BoardID        string            `json:"board_id"`
 	BoardTitle     string            `json:"board_title"`
 	ListID         string            `json:"list_id"`
@@ -103,7 +105,7 @@ func (s *Server) listWorkspaceCards(w http.ResponseWriter, r *http.Request, me *
 	args = append(args, maxWorkspaceCards+1)
 
 	rows, err := s.db.Query(r.Context(), `
-		SELECT c.id, c.title, b.id, b.title, l.id, l.title, c.due_at, c.due_complete, c.updated_at,
+		SELECT c.id, c.title, c.number, `+cardRefSQL("c")+`, b.id, b.title, l.id, l.title, c.due_at, c.due_complete, c.updated_at,
 		       (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id
 		         WHERE cl.card_id = c.id),
 		       (SELECT count(*) FROM checklist_items ci JOIN checklists cl ON cl.id = ci.checklist_id

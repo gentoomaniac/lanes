@@ -13,6 +13,7 @@ interface Column {
 }
 
 const COLUMNS: Column[] = [
+  { key: "number", label: "#" },
   { key: "title", label: "Card" },
   { key: "board", label: "Board" },
   { key: "list", label: "List" },
@@ -50,6 +51,8 @@ export function CardTable({ cards, showBoard, onOpen }: { cards: ViewCard[]; sho
         <tbody>
           {rows.map((card) => (
             <tr key={card.id} className="card-table-row" onClick={() => onOpen(card)}>
+              {/* Across boards a bare number says nothing, so the reference is shown. */}
+              <td className="card-ref">{showBoard ? card.ref : `#${card.number}`}</td>
               <td className="card-table-title">
                 <button
                   className="card-table-open"

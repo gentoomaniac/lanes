@@ -22,8 +22,11 @@ function insertChips(root: HTMLElement, refs: ChatRefs, meId: string) {
   }
 }
 
-/** A message body: sanitized Markdown, with the references shown as chips; a card chip opens the card. */
-export function MessageBody({ body, refs }: { body: string; refs: ChatRefs }) {
+/**
+ * A message body: sanitized Markdown, with the references shown as chips; a card chip opens the
+ * card. Card descriptions and comments are shown the same way, with their own class.
+ */
+export function MessageBody({ body, refs, className = "chat-body" }: { body: string; refs: ChatRefs; className?: string }) {
   const { user } = useSession();
   const navigate = useNavigate();
 
@@ -44,7 +47,7 @@ export function MessageBody({ body, refs }: { body: string; refs: ChatRefs }) {
 
   return (
     // The chips are plain spans inside generated HTML, so the clicks are caught here.
-    <div className="chat-body" onClick={onClick} onKeyDown={onKeyDown}>
+    <div className={className} onClick={onClick} onKeyDown={onKeyDown}>
       <Markdown source={body} decorate={(root) => insertChips(root, refs, user?.id ?? "")} />
     </div>
   );

@@ -53,7 +53,7 @@ export const chat = defineStep("chat", "chat: two users talk in the board channe
   await otherPage.waitForSelector(".chat-rail .chat-badge", { hidden: true, timeout: 5000 }).catch(() => {}); // the check below reports it
   if (await otherPage.$(".chat-rail .chat-badge")) problems.push("chat: the badge stays after reading the channel");
   const received = await otherPage.$eval(".chat-message", (el) => el.textContent);
-  if (!received.includes("@Olive Observer") || !received.includes("#Ship it")) problems.push(`chat: message text is wrong: "${received}"`);
+  if (!received.includes("@Olive Observer") || !received.includes("#SB-3")) problems.push(`chat: message text is wrong: "${received}"`);
   await otherPage.screenshot({ path: `${shotsDir}/12-chat-other.png` });
 
   await otherPage.click(".chat-chip-card");

@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { Avatar, botLabel } from "../../components/Avatar";
-import { Markdown } from "../../components/Markdown";
+import { MessageBody } from "../../chat/MessageBody";
 import { useSession } from "../../session";
 import type { ActivityItem, Attachment, CardDetail, Comment } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { formatDateTime } from "../dates";
 import { useConfirm } from "../../components/Confirm";
+import { EditRefs } from "../../components/editRefs";
 import { onSubmitShortcut, withSubmitShortcut } from "../../components/submitShortcut";
+import { useCardTokenPicker } from "../../components/useCardTokenPicker";
 import { useActivityFeed } from "./useActivityFeed";
 import { describeChange } from "./describeChange";
 import { AttachFilesButton, CommentFiles, isShownInText } from "./CommentFiles";
@@ -29,6 +31,8 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
   const [newBody, setNewBody] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const newDrafts = useCommentDrafts(card.id, setNewBody);
+  const [newRefs] = useState(() => new EditRefs());
+  const newTokens = useCardTokenPicker(setNewBody, card.board_id, newRefs);
 
   const [onlyComments, setOnlyComments] = useState(false);
   const { items, hasOlder, isLoadingOlder, error, refresh, loadOlder, update: setItems } = useActivityFeed<ActivityItem>(
@@ -50,7 +54,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
 
   const add = () =>
     attempt(async () => {
-      await api.post<Comment>(`/cards/${card.id}/comments`, { body: newBody.trim(), attachment_ids: newDrafts.draftIds });
+      await api.post<Comment>(`/cards/${card.id}/comments`, { body: newRefs.store(newBody.trim()), attachment_ids: newDrafts.draftIds });
       setCard((current) => ({ ...current, comment_count: current.comment_count + 1 }));
       setNewBody("");
       newDrafts.clear();
@@ -108,8 +112,10 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
               value={newBody}
               onChange={(e) => setNewBody(e.target.value)}
               {...newDrafts.uploads.fieldProps}
-              onKeyDown={onSubmitShortcut(addAfterUploads)}
+              {...newTokens.fieldProps}
+              onKeyDown={(event) => newTokens.handleKeyDown(event) || onSubmitShortcut(addAfterUploads)(event)}
             />
+            {newTokens.picker}
             {newDrafts.uploads.status}
             <CommentFiles attachments={newDrafts.drafts} onDelete={(draft) => void removeFile(draft, () => newDrafts.forget(draft.id))} />
             <div className="row">
@@ -157,7 +163,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
                   cardId={card.id}
                   onSaved={(updated) => {
                     setItems((current) =>
-                      current.map((existing) => (existing.id === item.id ? { ...existing, body: updated.body, edited_at: updated.edited_at, attachments: updated.attachments } : existing)),
+                      current.map((existing) => (existing.id === item.id ? { ...existing, body: updated.body, refs: updated.refs, edited_at: updated.edited_at, attachments: updated.attachments } : existing)),
                     );
                     setEditingId(null);
                   }}
@@ -168,7 +174,7 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
               ) : (
                 <>
                   <div className="comment-body">
-                    <Markdown source={item.body ?? ""} />
+                    <MessageBody body={item.body ?? ""} refs={{ cards: item.refs ?? {}, users: {} }} className="" />
                   </div>
                   <CommentFiles
                     attachments={(item.attachments ?? []).filter((file) => !isShownInText(item.body ?? "", file))}

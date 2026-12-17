@@ -12,6 +12,7 @@ import { DangerSection } from "./settings/DangerSection";
 import { LinkPreviewsSection } from "./settings/LinkPreviewsSection";
 import { OwnerSection } from "./settings/OwnerSection";
 import { PeopleSection, TeamsSection } from "./settings/PeopleSection";
+import { SlugSection } from "./settings/SlugSection";
 import "./board-settings.css";
 
 /** The /b/<id>/settings/<page> pages: the settings of the open board, one page per sidebar entry. */
@@ -25,7 +26,16 @@ export function BoardSettingsPage() {
 
   const pages: { slug: string; label: string; content: ReactNode }[] = [
     ...(canEdit ? [{ slug: "background", label: "Appearance", content: <AppearanceSection /> }] : []),
-    { slug: "owner", label: "Owner and visibility", content: <OwnerSection /> },
+    {
+      slug: "owner",
+      label: "Owner and visibility",
+      content: (
+        <>
+          <OwnerSection />
+          <SlugSection />
+        </>
+      ),
+    },
     {
       slug: "people",
       label: "People and teams",

@@ -19,6 +19,8 @@ interface CardPickerProps {
   onPick: (card: SearchResult) => void;
   /** Also searches the public boards of others (the top bar search offers it, the chat does not). */
   includePublic?: boolean;
+  /** The board a bare number like 42 is looked up on. */
+  boardId?: string;
 }
 
 /**
@@ -27,8 +29,8 @@ interface CardPickerProps {
  * `query` and forwards key presses to `handleKeyDown` through a ref. It renders nothing until
  * there is a query.
  */
-export const CardPicker = forwardRef<CardPickerHandle, CardPickerProps>(function CardPicker({ query, onPick, includePublic }, ref) {
-  const results = useCardSearch(query, includePublic);
+export const CardPicker = forwardRef<CardPickerHandle, CardPickerProps>(function CardPicker({ query, onPick, includePublic, boardId }, ref) {
+  const results = useCardSearch(query, includePublic, boardId);
   const { activeIndex, handleKeyDown } = useListSelection(results, onPick);
   useImperativeHandle(ref, () => ({ handleKeyDown }));
 
@@ -47,7 +49,9 @@ export const CardPicker = forwardRef<CardPickerHandle, CardPickerProps>(function
               onPick(result);
             }}
           >
-            <span className="card-picker-title">{result.title}</span>
+            <span className="card-picker-title">
+              <span className="card-ref">{result.ref}</span> {result.title}
+            </span>
             <span className="card-picker-where">
               {result.board_title} · {result.list_title}
             </span>

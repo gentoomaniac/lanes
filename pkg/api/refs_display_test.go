@@ -45,6 +45,21 @@ func TestReferencesInDescriptionsAndCommentsShowPerReader(t *testing.T) {
 	check("logged out", f.visitor, false)
 }
 
+func TestWorkspaceCardsCarryTheirReference(t *testing.T) {
+	t.Parallel()
+	f := newRefsFixture(t)
+
+	cards := objsOf(t, f.ada.expect(http.StatusOK, "GET", "/api/me/cards", nil), "cards")
+	if len(cards) == 0 {
+		t.Fatal("no workspace cards")
+	}
+	for _, card := range cards {
+		if card["ref"] == "" || numOf(t, card, "number") != 1 {
+			t.Fatalf("a workspace card has its number and reference: %v", card)
+		}
+	}
+}
+
 func TestNotificationsShowTheReferenceOfTheirCard(t *testing.T) {
 	t.Parallel()
 	f := newRefsFixture(t)

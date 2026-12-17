@@ -1,11 +1,13 @@
 import type { ViewCard } from "./viewCard";
 
-export type SortKey = "title" | "board" | "list" | "labels" | "members" | "due" | "checklist" | "updated";
+export type SortKey = "number" | "title" | "board" | "list" | "labels" | "members" | "due" | "checklist" | "updated";
 export type SortDirection = "asc" | "desc";
 
 /** A value of the card to order by; null sorts last in either direction (no due date, no checklist). */
 function sortValue(card: ViewCard, key: SortKey): string | number | null {
   switch (key) {
+    case "number":
+      return card.number;
     case "title":
       return card.title.toLowerCase();
     case "board":

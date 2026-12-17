@@ -200,7 +200,7 @@ export function ChatComposer({ channelId, members, placeholder, initial, autoFoc
   };
 
   const pickCard = (card: SearchResult) =>
-    insertChip({ kind: "card", id: card.id, token: cardToken(card.id) }, { cards: { [card.id]: { title: card.title, board_id: card.board_id } }, users: {} });
+    insertChip({ kind: "card", id: card.id, token: cardToken(card.id) }, { cards: { [card.id]: { number: card.number, ref: card.ref, title: card.title, board_id: card.board_id } }, users: {} });
 
   const pickMember = (member: ChatMember) =>
     insertChip({ kind: "user", id: member.id, token: userToken(member.id) }, { cards: {}, users: { [member.id]: { name: member.name, avatar_color: member.avatar_color, avatar_url: member.avatar_url, bot: member.bot } } });
