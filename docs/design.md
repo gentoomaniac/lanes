@@ -512,8 +512,10 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   `card.detail` is left out when the handler did not resolve it (checklist items, comment edits);
   clients treat that as "any card". `overview.gain` is a hint to one user (`user_id`, no board) that
   they may have gained a board, sent by the handlers that can give one; only the overview streams
-  of that user act on it, see "Live board overview and cards page".
-  Stars and team renames are not events: nobody else's view shows them.
+  of that user act on it, see "Live board overview and cards page". `team.changed` is such a hint too: a
+  team the user is in, or was in, changed (created, renamed, deleted, a member added, removed or with
+  another role).
+  Stars are not events: nobody else's view shows them.
 - **Receiving.** Each server process keeps one dedicated connection that `LISTEN`s on
   `board_events`, `chat_events`, `user_events` and `notification_events`, and fans events out in process to the open
   streams they are for (`hub`, which indexes them by board and by user, so an event touches only
@@ -589,7 +591,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
 ### Live board overview and cards page
 
 For LT-123 (user report 2026-12-17: the board overview does not update by itself, and the cards
-page presumably neither). Built so far: everything but the teams (the home page's team sections and the cards page's team list). Before this, the home page (`HomePage`, `GET /api/boards`),
+page presumably neither). All of it is built. Before this, the home page (`HomePage`, `GET /api/boards`),
 the team boards page (`TeamBoardsPage`, the same answer) and the cards page (`CardsPage`,
 `GET /api/me/cards`) fetched when they opened and after the user's own changes. Live before: the
 board page (`?board=` on the tab's stream), the inbox (it follows its inbox board with
@@ -659,9 +661,13 @@ needed caps and an overflow check for the boards nobody knew. It was replaced by
   A new way of gaining access must send `overview.gain` to those who gain; the tests of each path
   pin it. Registration and OIDC account creation add a *new* user to a team without a hint,
   harmlessly: a new user has no stream and loads `known` at open.
-- **Teams** (planned, the last commit): `team.changed` as a hint to the members of the team and to
-  the person added or removed, setting the dirty flag. Until then team renames and empty teams
-  show on the next load.
+- **Teams** (the home page's team sections, the team boards page, the cards page's `GET /api/teams`
+  for its scope select): `team.changed` (`eventTeamChanged`) is a hint like `overview.gain`, sent to
+  the members of the team and to the person added or removed, by `createTeam`, `patchTeam`,
+  `deleteTeam` (to the members it had, before the rows go) and `notifyTeamMembersChanged` (member
+  added, role changed, removed or left). It sets the dirty flag of both topics. The user added to a
+  team also gets `overview.gain`, since the team's boards become theirs. Nothing about teams is
+  kept in `known`: the hint is addressed, so nothing needs checking.
 - **Flush schedule.** Each overview stream looks at its flags on a fixed schedule: stream open +
   k x window (`overviewWindow`, 1 s), as a `time.Ticker` case in the stream's existing `select`
   (not a sleep; `Options.OverviewTicks` replaces it in tests). An idle stream wakes once a second
@@ -721,7 +727,7 @@ needed caps and an overflow check for the boards nobody knew. It was replaced by
   (the page owns the archive's `useLoad`, which `ArchivedBoards` gets as a prop, so that one
   reload callback serves both, a tab having one overview follower); `CardsPage` passes its
   `load`, which builds the query from the current scope, assigned filter and calendar range, so a
-  filtered page stays filtered. On a `suspended` frame the hook reloads every
+  filtered page stays filtered and the reload of its team list. On a `suspended` frame the hook reloads every
   60 s instead.
 - In `liveEvents.ts`: `followOverview(topic, onEvent)` is the follower. `reopen()`'s early
   return ("nothing to follow") counts it; in the `onerror` branch with `readyState === CLOSED`

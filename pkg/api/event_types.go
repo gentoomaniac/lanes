@@ -9,6 +9,7 @@ type eventType string
 const (
 	eventAccessRevoked  eventType = "access.revoked" // only to the subscriber who lost access
 	eventOverviewGain   eventType = "overview.gain"  // to one user: they may have gained a board, see emitOverviewHints
+	eventTeamChanged    eventType = "team.changed"   // to one user: a team they are in, or were in, changed
 	eventBoardUpdated   eventType = "board.updated"
 	eventBoardDeleted   eventType = "board.deleted"
 	eventMembersChanged eventType = "members.changed"

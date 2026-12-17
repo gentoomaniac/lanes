@@ -174,6 +174,9 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
+		if err := emitOverviewHints(r.Context(), tx, eventTeamChanged, overviewAudience{TeamID: created.ID}); err != nil {
+			return err
+		}
 		return notifyChannelsChanged(r, tx, me.ID)
 	})
 	if err != nil {
@@ -292,6 +295,9 @@ func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request, me *user) err
 				return err
 			}
 		}
+		if err := emitOverviewHints(r.Context(), tx, eventTeamChanged, overviewAudience{TeamID: teamID}); err != nil {
+			return err
+		}
 		if err := notifyChannelsChanged(r, tx, ""); err != nil { // channel names follow the team name
 			return err
 		}
@@ -318,10 +324,14 @@ func teamMemberBoardIDs(ctx context.Context, tx pgx.Tx, teamID string) ([]string
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// notifyTeamMembersChanged tells the viewers of the team's boards that their members changed,
-// and the chat streams of userID that their channels may have.
+// notifyTeamMembersChanged tells the viewers of the team's boards that their members changed, the
+// team's members (and userID, who may have just left it) that the team did, and the chat streams
+// of userID that their channels may have.
 func notifyTeamMembersChanged(r *http.Request, tx pgx.Tx, teamID, userID string) error {
 	if err := notifyTeamBoards(r, tx, teamID, eventMembersChanged); err != nil {
+		return err
+	}
+	if err := emitOverviewHints(r.Context(), tx, eventTeamChanged, overviewAudience{TeamID: teamID, UserIDs: []string{userID}}); err != nil {
 		return err
 	}
 	return notifyChannelsChanged(r, tx, userID)
@@ -367,6 +377,10 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, me *user) er
 			return err
 		}
 		if err := requireSameIDs(r.Context(), tx, lockedBoardIDs, teamBoardsQuery, teamID); err != nil {
+			return err
+		}
+		// Before the rows go, while the team still has its members.
+		if err := emitOverviewHints(r.Context(), tx, eventTeamChanged, overviewAudience{TeamID: teamID}); err != nil {
 			return err
 		}
 		if deleted, err = deleteTeamRows(r.Context(), tx, teamID); err != nil {
@@ -736,6 +750,10 @@ func insertTeamMember(r *http.Request, tx pgx.Tx, teamID, userID, role, actorID 
 		TeamID: &teamID, ActorID: actorID, Kind: activityTeamMemberAdded, Data: data, Direct: []string{userID},
 	})
 	if err != nil {
+		return err
+	}
+	// The team's boards are the new member's now.
+	if err := emitOverviewHints(r.Context(), tx, eventOverviewGain, overviewAudience{UserIDs: []string{userID}}); err != nil {
 		return err
 	}
 	return notifyTeamMembersChanged(r, tx, teamID, userID)
