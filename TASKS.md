@@ -13,9 +13,9 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    update automatically. And I'd guess the cards overview not either?!"): plan approved (Opus, two
    rounds), build in its 6 commits with Sonnet and Sol reviews (live events must not reveal boards).
 3. **SSO group claims and back-channel logout** (LT-113; user 2026-12-17: build the design doc's
-   "not built" items, except syncs to other services): RP-initiated logout is built (commits 1 to
-   3 of the plan). Next the group commits (refactor, team sync, admin from groups, suggestions),
-   with Sol reviews. The back-channel commit waits for the provider's logout-token shape
+   "not built" items, except syncs to other services): RP-initiated logout and the group sync
+   for teams are built (commits 1 to 3, 5 and 6 of the plan). Next admin from groups (commit 7)
+   and the suggestions with a "via SSO" label (commit 8), with Sol reviews. The back-channel commit waits for the provider's logout-token shape
    (LT-121, question 8).
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
