@@ -22,7 +22,7 @@ On SIGINT or SIGTERM the server stops in one sequence (`cmd/lanes/lifecycle.go`)
    never sent a request (a browser's spare connection) are closed at once, because `Shutdown`
    alone would wait 5 seconds for them.
 2. The one jobs context, which `api.New` was given, is cancelled. It ends the live event streams
-   and every background job: event listener, notification jobs, link preview fetch and sweep,
+   and every background job: event listener, notification jobs, the list clean-up, link preview fetch and sweep,
    Trello import workers and cleanup, and the mails of password resets.
 3. The server waits for the HTTP drain and for the jobs (`App.Wait`; the jobs are a named
    registry owned by the `Server`, not global state), both within **one deadline of 10 seconds**.
@@ -2996,7 +2996,8 @@ cards you create. Built as part of the activity log task. Defaults taken:
   `chat_mentioned` (`chat_message_id` set, plus the channel's board or team), `card_due_soon`.
   Card, board and list creation by the actor are the only way a card or list shows up for a
   watcher of the board; renames, labels and due-complete toggles do not notify. `automation_ran`
-  (the run of a list's automation, see "List automation") is only in the feeds and notifies nobody.
+  (the run of a list's automation, see "List automation") is only in the feeds and notifies nobody; neither
+  does a `card_archived` of the list clean-up (`activityEntry.NoWatchers`).
 - **API.** `GET /api/notifications` returns entries `{id, kind, reason (mention|added|due|watching),
   is_read, created_at, actor, card, board, team, to_list, channel_id, data}`; actor, card, board
   and the other targets are `{id, title}` objects or null, resolved at read time. Only
@@ -3228,7 +3229,7 @@ are the normal ones.
 
 Asked for by the user on 2026-12-17 (0.7.0), inspired by the "Automation" entry of Trello's list menu.
 **Scope: one trigger, "when a card is added to this list", with a list of actions.** Nothing else from
-Trello's automation (user: "leave out everything else"): no scheduled or sorting rules (lifted on 2026-12-17 for one case, see "Clean-up after N days (planned)"), no other triggers,
+Trello's automation (user: "leave out everything else"): no scheduled or sorting rules (lifted on 2026-12-17 for one case, see "Clean-up after N days"), no other triggers,
 no buttons, no general rule builder. Built in 0.7.0 as the plan said (reviewed before work started, in six
 commits: the marker, its interface, the shared card helpers, the rule's storage and routes, the run and
 the interface for rules); where the code differs from the plan the text says so. The follow-ups of the
@@ -3930,7 +3931,7 @@ rule would otherwise cost the list its real one); the value CHECK of `placement`
 `list_automation_actions_placement_value_check`, because an inline column CHECK takes the name the plan gives
 the combined one; `DELETE` of a rule stays open to bots.
 
-### Clean-up after N days (planned)
+### Clean-up after N days
 
 Asked for by the user on 2026-12-17: "for single lanes in the automation I want a setting that archives
 cards based on condition, mainly after x days". **This lifts, for this one case, the earlier exclusion of
@@ -3938,9 +3939,10 @@ scheduled rules** ("leave out everything else", at the top of this section): the
 the only rules with a card-adding trigger, and the clean-up described here is the one thing that runs
 without a request. The questions were put to the user on the board; the answers below are the defaults
 taken and may still change (see "Open questions" at the end of this subsection). Every claim about code
-names the file. **Built so far: the entry time of a card in its list (migration 00052) and the storage and routes of
-the clean-up (migration 00053, the template copy), commits 1 and 2 of the commit plan at the end; the sweep, the interface and
-MCP are still planned, so a clean-up that is saved does not archive anything yet.**
+names the file. **Built so far (commits 1 to 3 of the commit plan at the end): the entry time of a card in
+its list (migration 00052), the storage and routes of the clean-up (migration 00053, the template copy)
+and the sweep. The interface and MCP are still planned, so for now a clean-up is set by the API only.**
+The text describes the code as it is; where the code differs from the plan it says "as built".
 
 **What the user gets.**
 
@@ -4054,9 +4056,20 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
 - **Limits.** One clean-up per list, so at most `ListsPerBoard` (1,000) per board, which the cap below
   bounds per run. No `budgets` entry and no server setting is needed (see 8).
 
-**2. The sweep** (`pkg/api/list_cleanup.go`, a worker started next to the others in `api.New`,
+**2. The sweep** (built; `pkg/api/list_cleanup_sweep.go`, a worker started next to the others in `api.New`,
 `s.workers.start("list clean-up", ...)`, ended by the jobs context like them, not started with
-`Options.NoWorkers`).
+`Options.NoWorkers`). As built: a round is `listCleanupRound` (the hint, then one `cleanUpListBoard` per
+board) and `sweepListCleanups` repeats it; a run that ran out of time is no error, so it is not counted as
+one in the metric. The people to lock are those of all clean-ups of the board (also of an archived list),
+and the board is locked whenever it exists, also when it has no clean-up: under the lock the setters are read
+again, a set that differs (a clean-up saved after the hint) is a stale plan, and a board with none returns
+before any selection or update, so nothing ever archives without the board and the setters locked. A board
+that was deleted meanwhile gets an empty plan and does nothing. **Order and fairness (as built):**
+`list_cleanups.last_attempt_at` is set for the clean-ups of a board before each attempt, outside its
+transaction, in a statement of its own under the same short timeout that skips rows somebody holds locked
+(`FOR UPDATE SKIP LOCKED`, so a save or delete never makes the run wait), and the hint asks the boards
+asked longest ago first (never asked first), the most overdue
+second, so boards that are always blocked or failing come after the others and cannot use up the run.
 
 - **When.** Once at start and then every `listCleanupInterval` (one hour), in the loop shape of
   `cleanUpAuditLog` (`pkg/api/audit.go`). A run is bounded by a timeout of 30 seconds (`jobRunTimeout`,
@@ -4065,7 +4078,7 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
 - **Finding the boards** (a read without a lock; it is only a hint and decides nothing):
 
   ```sql
-  SELECT k.board_id, min(c.list_entered_at + make_interval(days => k.days)) AS due_since
+  SELECT k.board_id   -- ORDER BY min(last_attempt_at), then min(due), see "Order and fairness"
   FROM (SELECT k.list_id, k.days, l.board_id    -- once per clean-up, not per card row
         FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN boards b ON b.id = l.board_id
         JOIN users u ON u.id = k.set_by
@@ -4073,8 +4086,8 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
           AND NOT u.deactivated AND board_access_level(l.board_id, k.set_by) >= $1   -- editor
           AND l.board_id <> ALL($2::uuid[])) k    -- boards dropped from this run
   JOIN cards c ON c.list_id = k.list_id AND NOT c.archived AND NOT c.is_template
-              AND c.list_entered_at < now() - make_interval(days => k.days)
-  GROUP BY k.board_id ORDER BY due_since, k.board_id
+              AND c.list_entered_at < now() - make_interval(hours => 24 * k.days)
+  GROUP BY k.board_id ORDER BY min(last_attempt_at), min(due), k.board_id
   ```
 
   The setter check is in the hint too, so a paused clean-up (setter deactivated, demoted or removed) never
@@ -4083,7 +4096,7 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
 
   The join is driven by the few rows of `list_cleanups` and reaches the cards by `cards_list_entered_idx`,
   a range scan per list, so the cost is the number of clean-ups plus the number of overdue cards, never a
-  scan of all cards. Boards come out most overdue first.
+  scan of all cards. Boards come out in the order of "Order and fairness" in 2.
 - **Batching and fairness.** The run works in rounds. A round takes each board of the hint once and
   archives at most `listCleanupCardsPerBoard` (50, a constant) of its overdue cards, oldest first; the next
   round asks again and goes on with the boards that still have some, until none has or the timeout ends the
@@ -4093,8 +4106,8 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
   broken, and asking again in the next round would only repeat the work (a loop of 30 seconds every hour on
   a board that always archives 0 or always fails). A failure is logged and the round goes on with the
   other boards.
-- **Timeouts.** Each board's `inTxReplanned` call runs under its own `context.WithTimeout(ctx, 10
-  *time.Second)`. A `SET LOCAL statement_timeout` inside the callback would come too late: `runTx` takes
+- **Timeouts.** Each board's `inTxReplanned` call runs under its own `context.WithTimeout(ctx, 3
+  *time.Second)` (as built: 3 seconds, so that three blocked boards use 9 of the 30 seconds of a run). A `SET LOCAL statement_timeout` inside the callback would come too late: `runTx` takes
   the plan's locks (`acquirePlan`, `pkg/api/tx_plan.go`) before the callback runs, and the lock waits are
   where a held board lock hurts. The context also ends the lock wait, and a board that timed out is
   dropped like a failed one.
@@ -4127,7 +4140,7 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
   SELECT c.id, c.list_id, a.set_by, a.days
   FROM active a JOIN cards c ON c.list_id = a.list_id
   WHERE NOT c.archived AND NOT c.is_template
-    AND c.list_entered_at < now() - make_interval(days => a.days)
+    AND c.list_entered_at < now() - make_interval(hours => 24 * a.days)
   ORDER BY c.list_entered_at, c.id LIMIT $3
   ```
 
@@ -4338,7 +4351,7 @@ the person who saved it. No environment variable.
    the first save of a full list), not the cap of 50. One `automation_ran` summary per list and round says
    what happened. The alternative is the manual archive's behaviour (every watcher is told of every card).
 7. **No exceptions** (labels, due date, a "keep" marker) for now. Default taken.
-8. **Days** are 24-hour periods of the server clock (`now() - N days`), not calendar days in a user's time
+8. **Days** are periods of exactly 24 hours of the server clock (`make_interval(hours => 24 * N)`), not calendar days in a user's time
    zone, like "N days from now" in arrival rules (decision 3). Default: that.
 
 ### Decisions
@@ -4374,6 +4387,24 @@ and may still be changed on the board.
     API or MCP moves them.
 12. **Automation copies count against the copy limit** of the triggering user (200 an hour, at most 3 copy
     actions per rule). Default: yes; with no limit a rule would be a way around "Templates", Copy limits.
+
+The clean-up of a list ("Clean-up after N days"; asked for on 2026-12-17) took these defaults for its open
+questions, which the user may still change:
+
+13. **Condition:** days since the card entered the list; "no change for N days" and "N days past due" are
+    later conditions that fit the table.
+14. **Where:** a separate section of the list's "Automation…" dialog, one clean-up per list.
+15. **Action:** archive only; "move to list X" is a later action.
+16. **Existing cards and restores** count from when they really entered the list (the backfill of migration
+    00052); a restored card, list or board restarts the clocks; the dialog shows how many cards would be
+    archived right away.
+17. **Range and cadence:** 1 to 365 days, an hourly sweep, at most 50 cards per board per round, all
+    constants.
+18. **Rights and log:** as for arrival rules (runs as `set_by`, pauses silently, no bots). **Watchers are not
+    notified** of the sweep's archives; each card keeps its `card_archived` entry and each list and round
+    one `automation_ran` summary. To confirm with the user.
+19. **No exceptions** (labels, due date, a "keep" marker) for now.
+20. **Days** are 24-hour periods of the server clock, not calendar days in a user's time zone.
 
 ## Trello import
 
