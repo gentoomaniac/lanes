@@ -89,6 +89,9 @@ board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
 board_visits(user_id, board_id, visited_at, pk(user_id,board_id))
 lists(id, board_id, title, position, archived, is_done)
+list_automations(list_id pk, set_by, updated_at)   -- the rule of a list and whose rights it runs with, see "List automation"
+list_automation_actions(id, list_id, position, kind, target_list_id NULL, label_id NULL, user_id NULL, days NULL,
+                        marker NULL)               -- its actions in order; unique (list_id, position)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
       start_at, cover_color, cover_attachment_id NULL, marker NULL, archived, is_template, created_by, created_at, updated_at)
 labels(id, board_id, name, color)
@@ -197,7 +200,8 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/boards/{id}/teams`, `PATCH/DELETE .../teams/{teamId}` | member teams, `{team_id, role: editor\|viewer}` (editor, who must be in that team); the people of the team get the role; removing the team drops their access, watches and streams |
 | `POST /api/boards/{id}/labels`, `PATCH/DELETE /api/labels/{id}` | labels |
 | `POST /api/boards/{id}/lists` | `{title}` (appended) |
-| `PATCH /api/lists/{id}` | `{title, archived}` |
+| `PATCH /api/lists/{id}` | `{title, archived, is_done}` |
+| `GET/PUT/DELETE /api/lists/{id}/automation` | the list's automation: what runs when a card is added to the list, see "List automation" |
 | `DELETE /api/lists/{id}` | delete for good with its cards (member role; only archived lists, else 409) |
 | `POST /api/lists/{id}/move` | `{index}` |
 | `POST /api/lists/{id}/cards` | `{title}` (appended), or `{template_id, title?}`: a copy of a template card of the same board, see "Templates" |
@@ -3193,8 +3197,10 @@ are the normal ones.
 Asked for by the user on 2026-12-17 (0.7.0), inspired by the "Automation" entry of Trello's list menu.
 **Scope: one trigger, "when a card is added to this list", with a list of actions.** Nothing else from
 Trello's automation (user: "leave out everything else"): no scheduled or sorting rules, no other triggers,
-no buttons, no general rule builder. This section is the plan; it is reviewed before work starts and
-becomes the description of what was built as the commits land. Every claim about existing code names the
+no buttons, no general rule builder. This section was the plan; it is reviewed before work starts and
+becomes the description of what was built as the commits land. **Built so far:** the marker (commits 1 and 2),
+the shared card helpers (3) and the storage and routes of the rule (4); the run and the interface follow, and
+what the text says about them is still the plan. Every claim about existing code names the
 file; names that do not exist yet are marked *new*.
 
 ### What the user gets
@@ -3564,7 +3570,7 @@ has none). The import runs no trigger (decision 1).
    existing `cards` e2e step (no new step yet).
 3. **Share the card helpers (built).** `addLabelToCard`, `addMemberToCard`, `copyCardTo` out of the handlers, no
    behaviour change (the existing tests are the proof).
-4. **Rule storage and routes.** Migration 00048, `AutomationActionsPerList` and `AutomationCopiesPerList`, the three routes (bots refused), the list
+4. **Rule storage and routes (built).** Migration 00048, `AutomationActionsPerList` and `AutomationCopiesPerList`, the three routes (bots refused), the list
    flags in the board view and in `patchList`, OpenAPI, the "Rule routes" tests; design "Content limits"
    and "Data model". No run yet.
 5. **Run the rule.** `runListAutomation`, the two call sites with their replanned transactions, the
@@ -4517,7 +4523,8 @@ kill). The values live in pkg/budgets; they are not settings. A request over a l
   one; archived cards are only read in pages), 1,000 lists and 1,000 labels per board, 50 labels
   and 100 members on a card, 50 checklists, 1,000 checklist items (all checklists together) and
   100 attachments per card (the files listed on the card; unsent drafts and the files of comments
-  are not counted, drafts are limited to 20 per uploader and card). With these and the text limits the worst board view is about 45 MB
+  are not counted, drafts are limited to 20 per uploader and card), 10 actions (`AutomationActionsPerList`) of
+  which 3 may be copies (`AutomationCopiesPerList`) in the automation of a list (`400` when saving it). With these and the text limits the worst board view is about 45 MB
   of JSON (plus 4.5 MB of card reactions: 20 name-less groups of about 45 bytes on each of the 5,000 cards) (Go escapes `<`, `>` and `&` as six bytes) and 60-80 MB of heap (5,000 cards with maximal titles and id lists); the other
   collections it reads (members, labels, lists) are bounded by the counts or by the number of
   accounts.

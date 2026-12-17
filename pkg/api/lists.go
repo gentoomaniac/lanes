@@ -127,6 +127,11 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 		if err != nil {
 			return err
 		}
+		withAutomation := []list{updated}
+		if err := attachListAutomations(r.Context(), tx, withAutomation); err != nil {
+			return err
+		}
+		updated = withAutomation[0]
 		return notify(r, tx, event{BoardID: boardID, Type: eventListUpdated, ListID: listID})
 	})
 	if err != nil {

@@ -87,6 +87,10 @@ type list struct {
 	IsDone bool `json:"is_done"`
 	// Watching is set by the board response, for the viewer.
 	Watching bool `json:"watching" db:"-"`
+	// HasAutomation and AutomationPaused are set by the board response and the list update: the
+	// list has an automation, and it does not run because its owner lost the right to edit.
+	HasAutomation    bool `json:"has_automation" db:"-"`
+	AutomationPaused bool `json:"automation_paused" db:"-"`
 }
 
 // boardView is everything the board page needs in one response.
@@ -504,6 +508,9 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return err
 	}
 	if view.Lists, err = s.boardLists(r.Context(), boardID, false); err != nil {
+		return err
+	}
+	if err = attachListAutomations(r.Context(), s.db, view.Lists); err != nil {
 		return err
 	}
 	view.Cards, err = queryCards(r.Context(), s.db, `c.board_id = $1 AND NOT c.archived AND NOT l.archived`, boardID)
