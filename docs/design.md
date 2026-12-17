@@ -3562,7 +3562,7 @@ has none). The import runs no trigger (decision 1).
    template copies, OpenAPI, MCP `update_card`, tests; design "Data model" and "Templates", `docs/mcp.md`.
 2. **Card marker, interface (built).** Card front, dialog header, quick action, "Linked cards"; unit tests and a marker check inside an
    existing `cards` e2e step (no new step yet).
-3. **Share the card helpers.** `addLabelToCard`, `addMemberToCard`, `copyCardTo` out of the handlers, no
+3. **Share the card helpers (built).** `addLabelToCard`, `addMemberToCard`, `copyCardTo` out of the handlers, no
    behaviour change (the existing tests are the proof).
 4. **Rule storage and routes.** Migration 00048, `AutomationActionsPerList` and `AutomationCopiesPerList`, the three routes (bots refused), the list
    flags in the board view and in `patchList`, OpenAPI, the "Rule routes" tests; design "Content limits"

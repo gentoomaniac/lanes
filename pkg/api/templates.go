@@ -59,25 +59,37 @@ func copyChecklists(ctx context.Context, tx pgx.Tx, cards idPairs) error {
 	return err
 }
 
-// copyTemplateCard makes a card at the end of the list from a template card of the same board:
-// its title (unless one is given), description, cover colour, labels and unchecked checklists.
-// Members, comments, attachments and dates are not copied. It answers 400 for a card that is no
-// open template of the board.
+// copyTemplateCard makes a card at the end of the list from a template card of the same board,
+// see copyCardTo. It answers 400 for a card that is no open template of the board.
 func copyTemplateCard(ctx context.Context, tx pgx.Tx, boardID, listID, templateID, title, creatorID string) (cardID, copiedTitle string, err error) {
-	var templateTitle, description string
-	var coverColor, marker *string
+	var isOpenTemplate bool
 	err = tx.QueryRow(ctx,
-		`SELECT c.title, c.description, c.cover_color, c.marker FROM cards c JOIN lists l ON l.id = c.list_id
-		 WHERE c.id = $1 AND c.board_id = $2 AND c.is_template AND NOT c.archived AND NOT l.archived`,
-		templateID, boardID).Scan(&templateTitle, &description, &coverColor, &marker)
-	if errors.Is(err, pgx.ErrNoRows) {
+		`SELECT EXISTS (SELECT 1 FROM cards c JOIN lists l ON l.id = c.list_id
+		                WHERE c.id = $1 AND c.board_id = $2 AND c.is_template AND NOT c.archived AND NOT l.archived)`,
+		templateID, boardID).Scan(&isOpenTemplate)
+	if err != nil {
+		return "", "", err
+	}
+	if !isOpenTemplate {
 		return "", "", badRequest("template_id must be a template card of this board")
 	}
+	return copyCardTo(ctx, tx, boardID, listID, templateID, title, creatorID)
+}
+
+// copyCardTo makes a card at the end of the list from a card of the same board: its title
+// (unless one is given), description, cover colour, marker, labels and unchecked checklists.
+// Members, comments, attachments, dates and the template mark are not copied. The caller holds
+// the board locked, has checked what may be copied, and refreshes the links of the new card.
+func copyCardTo(ctx context.Context, tx pgx.Tx, boardID, listID, sourceID, title, creatorID string) (cardID, copiedTitle string, err error) {
+	var sourceTitle, description string
+	var coverColor, marker *string
+	err = tx.QueryRow(ctx, `SELECT title, description, cover_color, marker FROM cards WHERE id = $1 AND board_id = $2`, sourceID, boardID).
+		Scan(&sourceTitle, &description, &coverColor, &marker)
 	if err != nil {
 		return "", "", err
 	}
 	if title == "" {
-		title = templateTitle
+		title = sourceTitle
 	}
 	position, err := nextPosition(ctx, tx, "cards", "list_id", listID)
 	if err != nil {
@@ -95,11 +107,11 @@ func copyTemplateCard(ctx context.Context, tx pgx.Tx, boardID, listID, templateI
 		return "", "", err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO card_labels (card_id, label_id) SELECT $2, label_id FROM card_labels WHERE card_id = $1`,
-		templateID, cardID)
+		sourceID, cardID)
 	if err != nil {
 		return "", "", err
 	}
-	return cardID, title, copyChecklists(ctx, tx, idPairs{Old: []string{templateID}, New: []string{cardID}})
+	return cardID, title, copyChecklists(ctx, tx, idPairs{Old: []string{sourceID}, New: []string{cardID}})
 }
 
 // templateBoard is what a board made from a template takes over besides its parts.
