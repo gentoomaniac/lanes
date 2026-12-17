@@ -4,6 +4,7 @@ import { EmojiPicker } from "../reactions/EmojiPicker";
 import type { AutomationAction, AutomationRule, List } from "../types";
 import { useBoard } from "./BoardContext";
 import { ACTION_KINDS, emptyAction, isComplete } from "./listAutomationRequest";
+import { personalAuthorsLine } from "./automationAuthors";
 
 interface AutomationRuleEditorProps {
   /** The number of the rule in the list, so that the pickers of different rules have different names. */
@@ -36,7 +37,7 @@ export function AutomationRuleEditor({ number, saved, actions, onChange, lists, 
     <section className="automation-rule" aria-label={`Rule ${number}`}>
       <div className="automation-rule-header">
         <h3>Rule {number}</h3>
-        {saved && <span className="hint">Set up by {saved.set_by.name}.</span>}
+        {saved && <span className="hint">{personalAuthorsLine(saved.created_by, saved.updated_by)}</span>}
         <span className="automation-row-buttons">
           <button className="icon-button" disabled={!onMoveUp || isBusy} onClick={onMoveUp} aria-label={`Move rule ${number} up`} title="Run earlier">
             <Icon name="up" size={14} />
@@ -48,7 +49,7 @@ export function AutomationRuleEditor({ number, saved, actions, onChange, lists, 
       </div>
       {saved?.paused && (
         <p className="form-error" role="status">
-          {saved.set_by.name} {saved.paused_reason === "inactive" ? "is deactivated" : "can no longer edit this board"}, so this rule does not run. Saving makes it run as you.
+          {saved.updated_by.name} {saved.paused_reason === "inactive" ? "is deactivated" : "can no longer edit this board"}, so this rule does not run. Saving makes it run as you.
         </p>
       )}
       {actions.length === 0 && <p className="hint">No actions yet. They run from top to bottom.</p>}

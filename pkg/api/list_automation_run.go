@@ -15,7 +15,7 @@ import (
 
 // automationUsersSQL selects the people the rules of a list involve: whose rights they run with
 // and whom they add to cards. A transaction that may run the rule locks them, see automationPlan.
-const automationUsersSQL = `SELECT set_by::text FROM list_automations WHERE list_id = $1
+const automationUsersSQL = `SELECT updated_by::text FROM list_automations WHERE list_id = $1
 	UNION SELECT x.user_id::text FROM list_automation_actions x JOIN list_automations a ON a.id = x.rule_id
 	WHERE a.list_id = $1 AND x.user_id IS NOT NULL`
 
@@ -108,18 +108,18 @@ func (s *Server) takeCopyAllowance(ctx context.Context, userID, listID string) (
 // The caller holds the board and the people of the rules locked (automationPlan).
 func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (automationRun, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT a.id, a.set_by, u.deactivated OR board_access_level($2, a.set_by) < $3
-		 FROM list_automations a JOIN users u ON u.id = a.set_by WHERE a.list_id = $1 ORDER BY a.position`,
+		`SELECT a.id, a.updated_by, u.deactivated OR board_access_level($2, a.updated_by) < $3
+		 FROM list_automations a JOIN users u ON u.id = a.updated_by WHERE a.list_id = $1 ORDER BY a.position`,
 		in.listID, in.boardID, int(roleEditor))
 	if err != nil {
 		return automationRun{}, err
 	}
 	type ruleToRun struct {
-		id, setBy string
-		isPaused  bool
+		id, updatedBy string
+		isPaused      bool
 	}
 	rules, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (rule ruleToRun, err error) {
-		err = row.Scan(&rule.id, &rule.setBy, &rule.isPaused)
+		err = row.Scan(&rule.id, &rule.updatedBy, &rule.isPaused)
 		return rule, err
 	})
 	if err != nil || len(rules) == 0 {
@@ -149,7 +149,7 @@ func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (
 		if rule.isPaused || len(actions) == 0 {
 			continue
 		}
-		card.setBy = rule.setBy
+		card.setBy = rule.updatedBy
 		steps := make([]automationStep, len(actions))
 		for i, action := range actions {
 			steps[i].automationAction = action
@@ -163,7 +163,7 @@ func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (
 		}
 		isRan = true
 		err = recordActivity(ctx, tx, activityEntry{
-			BoardID: &in.boardID, CardID: &in.cardID, ActorID: rule.setBy, Kind: activityAutomationRan,
+			BoardID: &in.boardID, CardID: &in.cardID, ActorID: rule.updatedBy, Kind: activityAutomationRan,
 			Data: map[string]any{"list_id": in.listID, "rule_id": rule.id, "steps": steps},
 		})
 		if err != nil {

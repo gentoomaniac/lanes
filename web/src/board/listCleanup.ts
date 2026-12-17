@@ -56,7 +56,7 @@ export async function isSaveConfirmed(
 
 /** What of the clean-up a live update has to change for the dialog to say that somebody else changed it. */
 export function cleanupSignature(cleanup: ListCleanup | null): string {
-  return JSON.stringify(cleanup && [cleanup.set_by.id, cleanup.days]);
+  return JSON.stringify(cleanup && [cleanup.updated_by.id, cleanup.days]);
 }
 
 /** The flags of the board view's list that the clean-up sets. */

@@ -95,8 +95,8 @@ func (s *Server) putListCleanup(w http.ResponseWriter, r *http.Request, me *user
 			return badRequest("an archived list has no clean-up")
 		}
 		_, err = tx.Exec(r.Context(),
-			`INSERT INTO list_cleanups (list_id, set_by, condition, days, action) VALUES ($1, $2, $3, $4, $5)
-			 ON CONFLICT (list_id) DO UPDATE SET set_by = $2, days = $4, updated_at = now()`,
+			`INSERT INTO list_cleanups (list_id, created_by, updated_by, condition, days, action) VALUES ($1, $2, $2, $3, $4, $5)
+			 ON CONFLICT (list_id) DO UPDATE SET updated_by = $2, days = $4, updated_at = now()`,
 			listID, me.ID, cleanupInList, *body.Days, cleanupArchive)
 		if err != nil {
 			return err

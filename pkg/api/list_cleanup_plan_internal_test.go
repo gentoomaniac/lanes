@@ -29,7 +29,7 @@ func newCleanupBoard(t *testing.T) cleanupBoard {
 	c.boardID = insertReturningID(t, pool, `INSERT INTO boards (title, owner_user_id, created_by) VALUES ('b', $1, $1) RETURNING id`, c.ada)
 	mustExec(t, pool, `INSERT INTO board_members (board_id, user_id, role) VALUES ($1, $2, 'editor')`, c.boardID, c.bob)
 	listID := insertReturningID(t, pool, `INSERT INTO lists (board_id, title, position) VALUES ($1, 'l', 1) RETURNING id`, c.boardID)
-	mustExec(t, pool, `INSERT INTO list_cleanups (list_id, set_by, condition, days, action) VALUES ($1, $2, 'in_list', 30, 'archive')`, listID, c.ada)
+	mustExec(t, pool, `INSERT INTO list_cleanups (list_id, created_by, updated_by, condition, days, action) VALUES ($1, $2, $2, 'in_list', 30, 'archive')`, listID, c.ada)
 	c.card = insertReturningID(t, pool,
 		`INSERT INTO cards (list_id, board_id, number, title, position, list_entered_at)
 		 VALUES ($1, $2, 1, 'c', 1, now() - interval '31 days') RETURNING id`, listID, c.boardID)
@@ -50,7 +50,7 @@ func TestTheCleanupPlanLocksTheSettersAndNoticesAChange(t *testing.T) {
 		t.Fatalf("the plan: users %v, boards %v", planned.Users, planned.Boards)
 	}
 
-	mustExec(t, c.s.db, `UPDATE list_cleanups SET set_by = $1`, c.bob)
+	mustExec(t, c.s.db, `UPDATE list_cleanups SET updated_by = $1`, c.bob)
 	checkSetters := func(tx pgx.Tx) error {
 		_, err := requireSameSetters(tx)
 		return err
@@ -93,7 +93,7 @@ func TestACleanupSavedAfterThePlanOfABoardWithoutOneIsPlannedAgain(t *testing.T)
 		t.Fatalf("a board without a clean-up has nothing to do: %v, %v", hasCleanups, err)
 	}
 
-	mustExec(t, c.s.db, `INSERT INTO list_cleanups (list_id, set_by, condition, days, action) SELECT id, $1, 'in_list', 30, 'archive' FROM lists`, c.bob)
+	mustExec(t, c.s.db, `INSERT INTO list_cleanups (list_id, created_by, updated_by, condition, days, action) SELECT id, $1, $1, 'in_list', 30, 'archive' FROM lists`, c.bob)
 	err = c.s.inTxPlanned(t.Context(), planned, func(tx pgx.Tx) error {
 		_, err := requireSameSetters(tx)
 		return err

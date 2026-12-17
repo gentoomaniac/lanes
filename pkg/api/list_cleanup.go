@@ -21,12 +21,14 @@ const (
 	maxCleanupDays = 365
 )
 
-// listCleanup is the clean-up of a list and whose rights it runs with.
+// listCleanup is the clean-up of a list and who saved it.
 type listCleanup struct {
 	Condition string           `json:"condition" enum:"in_list" doc:"in_list: the days count from when the card entered the list (created in it, moved, copied or restored into it)."`
 	Days      int              `json:"days" doc:"Cards that have been in the list for more than this many days (periods of exactly 24 hours, 1 to 365) are archived."`
 	Action    string           `json:"action" enum:"archive"`
-	SetBy     automationSetter `json:"set_by" doc:"The person whose rights the clean-up runs with."`
+	CreatedBy automationPerson `json:"created_by" doc:"The person who saved the clean-up first."`
+	UpdatedBy automationPerson `json:"updated_by" doc:"The person who saved the clean-up last, whose rights it runs with."`
+	SetBy     automationPerson `json:"set_by" doc:"Deprecated: the same as updated_by, and removed in a later release."`
 	Paused    bool             `json:"paused" doc:"The clean-up does not run: its owner is deactivated or can no longer edit the board. Saving it again makes the caller its owner."`
 	// PausedReason is only given to editors; everybody else sees the paused flag.
 	PausedReason string `json:"paused_reason,omitempty" enum:"inactive,not_editor"`
@@ -54,8 +56,8 @@ func attachListCleanups(ctx context.Context, db querier, lists []list) error {
 		listIDs[i] = l.ID
 	}
 	rows, err := db.Query(ctx,
-		`SELECT k.list_id, k.days, u.deactivated OR board_access_level(l.board_id, k.set_by) < $2
-		 FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN users u ON u.id = k.set_by
+		`SELECT k.list_id, k.days, u.deactivated OR board_access_level(l.board_id, k.updated_by) < $2
+		 FROM list_cleanups k JOIN lists l ON l.id = k.list_id JOIN users u ON u.id = k.updated_by
 		 WHERE k.list_id = ANY($1::uuid[])`, listIDs, int(roleEditor))
 	if err != nil {
 		return err
@@ -92,16 +94,18 @@ func readListCleanup(ctx context.Context, db querier, boardID, listID string) (*
 	var isDeactivated, isNotEditor bool
 	err := db.QueryRow(ctx,
 		`SELECT k.condition, k.days, k.action, u.id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, u.is_bot, u.deactivated,
-		        board_access_level($2, k.set_by) < $3
-		 FROM list_cleanups k JOIN users u ON u.id = k.set_by WHERE k.list_id = $1`, listID, boardID, int(roleEditor)).
-		Scan(&cleanup.Condition, &cleanup.Days, &cleanup.Action, &cleanup.SetBy.ID, &cleanup.SetBy.Name, &cleanup.SetBy.AvatarColor,
-			&cleanup.SetBy.AvatarURL, &cleanup.SetBy.Bot, &isDeactivated, &isNotEditor)
+		        board_access_level($2, k.updated_by) < $3, c.id, c.name, c.avatar_color, `+avatarURLColumn("c.")+`, c.is_bot
+		 FROM list_cleanups k JOIN users u ON u.id = k.updated_by JOIN users c ON c.id = k.created_by WHERE k.list_id = $1`, listID, boardID, int(roleEditor)).
+		Scan(&cleanup.Condition, &cleanup.Days, &cleanup.Action, &cleanup.UpdatedBy.ID, &cleanup.UpdatedBy.Name, &cleanup.UpdatedBy.AvatarColor,
+			&cleanup.UpdatedBy.AvatarURL, &cleanup.UpdatedBy.Bot, &isDeactivated, &isNotEditor,
+			&cleanup.CreatedBy.ID, &cleanup.CreatedBy.Name, &cleanup.CreatedBy.AvatarColor, &cleanup.CreatedBy.AvatarURL, &cleanup.CreatedBy.Bot)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	cleanup.SetBy = cleanup.UpdatedBy
 	switch {
 	case isDeactivated:
 		cleanup.Paused, cleanup.PausedReason = true, "inactive"
@@ -117,8 +121,8 @@ func readListCleanup(ctx context.Context, db querier, boardID, listID string) (*
 // they are about saving. It runs after the cards are copied, which start their clock at the copy.
 func copyListCleanups(ctx context.Context, tx pgx.Tx, creatorID string, lists idPairs) error {
 	_, err := tx.Exec(ctx,
-		`INSERT INTO list_cleanups (list_id, set_by, condition, days, action)
-		 SELECT lm.new_id, $3, k.condition, k.days, k.action
+		`INSERT INTO list_cleanups (list_id, created_by, updated_by, condition, days, action)
+		 SELECT lm.new_id, $3, $3, k.condition, k.days, k.action
 		 FROM list_cleanups k JOIN unnest($1::uuid[], $2::uuid[]) AS lm(old_id, new_id) ON lm.old_id = k.list_id
 		 WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = $3 AND is_bot)`, lists.Old, lists.New, creatorID)
 	return err

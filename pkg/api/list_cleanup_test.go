@@ -48,7 +48,7 @@ func TestACleanupIsSavedReplacedAndRemoved(t *testing.T) {
 	if cleanup["condition"] != "in_list" || cleanup["action"] != "archive" || cleanup["days"] != float64(30) || cleanup["paused"] != false {
 		t.Fatalf("the saved clean-up: %v", cleanup)
 	}
-	if setBy := objOf(t, cleanup, "set_by"); setBy["id"] != f.owner.id {
+	if setBy := objOf(t, cleanup, "updated_by"); setBy["id"] != f.owner.id {
 		t.Fatalf("the saver owns it: %v", setBy)
 	}
 	if flags := f.listInView(f.owner, f.todo); flags["cleanup_days"] != float64(30) || flags["cleanup_paused"] != false || flags["has_automation"] != false {
@@ -59,8 +59,12 @@ func TestACleanupIsSavedReplacedAndRemoved(t *testing.T) {
 	replaced := f.editor.expect(http.StatusOK, "PUT", listCleanupPath(f.todo), obj{"days": 7, "condition": "in_list", "action": "archive"})
 	stream.next()
 	cleanup = objOf(t, replaced, "cleanup")
-	if cleanup["days"] != float64(7) || objOf(t, cleanup, "set_by")["id"] != f.editor.id {
+	if cleanup["days"] != float64(7) || objOf(t, cleanup, "updated_by")["id"] != f.editor.id {
 		t.Fatalf("a new save replaces the old one: %v", cleanup)
+	}
+	// The first saver stays, and set_by is the deprecated name of updated_by.
+	if objOf(t, cleanup, "created_by")["id"] != f.owner.id || objOf(t, cleanup, "set_by")["id"] != f.editor.id {
+		t.Fatalf("created_by is who saved it first, set_by who saved it last: %v", cleanup)
 	}
 	if renamed := f.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+f.todo, obj{"title": "Inbox"}); renamed["cleanup_days"] != float64(7) {
 		t.Fatalf("an answer to a list update shows the clean-up: %v", renamed)
@@ -185,7 +189,7 @@ func TestACleanupIsPausedWhenItsOwnerCannotEditAnyMore(t *testing.T) {
 
 			// An editor saving it again takes it over.
 			f.putCleanup(f.owner, http.StatusOK, f.todo, 5)
-			if got := f.cleanupOf(f.owner, f.todo); got["paused"] != false || objOf(t, got, "set_by")["id"] != f.owner.id {
+			if got := f.cleanupOf(f.owner, f.todo); got["paused"] != false || objOf(t, got, "updated_by")["id"] != f.owner.id {
 				t.Fatalf("after taking it over: %v", got)
 			}
 		})
@@ -258,7 +262,7 @@ func TestABoardFromATemplateCopiesTheCleanupsOfItsOpenLists(t *testing.T) {
 	}
 	for title, days := range map[string]float64{"To do": 14, "Later": 3} {
 		got := f.cleanupOf(f.editor, lists[title])
-		if got == nil || got["days"] != days || objOf(t, got, "set_by")["id"] != f.editor.id {
+		if got == nil || got["days"] != days || objOf(t, got, "updated_by")["id"] != f.editor.id {
 			t.Fatalf("the clean-up of %q: %v", title, got)
 		}
 	}

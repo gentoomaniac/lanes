@@ -90,10 +90,10 @@ board_member_teams(board_id, team_id, role: editor|viewer)
 board_stars(board_id, user_id)
 board_visits(user_id, board_id, visited_at, pk(user_id,board_id))
 lists(id, board_id, title, position, archived, is_done)
-list_automations(id pk, list_id, position, set_by, updated_at)   -- a rule of a list and whose rights it runs with, see "List automation"; unique (list_id, position)
+list_automations(id pk, list_id, position, created_by, updated_by, updated_at)   -- a rule of a list, who saved it first and last (updated_by: whose rights it runs with on a personal board), see "List automation"; unique (list_id, position)
 list_automation_actions(id, rule_id, position, kind, target_list_id NULL, label_id NULL, user_id NULL, days NULL,
                         marker NULL, placement NULL)   -- its actions in order; unique (rule_id, position)
-list_cleanups(list_id pk, set_by, condition, days, action, updated_at, last_attempt_at NULL)   -- the clean-up of a list (archive cards after N days) and whose rights it runs with, see "List automation", "Clean-up after N days"
+list_cleanups(list_id pk, created_by, updated_by, condition, days, action, updated_at, last_attempt_at NULL)   -- the clean-up of a list (archive cards after N days), who saved it first and last (updated_by: whose rights it runs with on a personal board), see "List automation", "Clean-up after N days"
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
       start_at, cover_color, cover_attachment_id NULL, marker NULL, archived, is_template, created_by, created_at, updated_at,
       list_entered_at)   -- when the card entered its list, kept by a trigger, see "List automation", Clean-up after N days
@@ -3249,7 +3249,10 @@ commits: the marker, its interface, the shared card helpers, the rule's storage 
 the interface for rules); where the code differs from the plan the text says so. The follow-ups of the
 same day (placement, settings, several rules, rules in template boards) are built too, see "Follow-ups";
 the text above describes the code as it is now. Every claim about code
-names the file.
+names the file. **Since migration 00054 the column and the field `set_by` of this text are called
+`updated_by`** (who saved it last, whose rights it runs with on a personal board) and every rule and
+clean-up also has `created_by` (who saved it first, never changes); the API keeps `set_by` as a
+read-only alias of `updated_by` for one release; see "Team-owned automation".
 
 ### What the user gets
 
@@ -3529,7 +3532,7 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
 
 | Method & path | Notes |
 |---------------|-------|
-| `GET /api/lists/{id}/automations` | Members (viewer or more; readers get `403`, the rules name people). `{rules: [{id, set_by: {id, name, avatar_color, avatar_url, bot}, paused: boolean, paused_reason?: "inactive" \| "not_editor", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?, placement?}]}], limits: {rules, actions_per_rule, copies}}` in run order (`placement` always for move and copy); `paused_reason` only for editors; rules without actions are left out and a list without rules answers `rules: []`. |
+| `GET /api/lists/{id}/automations` | Members (viewer or more; readers get `403`, the rules name people). `{rules: [{id, created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, set_by: {...} (deprecated alias of updated_by), paused: boolean, paused_reason?: "inactive" \| "not_editor", actions: [{kind, list_id?, label_id?, user_id?, days?, marker?, placement?}]}], limits: {rules, actions_per_rule, copies}}` in run order (`placement` always for move and copy); `paused_reason` only for editors; rules without actions are left out and a list without rules answers `rules: []`. |
 | `POST /api/lists/{id}/automations` | Editors, not bots (`403`). `{actions: [...]}` makes a rule at the end of the list, the caller is its `set_by`; `201` with the rule. At most `actions_per_rule` actions, at most 3 copies in all rules of the list together and one move per rule, at least one, each validated as in decision 3 (`400` with the reason; a move or copy may carry `placement`, `top` or `bottom`, and a missing one is `bottom`, any other kind with `placement` is `400`); a target that is the list itself or an archived list is a `400`; so is a new rule in a list that has `rules` rules. Plan: `Users` = the added people, `Boards` = the board. Sends `list.updated`. |
 | `PUT /api/automations/{id}` | Editors, not bots. `{actions}` replaces that rule's actions (delete and insert in one transaction under the board lock) and makes the caller its `set_by`; the same checks; `404` for a rule that is not there. |
 | `DELETE /api/automations/{id}` | Editors (also bots, the only write they may make: taking a rule away adds no standing behaviour); `204`; `404` for a rule that is not there. Sends `list.updated`. |
@@ -4238,7 +4241,7 @@ descriptions in `pkg/api/openapi_operations.go`, which `openapi_internal_test.go
 
 | Method & path | Notes |
 |---------------|-------|
-| `GET /api/lists/{id}/cleanup` | Members (viewer or more; readers `403`, it names a person). `{cleanup: null}` or `{cleanup: {condition: "in_list", days, action: "archive", set_by: {id, name, avatar_color, avatar_url, bot}, paused: boolean, paused_reason?: "inactive" \| "not_editor"}}`; `paused_reason` only for editors, as for rules. |
+| `GET /api/lists/{id}/cleanup` | Members (viewer or more; readers `403`, it names a person). `{cleanup: null}` or `{cleanup: {condition: "in_list", days, action: "archive", created_by: {id, name, avatar_color, avatar_url, bot}, updated_by: {...}, set_by: {...} (deprecated alias of updated_by), paused: boolean, paused_reason?: "inactive" \| "not_editor"}}`; `paused_reason` only for editors, as for rules. |
 | `PUT /api/lists/{id}/cleanup` | Editors, not bots (`403`). `{days}` (1 to 365, else `400`) replaces the list's clean-up and makes the caller `set_by`; `condition` and `action` may be sent and must be the one value each (`400` otherwise), which keeps old requests valid when more are added. Under the board lock (`inBoardTx`); an archived list is a `400`. Sends `list.updated`. Answers like `GET`. Needs a `write` token. |
 | `DELETE /api/lists/{id}/cleanup` | Editors (also bots: taking a standing behaviour away adds none). `204`, also when there is none. Sends `list.updated` (built: only when a clean-up was removed, so a repeated delete tells nobody). |
 | `GET /api/lists/{id}/cleanup/preview?days=N` | Editors only (`requireRoleFor(..., kindList, ..., roleEditor)`). `{count}`: the open, non-template cards of the list that a clean-up of N days would archive now, a `count(*)` over the sweep's selection without the setter and the cap (one range scan on `cards_list_entered_idx`); `400` for days outside 1 to 365. A read: no lock, what is committed; the number is advice, the sweep decides. It is the "N cards would be archived right away" line, asked again when the number field changes (debounced). |

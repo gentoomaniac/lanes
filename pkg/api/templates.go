@@ -353,7 +353,7 @@ func copyAutomationRules(ctx context.Context, tx pgx.Tx, creatorID string, lists
 		   FROM list_automations a JOIN unnest($1::uuid[], $2::uuid[]) AS lm(old_id, new_id) ON lm.old_id = a.list_id
 		   WHERE EXISTS (SELECT 1 FROM survivors WHERE survivors.rule_id = a.id)
 		 ), ins AS (
-		   INSERT INTO list_automations (id, list_id, position, set_by) SELECT new_id, list_id, position, $5 FROM src
+		   INSERT INTO list_automations (id, list_id, position, created_by, updated_by) SELECT new_id, list_id, position, $5, $5 FROM src
 		 )
 		 SELECT old_id, new_id FROM src`, lists.Old, lists.New, labels.Old, labels.New, creatorID)
 	if err != nil {

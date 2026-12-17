@@ -21,7 +21,7 @@ func TestAutomationPlanLocksThePeopleOfAllRules(t *testing.T) {
 	listID := insertReturningID(t, pool, `INSERT INTO lists (board_id, title, position) VALUES ($1, 'l', 1) RETURNING id`, boardID)
 	otherListID := insertReturningID(t, pool, `INSERT INTO lists (board_id, title, position) VALUES ($1, 'o', 2) RETURNING id`, boardID)
 	rule := func(listID string, position int, setBy, addedPerson string) {
-		ruleID := insertReturningID(t, pool, `INSERT INTO list_automations (list_id, position, set_by) VALUES ($1, $2, $3) RETURNING id`, listID, position, setBy)
+		ruleID := insertReturningID(t, pool, `INSERT INTO list_automations (list_id, position, created_by, updated_by) VALUES ($1, $2, $3, $3) RETURNING id`, listID, position, setBy)
 		mustExec(t, pool, `INSERT INTO list_automation_actions (rule_id, position, kind, user_id) VALUES ($1, 0, 'add_member', $2)`, ruleID, addedPerson)
 	}
 	rule(listID, 0, ada, carol)

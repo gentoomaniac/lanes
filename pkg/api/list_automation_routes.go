@@ -11,7 +11,7 @@ import (
 )
 
 // The routes of the rules of a list; see "List automation" in docs/design.md. Every change of a
-// rule is made by an editor under the board lock, and one request changes one rule and one set_by.
+// rule is made by an editor under the board lock, and one request changes one rule and one updated_by.
 
 func (s *Server) registerListAutomationRoutes() {
 	s.routeAuthed("GET /api/lists/{id}/automations", s.getListAutomations)
@@ -181,8 +181,8 @@ func (s *Server) saveAutomationRule(r *http.Request, me *user, boardID, listID, 
 
 		if ruleID == "" {
 			err = tx.QueryRow(ctx,
-				`INSERT INTO list_automations (list_id, position, set_by)
-				 VALUES ($1, (SELECT coalesce(max(position) + 1, 0) FROM list_automations WHERE list_id = $1), $2) RETURNING id`,
+				`INSERT INTO list_automations (list_id, position, created_by, updated_by)
+				 VALUES ($1, (SELECT coalesce(max(position) + 1, 0) FROM list_automations WHERE list_id = $1), $2, $2) RETURNING id`,
 				listID, me.ID).Scan(&ruleID)
 		} else {
 			err = replaceAutomationRule(ctx, tx, ruleID, me.ID)
@@ -212,10 +212,10 @@ func (s *Server) saveAutomationRule(r *http.Request, me *user, boardID, listID, 
 	return saved, err
 }
 
-// replaceAutomationRule makes the person the rule's setter and removes its actions, which the
+// replaceAutomationRule makes the person the rule's last saver and removes its actions, which the
 // caller writes again. A rule that is gone is a 404.
-func replaceAutomationRule(ctx context.Context, tx pgx.Tx, ruleID, setByID string) error {
-	tag, err := tx.Exec(ctx, `UPDATE list_automations SET set_by = $2, updated_at = now() WHERE id = $1`, ruleID, setByID)
+func replaceAutomationRule(ctx context.Context, tx pgx.Tx, ruleID, updatedByID string) error {
+	tag, err := tx.Exec(ctx, `UPDATE list_automations SET updated_by = $2, updated_at = now() WHERE id = $1`, ruleID, updatedByID)
 	if err != nil {
 		return err
 	}
