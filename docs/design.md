@@ -94,7 +94,8 @@ list_automations(id pk, list_id, position, set_by, updated_at)   -- a rule of a 
 list_automation_actions(id, rule_id, position, kind, target_list_id NULL, label_id NULL, user_id NULL, days NULL,
                         marker NULL, placement NULL)   -- its actions in order; unique (rule_id, position)
 cards(id, list_id, board_id, title, description, position, due_at, due_complete,
-      start_at, cover_color, cover_attachment_id NULL, marker NULL, archived, is_template, created_by, created_at, updated_at)
+      start_at, cover_color, cover_attachment_id NULL, marker NULL, archived, is_template, created_by, created_at, updated_at,
+      list_entered_at)   -- when the card entered its list, kept by a trigger, see "List automation", Clean-up after N days
 labels(id, board_id, name, color)
 card_labels(card_id, label_id)
 card_members(card_id, user_id)
@@ -3934,7 +3935,8 @@ scheduled rules** ("leave out everything else", at the top of this section): the
 the only rules with a card-adding trigger, and the clean-up described here is the one thing that runs
 without a request. The questions were put to the user on the board; the answers below are the defaults
 taken and may still change (see "Open questions" at the end of this subsection). Every claim about code
-names the file; nothing of this is built yet.
+names the file. **Built so far: the entry time of a card in its list (migration 00052, commit 1 of
+the commit plan at the end); the rest is still planned.**
 
 **What the user gets.**
 
@@ -3955,7 +3957,7 @@ the sweep's one SQL statement chooses its predicate by `condition`); "move to li
 nullable `target_list_id` column added then, with the `CHECK` that ties it to its action, the way
 `list_automation_actions` ties its columns to `kind`). Nothing for them is stored or coded now.
 
-**1. Data model and migration** (the next free numbers; 00052 and 00053 at the time of writing).
+**1. Data model and migration** (00052 is built, 00053 is planned).
 
 ```
 -- 00052_card_list_entered_at.sql
@@ -4024,6 +4026,18 @@ list_cleanups(list_id uuid pk -> lists ON DELETE CASCADE,
   no trigger fires). It rewrites each open card's row, so the table's other indexes (the GIN indexes among
   them, if the table has some) churn once; that is a one-off cost of the migration, which the scale target
   can pay. It sets only the new column, so `updated_at` is not touched.
+  **Board restores.** The audit log records `board.restored` with its time (`recordBoardSettingChanges`,
+  `pkg/api/audit_boards.go`, for the owner's and the admin's path alike), so the backfill takes the
+  greatest of the card's entry time and the latest `board.restored` of its board that the log still has
+  (retention may have deleted older ones).
+  **What the history cannot say.** Restoring a list and turning a template card into a normal card were
+  never recorded anywhere (the audit log has no list or template-card entries), and restores older than the
+  audit retention are gone: a card that one of those exposed before this migration may get an older time
+  than the restore. The rule is "the latest entry that was recorded", never a blanket `now()`. The
+  safeguards: the migration creates no clean-up, so nothing archives until somebody saves one; the dialog
+  says in one line that cards restored before the update may count from an earlier date, shows how many
+  cards would go right away and asks for a confirmation when it is more than none; from then on the
+  triggers keep the time exactly.
   The Down drops the three triggers (`cards_list_entered`, `lists_restored`, `boards_restored`), their
   three functions, the index and the column (`TestMigrationsRollBackAndForward`
   compares the schema, see "Architecture"; a migration test seeds a card with a move and a restore).
