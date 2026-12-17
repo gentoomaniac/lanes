@@ -505,15 +505,7 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 		if body.Role == teamRoleOwner && actorRole != teamRoleOwner {
 			return errForbidden
 		}
-		if _, err := tx.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`,
-			teamID, userID, body.Role); err != nil {
-			return err
-		}
-		err = recordActivity(r.Context(), tx, activityEntry{
-			TeamID: &teamID, ActorID: me.ID, Kind: activityTeamMemberAdded,
-			Data: map[string]any{"user_id": userID, "role": body.Role}, Direct: []string{userID},
-		})
-		if err != nil {
+		if err := insertTeamMember(r, tx, teamID, userID, body.Role, me.ID); err != nil {
 			return err
 		}
 		err = recordAudit(r.Context(), tx, auditEntry{
@@ -521,9 +513,6 @@ func (s *Server) addTeamMember(w http.ResponseWriter, r *http.Request, me *user)
 			Details: map[string]any{"user_id": userID, "role": body.Role},
 		})
 		if err != nil {
-			return err
-		}
-		if err := notifyTeamMembersChanged(r, tx, teamID, userID); err != nil {
 			return err
 		}
 		saved, err = loadTeam(r.Context(), tx, teamID, actorRole)
@@ -603,9 +592,7 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 				return err
 			}
 		}
-		_, err = tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
-			teamID, targetID, body.Role)
-		if err != nil {
+		if err := setTeamMemberRole(r, tx, teamID, targetID, body.Role); err != nil {
 			return err
 		}
 		err = recordAudit(r.Context(), tx, auditEntry{
@@ -613,9 +600,6 @@ func (s *Server) patchTeamMember(w http.ResponseWriter, r *http.Request, me *use
 			Details: map[string]any{"user_id": targetID, "role": auditChange(targetRole, body.Role)},
 		})
 		if err != nil {
-			return err
-		}
-		if err := notifyTeamMembersChanged(r, tx, teamID, targetID); err != nil {
 			return err
 		}
 		saved, err = loadTeam(r.Context(), tx, teamID, actorRole)
@@ -671,40 +655,13 @@ func (s *Server) deleteTeamMember(w http.ResponseWriter, r *http.Request, me *us
 				return err
 			}
 		}
-		// A person's bots go with them: a team that took in a bot because of its owner has no
-		// reason to keep it once the owner is gone.
-		rows, err := tx.Query(r.Context(),
-			`DELETE FROM team_members WHERE team_id = $1
-			   AND (user_id = $2 OR user_id IN (SELECT id FROM users WHERE bot_owner_user_id = $2))
-			 RETURNING user_id`, teamID, targetID)
-		if err != nil {
+		if removedIDs, err = removeTeamMember(r, tx, teamID, targetID); err != nil {
 			return err
 		}
-		if removedIDs, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
-			return err
-		}
-		err = recordAudit(r.Context(), tx, auditEntry{
+		return recordAudit(r.Context(), tx, auditEntry{
 			Kind: auditTeamMemberRemoved, TargetType: auditTargetTeam, TargetID: teamID,
 			Details: map[string]any{"user_id": targetID, "role": targetRole, "removed_with": len(removedIDs) - 1},
 		})
-		if err != nil {
-			return err
-		}
-		if err := dropWatchesWithoutMembership(r.Context(), tx, boardsOfTeamSQL, teamID); err != nil {
-			return err
-		}
-		if err := notifyTeamMembersChanged(r, tx, teamID, targetID); err != nil {
-			return err
-		}
-		// The bots that went with the person have their channels changed too.
-		for _, removedID := range removedIDs {
-			if removedID != targetID {
-				if err := notifyChannelsChanged(r, tx, removedID); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
 	})
 	if err != nil {
 		return err
@@ -730,17 +687,89 @@ func teamRolesOf(ctx context.Context, tx pgx.Tx, teamID, actorID, targetID strin
 	return actorRole, targetRole, err
 }
 
-func requireAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID string) error {
+// hasAnotherOwner tells whether the team keeps an owner when leavingUserID is not one.
+func hasAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID string) (bool, error) {
 	var otherOwners int
 	err := tx.QueryRow(ctx, `SELECT count(*) FROM team_members WHERE team_id = $1 AND role = 'owner' AND user_id <> $2`,
 		teamID, leavingUserID).Scan(&otherOwners)
+	return otherOwners > 0, err
+}
+
+func requireAnotherOwner(ctx context.Context, tx pgx.Tx, teamID, leavingUserID string) error {
+	hasOther, err := hasAnotherOwner(ctx, tx, teamID, leavingUserID)
 	if err != nil {
 		return err
 	}
-	if otherOwners == 0 {
+	if !hasOther {
 		return newError(http.StatusConflict, "the team needs at least one owner")
 	}
 	return nil
+}
+
+// The changes of a team's membership that the team handlers share with other writers (the group
+// sync of a login). The caller holds the team lock of teamChangePlan, has checked who may do the
+// change (and that a leaving owner is not the last one, requireAnotherOwner) and writes its own
+// audit row.
+
+// insertTeamMember adds the user to the team and tells them and the team's boards. actorID is the
+// person who did it, empty for a change that no person made.
+func insertTeamMember(r *http.Request, tx pgx.Tx, teamID, userID, role, actorID string) error {
+	if _, err := tx.Exec(r.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`,
+		teamID, userID, role); err != nil {
+		return err
+	}
+	err := recordActivity(r.Context(), tx, activityEntry{
+		TeamID: &teamID, ActorID: actorID, Kind: activityTeamMemberAdded,
+		Data: map[string]any{"user_id": userID, "role": role}, Direct: []string{userID},
+	})
+	if err != nil {
+		return err
+	}
+	return notifyTeamMembersChanged(r, tx, teamID, userID)
+}
+
+// setTeamMemberRole gives the member another role.
+func setTeamMemberRole(r *http.Request, tx pgx.Tx, teamID, userID, role string) error {
+	_, err := tx.Exec(r.Context(), `UPDATE team_members SET role = $3 WHERE team_id = $1 AND user_id = $2`,
+		teamID, userID, role)
+	if err != nil {
+		return err
+	}
+	return notifyTeamMembersChanged(r, tx, teamID, userID)
+}
+
+// removeTeamMember removes the member with their bots, drops the watches on the team's boards
+// that nobody may read any more (the caller has these boards in its plan, see
+// txPlan.readBoards) and returns the ids removed.
+func removeTeamMember(r *http.Request, tx pgx.Tx, teamID, userID string) ([]string, error) {
+	// A person's bots go with them: a team that took in a bot because of its owner has no
+	// reason to keep it once the owner is gone.
+	rows, err := tx.Query(r.Context(),
+		`DELETE FROM team_members WHERE team_id = $1
+		   AND (user_id = $2 OR user_id IN (SELECT id FROM users WHERE bot_owner_user_id = $2))
+		 RETURNING user_id`, teamID, userID)
+	if err != nil {
+		return nil, err
+	}
+	removedIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	if err := dropWatchesWithoutMembership(r.Context(), tx, boardsOfTeamSQL, teamID); err != nil {
+		return nil, err
+	}
+	if err := notifyTeamMembersChanged(r, tx, teamID, userID); err != nil {
+		return nil, err
+	}
+	// The bots that went with the person have their channels changed too.
+	for _, removedID := range removedIDs {
+		if removedID != userID {
+			if err := notifyChannelsChanged(r, tx, removedID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return removedIDs, nil
 }
 
 // memberRequest names the user to add to a team or board, by id or by email.
