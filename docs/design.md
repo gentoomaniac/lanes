@@ -1347,6 +1347,14 @@ read token may use all of them. Three, which cover what people ask agents to do 
   resource's cut order, and the instructions are never cut.
 - **Shape.** Two `user` messages, instructions and data, so a client can show them apart.
 - Not built: prompts that write on their own, and a prompt per board.
+- **Built as planned** (`pkg/mcp/prompts.go`), with the data message as one JSON object whose
+  `arguments` holds the argument values as typed (so `board` and `focus` are data, not part of
+  any sentence), next to the board, the inbox or the lists and labels the prompt fetched. The
+  instructions are the constant given to `addPrompt`, so no code path can add the caller's data
+  to them. The cut order is the resource's: a board loses cards, the inbox loses cards, and for
+  `write_card` the end of `text` (marked `truncated` with a `note`). Only the declared
+  arguments are passed on, and all but `text` are refused above 1 KiB. `write_card` with an empty
+  `text` is an error, as the SDK checks only that the argument is present.
 
 #### Token scopes: the decision
 
