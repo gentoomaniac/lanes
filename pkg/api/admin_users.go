@@ -369,6 +369,9 @@ func endUserSessions(ctx context.Context, tx pgx.Tx, userID string, isDeactivati
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID); err != nil {
 		return err
 	}
+	if err := dropPushSubscriptions(ctx, tx, userID); err != nil {
+		return err
+	}
 	if err := revokeAPITokens(ctx, tx, userID); err != nil {
 		return err
 	}

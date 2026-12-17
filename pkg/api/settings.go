@@ -53,6 +53,9 @@ type serverSettings struct {
 	AutomationRulesPerList int `json:"automation_rules_per_list"`
 	// PushEnabled turns Web Push on or off; it is off while the public URL is not https.
 	PushEnabled bool `json:"push_enabled"`
+	// PushExtraHosts are host suffixes, comma separated, of push services besides the known ones
+	// (Google, Mozilla, Apple, Microsoft); empty for none.
+	PushExtraHosts string `json:"push_extra_hosts"`
 	// VAPIDKeyID names the key of the push subscriptions, empty until the first browser asks for
 	// it. It is read only; the key itself never leaves the server.
 	VAPIDKeyID string `json:"vapid_key_id"`
@@ -180,6 +183,7 @@ type settingsPatch struct {
 	DefaultColorTheme     *string `json:"default_color_theme"`
 	AuditRetentionDays    *int    `json:"audit_retention_days"`
 	PushEnabled           *bool   `json:"push_enabled"`
+	PushExtraHosts        *string `json:"push_extra_hosts"`
 
 	AutomationActionsPerRule *int `json:"automation_actions_per_rule"`
 	AutomationRulesPerList   *int `json:"automation_rules_per_list"`

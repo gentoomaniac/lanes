@@ -122,6 +122,8 @@ type client struct {
 	clientID string
 	// forwardedFor is sent as X-Forwarded-For when set, like a reverse proxy does.
 	forwardedFor string
+	// userAgent is sent as User-Agent when set.
+	userAgent string
 }
 
 func (e *env) newClient() *client {
@@ -191,6 +193,9 @@ func (c *client) send(method, path string, body any, withCSRF bool, out any) (in
 	}
 	if c.forwardedFor != "" {
 		req.Header.Set("X-Forwarded-For", c.forwardedFor)
+	}
+	if c.userAgent != "" {
+		req.Header.Set("User-Agent", c.userAgent)
 	}
 	if withCSRF {
 		req.Header.Set("X-Requested-With", "lanes")

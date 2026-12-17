@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/webpush"
 )
 
 // Every key of the server_settings table is defined here, and nowhere else: setSetting refuses a
@@ -60,6 +61,7 @@ var settingDefs = []settingDef{
 	{settingSMTPTLS, settingPlain},
 	{settingPublicURL, settingPlain},
 	{settingPushEnabled, settingPlain},
+	{settingPushExtraHosts, settingPlain},
 
 	{settingOIDCIssuer, settingPlain},
 	{settingOIDCClientID, settingPlain},
@@ -258,6 +260,21 @@ var scalarSettings = []settingField{
 		check:    intBetween(settingLinkPreviewImageMaxKB, minLinkPreviewImageMaxKB, defaultLinkPreviewImageMaxKB),
 		shown:    func(r *serverSettings) *int { return &r.LinkPreviewImageMaxKB },
 		patched:  func(p *settingsPatch) **int { return &p.LinkPreviewImageMaxKB },
+	},
+	scalarSetting[string]{
+		key:          settingPushExtraHosts,
+		requiresSudo: true, // a host added here is sent a signed token and every notification address on it
+		fallback:     func(s *Server) string { return s.cfg.PushExtraHosts },
+		check: func(list *string) error {
+			hosts, err := webpush.ParseExtraHosts(*list)
+			if err != nil {
+				return badRequest("push_extra_hosts: " + err.Error())
+			}
+			*list = strings.Join(hosts, ",")
+			return nil
+		},
+		shown:   func(r *serverSettings) *string { return &r.PushExtraHosts },
+		patched: func(p *settingsPatch) **string { return &p.PushExtraHosts },
 	},
 	pushEnabledSetting{},
 }

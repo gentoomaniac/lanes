@@ -26,6 +26,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `OIDC_NAME`, `OIDC_SCOPES` | `SSO`, `openid email profile` | Name on the button ("Sign in with ...") and the scopes asked for |
 | `PUBLIC_URL` | empty | Address people reach Lanes at (`https://lanes.example.com`), the start of every link in a mail. An `https://` address also makes the session cookie `Secure`; see [Public URL and HTTPS](#public-url-and-https) |
 | `PUSH_ENABLED` | empty (on when `PUBLIC_URL` is `https://`) | Web Push notifications on (`true`) or off (`false`) until an instance admin stores a choice on the General tab; push is always off without an `https://` public URL. See [Push notifications](#push-notifications) |
+| `PUSH_EXTRA_HOSTS` | empty | Host suffixes of push services besides the known ones (Google, Mozilla, Apple, Microsoft), comma separated, for a self-hosted push server; an initial value, the stored setting wins. See [Push notifications](#push-notifications) |
 | `METRICS_TOKEN` | empty | Bearer token that opens `GET /metrics` for Prometheus; without it the endpoint answers 404. See [Metrics](#metrics) |
 | `TRUSTED_PROXIES` | empty (the pod sets loopback) | Comma separated IP addresses and CIDR ranges of the reverse proxies in front of Lanes; their `X-Forwarded-For` is believed, so rate limits and logs see the real client; see [Client address](#client-address) |
 | `LANES_URL`, `LANES_TOKEN` | required by `lanes mcp` | Address of the Lanes instance and the API token the stdio MCP server uses (`--url`, `--token`); see [mcp.md](mcp.md) |
@@ -113,6 +114,15 @@ board names off a lock screen.
   (Firefox), `web.push.apple.com` (Safari) and `*.notify.windows.com` (Edge on Windows). Only
   these hosts are accepted as subscription addresses. The server connects to public addresses
   only and follows no redirect.
+- **More push services.** For a self-hosted push server, add its host name (a suffix: it covers
+  subdomains) in "More push services" on the General tab, or with `PUSH_EXTRA_HOSTS` for the first
+  start. Changing it needs your password. A listed host gets a signed token that it can reuse
+  for up to 12 hours, and it learns the address of every browser that uses it, so list only hosts
+  you trust. Each entry needs two labels and no wildcard, port or address.
+- **Limits.** Ten devices per account; a device that the push service reports as gone is deleted
+  at once, and one that fails ten times in a row too. Removing a device from another device is
+  remembered for 90 days (a hash of its address) so that the removed browser does not bring it
+  back by itself.
 - **The keys.** The server makes a key pair (VAPID, RFC 8292) the first time a browser asks for it
   and keeps it in the database next to the other secrets; it is in your backups and no route
   returns it. A browser's subscription belongs to that key. "Reset push keys" on the General tab (needs
