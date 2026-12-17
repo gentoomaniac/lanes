@@ -589,7 +589,7 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
 ### Live board overview and cards page
 
 For LT-123 (user report 2026-12-17: the board overview does not update by itself, and the cards
-page presumably neither). Built so far: the server side, the client's follower and hook, and the home page and the team boards page with them. Before this, the home page (`HomePage`, `GET /api/boards`),
+page presumably neither). Built so far: everything but the teams (the home page's team sections and the cards page's team list). Before this, the home page (`HomePage`, `GET /api/boards`),
 the team boards page (`TeamBoardsPage`, the same answer) and the cards page (`CardsPage`,
 `GET /api/me/cards`) fetched when they opened and after the user's own changes. Live before: the
 board page (`?board=` on the tab's stream), the inbox (it follows its inbox board with
@@ -10876,11 +10876,9 @@ Built; sections of features that do not exist are not offered.
   applications) say "... is not available offline" (`OnlineOnly`). Profile, Settings and the team
   pages open from the saved `/api/me` and `/api/teams` answers; saving a change is refused with the
   usual offline message.
-- **Left out for now:** the activity page is not live (it loads when opened); the board overview
-  and the cards page are being made live ("Live board overview and cards page" under Live
-  updates); the cards list is capped at 500 without paging, and activity lines do not name
-  lists or people (the rows carry ids only, `describeChange` without a board view says "moved a
-  card").
+- **Left out for now:** the activity page is not live (it loads when opened); the cards list
+  is capped at 500 without paging, and activity lines do not name lists or people (the rows
+  carry ids only, `describeChange` without a board view says "moved a card").
 
 ## Repository layout
 

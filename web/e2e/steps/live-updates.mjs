@@ -93,6 +93,36 @@ export const liveOverviewBoards = defineStep("live-overview-boards", "live overv
   await otherPage.waitForSelector(".card-front");
 });
 
+export const liveOverviewCards = defineStep("live-overview-cards", "live overview: the cards page of the second user shows a new card and its move without a reload", ["live-updates"], async (ctx) => {
+  const { apiSend, lists, otherPage, problems } = ctx;
+  await otherPage.goto(`${baseUrl}/cards`);
+  await otherPage.waitForSelector(".cards-page .workspace-table");
+  await otherPage.evaluate(() => {
+    window.lanesNotReloaded = true;
+  });
+  const rowShows = (title, listTitle) => [...document.querySelectorAll(".workspace-row")].some((row) => row.textContent.includes(title) && row.textContent.includes(listTitle));
+  const expectRow = async (listTitle, what) => {
+    try {
+      await otherPage.waitForFunction(rowShows, { timeout: 10000 }, "Overview card", listTitle);
+    } catch (error) {
+      problems.push(`live overview: the cards page did not ${what} (${error.message})`);
+    }
+  };
+
+  const card = await apiSend("POST", `/lists/${lists[0].id}/cards`, { title: "Overview card" });
+  await apiSend("PATCH", `/cards/${card.id}`, { due_at: new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString() });
+  await expectRow(lists[0].title, "show the new card");
+  await apiSend("POST", `/cards/${card.id}/move`, { list_id: lists[1].id, index: 0 });
+  await expectRow(lists[1].title, "show the card in its new list");
+  if (!(await otherPage.evaluate(() => window.lanesNotReloaded))) problems.push("live overview: the cards page was reloaded instead of updating itself");
+
+  await apiSend("PATCH", `/cards/${card.id}`, { archived: true });
+  await apiSend("DELETE", `/cards/${card.id}`);
+  // Later steps expect the second user on the board.
+  await otherPage.goto(`${baseUrl}/b/${ctx.boardId}`);
+  await otherPage.waitForSelector(".card-front");
+});
+
 // Browsers allow six HTTP/1.1 connections per host. Each tab holds one live stream, so five
   // tabs leave one connection for everything else.
 export const fiveTabs = defineStep("five-tabs", "five tabs in one browser: requests still get through", ["chat-hidden-card"], async (ctx) => {
