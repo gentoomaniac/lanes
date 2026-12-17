@@ -51,9 +51,11 @@ title instead of id, boards also by slug (like LT). Cards are addressed by id or
 get_board or search_cards). Write #LT-42 in a description, comment or chat message to link a card.
 Descriptions and comments are Markdown. Dates are RFC 3339 (2026-12-31T17:00:00Z) or YYYY-MM-DD.
 Your personal inbox (add_to_inbox, list_inbox, move_from_inbox) is a private list of cards that is no board: its cards
-are not in get_board or search_cards, and have no labels, members or links.`
+are not in get_board or search_cards, and have no labels, members or links.
+The same boards and cards can be read as resources: lanes://boards lists the boards you can see,
+lanes://board/{id or slug} and lanes://card/{id or reference} read one.`
 
-// NewServer returns the MCP server with all Lanes tools.
+// NewServer returns the MCP server with all Lanes tools and resources.
 func NewServer(clients ClientSource) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "lanes"}, &mcp.ServerOptions{Instructions: instructions})
 	registerBoardTools(server, clients)
@@ -63,6 +65,7 @@ func NewServer(clients ClientSource) *mcp.Server {
 	registerChecklistTools(server, clients)
 	registerLinkTools(server, clients)
 	registerTalkTools(server, clients)
+	registerResources(server, clients)
 	return server
 }
 

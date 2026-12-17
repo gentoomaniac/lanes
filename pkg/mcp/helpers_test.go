@@ -167,6 +167,43 @@ func (s *toolSession) fails(name string, args obj) string {
 	return failure
 }
 
+// readResource reads a resource and returns its JSON text, or the protocol error.
+func (s *toolSession) readResource(uri string) (string, error) {
+	s.t.Helper()
+	result, err := s.session.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+	if err != nil {
+		return "", err
+	}
+	if len(result.Contents) != 1 || result.Contents[0].MIMEType != "application/json" {
+		s.t.Fatalf("%s: contents %v, want one application/json text", uri, result.Contents)
+	}
+	return result.Contents[0].Text, nil
+}
+
+// resource reads a resource that must exist and returns its decoded JSON.
+func (s *toolSession) resource(uri string) obj {
+	s.t.Helper()
+	text, err := s.readResource(uri)
+	if err != nil {
+		s.t.Fatalf("read %s: %v", uri, err)
+	}
+	var out obj
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		s.t.Fatalf("read %s: %v", uri, err)
+	}
+	return out
+}
+
+// missing reads a resource that must not be found and returns the error.
+func (s *toolSession) missing(uri string) error {
+	s.t.Helper()
+	text, err := s.readResource(uri)
+	if err == nil {
+		s.t.Fatalf("read %s succeeded: %.200s", uri, text)
+	}
+	return err
+}
+
 func list(o obj, key string) []obj {
 	items, _ := o[key].([]any)
 	out := make([]obj, len(items))

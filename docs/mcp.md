@@ -96,6 +96,25 @@ Labels are chosen by name (unnamed labels by colour). Moving cards between board
 offered, because the API does not, except out of your inbox (`move_from_inbox`). Boards have no description field, so a project's purpose
 belongs on a card (for example the first one in the first list) until they get one.
 
+## Resources
+
+The same boards and cards, as read-only resources for clients that offer them (they let you
+attach a board or a card to a conversation). Each is the JSON of the tool of the same name, read
+with your token, so you see exactly what the tool shows and a board you cannot see is "not
+found", the same answer as for one that does not exist.
+
+| URI | Same as |
+|-----|---------|
+| `lanes://boards` | `list_boards`: the boards you can see; read it to find boards |
+| `lanes://board/{board}` | `get_board`; `{board}` is the board's id or slug (`LT`), never its title |
+| `lanes://card/{card}` | `get_card`; `{card}` is the card's id or reference (`LT-42`) |
+
+A resource is cut at 256 KiB, because a client cannot page it: a card loses its oldest comments
+first, then the end of its description; a board loses cards from the end of each list
+(`card_count` still counts them). A cut resource has `"truncated": true` and a `note` naming the
+tool that gives the rest. `lanes://boards` holds at most 200 boards. Resources are not listed
+per board or card and cannot be subscribed to: read them again to see changes.
+
 ## Example: track your projects
 
 Give the agent a standing instruction, for example in `CLAUDE.md`:
