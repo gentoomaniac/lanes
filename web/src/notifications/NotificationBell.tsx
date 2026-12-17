@@ -82,13 +82,21 @@ export function NotificationBell({ onOpenSettings }: { onOpenSettings: () => voi
   useEffect(() => {
     if (!isOpen) return;
     setError("");
+    // A filter toggled while the list loads starts a second read; the answer of the first must not replace the second's.
+    let isStale = false;
     api.get<NotificationPage>(listPath(onlyUnread)).then(
       (page) => {
+        if (isStale) return;
         setEntries(page.notifications);
         setHasMore(page.has_more);
       },
-      (e) => setError(errorMessage(e)),
+      (e) => {
+        if (!isStale) setError(errorMessage(e));
+      },
     );
+    return () => {
+      isStale = true;
+    };
   }, [isOpen, onlyUnread, resyncs]);
 
   const loadMore = async () => {
