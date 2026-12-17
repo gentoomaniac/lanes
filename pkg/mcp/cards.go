@@ -41,7 +41,8 @@ func registerCardTools(server *mcp.Server, clients ClientSource) {
 		false, updateCard)
 	addTool(server, clients, "move_card",
 		"Move a card to another list of its board (list by id or title), to the bottom unless you say otherwise. "+
-			"The API moves cards within one board only.",
+			"The API moves cards within one board only. A list with has_automation (get_board) may move or change the card "+
+			"on arrival: the answer names the list the card is in now, and automation_ran says that a rule ran.",
 		false, moveCard)
 	addTool(server, clients, "add_comment",
 		"Comment on a card (Markdown). Use it to report progress so that people see it in the card's history.",
@@ -392,7 +393,8 @@ func createCard(ctx context.Context, c *Client, in createCardIn) (createCardOut,
 	if err := c.post(ctx, "/api/lists/"+list.ID+"/cards", body, &card); err != nil {
 		return createCardOut{}, err
 	}
-	out := createCardOut{ID: card.ID, Ref: card.Ref, Title: card.Title, List: list.Title}
+	// An automation of the list may have moved the card on.
+	out := createCardOut{ID: card.ID, Ref: card.Ref, Title: card.Title, List: view.listTitle(card.ListID)}
 	if err := applyCardChanges(ctx, c, card.ID, patch, labelIDs, nil, memberIDs, nil); err != nil {
 		return out, fmt.Errorf("card %s was created, but not completely: %w", card.ID, err)
 	}
@@ -530,7 +532,9 @@ type moveCardIn struct {
 
 type moveCardOut struct {
 	ID   string `json:"id"`
-	List string `json:"list"`
+	List string `json:"list" jsonschema:"the list the card is in now, which is not the one asked for when an automation of that list moved it on"`
+	// AutomationRan is set when the list has an automation that ran: it may have changed the card, so read it again.
+	AutomationRan bool `json:"automation_ran,omitempty"`
 }
 
 func moveCard(ctx context.Context, c *Client, in moveCardIn) (moveCardOut, error) {
@@ -556,10 +560,14 @@ func moveCard(ctx context.Context, c *Client, in moveCardIn) (moveCardOut, error
 		return moveCardOut{}, fmt.Errorf(`position must be "top" or "bottom", got %q`, in.Position)
 	}
 	body := map[string]any{"list_id": list.ID, "index": index}
-	if err := c.post(ctx, "/api/cards/"+card.ID+"/move", body, nil); err != nil {
+	var moved struct {
+		ListID        string `json:"list_id"`
+		AutomationRan bool   `json:"automation_ran"`
+	}
+	if err := c.post(ctx, "/api/cards/"+card.ID+"/move", body, &moved); err != nil {
 		return moveCardOut{}, err
 	}
-	return moveCardOut{ID: card.ID, List: list.Title}, nil
+	return moveCardOut{ID: card.ID, List: view.listTitle(moved.ListID), AutomationRan: moved.AutomationRan}, nil
 }
 
 type addCommentIn struct {

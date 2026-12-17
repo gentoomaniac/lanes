@@ -147,8 +147,8 @@ export function CardModal() {
     attempt(async () => {
       const index = cardsOfList(view.cards, listId).filter((other) => other.id !== card.id).length;
       const result = await api.post<MoveResult>(`/cards/${card.id}/move`, { list_id: listId, index });
-      setLoadedCard((current) => ({ ...current, list_id: listId, position: result.position }));
-      if (result.renumbered || card.link_count > 0) await reload();
+      setLoadedCard((current) => ({ ...current, list_id: result.list_id ?? listId, position: result.position }));
+      if (result.renumbered || result.automation_ran || card.link_count > 0) await reload();
     });
 
   const deleteCard = () =>

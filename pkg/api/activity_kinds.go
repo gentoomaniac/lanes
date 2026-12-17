@@ -10,6 +10,7 @@ const (
 	activityAdminTransferred         activityKind = "admin_transferred" // an instance admin changed a board's owner
 	activityAdminVisibility          activityKind = "admin_visibility"  // an instance admin changed a board's visibility
 	activityAttachmentAdded          activityKind = "attachment_added"
+	activityAutomationRan            activityKind = "automation_ran" // the automation of a list ran for a card, see "List automation"
 	activityBoardCreatedFromTemplate activityKind = "board_created_from_template"
 	activityBoardImported            activityKind = "board_imported" // written by pkg/trelloimport, which spells it out
 	activityBoardMemberAdded         activityKind = "board_member_added"

@@ -391,7 +391,10 @@ export interface MoveResult {
   id: string;
   position: number;
   renumbered: boolean;
+  /** The list the card is in after the move: not the one it was moved to when an automation of that list sent it on. */
   list_id?: string;
+  /** The list the card was moved into has an automation that ran; the card may have changed, so the board is read again. */
+  automation_ran?: boolean;
 }
 
 /** A card found by the global search, with where it lives. */

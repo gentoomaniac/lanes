@@ -14,6 +14,9 @@ type moveResult struct {
 	ListID     string  `json:"list_id,omitempty"`
 	Position   float64 `json:"position"`
 	Renumbered bool    `json:"renumbered"`
+	// AutomationRan says that the list the card was moved into has an automation that ran: the card
+	// may have been moved on or changed, and ListID is where it is now.
+	AutomationRan bool `json:"automation_ran,omitempty"`
 }
 
 func (s *Server) registerListRoutes() {

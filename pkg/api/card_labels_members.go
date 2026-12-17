@@ -96,7 +96,7 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 		return badRequest("user is not a member of this board")
 	}
 	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockKeyShare, userID: lockShare}, Boards: []string{boardID}}, func(tx pgx.Tx) error {
-		isAdded, err := s.addMemberToCard(r.Context(), tx, boardID, cardID, userID, me.ID)
+		isAdded, err := s.addMemberToCard(r.Context(), tx, boardID, cardID, userID, me.ID, "")
 		if err != nil || !isAdded {
 			return err
 		}
@@ -113,7 +113,8 @@ func (s *Server) addCardMember(w http.ResponseWriter, r *http.Request, me *user)
 // whether or not they watch the card; they start watching if their settings say so). It says
 // whether the user was added, false when they were a member already. The caller holds the board
 // locked and the user at least FOR SHARE, and has checked that the user is a member of the board.
-func (s *Server) addMemberToCard(ctx context.Context, tx pgx.Tx, boardID, cardID, userID, actorID string) (isAdded bool, err error) {
+// automationListID names the list whose automation adds the user, empty for a person's change.
+func (s *Server) addMemberToCard(ctx context.Context, tx pgx.Tx, boardID, cardID, userID, actorID, automationListID string) (isAdded bool, err error) {
 	if err := refuseRetiredBot(ctx, tx, userID); err != nil {
 		return false, err
 	}
@@ -128,9 +129,13 @@ func (s *Server) addMemberToCard(ctx context.Context, tx pgx.Tx, boardID, cardID
 	if err := autoWatch(ctx, tx, settingWatchCardsAddedTo, userID, "card", cardID, boardID); err != nil {
 		return false, err
 	}
+	data := map[string]any{"user_id": userID}
+	if automationListID != "" {
+		data["automation_list_id"] = automationListID
+	}
 	err = recordActivity(ctx, tx, activityEntry{
 		BoardID: &boardID, CardID: &cardID, ActorID: actorID, Kind: activityCardMemberAdded,
-		Data: map[string]any{"user_id": userID}, Direct: []string{userID},
+		Data: data, Direct: []string{userID},
 	})
 	if err != nil {
 		return false, err

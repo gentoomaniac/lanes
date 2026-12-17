@@ -14,8 +14,8 @@ type automationFixture struct {
 	third  string
 }
 
-func newAutomationFixture(t *testing.T) automationFixture {
-	e := newEnv(t)
+func newAutomationFixture(t *testing.T, options ...envOption) automationFixture {
+	e := newEnv(t, options...)
 	f := automationFixture{boardFixture: newBoardFixture(e), e: e, editor: e.register("editor")}
 	f.addBoardMember(f.editor, "editor")
 	f.third = createList(f.owner, f.boardID, "Later")
