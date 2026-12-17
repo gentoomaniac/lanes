@@ -44,9 +44,6 @@ const (
 // on keeps its slot in safeimage until it ends.
 const avatarProcessingTimeout = 30 * time.Second
 
-// avatarUploadTimeout is how long a client has to send the whole upload. A variable for tests.
-var avatarUploadTimeout = 30 * time.Second
-
 var (
 	errAvatarBusy        = newError(http.StatusServiceUnavailable, "busy, try again")
 	errTooManyAvatars    = newError(http.StatusTooManyRequests, "too many avatar uploads, try again later")
@@ -101,7 +98,7 @@ func (s *Server) storeUploadedAvatar(w http.ResponseWriter, r *http.Request, me 
 	}
 	// A sender that stalls must not hold a decoding slot, so the body is read first, under a
 	// deadline for the whole request.
-	err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(avatarUploadTimeout))
+	err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.avatarUploadTimeout))
 	if err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return "", err
 	}
