@@ -109,11 +109,29 @@ func TestMailSettingsAreValidated(t *testing.T) {
 		{"smtp_from_address": "not an address"},
 		{"smtp_from_address": "Lanes <lanes@example.com>"},
 		{"smtp_from_name": "Lanes\r\nBcc: spy@example.com"},
+		{"smtp_reply_to": "Lanes <lanes@example.com>"},
+		{"smtp_reply_to": "x@example.com\r\nBcc: spy@example.com"},
 		{"public_url": "ftp://lanes.example.com"},
 		{"public_url": "lanes.example.com"},
 		{"public_url": "https://lanes.example.com/?x=1"},
 	} {
 		m.admin.expect(http.StatusBadRequest, "PATCH", "/api/admin/settings", invalid)
+	}
+}
+
+func TestReplyToIsSetOnlyWhenConfigured(t *testing.T) {
+	t.Parallel()
+	m := newMailEnv(t)
+	m.admin.expect(http.StatusOK, "POST", "/api/admin/settings/test-mail", nil)
+	m.admin.expect(http.StatusOK, "PATCH", "/api/admin/settings", obj{"smtp_reply_to": "desk@example.com"})
+	m.admin.expect(http.StatusOK, "POST", "/api/admin/settings/test-mail", nil)
+
+	got := m.smtp.WaitForMessages(t, 2)
+	if strings.Contains(got[0].Data, "Reply-To") {
+		t.Error("a Reply-To without smtp_reply_to")
+	}
+	if !strings.Contains(got[1].Data, "Reply-To: desk@example.com\n") {
+		t.Errorf("no Reply-To after setting smtp_reply_to:\n%s", got[1].Data)
 	}
 }
 

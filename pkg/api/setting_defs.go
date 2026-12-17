@@ -58,6 +58,7 @@ var settingDefs = []settingDef{
 	{settingSMTPPassword, settingSecret},
 	{settingSMTPFromAddress, settingPlain},
 	{settingSMTPFromName, settingPlain},
+	{settingSMTPReplyTo, settingPlain},
 	{settingSMTPTLS, settingPlain},
 	{settingPublicURL, settingPlain},
 	{settingPushEnabled, settingPlain},

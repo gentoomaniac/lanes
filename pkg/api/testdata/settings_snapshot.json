@@ -35,6 +35,7 @@
     "smtp_host": "mail.example.com",
     "smtp_password_set": true,
     "smtp_port": 2525,
+    "smtp_reply_to": "admin@example.com",
     "smtp_tls": "tls",
     "smtp_username": "mailer",
     "storage_limit_mb": 50,
@@ -160,6 +161,13 @@
         "old": null
       },
       "target": "smtp_from_name"
+    },
+    {
+      "details": {
+        "new": "admin@example.com",
+        "old": null
+      },
+      "target": "smtp_reply_to"
     },
     {
       "details": {
@@ -299,6 +307,7 @@
     "smtp_host": "",
     "smtp_password_set": true,
     "smtp_port": 2525,
+    "smtp_reply_to": "admin@example.com",
     "smtp_tls": "tls",
     "smtp_username": "mailer",
     "storage_limit_mb": 50,
@@ -342,6 +351,7 @@
     "smtp_host": "",
     "smtp_password_set": false,
     "smtp_port": 587,
+    "smtp_reply_to": "",
     "smtp_tls": "starttls",
     "smtp_username": "",
     "storage_limit_mb": 0,
@@ -385,6 +395,7 @@
     "smtp_host": "mail.example.com",
     "smtp_password_set": true,
     "smtp_port": 2525,
+    "smtp_reply_to": "admin@example.com",
     "smtp_tls": "tls",
     "smtp_username": "mailer",
     "storage_limit_mb": 50,
@@ -444,6 +455,9 @@
     "smtp_port": {
       "error": "smtp_port must be between 1 and 65535"
     },
+    "smtp_reply_to": {
+      "error": "smtp_reply_to is not a valid email address"
+    },
     "smtp_tls": {
       "error": "smtp_tls must be none, starttls or tls"
     },
@@ -490,6 +504,7 @@
     "smtp_host": "mail.example.com",
     "smtp_password_set": true,
     "smtp_port": 2525,
+    "smtp_reply_to": "admin@example.com",
     "smtp_tls": "tls",
     "smtp_username": "mailer",
     "storage_limit_mb": 50,

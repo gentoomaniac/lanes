@@ -1700,7 +1700,7 @@ Built: the mailer and settings, invite mails, password reset links.
   [brand.md](brand.md#mails).
 - **Settings** (server settings, instance admins; keys in `server_settings`): `smtp_host`,
   `smtp_port` (default 587), `smtp_username`, `smtp_password`, `smtp_from_address`,
-  `smtp_from_name` (default `Lanes`), `smtp_tls` (default `starttls`) and `public_url` (base of
+  `smtp_from_name` (default `Lanes`), `smtp_reply_to` (default none: every mail goes out without a Reply-To), `smtp_tls` (default `starttls`) and `public_url` (base of
   the links in mails, without trailing slash; the reverse proxy task reuses it). Env vars
   `SMTP_*` and `PUBLIC_URL` are the initial values until one is stored. Mail is on only while host, sender address and
   public URL are set (`mail_enabled`; a link needs the public URL, and the Host header of a
@@ -3184,7 +3184,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan, and it is built commit by commit (section 7); the lines "Built" at the end of a heading say what
 exists. Every claim about code names the file it was read in.
 
-**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push is complete (LT-116). The mail copies (commits 7 to 10, LT-115) are not built.
+**Built so far:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push is complete (LT-116). The mail copies (commits 7 to 10, LT-115): commit 7 (the message headers, the recipient error and `smtp_reply_to`) is built.
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -3660,6 +3660,12 @@ shows (titles, 140-character excerpts), built from the same loaded entries.
   `pkg/mail/mail.go`) after the settings refused line breaks when it was saved (`mailPatch.validate`,
   `pkg/api/mail.go`). `From` is the configured sender. **No `Reply-To`** unless the admin sets
   `smtp_reply_to` (optional): nobody reads a reply to a notification.
+  As built (commit 7): `Reply-To` is **not** in the allowlist of a message; it comes from `Config.ReplyTo`
+  (`smtp_reply_to`, a `mailSettings` field like the other `smtp_*` ones, so changing it needs the sudo
+  session) and goes on every mail the server sends, so a message cannot carry a second one. The
+  allowlist is checked before the connection is opened. A permanent refusal of the recipient is
+  `*mail.RecipientRefusedError` (any `5xx` reply to `RCPT TO`); everything else `Send` returns counts as
+  possibly transient. `mailtest.Server.RefuseRecipients` scripts the reply.
 - **Unsubscribe.** A footer link and `List-Unsubscribe: <https://.../api/notification-mail/unsubscribe?token=..>`
   with `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058; Gmail and others need it for their
   own button). The token is `base64url(version || user_id || HMAC-SHA256(mail_link_key, version ||
