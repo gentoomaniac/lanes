@@ -71,6 +71,7 @@ var settingDefs = []settingDef{
 	{settingOIDCName, settingPlain},
 	{settingOIDCScopes, settingPlain},
 	{settingOIDCRPLogout, settingPlain},
+	{settingOIDCGroupsClaim, settingPlain},
 
 	{clientSettingKey(googleProviderID, "client_id"), settingPlain},
 	{clientSettingKey(googleProviderID, "client_secret"), settingSecret},

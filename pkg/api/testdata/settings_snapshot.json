@@ -23,6 +23,7 @@
     "oidc_client_secret_set": true,
     "oidc_enabled": true,
     "oidc_env_fields": [],
+    "oidc_groups_claim": "groups",
     "oidc_issuer": "https://id.example.com/",
     "oidc_name": "Our SSO",
     "oidc_post_logout_url": "https://lanes.example.com/login",
@@ -236,6 +237,13 @@
     },
     {
       "details": {
+        "new": "groups",
+        "old": null
+      },
+      "target": "oidc_groups_claim"
+    },
+    {
+      "details": {
         "new": "google-id",
         "old": null
       },
@@ -312,6 +320,7 @@
     "oidc_client_secret_set": false,
     "oidc_enabled": true,
     "oidc_env_fields": [],
+    "oidc_groups_claim": "groups",
     "oidc_issuer": "https://id.example.com/",
     "oidc_name": "Our SSO",
     "oidc_post_logout_url": "https://lanes.example.com/login",
@@ -359,6 +368,7 @@
     "oidc_client_secret_set": false,
     "oidc_enabled": false,
     "oidc_env_fields": [],
+    "oidc_groups_claim": "",
     "oidc_issuer": "",
     "oidc_name": "SSO",
     "oidc_post_logout_url": "",
@@ -406,6 +416,7 @@
     "oidc_client_secret_set": true,
     "oidc_enabled": true,
     "oidc_env_fields": [],
+    "oidc_groups_claim": "groups",
     "oidc_issuer": "https://id.example.com/",
     "oidc_name": "Our SSO",
     "oidc_post_logout_url": "https://lanes.example.com/login",
@@ -518,6 +529,7 @@
     "oidc_client_secret_set": true,
     "oidc_enabled": true,
     "oidc_env_fields": [],
+    "oidc_groups_claim": "groups",
     "oidc_issuer": "https://id.example.com/",
     "oidc_name": "Our SSO",
     "oidc_post_logout_url": "https://lanes.example.com/login",

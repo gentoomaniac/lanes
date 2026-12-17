@@ -68,6 +68,9 @@ type txPlan struct {
 	// boardsMayVanish says the boards were read without a lock (see readBoards): one that is gone
 	// when it is locked is a stale plan, not a 404 for the request.
 	boardsMayVanish bool
+	// teamsMayVanish says the same of the teams: they came from a read without a lock (the teams
+	// that the mappings of a login's group sync name), and one that is gone is a stale plan.
+	teamsMayVanish bool
 }
 
 // readBoards puts boards that were read without a lock into the plan.
@@ -82,7 +85,7 @@ func (p txPlan) readBoards(boardIDs ...string) txPlan {
 // which would be an upgrade of that lock and deadlock with a second request of the same user,
 // names the actor in Users with FOR NO KEY UPDATE.
 func (p txPlan) withActor(actor *user) txPlan {
-	merged := txPlan{Users: make(rowLocks, len(p.Users)+1), Teams: make(rowLocks, len(p.Teams)), Boards: p.Boards, SharedBoards: p.SharedBoards, boardsMayVanish: p.boardsMayVanish}
+	merged := txPlan{Users: make(rowLocks, len(p.Users)+1), Teams: make(rowLocks, len(p.Teams)), Boards: p.Boards, SharedBoards: p.SharedBoards, boardsMayVanish: p.boardsMayVanish, teamsMayVanish: p.teamsMayVanish}
 	for id, mode := range p.Users {
 		merged.Users.raise(id, mode)
 	}
@@ -170,7 +173,11 @@ func acquirePlan(ctx context.Context, tx pgx.Tx, plan txPlan) error {
 		return err
 	}
 	for _, teamID := range sortedKeys(plan.Teams) {
-		if err := lockRow(ctx, tx, `SELECT 1 FROM teams WHERE id = $1 `+plan.Teams[teamID], teamID); err != nil {
+		err := lockRow(ctx, tx, `SELECT 1 FROM teams WHERE id = $1 `+plan.Teams[teamID], teamID)
+		if errors.Is(err, errNotFound) && plan.teamsMayVanish {
+			return errPlanStale
+		}
+		if err != nil {
 			return err
 		}
 	}

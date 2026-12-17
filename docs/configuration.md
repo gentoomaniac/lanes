@@ -234,6 +234,54 @@ What to know:
 - `POST /api/auth/logout` answers `200 {"end_session_url": "..."}` instead of `204` in this case;
   the web page follows it, other clients can ignore it.
 
+### Teams from groups
+
+Lanes can give people team roles from the groups their provider puts into the ID token, so that
+a team does not have to be filled by hand. It is off until the admin names the claim, in Server
+settings, tab Single sign-on, section "Teams from groups". It applies to the generic OIDC
+provider only (Google has no groups, GitHub no ID token), and it has no environment variable:
+a value the environment fixes could not be switched off in the page, and switching it off takes
+rights away.
+
+1. Make the provider send the groups in the ID token: Keycloak, a "Group Membership" mapper
+   with "Add to ID token" (on a client scope, which you then add to the scopes of the OIDC
+   settings); Authentik, a scope mapping that returns the groups; Okta, a groups claim; Zitadel,
+   a claim from a role or an action. Lanes reads a top-level claim of the ID token (the
+   userinfo endpoint is not asked): an array of strings, or one string. Names are never split on
+   commas.
+2. Enter the name of the claim (often `groups`) and add a mapping for each group: the exact
+   group name, a team and a role (`member`, `admin` or `owner`). Names are matched exactly, case
+   and spaces included, with no pattern. Where your provider offers group ids or full paths
+   (Entra ID object ids, Keycloak's full path), use them: a name can be created again by someone
+   else after a group was renamed or deleted. Several groups for one team give the highest role.
+   Saving the table asks for the password.
+
+What to know:
+
+- **Who controls the claim controls the access.** Map only groups that your identity
+  administrators alone can change, and never a claim that is built from something people edit
+  themselves.
+- Groups are read at sign-in only, with no polling. A person who leaves a group keeps the team
+  until their next SSO sign-in, and the team role works in password sessions and with API tokens
+  meanwhile; sessions last 30 days. Ending the person's sessions at the provider or signing them
+  out everywhere in Lanes shortens it.
+- A sign-in adds the teams that the person's groups give, changes the role of a team that an
+  earlier sign-in gave, and removes a team that an earlier sign-in gave and the groups no longer
+  give. It never changes a membership that someone added by hand (also not to a higher role),
+  an invite link's team included. Changing the role of a group-given member by hand makes the
+  membership an ordinary one. Removing a group-given member by hand, or leaving the team,
+  keeps the person out for as long as the group still gives that team; once it does not, a
+  later sign-in after rejoining the group gives the team again.
+- A sign-in never removes or demotes the last owner of a team. The row stays and the audit log
+  says so once (`oidc.groups_synced`, `kept`) until the team has another owner.
+- A person whose claim is missing counts as being in no group, so their group-given teams go at
+  the next sign-in. A claim that cannot be read (a type that is not text or a list, more than
+  1000 entries, or the markers `_claim_names` or `hasgroups` that Entra ID sends in place of a
+  long list) skips the sync for that sign-in and writes `oidc.groups_unreadable`.
+- Emptying the claim stops the sync. The memberships that groups gave become ordinary
+  memberships, nobody is removed. Every change is in the audit log: `oidc.groups_synced` (teams
+  and roles, never group names) and `oidc.group_mappings_changed`.
+
 ### Google
 
 Google is an OIDC provider with a fixed issuer, so only the client id and secret are set, in the

@@ -641,6 +641,8 @@ export interface ServerSettings {
   oidc_scopes: string;
   /** Signing out of Lanes signs out at the provider too. */
   oidc_rp_logout: boolean;
+  /** The claim of the ID token that holds the person's groups; empty while teams from groups are off. */
+  oidc_groups_claim: string;
   /** Fields (issuer, client_id, client_secret, name, scopes, rp_logout) the environment fixes. */
   oidc_env_fields: string[];
   /** The address to register at the provider; empty while Lanes has no public address. */
@@ -820,6 +822,19 @@ export interface CardLink {
   direction: "outward" | "inward";
   blocks_target: boolean;
   other: LinkedCard;
+}
+
+/** A group of the OIDC provider mapped to a role in a team. */
+export interface GroupMapping {
+  group: string;
+  team_id: string;
+  role: TeamRole;
+}
+
+export interface GroupMappings {
+  mappings: GroupMapping[];
+  /** How many memberships a sign-in gave; emptying the claim turns them into ordinary ones. */
+  granted_members: number;
 }
 
 export interface NamedRef {
