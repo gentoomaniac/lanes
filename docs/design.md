@@ -573,6 +573,243 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   that is open at the same time waits until one is free (hidden tabs give theirs back after 5
   minutes). HTTP/2, which comes with TLS at the reverse proxy, lifts the limit.
 
+### Live board overview and cards page (planned)
+
+Planned for LT-123 (user report 2026-12-17: the board overview does not update by itself, and
+the cards page presumably neither). Nothing of this is built yet; each commit below turns its
+part of this text from "planned" into the built description. Today the home page (`HomePage`,
+`GET /api/boards`), the team boards page (`TeamBoardsPage`, the same answer) and the cards page
+(`CardsPage`, `GET /api/me/cards`) fetch when they open and after the user's own changes. Live
+today: the board page (`?board=` on the tab's stream), the inbox (it follows its inbox board
+with `useBoardEvents`), the chat and the bell (`notification` frames, addressed to the user's
+streams through `hub.byOwner`).
+
+**What the pages show.** The *lists* of the home page and the cards page hold only boards the
+user is a *member* of (`isMemberOfBoard`: `board_access_level >= viewer`, so owner, editor or
+viewer, also through a team); instance admins get no more than other accounts, and personal
+inbox boards appear nowhere. The exception is the home page's "Recently viewed" row
+(`recentBoards`): it also holds boards the user visited and can merely *read* (`roleReader`:
+instance and world boards), so those are on the overview. The home page also lists the user's
+teams (`listTeamsOf`) and, on request, the archived boards (`GET /api/boards/archived`); the
+cards page lists open cards with labels, members, checklist counts, due date and board and list
+titles, plus the teams for its scope select (`GET /api/teams`).
+
+**Transport: the tab's one stream, a new topic, a content-free frame.**
+
+- No new connection and no stream per board. `GET /api/me/events` gets a third optional
+  parameter, `?overview=boards` (home and team boards pages) or `?overview=cards` (cards
+  page), next to `?board=`. A tab shows one of these pages at a time, so there is one
+  `followOverview(topic, onEvent)` follower in `liveEvents.ts` beside `followBoard` and
+  `followChat`. Tabs on other pages do not carry the topic and cost the hub nothing.
+- Navigating between the board page, the home page and the cards page reopens the stream (a new
+  URL, as a board switch does): one HTTP request and, on the server, the `known` load below. That
+  is the price of keeping the topic out of tabs that do not show it.
+- The frame is `event: overview`, data `{"topic": "boards"}` or `{"topic": "cards"}`: **no ids,
+  no titles, no event types**. The page refetches what it shows (`GET /api/boards`, plus
+  `GET /api/boards/archived` while the archive is open, or `GET /api/me/cards` with its current
+  filters), and those answers already apply every access rule, so the frame cannot carry
+  anything the page could not have read. A payload would duplicate the list queries in the
+  event path; rejected.
+- What sets a frame off, by board event type (`pkg/api/event_types.go`):
+  - `boards` topic: `board.created` (new, below), `board.updated` (rename, archive, restore,
+    visibility, owner, background; archive and restore are `PATCH` handlers that already send
+    it), `board.deleted`, `members.changed`, and the team events of phase 2. Only `board.*` and
+    `members.changed` set it off, so a card moving on a recently viewed instance board does not
+    refresh the home page.
+  - `cards` topic: `card.*`, `card.detail`, `card.links`, `list.*` (list title, archive),
+    `board.updated` (the board title column) and `members.changed` (the user's role, so
+    `can_edit`, and boards gained or lost). Comment-only changes are `card.detail` too and the
+    page cannot tell them apart, so it refetches for them as well; the throttle keeps that cheap.
+- New: `board.created` (`eventBoardCreated`), sent through `notify` in the transaction of
+  `createBoard`, the only creator of boards (`insertBoard`; the inbox board of `inbox.go` is no
+  member board and sends nothing). A new board sends no event today, since nobody could follow
+  it. `TestPgNotifyOnlyInTheEmittersAndInTransactions` covers it.
+
+**Fan-out in the hub.**
+
+- Per-user fan-out is feasible if the hub neither queues per event nor runs SQL in `publish`.
+  Each overview stream has a `known` set (below) that the hub can read under `h.mu`, as it reads
+  `readableChannels` through `canRead`. `publish(e)` (every board event of the instance already
+  passes it) queues `e.BoardID` for an overview stream only if the board is in the stream's
+  `known` (any event type) or the type is **gain-capable**: `board.created`, `members.changed`
+  or `board.updated`. Card and list events on boards the user has nothing to do with therefore
+  cost nothing. The gain-capable list was checked against every path that can give a user a
+  board: a member added (`members.changed`), a team added to a board (`members.changed`), a user
+  added to a team (`notifyTeamMembersChanged` sends `members.changed` for every board of the
+  team), an ownership transfer (`board.updated` and `members.changed`), a board created for a
+  team or for the user (`board.created`), and a visibility change that makes an instance or
+  world board readable (`board.updated`, matters for the recent row only). Registration and
+  OIDC account creation add a *new* user to a team without notifying the team's boards; that is
+  harmless, since a new user has no stream yet and loads `known` at open. Any future route in
+  which an existing user joins a team must call `notifyTeamMembersChanged`. A test pins each
+  path; a new way of gaining access must send one of the three types or extend the list.
+- The queue is **a set of board ids and an overflow flag**, not the 32-slot channel, plus a
+  one-slot wake channel. A stream cannot fall behind and is never dropped because of a burst:
+  100 card moves are at most 100 set inserts for the streams that know the board.
+- **Overflow.** The set is capped (1024 ids). Ids of `known` boards are never dropped. Only the
+  part that is not in `known` collapses: over the cap the stream sets the overflow flag
+  instead, which means "check for gains". The flush then runs one query for the user's member
+  set (the same query that loads `known`) and compares it with `known`; a frame is sent only if
+  the set really changed. An overflow made only of foreign boards therefore sends no frame.
+- **Flush schedule.** The stream flushes on a fixed schedule: stream open + k x window (window
+  1s, a constant in `events.go`), and only when something is pending. The window is a timer
+  case in the stream's existing `select`, not a sleep. The time of a frame so depends only on
+  the stream's own start and on the user's own boards, never on when a foreign board event
+  arrived (see Authorization). The batched query
+  `SELECT id, board_access_level(id, $user) >= viewer FROM unnest($boards::uuid[]) AS id` (for
+  the pending ids that are not in `known` and, for the loss check, those that are) runs in the
+  stream's goroutine and blocks its loop for its duration, like the access checks the stream
+  already makes per event; writes of the pending set are not blocked, they take `h.mu` only.
+  At most one frame per topic per flush: a burst costs one query and one frame per stream and
+  window, not per event.
+
+**Authorization: a frame only for boards the user is a member of, or just was.**
+
+- `known` is the set of boards the stream's user can see in the lists of the topic when it last
+  looked: for `boards`, the member boards plus the recently viewed readable boards; for `cards`,
+  the member boards. It is loaded at open with the lists' own conditions (`isMemberOfBoard`, the
+  `recentBoards` condition), after `hub.subscribe`, so that a change during the load is not
+  missed (the order `streamEvents` uses for the chat channels). For each queued board of a
+  flush: `now` = the batched query with the **topic's own condition**, `was` = `known`. For
+  `boards` that is `board_access_level >= viewer OR (the user visited the board AND
+  board_access_level >= reader)`; for `cards` it is `>= viewer`. (With the plain viewer condition a
+  recently viewed instance or world board would update once and then, as `was` and not `now`,
+  be dropped from `known`.) The recent part is taken from `board_visits` without
+  `recentBoardsShown`'s LIMIT, so a board that leaves the top N of the row does not flap. A frame is sent when `was || now`, then
+  `known` takes `now`. A board that is neither (someone else's private board) causes **no frame,
+  no id**. A board the user has just lost causes one frame: they knew it, and the refetch drops
+  it, as `access.revoked` does for the board stream. A gained board is `now && !was`.
+- **Timing.** What a frame reveals is only that a board the user knew changed, or one they now
+  can read. Because of the fixed schedule and the `known` / gain-capable filter, a foreign
+  event never moves the time of a flush. A foreign gain-capable event (`board.created`,
+  `board.updated`, `members.changed`) does queue and costs a query, but no frame, and a frame
+  never waits for it.
+- **The one bit we do give.** If a user loses access to a board without any event reaching them
+  (a path that sends none), the next frame for another reason is the only sign; and when they
+  lose access with an event, the frame tells them once, at flush time, that something they knew
+  changed. That is one bit, one time, about a board they knew; the same loss is told to the
+  board stream by `access.revoked`.
+- The check runs after the commit that caused the event (Postgres delivers on commit), the same
+  ordering argument `streamEvents` makes for the board stream. A revoked membership ends
+  delivery at once in the sense that matters: the first flush after the revoking commit sees
+  `now == false`, sends one last frame and later events of that board are neither `was` nor
+  `now`. Deactivated users and revoked tokens lose all their streams through the existing
+  `user_events` path; the ping's `stillAuthenticated` check stays.
+- The frame carries nothing, so the stream cannot leak titles or ids. The caps are unchanged:
+  the overview rides the same stream (20 per user, 5000 per process).
+- Phase 2, teams (the home page's team sections, the team boards page, and the cards page's
+  `GET /api/teams` for its scope select): a `team.changed` event (team created, renamed,
+  deleted, member added, removed or role changed) with `team_id` on the `board_events` payload;
+  the stream keeps `knownTeams` with the same `was || now` rule over `team_members`. Today team
+  changes reach the boards only as `members.changed` of the team's boards and the chat's
+  `channels.changed`; a rename or an empty team sends nothing the page can use. Until phase 2
+  those show on the next load.
+
+**Load and the client.**
+
+- The server collapses a burst to one frame per second per topic. The client adds a
+  **throttle**: the first frame refetches at once (leading edge), frames within the next 2s
+  merge into one refetch after that (trailing edge), and the page's `newestRequestGuard`
+  (`useLoad`, `CardsPage`) already drops older answers. Worst case: one refetch per 2s per open
+  overview tab, whatever happens on the boards (an automation moving 100 cards is one or two
+  refetches). A hidden tab only remembers "stale" and refetches when shown; a tab hidden for 5
+  minutes suspends its stream anyway (existing).
+- `useLoad` learns nothing about events. A hook `useOverviewReload(topic, reload)` next to
+  `useBoardEvents` (`web/src/board/liveUpdates.ts`) follows the topic, applies the throttle and
+  the hidden rule, and calls `reload` on `resync` and once on the follower's first open (a
+  change between the page's first load and the stream's opening would otherwise be missed). It
+  keeps `reload` in a ref, as `useBoardEvents` does with `onEvent`, so a new `reload` (the cards
+  page rebuilds it when filters change) does not re-follow and reopen the stream. `HomePage` and
+  `TeamBoardsPage` pass their `load` (the home page's also reloads the archive while it is
+  open), `CardsPage` its `load`, which builds the query from the current scope, assigned filter
+  and calendar range, so a filtered page stays filtered.
+- In `liveEvents.ts`: `reopen()`'s early return ("nothing to follow") counts the overview
+  follower; in the `onerror` branch with `readyState === CLOSED` the overview follower gets
+  `RESYNC` like the chat and the bell; and the URL keeps `overview=` when the board is refused
+  or absent (`?board=` is dropped, `?overview=` stays), as the chat's stream keeps working then.
+- The cards page's `moveDue` applies its change optimistically and reloads on error; a frame
+  that lands meanwhile only adds a refetch, and the newest request wins. Dialogs of the home
+  page hold their own state. The cap of 500 and the `truncated` note stay.
+- Many tabs: each tab holds its own stream, as for boards, and no tab leader is needed (the
+  Web Lock in `browserNotifications/leader.ts` exists so that desktop notifications do not show
+  twice). Five overview tabs cost five `known` sets and five flushes per window. If that ever
+  matters the hub can share the results among a user's streams; not done now.
+
+**Offline, service worker and catch-up.**
+
+- The stream and its frames are not in the worker's allowlist (`JSON_READS`) and are never
+  kept; no worker change and no cache version bump. `GET /api/boards` is kept (network first),
+  so a refetch after a frame refreshes the saved copy. `GET /api/me/cards` is not kept; the
+  cards page still says it is not available offline.
+- Offline there is no stream and no frame. The followers' existing rule is the catch-up:
+  `resync` on every open after the first and whenever the server refused the stream, which
+  `liveEvents.ts` retries with growing pauses. Frames are hints, never the data, so a missed
+  frame costs one refetch. The cards page already reloads when `isOffline` turns false (it is in
+  `load`'s dependencies); the resync covers the stream-only case.
+
+**Tests.**
+
+Go (`pkg/api`, in the style of `events_test.go` and `hub_internal_test.go`):
+
+- A member's overview stream gets a frame when another user renames, archives, restores or
+  deletes a board, creates a board shared with them, changes a card or list on it (`cards`
+  topic) or changes their role. A `boards` stream gets no frame for a card move.
+- **A gain test per path:** member added to the board; team added to the board; user added to
+  a team that owns boards; ownership transfer; a board created for the user's team; a world
+  board's visibility change for a user with it in the recent row, renamed twice in a row
+  (the second rename must still give a frame).
+- A non-member gets nothing: someone else's private board, for every event type, and the
+  `boards` topic gets nothing for card events of a recently viewed instance board. Silence is
+  asserted by sending, last, an event of a board they *are* a member of and requiring that it is
+  the first and only frame (no long sleeps). A user's recent instance board does set off the
+  `boards` topic for `board.updated`.
+- Revoke: removing the member, removing their team, a visibility change that drops them and
+  deleting the board each give exactly one frame and nothing for later events of that board.
+- **Timing:** with an injected clock, a foreign-board event (a gain-capable type on a board the
+  user cannot read) does not move the flush time of a stream with a pending known-board event.
+- Burst: 100 card moves give at most one frame per topic per window and the stream is not
+  dropped. **Foreign overflow:** more than the cap of foreign `members.changed` events send no
+  frame (the gain check finds the member set unchanged); an overflow that hides a real gain
+  sends one.
+- Hub unit tests: streams without a topic are untouched; known-set ids are never dropped by the
+  cap; a `cards` stream gets no `boards` frames.
+- `board.created` is sent by `createBoard`, also for a template copy.
+
+Frontend (vitest): `liveEvents.test.ts` for `followOverview` (URL, resync on reopen, the stream
+kept for the overview while the board is refused); the throttle (leading, trailing merge,
+hidden tab defers, one reload on the first open).
+
+E2E (`web/e2e`, a step in `smoke.mjs` with two browser contexts as two users): A opens the home
+page; B creates a board shared with A, renames it, then removes A; A's tiles gain, rename and
+lose it without a reload. A opens `/cards`; B creates a card with a due date on a shared board
+and moves it to another list; A's table shows the card and then the new list title.
+
+**Commit plan** (each with its tests and its doc lines, `make check` green; no separate docs
+commit):
+
+1. `board.created` event type, sent by `createBoard`, with its test; the type in the event
+   list of "Live updates".
+2. Hub: the overview subscription (`?overview=`), `known`, the id set and overflow flag, the
+   fixed flush schedule, the batched query, the `overview` frame, a frame counter and an
+   overflow counter in the metrics; the Go tests above. Doc lines: this section's hub and
+   authorization text as built, the stream text under "Receiving" and "Wire format", and the API
+   table row of `GET /api/me/events`. No client yet.
+3. `liveEvents.ts` `followOverview` and `useOverviewReload`, with vitest; "Frontend stream".
+4. Home page and team boards page live (archive included); e2e step for the boards.
+5. Cards page live; e2e step for the cards; the "Left out for now" line loses its cards part.
+6. Phase 2: `team.changed`, `knownTeams`, tests; the home page's team sections and the cards
+   page's team list follow teams.
+
+**Open questions (defaults taken).**
+
+- Stars, "recently viewed" and board order are per user and no events (a visit in another tab
+  sends none); a star set in another own tab shows on the next load. Default: leave. A user-scoped `board.starred` could follow later.
+- The tab that made a change also gets the frame for it (`client_id` is not in the frame) and
+  refetches once more beside its own reload; the throttle merges the two. Default: accept.
+- Window (1s) and throttle (2s) are guesses; tune with the counters of commit 2.
+- The activity page (`/settings/activity`) stays not live. It could take an
+  `?overview=activity` topic later.
+
 ## User decisions
 
 Answers from the user (2026-12-15 question form):
@@ -8616,9 +8853,11 @@ Built; sections of features that do not exist are not offered.
   applications) say "... is not available offline" (`OnlineOnly`). Profile, Settings and the team
   pages open from the saved `/api/me` and `/api/teams` answers; saving a change is refused with the
   usual offline message.
-- **Left out for now:** the activity and cards pages are not live (they load when opened), the
-  cards list is capped at 200 without paging, and activity lines do not name lists or people
-  (the rows carry ids only, `describeChange` without a board view says "moved a card").
+- **Left out for now:** the activity page is not live (it loads when opened); the board overview
+  and the cards page are planned to be ("Live board overview and cards page (planned)" under
+  Live updates); the cards list is capped at 500 without paging, and activity lines do not name
+  lists or people (the rows carry ids only, `describeChange` without a board view says "moved a
+  card").
 
 ## Repository layout
 
