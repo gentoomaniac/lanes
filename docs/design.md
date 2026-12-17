@@ -861,7 +861,9 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   equal), where the old rule was uploader or board admin.
 - **Transfer.** `POST /api/boards/{id}/transfer` (owner) and the admin panel's `PATCH` use one
   function, `transferBoardOwnership`. The previous owner (account or team) stays on the board as
-  an editor, so a transfer never locks out the person who made the board. A transfer to a team
+  an editor, so a transfer never locks out the person who made the board. A board that goes
+  from a team to a person hands its rules and clean-ups to the new owner (`updated_by`, see
+  "Team-owned automation"). A transfer to a team
   needs the actor in that team; the admin panel is not bound by that. A new account owner must be
   active. A transfer reads the owner without a lock and plans its locks from that
   (`transferPlan`: the actor, the previous owner and the target account, the owning and target
@@ -1604,7 +1606,8 @@ log should also contain setting changes, not only board activity".
     them), `user.avatar_removed` (admin);
   - `board.visibility_changed`, `board.activity_visibility_changed` (old and new
     `{editors, viewers, readers}`), `board.link_previews_changed` (old and new boolean), `board.archived`, `board.restored`, `board.transferred`
-    (`from`, `to`: `{user_id, team_id}`), `board.deleted` (the title, since the board is gone),
+    (`from`, `to`: `{user_id, team_id}`, and `rules_reassigned` and `cleanups_reassigned` when a team's
+    board went to a person and its automation changed hands), `board.deleted` (the title, since the board is gone),
     `board.admin_joined`, `board.member_added`, `board.member_role_changed`,
     `board.member_removed`, `board.team_added`, `board.team_role_changed`, `board.team_removed`;
     the target is the board, and `as_admin` says the change came through the admin boards panel.

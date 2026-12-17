@@ -86,11 +86,11 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 				return err
 			}
 		}
-		from, err := transferBoardOwnership(r.Context(), tx, boardID, target, lockedFor)
+		from, handover, err := transferBoardOwnership(r.Context(), tx, boardID, target, lockedFor)
 		if err != nil {
 			return err
 		}
-		if err := recordBoardTransfer(r.Context(), tx, boardID, from, target, false); err != nil {
+		if err := recordBoardTransfer(r.Context(), tx, boardID, from, target, handover, false); err != nil {
 			return err
 		}
 		entry := activityEntry{
@@ -115,15 +115,27 @@ func (s *Server) transferBoardByOwner(w http.ResponseWriter, r *http.Request, me
 	return nil
 }
 
-// recordBoardTransfer records a change of the owner in the audit log; handing the board to its
-// owner changes nothing and records nothing.
-func recordBoardTransfer(ctx context.Context, tx pgx.Tx, boardID string, from, to boardOwner, asAdmin bool) error {
+// automationHandover counts what a transfer did to the standing automation of the board.
+type automationHandover struct {
+	rulesReassigned, cleanupsReassigned int
+}
+
+// recordBoardTransfer records a change of the owner in the audit log, with the counts of what
+// happened to the board's automation when there are any; handing the board to its owner changes
+// nothing and records nothing.
+func recordBoardTransfer(ctx context.Context, tx pgx.Tx, boardID string, from, to boardOwner, handover automationHandover, asAdmin bool) error {
 	if from.equals(to) {
 		return nil
 	}
+	details := map[string]any{"from": from, "to": to, "as_admin": asAdmin}
+	if handover.rulesReassigned > 0 {
+		details["rules_reassigned"] = handover.rulesReassigned
+	}
+	if handover.cleanupsReassigned > 0 {
+		details["cleanups_reassigned"] = handover.cleanupsReassigned
+	}
 	return recordAudit(ctx, tx, auditEntry{
-		Kind: auditBoardTransferred, TargetType: auditTargetBoard, TargetID: boardID,
-		Details: map[string]any{"from": from, "to": to, "as_admin": asAdmin},
+		Kind: auditBoardTransferred, TargetType: auditTargetBoard, TargetID: boardID, Details: details,
 	})
 }
 
@@ -169,30 +181,38 @@ func requireActiveTransferTarget(ctx context.Context, tx pgx.Tx, target boardOwn
 	return err
 }
 
-// transferBoardOwnership makes target the owner and returns the previous one. The previous
-// owner stays as an editor, so that a transfer does not lock out the person who made the board;
-// the new owner needs no member row of their own. Call it under the locks of transferPlan, which
-// was made for expected: if the owner is not the one the locks were planned
-// for, the plan is stale (inTxReplanned plans again).
-func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, target, expected boardOwner) (boardOwner, error) {
+// transferBoardOwnership makes target the owner and returns the previous one and what happened to
+// the board's automation. The previous owner stays as an editor, so that a transfer does not lock
+// out the person who made the board; the new owner needs no member row of their own. Call it under
+// the locks of transferPlan, which was made for expected: if the owner is not the one the locks
+// were planned for, the plan is stale (inTxReplanned plans again).
+func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, target, expected boardOwner) (boardOwner, automationHandover, error) {
 	var from boardOwner
+	var handover automationHandover
 	err := tx.QueryRow(ctx, `SELECT owner_user_id, owner_team_id FROM boards WHERE id = $1`, boardID).Scan(&from.UserID, &from.TeamID)
 	if err != nil {
-		return from, err
+		return from, handover, err
 	}
 	if !from.equals(expected) {
-		return from, errPlanStale
+		return from, handover, errPlanStale
 	}
 	if from.equals(target) {
-		return from, nil
+		return from, handover, nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE boards SET owner_user_id = $2, owner_team_id = $3 WHERE id = $1`, boardID, target.UserID, target.TeamID)
 	if err != nil {
-		return from, err
+		return from, handover, err
 	}
 	// The board's photo must stay usable: it moves into the new owner's library.
 	if err := movePhotoToOwner(ctx, tx, boardID, target); err != nil {
-		return from, err
+		return from, handover, err
+	}
+	// The rules of a team board have authors with no rights on the person's board it becomes: they
+	// are the new owner's from now on, who has them. The new owner is locked FOR SHARE by transferPlan.
+	if from.TeamID != nil && target.UserID != nil {
+		if handover, err = reassignAutomation(ctx, tx, boardID, *target.UserID); err != nil {
+			return from, handover, err
+		}
 	}
 	if target.UserID != nil {
 		_, err = tx.Exec(ctx, `DELETE FROM board_members WHERE board_id = $1 AND user_id = $2`, boardID, target.UserID)
@@ -200,7 +220,7 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 		_, err = tx.Exec(ctx, `DELETE FROM board_member_teams WHERE board_id = $1 AND team_id = $2`, boardID, target.TeamID)
 	}
 	if err != nil {
-		return from, err
+		return from, handover, err
 	}
 	if from.UserID != nil {
 		err = addBoardEditor(ctx, tx, boardID, *from.UserID)
@@ -209,7 +229,24 @@ func transferBoardOwnership(ctx context.Context, tx pgx.Tx, boardID string, targ
 			`INSERT INTO board_member_teams (board_id, team_id, role) VALUES ($1, $2, 'editor')
 			 ON CONFLICT (board_id, team_id) DO UPDATE SET role = 'editor'`, boardID, from.TeamID)
 	}
-	return from, err
+	return from, handover, err
+}
+
+// reassignAutomation makes the person the last saver of the rules and clean-ups of the board, the
+// ones they are not the last saver of yet, and counts them; created_by is history and stays.
+func reassignAutomation(ctx context.Context, tx pgx.Tx, boardID, userID string) (automationHandover, error) {
+	var handover automationHandover
+	rules, err := tx.Exec(ctx,
+		`UPDATE list_automations a SET updated_by = $2 FROM lists l
+		 WHERE l.id = a.list_id AND l.board_id = $1 AND a.updated_by <> $2`, boardID, userID)
+	if err != nil {
+		return handover, err
+	}
+	cleanups, err := tx.Exec(ctx,
+		`UPDATE list_cleanups k SET updated_by = $2 FROM lists l
+		 WHERE l.id = k.list_id AND l.board_id = $1 AND k.updated_by <> $2`, boardID, userID)
+	handover.rulesReassigned, handover.cleanupsReassigned = int(rules.RowsAffected()), int(cleanups.RowsAffected())
+	return handover, err
 }
 
 // notifyBoardAccessChanged tells everybody who has the board open, and the chat streams, that
