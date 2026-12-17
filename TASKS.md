@@ -3,18 +3,17 @@
 Open queue, in order. New tasks go at the end unless the user says otherwise. Finished tasks
 move to [docs/tasks-done.md](docs/tasks-done.md).
 
-0.6.0 and 0.7.0 are released (2026-12-17). The queue is empty; next ideas are under Later.
+0.6.0, 0.7.0 and 0.8.0 are released (2026-12-17). Open, in the board's ToDo order:
+
+1. **Sync with GitHub Projects** (LT-61; user idea 2026-12-16, issues first by the user 2026-12-17):
+   cards mirror as issues in one repo, added to a GitHub Project (v2), push only. Plan: "GitHub
+   Projects sync (planned)" in docs/design.md. Step 0 is a spike against GitHub with the user's
+   token and a scratch repo and project (a user task on the board); building waits for it.
+2. **Personal inbox** (LT-23): a private place for quick ideas and links as cards, moved onto a
+   board later. Questions with defaults on the card; plan after the answers or defaults.
+
+Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
 ## Later
 
-- **Linked Trello boards** (user idea, 2026-12-15): mirror Trello boards one way, later two-way
-  sync; see "Linked Trello boards" in docs/design.md. Conflicts: user-chosen merge behaviour,
-  default an error naming the conflicting Trello change. After the Trello account import.
-- **Sync with GitHub Projects** (user idea, 2026-12-16): one board, one GitHub Project (v2).
-  First step: GitHub is a read-only mirror of the Lanes board, set up by the board owner with
-  their own token; Lanes pushes cards (draft items or issues), lists as the Status field,
-  labels, due dates and descriptions over the GraphQL API, outbound only; members and comments
-  stay internal; mirroring a non-public board asks for confirmation. Later: issues and comments
-  back from GitHub. Same sync engine as linked Trello boards.
-- **Personal inbox** (first feature list, 2026-12-14): a private place for quick ideas, mails
-  or links as cards, moved onto a board later. Not planned; ask the user whether and how first.
+Nothing parked; new ideas go on the board (ToDo or Backlog).
