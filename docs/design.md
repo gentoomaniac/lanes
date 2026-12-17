@@ -241,7 +241,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `/api/chat/...` | chat channels, messages, threads and read markers, see Chat |
 | `GET /api/admin/link-previews/cache` | instance admins: `{entries, image_files, size_bytes}` of the link preview cache |
 | `POST /api/admin/link-previews/cache/cleanup` | `{action: unused\|images\|all}` (instance admins, password confirmed, audited as `link_previews.cleaned`): one batch of at most 500 entries, answers `{handled, is_done}`; the client repeats it until `is_done` and then reads the cache numbers again; see "Link previews" |
-| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, default_color_theme, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
+| `GET/PATCH /api/admin/settings` | instance admins only: server settings `{registration_mode, max_upload_mb, storage_limit_mb, link_previews_enabled, link_preview_cache_mb, link_preview_image_max_kb, automation_actions_per_rule, default_color_theme, smtp_*, public_url, mail_enabled, oidc_*}` (the OIDC fields are described in "Login with OIDC") plus the read-only `version` and `commit` of the build, see "Registration modes" and "Email"; the version is shown to instance admins only and `/api/healthz` does not carry it, because the exact version helps attackers |
 | `GET/POST /api/admin/users` | instance admins only: list users (with `deactivated`, `last_login_at`, `last_active_at`, `is_bot`, the `bot_owner`'s name, `storage_used_bytes` and the own `storage_limit_mb`) / create `{name, email, password}`; the user must change the password on first login |
 | `DELETE /api/admin/users/{id}/avatar` | instance admins only: removes the user's avatar (abuse) → user |
 | `PATCH /api/admin/users/{id}` | instance admins only: `{is_admin, deactivated, password, storage_limit_mb}` (a bot takes only `deactivated` and `storage_limit_mb`: 400 for the others; `storage_limit_mb` is a number of MiB, 0 for unlimited, `null` for the server setting); a `password` resets it (user must change it) and ends the user's sessions and API tokens, like deactivating; the last active admin cannot be demoted or deactivated (409) |
@@ -3407,10 +3407,10 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
   `runListAutomation`: the arrival of a card by an automation (its move, its copy) triggers nothing. So there
   is no loop of two lists that send cards to each other, and no chain whose length anybody has to bound. A
   user who wants "A, then B's actions" puts B's actions in A's rule. The dialog says so.
-- **Work per trigger is bounded.** At most `AutomationActionsPerList` (in `budgets.Counts`,
-  `pkg/budgets/budgets.go`, default 10, a field so tests can shrink it; 400 at save) actions per rule, and
-  one rule per list, so a trigger runs at most 10 small statements plus a few activity rows and at most
-  three kinds of event. Stored rows: at most `ListsPerBoard` (1,000) lists times 10 actions per board.
+- **Work per trigger is bounded.** At most `automation_actions_per_rule` (a server setting, default 10, 1 to
+  50; 400 at save; see "Follow-ups", B) actions per rule, and
+  one rule per list, so a trigger runs at most 10 small statements by default plus a few activity rows and at most
+  three kinds of event. Stored rows: at most `ListsPerBoard` (1,000) lists times the actions per rule per board.
 - **Copies are limited like template copies.** "Templates" (Copy limits) says why: counts alone would let a
   100 byte request make many cards, so a user may make 200 cards an hour from templates
   (`limits.CardCopiesPerUserPerHour`, `429`). An automation copy is a card made by one request too, so the
@@ -3442,8 +3442,9 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
   entry says whose rights ran; `recordActivity` never notifies the actor, so a setter who watches the card
   is not told about their own rule; the actor is not `NULL`, because the recipient filter `r.user_id <>
   a.user_id` is never true for a null actor, so nobody would be notified) and data:
-  `{list_id, steps: [{kind, list_id?, label_id?, user_id?, card_id?, days?, marker?, skipped?}]}` with ids
-  only, like `card_moved`; the client names them from the board it has. At most 10 steps. It is recorded
+  `{list_id, steps: [{kind, list_id?, placement?, label_id?, user_id?, card_id?, days?, marker?, skipped?}]}` with ids
+  only, like `card_moved`; the client names them from the board it has. At most as many steps as the rule has
+  actions (10 by default, see "Follow-ups", B). It is recorded
   when the rule ran (also when every step was skipped, so the reason is visible), not when the setter's
   rights were gone (see 3).
 - **One rule for what notifies whom:** a step that has an activity kind of its own and is news to
@@ -3664,7 +3665,7 @@ default of its row, so a fresh database needs no seed):
 
 | Key | Default | Range | Replaces |
 |-----|---------|-------|----------|
-| `automation_actions_per_rule` | 10 | 1 to 50 | `budgets.Counts.AutomationActionsPerList` (removed; no test sets it) |
+| `automation_actions_per_rule` (built) | 10 | 1 to 50 | `budgets.Counts.AutomationActionsPerList` (removed; no test set it) |
 | `automation_rules_per_list` | 1 | 1 to 10 | new |
 
 Each is a field of `serverSettings` and `settingsPatch` (`pkg/api/settings.go`), a row of `settingDefs`
@@ -3887,7 +3888,7 @@ Atomic; each passes `make check` and carries its docs. The newest migration is `
 
 1. **Placement (built)** (`00049_automation_placement.sql`): schema, API, run, `firstPosition`, the dialog's select,
    the activity text, tests; "How it works" 4 and 8, decision 2.
-2. **Actions per rule as a server setting**: the key in `serverSettings`, `settingsPatch`, `settingDefs`,
+2. **Actions per rule as a server setting (built)**: the key in `serverSettings`, `settingsPatch`, `settingDefs`,
    `scalarSettings`, the General tab; `budgets.Counts.AutomationActionsPerList` removed and
    `checkedAutomationActions` takes the limit read from the setting; snapshot, tests,
    `docs/configuration.md`, "Content limits". The default 10 changes nothing visible.
@@ -4850,7 +4851,8 @@ counted by `Server.clientIP`, see "Client address" below.
 ## Content limits
 
 Added 2026-12-16 (security audit: stored content could amplify one board read into an out-of-memory
-kill). The values live in pkg/budgets; they are not settings. A request over a limit gets `400`.
+kill). The values live in pkg/budgets; they are not settings (but for the actions of a list automation, see
+"List automation", Follow-ups, B). A request over a limit gets `400`.
 
 - **Text lengths**, in characters (not bytes), on every create and PATCH path: titles and names
   (board, list, card, label, checklist, checklist item, team) 512; descriptions (cards, teams) and
@@ -4864,7 +4866,7 @@ kill). The values live in pkg/budgets; they are not settings. A request over a l
   one; archived cards are only read in pages), 1,000 lists and 1,000 labels per board, 50 labels
   and 100 members on a card, 50 checklists, 1,000 checklist items (all checklists together) and
   100 attachments per card (the files listed on the card; unsent drafts and the files of comments
-  are not counted, drafts are limited to 20 per uploader and card), 10 actions (`AutomationActionsPerList`) of
+  are not counted, drafts are limited to 20 per uploader and card), the actions of a rule (the server setting `automation_actions_per_rule`, default 10), of
   which 3 may be copies (`AutomationCopiesPerList`) in the automation of a list (`400` when saving it). With these and the text limits the worst board view is about 45 MB
   of JSON (plus 4.5 MB of card reactions: 20 name-less groups of about 45 bytes on each of the 5,000 cards) (Go escapes `<`, `>` and `&` as six bytes) and 60-80 MB of heap (5,000 cards with maximal titles and id lists); the other
   collections it reads (members, labels, lists) are bounded by the counts or by the number of

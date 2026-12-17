@@ -29,6 +29,7 @@ func TestSettingsResponsesAndAuditEntriesStayAsRecorded(t *testing.T) {
 		"storage_limit_mb":     {"storage_limit_mb": -1},
 		"link_preview_cache":   {"link_preview_cache_mb": 2000000},
 		"link_preview_image":   {"link_preview_image_max_kb": 15},
+		"automation_actions":   {"automation_actions_per_rule": 51},
 		"audit_retention_days": {"audit_retention_days": 100000},
 		"default_color_theme":  {"default_color_theme": "no-such-theme"},
 		"trello_api_key":       {"trello_api_key": "a\"b"},
@@ -50,8 +51,8 @@ func TestSettingsResponsesAndAuditEntriesStayAsRecorded(t *testing.T) {
 	snapshot["patched"] = admin.expect(http.StatusOK, "PATCH", path, obj{
 		"registration_mode": "open", "max_upload_mb": 7, "storage_limit_mb": 50, "trello_api_key": "  stored-key ",
 		"link_previews_enabled": false, "link_preview_cache_mb": 64, "link_preview_image_max_kb": 256, "default_color_theme": "",
-		"audit_retention_days": 30,
-		"smtp_host":            " mail.example.com ", "smtp_port": 2525, "smtp_username": "mailer", "smtp_password": "smtp-secret-value",
+		"audit_retention_days": 30, "automation_actions_per_rule": 12,
+		"smtp_host": " mail.example.com ", "smtp_port": 2525, "smtp_username": "mailer", "smtp_password": "smtp-secret-value",
 		"smtp_from_address": "lanes@example.com", "smtp_from_name": "Lanes", "smtp_tls": "tls", "public_url": "https://lanes.example.com/",
 		"oidc_issuer": "https://id.example.com/", "oidc_client_id": "lanes", "oidc_client_secret": "oidc-secret-value",
 		"oidc_name": "Our SSO", "oidc_scopes": "openid email",

@@ -32,6 +32,10 @@ const (
 
 	// maxAutomationDays is how far ahead "N days from now" may reach.
 	maxAutomationDays = 365
+
+	// The setting automation_actions_per_rule: its default and its largest value.
+	defaultAutomationActionsPerRule = 10
+	maxAutomationActionsPerRule     = 50
 )
 
 // Where a move or copy puts the card in the target list.
@@ -85,7 +89,7 @@ type listAutomation struct {
 }
 
 type putListAutomationRequest struct {
-	Actions []automationAction `json:"actions" doc:"The rule's actions in the order they run: at least one, at most 10, at most one move and 3 copies."`
+	Actions []automationAction `json:"actions" doc:"The rule's actions in the order they run: at least one, at most the server setting automation_actions_per_rule (10 by default), at most one move and 3 copies."`
 }
 
 func (s *Server) registerListAutomationRoutes() {
@@ -210,7 +214,11 @@ func (s *Server) putListAutomation(w http.ResponseWriter, r *http.Request, me *u
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	actions, err := s.checkedAutomationActions(body.Actions)
+	actionsPerRule, err := readSetting[int](r.Context(), s, s.db, settingAutomationActionsPerRule)
+	if err != nil {
+		return err
+	}
+	actions, err := s.checkedAutomationActions(body.Actions, actionsPerRule)
 	if err != nil {
 		return err
 	}
@@ -290,17 +298,18 @@ func (s *Server) deleteListAutomation(w http.ResponseWriter, r *http.Request, me
 	return nil
 }
 
-// checkedAutomationActions validates what needs no database: the number of actions, the field
-// each kind takes and its value; a move or copy without placement goes to the bottom. Ids are
-// returned in the database's spelling, markers in their canonical form. What the board decides
-// (does the label belong to it, is the person a member) is checked under its lock, in
+// checkedAutomationActions validates what needs no database: the number of actions (at most
+// actionsPerRule, a server setting that only counts when a rule is saved), the field each kind
+// takes and its value; a move or copy without placement goes to the bottom. Ids are returned in
+// the database's spelling, markers in their canonical form. What the board decides (does the
+// label belong to it, is the person a member) is checked under its lock, in
 // requireAutomationTarget.
-func (s *Server) checkedAutomationActions(actions []automationAction) ([]automationAction, error) {
+func (s *Server) checkedAutomationActions(actions []automationAction, actionsPerRule int) ([]automationAction, error) {
 	if len(actions) == 0 {
 		return nil, badRequest("actions must not be empty; delete the automation to remove it")
 	}
-	if len(actions) > s.budgets.AutomationActionsPerList {
-		return nil, badRequest(fmt.Sprintf("at most %d actions are allowed here", s.budgets.AutomationActionsPerList))
+	if len(actions) > actionsPerRule {
+		return nil, badRequest(fmt.Sprintf("at most %d actions are allowed here", actionsPerRule))
 	}
 	checked := slices.Clone(actions)
 	var moves, copies int

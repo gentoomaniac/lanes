@@ -30,10 +30,10 @@ type Counts struct {
 	ChecklistItemsPerCard int
 	AttachmentsPerCard    int
 
-	// AutomationActionsPerList bounds the actions of a list's automation, and
-	// AutomationCopiesPerList the copy actions among them: one arrival makes at most that many
-	// cards. See "List automation" in docs/design.md.
-	AutomationActionsPerList, AutomationCopiesPerList int
+	// AutomationCopiesPerList bounds the copy actions of a list's automation: one arrival makes
+	// at most that many cards. The number of actions is a server setting. See "List automation"
+	// in docs/design.md.
+	AutomationCopiesPerList int
 
 	// TemplateRows and TemplateTextBytes bound what one copy of a template board writes: the open
 	// cards, their checklists, checklist items and label links (rows), and the bytes of their
@@ -55,9 +55,8 @@ func Default() Counts {
 		ChecklistItemsPerCard: 1_000,
 		AttachmentsPerCard:    100,
 
-		AutomationActionsPerList: 10,
-		AutomationCopiesPerList:  3,
-		TemplateRows:             25_000,
-		TemplateTextBytes:        16 << 20,
+		AutomationCopiesPerList: 3,
+		TemplateRows:            25_000,
+		TemplateTextBytes:       16 << 20,
 	}
 }
