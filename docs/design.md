@@ -123,6 +123,9 @@ invites(id, token_hash unique, team_id NULL, created_by, created_at, expires_at,
 external_identities(provider, issuer, subject, user_id, email, created_at, last_login_at)  -- pk (provider, issuer,
         subject), unique (user_id, provider, issuer); see "Login with OIDC"
 oidc_logins(cookie_hash pk, provider, purpose, user_id, session_id NULL, state, nonce, verifier, next_path, invite_hash, expires_at)
+session_oidc(session_id pk -> sessions.id cascade, issuer, subject, sid NULL, id_token_iat, id_token NULL, id_token_epoch NULL)
+session_oidc_epoch(is_only_row pk, epoch, is_rp_logout_on)  -- one row, see "Single logout and group claims"
+        -- the OIDC login of a session, only while oidc_rp_logout is on; see "Single logout and group claims"
 ```
 
 For notifications (see "Notifications"): `watches(user_id, object_kind: card|list|board,
@@ -176,7 +179,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 |---------------|--------------|
 | `POST /api/auth/register` | `{email, name, password, invite_token?}` → user, sets cookie |
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
-| `POST /api/auth/logout` | clears session |
+| `POST /api/auth/logout` | clears session; `204`, or `200 {end_session_url}` when the session came from the OIDC provider and `oidc_rp_logout` is on (see "Single logout and group claims") |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
 | `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}`, `GET`/`POST /api/me/files/cleanup` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
 | `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota", and `inbox_count`, the open cards of the personal inbox, see "Personal inbox"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
@@ -1560,7 +1563,8 @@ matching), oidc_identities.go (identities API), oidc_settings.go (settings); the
   (default `openid email profile`, must include `openid`), as the `oidc_*` fields of
   `GET/PATCH /api/admin/settings` (own "Single sign-on" tab) or the environment variables
   `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME`, `OIDC_SCOPES`
-  ([configuration.md](configuration.md)). Per field, a value from the environment wins over a
+  ([configuration.md](configuration.md)); the sign-out at the provider adds `oidc_rp_logout` and
+  `OIDC_RP_LOGOUT` (see "Single logout and group claims"). Per field, a value from the environment wins over a
   stored one (user decision), unlike the SMTP settings: the settings answer names the fixed
   fields in `oidc_env_fields`, the page disables them and a PATCH of one is a 400. The secret is
   write-only like the SMTP password: it is never returned, the answer has `oidc_client_secret_set`.
@@ -1704,9 +1708,14 @@ matching), oidc_identities.go (identities API), oidc_settings.go (settings); the
   allowlisted OAuth error code (RFC 6749). Never the error text (`oauth2.RetrieveError` holds the
   provider's response body), the body or `error_description`: they can echo codes and tokens.
   Our own refusals (`claimsRefusal`) are logged by their text.
-- **Not built yet:** single logout and group claims, planned in the next section.
+- **Single logout: RP-initiated part built** (next section, "Single logout"); the back-channel
+  part and group claims are still planned there.
 
-### Single logout and group claims (planned)
+### Single logout and group claims (partly built)
+
+**Build status:** commits 1 to 3 of "Commit plan" are built (test support, discovery guard,
+RP-initiated logout); everything else below is still planned. Deviations of the build from the
+plan are marked "(built: ...)" where they apply.
 
 Asked by the user on 2026-12-17 (card LT-113, from the "not built" list above). Both are login
 paths, so this plan gets an Opus review and the build a GPT 6.1 Sol review on top of the Sonnet
@@ -1782,8 +1791,10 @@ number of tokens per logout. The user is asked which provider they use (board ca
   can be made over any `oidc.KeySet` (`oidc.NewVerifier`).
 - The test fake (`fakeIdP` in `oidc_test.go`) serves discovery, JWKS and a token endpoint that
   signs ID tokens; `loginOptions.claims` overrides or removes claims, `signToken` signs any
-  claims with any key. It has no `end_session_endpoint`, no logout tokens and no groups yet, but
-  all of that is discovery fields and claims, so it extends cheaply.
+  claims with any key. It had no `end_session_endpoint`, no logout tokens and no groups, but
+  all of that is discovery fields and claims, so it extended cheaply (built: `endSessionEndpoint`,
+  `backchannelLogoutSupported`, `jwksFetches` and `logoutToken` on `fakeIdP`; groups need no
+  helper, a test passes them as a claim).
 
 #### 1. Single logout
 
@@ -1797,8 +1808,14 @@ session_oidc(session_id uuid pk references sessions(id) on delete cascade,
 index (issuer, sid) where sid is not null; index (issuer, subject)
 ```
 
-The row is written in the login transaction right after `createSession`, so a session and its SSO
-facts exist together or not at all, and **only while a feature that needs it is on**: `id_token`
+(Built: migration 00061 has the table without `groups` and without the two indexes, with
+`id_token_epoch` (the epoch the token was stored in, see "Turning off, and the epoch") and the
+one-row table `session_oidc_epoch`; the back-channel migration adds the indexes and the group
+migration the column, each with the commit that reads them.)
+
+The row is written in the login transaction, so a session and its SSO
+facts exist together or not at all (built: after `requireSettingsInForce`, the last lock of the
+callback, not right after `createSession`; see "Turning off" below for why this order matters), and **only while a feature that needs it is on**: `id_token`
 only while `oidc_rp_logout` is on, `groups` only while `oidc_groups_claim` is set, and the row
 itself only while one of `oidc_rp_logout`, `oidc_backchannel_logout` or `oidc_groups_claim` is on.
 An upgrade with everything off stores nothing new. A feature that is switched on later applies to
@@ -1812,26 +1829,34 @@ changed issuer setting never matches or redirects old sessions to the new provid
 A **re-authentication** (`reauth`) of that session updates `sid`, `id_token` (while
 `oidc_rp_logout` is on) and `id_token_iat` of its row when the new ID token has the same issuer
 and subject: the provider may have started a new session of its own (a new `sid`), and a logout
-token for that one must still find this Lanes session. The `link` purpose changes nothing.
+token for that one must still find this Lanes session. The `link` purpose changes nothing. (Built
+as `refreshSessionOIDC` in `oidc_sessions.go`, after `requireSettingsInForce` too; a session
+without a row stays without one.)
 
 **The ID token** is kept in `session_oidc.id_token` only to be sent back as `id_token_hint` at
 logout. Plain text, like the client secret: nothing in Lanes is encrypted at rest today, and a
 key store for one signed, audience-bound token that has long expired is not worth it (a leaked
 database already shows emails and session hashes). A token over 8 KiB is not kept (the logout
 then goes without a hint, with `client_id`). It lives as long as the session (at most 30 days)
-and is never logged, returned by an API or put in an audit row. If encryption at rest is wanted
+and is never logged or put in an audit row, and no API returns it except that the logout answer
+carries it once, inside `end_session_url` as `id_token_hint`, to the browser of the session that
+logs out (the request log keeps only route, status and duration). If encryption at rest is wanted
 later it is one AEAD helper with a server key (`mailLinkKey` is the pattern) and one column.
 
-**RP-initiated logout** (OpenID RP-Initiated Logout 1.0), setting `oidc_rp_logout` (bool,
-default off, env `OIDC_RP_LOGOUT`):
+**RP-initiated logout (built)** (OpenID RP-Initiated Logout 1.0), setting `oidc_rp_logout` (bool,
+default off, env `OIDC_RP_LOGOUT`, `true` or `false`; stored as the text `"true"` or `"false"`
+because the provider fields are text, so the audit log shows it as a string). The settings answer
+also has the read-only `oidc_post_logout_url` (`PUBLIC_URL/login`, empty without a public URL):
 
 - `POST /api/auth/logout` reads the session's `session_oidc` row inside `endSession`'s
   transaction (database work only) before it deletes the session. **No discovery or other
   network work happens inside that transaction.** After the commit, when the row exists, the
   setting is on and the stored issuer is the configured one, the server looks up the discovered
   `end_session_endpoint` in the discovery **cache only** (never a fetch: a logout must not wait
-  for the provider; the cache is filled by every login start and the settings page, so it is cold
-  only after a restart, when the logout is plain, a stated limit). With an endpoint the answer is
+  for the provider; the cache is filled by every login start and callback, so it is cold only
+  after a restart, when the logout is plain, a stated limit; built: `oidcDiscovery.cached` takes an
+  entry of any age and never waits for a fetch in progress, as a one hour old endpoint beats a
+  plain logout, and the settings page reads no discovery before the back-channel hints). With an endpoint the answer is
   `200 {"end_session_url": "..."}` instead of 204; in every other case it stays 204, so API
   clients and old pages are unaffected. The Lanes session is deleted and the cookie cleared
   either way: the local logout never depends on the provider.
@@ -1841,8 +1866,57 @@ default off, env `OIDC_RP_LOGOUT`):
   provider checks it against the list registered for the client, which the settings page tells
   the admin to fill in (the exact address, with a copy button). No `state` is sent: the login
   page has nothing to correlate.
+- **Turning off, and the epoch** (built). Erasing the tokens of a switched off setting cannot wait
+  for rows: a login that deletes expired sessions keeps the cascaded `session_oidc` rows locked
+  until it commits, after it took the provider lock that the settings change holds, so waiting
+  for them is a deadlock. So the erasure skips locked rows (`FOR UPDATE SKIP LOCKED`), and a
+  skipped row could survive (the login rolls back, or a re-authentication commits a token). What
+  makes this correct is an **epoch**: the one-row table `session_oidc_epoch` holds a counter and
+  the effective value it was last made for; every change of the effective value of
+  `oidc_rp_logout` adds one (a settings PATCH in either direction, and the start of a server,
+  `reconcileRPLogout`, when the environment switched the value; both under the exclusive provider
+  lock, so they are ordered against the logins, which hold it shared). A token is stored with the
+  epoch current at that time (`id_token_epoch`, read in the same statement), and the logout uses
+  a stored token only when the setting is on **and** the row's epoch is the current one. The
+  logout reads the token and its epoch inside its own transaction, and decides again after that
+  has committed (`endSessionURL`): a short transaction under the shared provider lock reads the
+  setting and the epoch (database only, no network), so a switch off and on in between leaves the
+  token out of the address. An old token is therefore never used, whatever was skipped or
+  rolled back.
+  The erasure (`eraseStaleIDTokens`) is one statement that reads the epoch itself and deletes the
+  tokens of an older epoch, and all of them while the value is off. It runs in the PATCH and at
+  server start (both already hold the provider lock exclusively), and every 10 minutes as a worker
+  (`sweepStaleIDTokens`), which erases whatever an earlier run skipped and takes the **shared**
+  provider lock first, so that no switch (no new epoch) runs while its statement does and it
+  cannot erase a token that a login stored under the new epoch.
+- **A start bumps the epoch** (built): every successful `reconcileRPLogout` adds one to the epoch
+  whatever the recorded value says, in the same transaction. A start cannot prove that no "off"
+  happened since the last one (a start that failed to reconcile and stopped again may have been
+  it), so a token stored before a restart is never used after it. The cost: a session from
+  before a restart logs out without `id_token_hint`, and the provider may ask the person to
+  confirm.
+- **A start whose reconcile failed** (built): the recorded state may still say "on" with
+  current-epoch tokens for a value the environment turned off, and a later start with "on" would
+  not bump the epoch. Failing the start would need `New` to return an error through every caller,
+  so the simpler correct way is a process flag: until `reconcileRPLogout` has succeeded
+  (`isRPLogoutReconciled`) the server **stores no token, refreshes none and uses none** (the logout
+  is plain), and the sweep worker repeats the reconcile every 30 seconds until it works. A start
+  where the database is down fails elsewhere anyway; this covers a transient error of that one
+  transaction. Several instances need the same `OIDC_RP_LOGOUT` in their environment; one
+  that differs makes the others bump the epoch at each start, which only makes stored tokens
+  unusable (the logout is then plain) and never stores one that works longer than the value
+  allows. No transaction **waits** for a `session_oidc` row while holding the provider lock
+  exclusively: the erasures skip locked rows. A login or re-authentication that holds the provider
+  lock shared can wait for a row that a sweep (also shared) has locked, which is no cycle, as the
+  sweep waits for nothing and ends. The callback and the re-authentication write their rows only
+  **after** `requireSettingsInForce`.
+- **The logout reads a fresh row** (built): `endSession` locks the user, then the session row
+  `FOR UPDATE`, then reads its `session_oidc` row in a later statement, then deletes the session.
+  A re-authentication holds the session row until it commits, so a logout that races it uses the
+  new `sid` and ID token, not the old ones. The order is the global one (users, then session
+  rows); `tx_plan.go` lists no per-path lock order for sessions, so it needed no entry.
 - `web/src/session.tsx` `logout` takes the URL from the answer and, only when the logout was
-  confirmed (`isEnded`), navigates with `window.location.assign` after the device is cleared. A
+  confirmed (the server answered in time), navigates with `window.location.assign` after the device is cleared. A
   pending logout that finishes later (`finishPendingLogout`, the offline case) ends the session
   without a redirect. The page follows only a string that starts with `http://` or `https://`.
 - The ID token is visible in the address of that one navigation (as the specification has it) and
@@ -2346,11 +2420,11 @@ transaction that creates it. Bots never log in and are never touched.
 Each commit builds, passes `make check` alone, carries its docs and reverts alone. A setting comes
 with the commit that uses it.
 
-1. Test support: the fake provider's discovery fields, a counting JWKS endpoint, `logoutToken`,
+1. (Built.) Test support: the fake provider's discovery fields, a counting JWKS endpoint, `logoutToken`,
    `sid` and `groups` in claims (no production code).
-2. Discovery hardening: a lock per issuer and a 30 second cache of failures in `oidcDiscovery`
+2. (Built.) Discovery hardening: a lock per issuer and a 30 second cache of failures in `oidcDiscovery`
    (useful on its own for the login, and what the back-channel route builds on).
-3. RP-initiated logout: `session_oidc` (migration 00061), `oidc_rp_logout` with its env var and
+3. (Built.) RP-initiated logout: `session_oidc` (migration 00061), `oidc_rp_logout` with its env var and
    page switch, the store at login and the update at re-authentication, the logout answer after
    the commit, the web redirect, docs.
 4. Back-channel logout: `oidc_backchannel_logout` with env var and switch, `oidc_logout_tokens`

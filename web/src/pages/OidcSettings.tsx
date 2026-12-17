@@ -219,6 +219,7 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
   const credentials = useClientCredentials(settings.oidc_client_id);
   const [name, setName] = useState(settings.oidc_name);
   const [scopes, setScopes] = useState(settings.oidc_scopes);
+  const [isRPLogout, setIsRPLogout] = useState(settings.oidc_rp_logout);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const envFields = settings.oidc_env_fields;
@@ -235,6 +236,7 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
         ...credentials.patch("oidc", envFields),
         ...(isFixed("name") ? {} : { oidc_name: name }),
         ...(isFixed("scopes") ? {} : { oidc_scopes: scopes }),
+        ...(isFixed("rp_logout") ? {} : { oidc_rp_logout: isRPLogout }),
       });
       credentials.forgetSecret();
       onSaved(saved);
@@ -289,6 +291,16 @@ function OidcForm({ settings, onSaved }: { settings: ServerSettings; onSaved: (s
           <FixedHint envFields={envFields} field="scopes" />
         </label>
       </div>
+      <label className="row checkbox-label">
+        <input type="checkbox" checked={isRPLogout} disabled={isFixed("rp_logout")} onChange={(e) => setIsRPLogout(e.target.checked)} />
+        Sign out at the provider as well
+      </label>
+      <FixedHint envFields={envFields} field="rp_logout" />
+      <p className="hint">
+        When someone logs out of Lanes after an SSO login, their browser goes on to the provider's sign-out page and comes back to the login page. For that the provider must allow this
+        address as a post-logout redirect URI: <RedirectAddress url={settings.oidc_post_logout_url} /> The switch applies to logins made after it was turned on; older sessions log out
+        of Lanes only. Lanes keeps the ID token of such a login until the session ends, to tell the provider whom to sign out; switching this off deletes the stored tokens.
+      </p>
       <div className="row">
         <button className="button primary">Save</button>
       </div>

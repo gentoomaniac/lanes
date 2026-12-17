@@ -3,6 +3,7 @@ import { api, errorMessage, setUnauthorizedHandler } from "./api";
 import { ApiError } from "./httpResult";
 import { dropSavedBoardsWithoutAccess, syncWorker } from "./offlineSaving";
 import { leavePushForLogout } from "./push/pushStore";
+import { providerLogoutUrl, type LogoutAnswer } from "./providerLogout";
 import { useOnline } from "./online";
 import { retryDelayMs } from "./retryDelay";
 import { isLogoutPending, LOGGING_OUT_ERROR, onLogoutPendingChange, setLogoutPending } from "./pendingLogout";
@@ -194,9 +195,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const isStored = await setLogoutPending(true);
     await syncWorker(null);
     changeUser(null);
-    const isEnded = await Promise.race([api.post("/auth/logout").then(() => true), new Promise<boolean>((resolve) => setTimeout(resolve, LOGOUT_TIMEOUT_MS, false))]).catch(() => false);
-    if (isEnded) await setLogoutPending(false);
+    const ended = await Promise.race([
+      api.post<LogoutAnswer | undefined>("/auth/logout").then((answer) => ({ answer })),
+      new Promise<null>((resolve) => setTimeout(resolve, LOGOUT_TIMEOUT_MS, null)),
+    ]).catch(() => null);
+    if (ended) await setLogoutPending(false);
     else if (!isStored) setLogoutNotice(LOGOUT_NOTICE);
+    // Only a logout the server confirmed signs out at the provider; a pending one (finishPendingLogout) does not.
+    const providerUrl = providerLogoutUrl(ended?.answer);
+    if (providerUrl) window.location.assign(providerUrl);
   }, [changeUser]);
 
   // The server ended the session and cleared the cookie, so there is nothing left to finish

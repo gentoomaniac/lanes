@@ -188,14 +188,15 @@ type oidcEnv struct {
 	provider string
 }
 
-func newOIDCEnv(t *testing.T) *oidcEnv {
+// newOIDCEnv starts a server for a fake provider; options change how it is set up.
+func newOIDCEnv(t *testing.T, options ...envOption) *oidcEnv {
 	t.Helper()
 	idp := newFakeIdP(t)
-	e := newEnv(t, withConfig(config.Config{
+	cfg := config.Config{
 		RegistrationMode: config.RegistrationOpen, PublicURL: "http://lanes.test", OIDCIssuer: idp.server.URL, OIDCClientID: fakeClientID,
 		OIDCClientSecret: fakeClientSecret, OIDCName: "Test ID", MetricsToken: "s3cret",
-	}))
-	return &oidcEnv{env: e, idp: idp}
+	}
+	return &oidcEnv{env: newEnv(t, append([]envOption{withConfig(cfg)}, options...)...), idp: idp}
 }
 
 // loginOptions say what the test changes about a login.

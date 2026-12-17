@@ -57,7 +57,7 @@ func TestSettingsResponsesAndAuditEntriesStayAsRecorded(t *testing.T) {
 		"smtp_host": " mail.example.com ", "smtp_port": 2525, "smtp_username": "mailer", "smtp_password": "smtp-secret-value",
 		"smtp_from_address": "lanes@example.com", "smtp_from_name": "Lanes", "smtp_reply_to": "admin@example.com", "smtp_tls": "tls", "public_url": "https://lanes.example.com/",
 		"oidc_issuer": "https://id.example.com/", "oidc_client_id": "lanes", "oidc_client_secret": "oidc-secret-value",
-		"oidc_name": "Our SSO", "oidc_scopes": "openid email",
+		"oidc_name": "Our SSO", "oidc_scopes": "openid email", "oidc_rp_logout": true,
 		"google_client_id": "google-id", "google_client_secret": "google-secret-value",
 		"github_client_id": "github-id", "github_client_secret": "github-secret-value",
 	})

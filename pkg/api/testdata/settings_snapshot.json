@@ -25,7 +25,9 @@
     "oidc_env_fields": [],
     "oidc_issuer": "https://id.example.com/",
     "oidc_name": "Our SSO",
+    "oidc_post_logout_url": "https://lanes.example.com/login",
     "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
+    "oidc_rp_logout": true,
     "oidc_scopes": "openid email",
     "public_url": "https://lanes.example.com",
     "push_enabled": true,
@@ -227,6 +229,13 @@
     },
     {
       "details": {
+        "new": "true",
+        "old": null
+      },
+      "target": "oidc_rp_logout"
+    },
+    {
+      "details": {
         "new": "google-id",
         "old": null
       },
@@ -305,7 +314,9 @@
     "oidc_env_fields": [],
     "oidc_issuer": "https://id.example.com/",
     "oidc_name": "Our SSO",
+    "oidc_post_logout_url": "https://lanes.example.com/login",
     "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
+    "oidc_rp_logout": true,
     "oidc_scopes": "openid email",
     "public_url": "https://lanes.example.com",
     "push_enabled": true,
@@ -350,7 +361,9 @@
     "oidc_env_fields": [],
     "oidc_issuer": "",
     "oidc_name": "SSO",
+    "oidc_post_logout_url": "",
     "oidc_redirect_url": "",
+    "oidc_rp_logout": false,
     "oidc_scopes": "openid email profile",
     "public_url": "",
     "push_enabled": false,
@@ -395,7 +408,9 @@
     "oidc_env_fields": [],
     "oidc_issuer": "https://id.example.com/",
     "oidc_name": "Our SSO",
+    "oidc_post_logout_url": "https://lanes.example.com/login",
     "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
+    "oidc_rp_logout": true,
     "oidc_scopes": "openid email",
     "public_url": "https://lanes.example.com",
     "push_enabled": true,
@@ -505,7 +520,9 @@
     "oidc_env_fields": [],
     "oidc_issuer": "https://id.example.com/",
     "oidc_name": "Our SSO",
+    "oidc_post_logout_url": "https://lanes.example.com/login",
     "oidc_redirect_url": "https://lanes.example.com/api/auth/oidc/callback",
+    "oidc_rp_logout": true,
     "oidc_scopes": "openid email",
     "public_url": "https://lanes.example.com",
     "push_enabled": true,

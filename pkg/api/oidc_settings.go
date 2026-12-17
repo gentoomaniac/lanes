@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -13,6 +14,7 @@ const (
 	settingOIDCClientSecret = "oidc_client_secret"
 	settingOIDCName         = "oidc_name"
 	settingOIDCScopes       = "oidc_scopes"
+	settingOIDCRPLogout     = "oidc_rp_logout"
 
 	defaultOIDCName   = "SSO"
 	defaultOIDCScopes = "openid email profile"
@@ -23,6 +25,10 @@ const (
 // told to use; it has to be registered there as it is.
 const oidcCallbackPath = "/api/auth/oidc/callback"
 
+// oidcPostLogoutPath is appended to the public URL to get the one address the provider sends the
+// browser to after signing it out; it has to be registered there as it is.
+const oidcPostLogoutPath = "/login"
+
 // oidcSettings are the OIDC provider settings in force. ClientSecret is write-only: it never
 // appears in JSON.
 type oidcSettings struct {
@@ -31,8 +37,11 @@ type oidcSettings struct {
 	ClientSecret string `json:"-"`
 	Name         string `json:"oidc_name"`
 	Scopes       string `json:"oidc_scopes"`
-	// EnvFields names the fields (issuer, client_id, client_secret, name, scopes) that the
-	// environment fixes; the admin page cannot change them.
+	// RPLogout makes a logout from Lanes end the session at the provider too (see
+	// "Single logout" in docs/design.md).
+	RPLogout bool `json:"oidc_rp_logout"`
+	// EnvFields names the fields (issuer, client_id, client_secret, name, scopes, rp_logout) that
+	// the environment fixes; the admin page cannot change them.
 	EnvFields []string `json:"oidc_env_fields"`
 	// PublicURL is where the redirect address starts; without it single sign-on stays off.
 	PublicURL string `json:"-"`
@@ -55,8 +64,18 @@ func callbackURL(publicURL string) string {
 	return publicURL + oidcCallbackPath
 }
 
+// postLogoutURL is where the provider sends the browser after signing it out; empty without a
+// public URL. It is a constant of the instance, never taken from a request.
+func postLogoutURL(publicURL string) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + oidcPostLogoutPath
+}
+
 func (s *Server) loadOIDCSettings(ctx context.Context, q querier) (oidcSettings, error) {
 	var o oidcSettings
+	var rpLogout string
 	var err error
 	o.EnvFields, err = loadProviderFields(ctx, q, []loadedField{
 		{"issuer", settingOIDCIssuer, &o.Issuer, s.cfg.OIDCIssuer},
@@ -64,10 +83,12 @@ func (s *Server) loadOIDCSettings(ctx context.Context, q querier) (oidcSettings,
 		{"client_secret", settingOIDCClientSecret, &o.ClientSecret, s.cfg.OIDCClientSecret},
 		{"name", settingOIDCName, &o.Name, s.cfg.OIDCName},
 		{"scopes", settingOIDCScopes, &o.Scopes, s.cfg.OIDCScopes},
+		{"rp_logout", settingOIDCRPLogout, &rpLogout, s.cfg.OIDCRPLogout},
 	})
 	if err != nil {
 		return oidcSettings{}, err
 	}
+	o.RPLogout = rpLogout == "true"
 	if o.Name == "" {
 		o.Name = defaultOIDCName
 	}
@@ -86,16 +107,23 @@ type oidcPatch struct {
 	ClientSecret *string `json:"oidc_client_secret"`
 	Name         *string `json:"oidc_name"`
 	Scopes       *string `json:"oidc_scopes"`
+	RPLogout     *bool   `json:"oidc_rp_logout"`
 }
 
 // provider is the patch in the shape every login provider's settings share.
 func (p oidcPatch) provider() providerPatch {
+	// The provider fields are text, the switch is stored as "true" or "false".
+	var rpLogout *string
+	if p.RPLogout != nil {
+		rpLogout = new(strconv.FormatBool(*p.RPLogout))
+	}
 	return providerPatch{providerID: oidcProviderID, label: "OIDC", fields: []patchedField{
 		{"issuer", settingOIDCIssuer, p.Issuer},
 		{"client_id", settingOIDCClientID, p.ClientID},
 		{"client_secret", settingOIDCClientSecret, p.ClientSecret},
 		{"name", settingOIDCName, p.Name},
 		{"scopes", settingOIDCScopes, p.Scopes},
+		{"rp_logout", settingOIDCRPLogout, rpLogout},
 	}}
 }
 

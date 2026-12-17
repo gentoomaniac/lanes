@@ -141,6 +141,9 @@ func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, tx pgx.T
 	if err := s.requireSettingsInForce(r.Context(), tx, provider); err != nil {
 		return err
 	}
+	if err := s.refreshSessionOIDC(r.Context(), tx, provider, claims, sessionID); err != nil {
+		return err
+	}
 	s.setSessionCookie(w, secret, expires)
 	return recordAudit(r.Context(), tx, auditEntry{
 		ActorID: userID, Kind: auditSudo, TargetType: auditTargetUser, TargetID: userID,

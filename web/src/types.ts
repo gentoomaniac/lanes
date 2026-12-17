@@ -639,10 +639,14 @@ export interface ServerSettings {
   oidc_client_secret_set: boolean;
   oidc_name: string;
   oidc_scopes: string;
-  /** Fields (issuer, client_id, client_secret, name, scopes) the environment fixes. */
+  /** Signing out of Lanes signs out at the provider too. */
+  oidc_rp_logout: boolean;
+  /** Fields (issuer, client_id, client_secret, name, scopes, rp_logout) the environment fixes. */
   oidc_env_fields: string[];
   /** The address to register at the provider; empty while Lanes has no public address. */
   oidc_redirect_url: string;
+  /** The address to register at the provider as the one it may send people to after signing them out; empty while Lanes has no public address. */
+  oidc_post_logout_url: string;
   oidc_enabled: boolean;
   google_client_id: string;
   google_client_secret_set: boolean;
