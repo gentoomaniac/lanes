@@ -77,6 +77,13 @@ func TestCardsAreAddedOnTopByDefault(t *testing.T) {
 	if cards := objsOf(t, archived, "cards"); len(cards) != 1 || cards[0]["title"] != "third" || archived["archived_count"] != float64(1) {
 		t.Errorf("archived cards: %v", archived)
 	}
+	// The badge of the top bar counts the open cards, and only of the caller's own inbox.
+	if count := ada.expect(http.StatusOK, "GET", "/api/me", nil)["inbox_count"]; count != float64(3) {
+		t.Errorf("inbox_count %v, want 3", count)
+	}
+	if count := e.register("bob").expect(http.StatusOK, "GET", "/api/me", nil)["inbox_count"]; count != float64(0) {
+		t.Errorf("inbox_count of somebody else %v, want 0", count)
+	}
 }
 
 func TestTheListingCarriesAnExcerptAndACardItsBoardKind(t *testing.T) {

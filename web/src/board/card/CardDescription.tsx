@@ -36,7 +36,8 @@ export function CardDescription({ card, canEdit, uploadFile, onSave }: CardDescr
   const setDraftText: Dispatch<SetStateAction<string>> = (update) =>
     setDraft((current) => (current === null ? null : typeof update === "function" ? update(current) : update));
   const uploads = useFileUploads(setDraftText, uploadFile);
-  const tokens = useCardTokenPicker(setDraftText, card.board_id, editRefs.current);
+  // A bare card number is looked up on a board, which an inbox is not.
+  const tokens = useCardTokenPicker(setDraftText, card.board_kind === "inbox" ? "" : card.board_id, editRefs.current);
 
   if (draft === null) {
     if (!description) {

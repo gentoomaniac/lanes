@@ -15,6 +15,8 @@ type meResponse struct {
 	// StorageUsedBytes is what the user uploaded, StorageLimitMB their quota in MiB (0: none).
 	StorageUsedBytes int64 `json:"storage_used_bytes"`
 	StorageLimitMB   int   `json:"storage_limit_mb"`
+	// InboxCount is how many open cards the user's personal inbox holds, for the badge of its link.
+	InboxCount int `json:"inbox_count"`
 }
 
 func (s *Server) getMe(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -22,7 +24,14 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request, me *user) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, meResponse{user: me, StorageUsedBytes: usedBytes, StorageLimitMB: limitMB})
+	var inboxCount int
+	err = s.db.QueryRow(r.Context(),
+		`SELECT count(*) FROM cards c JOIN boards b ON b.id = c.board_id
+		 WHERE b.kind = 'inbox' AND b.owner_user_id = $1 AND inbox_access_level(b.id, $1) > 0 AND NOT c.archived`, me.ID).Scan(&inboxCount)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, meResponse{user: me, StorageUsedBytes: usedBytes, StorageLimitMB: limitMB, InboxCount: inboxCount})
 	return nil
 }
 

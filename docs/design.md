@@ -177,7 +177,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/logout` | clears session |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
 | `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}`, `GET`/`POST /api/me/files/cleanup` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
-| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
+| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota", and `inbox_count`, the open cards of the personal inbox, see "Personal inbox"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{id}` | bot accounts, see "Bot accounts": list my bots (`?team_id=` the team's, for its owners and admins) / create `{name, team_id?}` / rename or `{disabled}` / delete; login session only |
@@ -5019,7 +5019,7 @@ disconnect cleans the rows.
 Decided by the user on LT-23 (2026-12-17); this is the plan, built in seven commits. Built so far:
 migration 51 (the data model, the closed access function and the door function in SQL), the
 door in Go, capture (`GET /api/inbox`, `POST /api/inbox/cards`, `ensureInbox`) and the move out
-(`POST /api/inbox/cards/{id}/move`) and the MCP tools. The decisions are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
+(`POST /api/inbox/cards/{id}/move`), the MCP tools and the web page. The decisions are the user's: **(1)** build it; **(2)** a page of its own (`/inbox`), a private list of cards that only
 the user sees, with no members, that cannot be a board shared by mistake; **(3)** capture by a
 quick-add field on the page and by an MCP tool `add_to_inbox` with its API route, no mail capture;
 **(4)** "Move to board…": the user picks a board and a list where they are editor; the card keeps
@@ -5364,6 +5364,31 @@ its one exception.
   dialogs, because it is the step from private to shared. On success it navigates to
   `/b/<board>/c/<card>`.
 - The "Cards" page is unchanged: it lists cards of boards, not the inbox.
+- **Built** (the page is `InboxPage.tsx`, the dialog `MoveToBoardDialog.tsx`, the helpers
+  `inboxCard.ts`), checked against the real components, which the plan had right with these
+  notes. `BoardContextValue.kind` is `"board"` (the board page) or `"inbox"`, and the inbox
+  page also gives the context `moveToBoard`, which shows "Move to board…" in the card dialog
+  as well as on the list. The components that read `kind`: `CardModal` (close goes to
+  `/inbox`; the location line says "Inbox" and has no list menu or number; "Copy link" is
+  `/inbox/c/<id>`; no card reactions, no `CardLinks`), `CardQuickActions` (no members, labels
+  or template button; the watch button needs `canWatch`, which is false), `CardActivity` (no
+  reactions on comments) and, for the `#` picker, `CardActivity`, `CardDescription` and
+  `CommentEditor`, which pass no board to it (a bare card number is looked up on a board, and
+  the inbox is none). `CardMeta` needs no flag: it shows the labels of the view and the members
+  of the card, both empty. `describeChange.ts` falls back to "another list" for the inbox's list
+  on a board and says "added this card from their inbox"; in the inbox the one list is titled
+  "Inbox". The dialog's `useBoard()` `view` is built from the listing, and a change in the
+  dialog updates the summaries of the page, whose descriptions' beginnings are kept by id; the
+  page loads again when the dialog closes, which settles what the summary does not carry. The
+  badge is `inbox_count` of `GET /api/me`, kept equal to the open cards by the page.
+  The service worker's allowlist has `inbox` (the shell may be opened offline); the page itself
+  says it needs a connection. Deviation: the board listing has no role, so the "Move to
+  board…" dialog lists every board of the user, and learns the role from `GET /api/boards/{id}`
+  when one is picked: a board that the user only reads says so and cannot be confirmed, instead
+  of being left out of the list. A pasted text that is too long for a title and is no address
+  keeps its first 80 characters as the title. e2e: `web/e2e/steps/inbox.mjs` has the six steps of the
+  plan (quick-add, open, checklist and comment, move, the number on the board, gone from the
+  inbox) and fails on any console error, so a call of a closed route would show.
 
 ### Tests
 

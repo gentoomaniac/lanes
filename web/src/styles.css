@@ -371,7 +371,27 @@ label input {
   font-weight: 500;
 }
 
-/* The top bar has no room for a second link on a phone, which finds Cards in the account menu instead. */
+/* Text for screen readers only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The number of cards in the inbox, next to its link. */
+.topbar-badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--topbar-text) 22%, transparent);
+  font-size: 12px;
+}
+
+/* The top bar has no room for a second link on a phone, which finds Cards and Inbox in the account menu instead. */
 .topbar-link.wide-only,
 .menu-item.phone-only {
   display: none;

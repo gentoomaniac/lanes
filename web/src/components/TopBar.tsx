@@ -19,6 +19,7 @@ export function TopBar() {
   const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
   const { isOffline, cachedAt } = useOnline();
   const savedAt = cachedAt ? ` Showing what was saved at ${cachedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "";
+  const inboxCount = user?.inbox_count ?? 0;
   const offlineTitle = `Offline.${savedAt} Changes are off until you're back online.`;
 
   return (
@@ -38,6 +39,17 @@ export function TopBar() {
           </Link>
           <Link to="/cards" className="topbar-link wide-only">
             Cards
+          </Link>
+          <Link to="/inbox" className="topbar-link wide-only">
+            Inbox
+            {inboxCount > 0 && (
+              <>
+                <span className="topbar-badge" aria-hidden="true">
+                  {inboxCount}
+                </span>
+                <span className="visually-hidden">, {inboxCount} cards</span>
+              </>
+            )}
           </Link>
           {!isOffline && (
             <Popover button="Create" buttonClassName="button primary" title="Create">
@@ -77,6 +89,9 @@ export function TopBar() {
                 <div className="menu-note">{user.email}</div>
                 <Link className="menu-item phone-only" to="/cards" onClick={close}>
                   Cards
+                </Link>
+                <Link className="menu-item phone-only" to="/inbox" onClick={close}>
+                  Inbox{inboxCount > 0 && ` (${inboxCount})`}
                 </Link>
                 <Link className="menu-item" to={PROFILE_PATH} onClick={close}>
                   Profile and settings

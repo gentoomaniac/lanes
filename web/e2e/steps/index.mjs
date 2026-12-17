@@ -16,6 +16,7 @@ import * as linkPreviews from "./link-previews.mjs";
 import * as trelloImport from "./trello-import.mjs";
 import * as cardNumbers from "./card-numbers.mjs";
 import * as automation from "./automation.mjs";
+import * as inbox from "./inbox.mjs";
 
 export const steps = [
   auth.manifest,
@@ -58,6 +59,7 @@ export const steps = [
   views.tableAndCalendar,
   views.workspaceCards,
   cardNumbers.cardNumbers,
+  inbox.inbox,
   liveUpdates.liveUpdates,
   liveUpdates.liveStreamRetry,
   chat.chat,

@@ -25,14 +25,15 @@ interface CardActivityProps {
 /** The card's comments and recorded changes, newest first, with the comment composer on top. */
 export function CardActivity({ card, setCard }: CardActivityProps) {
   const { user } = useSession();
-  const { canEdit, view, subscribe, showError } = useBoard();
+  const { kind, canEdit, view, subscribe, showError } = useBoard();
   const attempt = useAttempt();
   const confirm = useConfirm();
   const [newBody, setNewBody] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const newDrafts = useCommentDrafts(card.id, setNewBody);
   const [newRefs] = useState(() => new EditRefs());
-  const newTokens = useCardTokenPicker(setNewBody, card.board_id, newRefs);
+  // A bare card number is looked up on a board, which an inbox is not.
+  const newTokens = useCardTokenPicker(setNewBody, kind === "inbox" ? "" : card.board_id, newRefs);
 
   const [onlyComments, setOnlyComments] = useState(false);
   const { items, hasOlder, isLoadingOlder, error, refresh, loadOlder, update: setItems, markRequest } = useActivityFeed<ActivityItem>(
@@ -180,13 +181,15 @@ export function CardActivity({ card, setCard }: CardActivityProps) {
                     attachments={(item.attachments ?? []).filter((file) => !isShownInText(item.body ?? "", file))}
                     onDelete={user?.id === item.user_id && canEdit ? (file) => void removeFile(file, () => withDeletedFile(item, file)) : undefined}
                   />
-                  <ReactionBar
-                    path={`/comments/${item.id}`}
-                    reactions={item.reactions ?? []}
-                    canReact={canEdit}
-                    onChange={(reactions) => setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, reactions } : existing)))}
-                    markRequest={markRequest}
-                  />
+                  {kind === "board" && (
+                    <ReactionBar
+                      path={`/comments/${item.id}`}
+                      reactions={item.reactions ?? []}
+                      canReact={canEdit}
+                      onChange={(reactions) => setItems((current) => current.map((existing) => (existing.id === item.id ? { ...existing, reactions } : existing)))}
+                      markRequest={markRequest}
+                    />
+                  )}
                   {user?.id === item.user_id && canEdit && (
                     <div className="comment-actions">
                       <button

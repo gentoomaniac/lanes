@@ -31,7 +31,9 @@ interface CardQuickActionsProps {
 
 /** The buttons under the card title: members, labels, dates, checklist, files, cover, watch, marker, template and archive. */
 export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onChooseFiles, onDelete }: CardQuickActionsProps) {
-  const { view, canEdit, canWatch } = useBoard();
+  const { kind, view, canEdit, canWatch } = useBoard();
+  // An inbox card has no board's labels, members or template list, and nobody to notify.
+  const isInbox = kind === "inbox";
   const attempt = useAttempt();
 
   const toggleLabel = (label: Label, shouldSelect: boolean) =>
@@ -68,23 +70,27 @@ export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onCho
     <div className="card-quick-actions">
       {canEdit && (
         <>
-          <QuickActionPopover icon="user" label="Members">
-            {() => (
-              <ul className="picker-list">
-                {view.members.map((member) => (
-                  <li key={member.user_id}>
-                    <label className="picker-row">
-                      <input type="checkbox" checked={card.members.some((existing) => existing.user_id === member.user_id)} onChange={(e) => void toggleMember(member.user_id, e.target.checked)} />
-                      <MemberIdentity person={member} avatarSize="sm" />
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </QuickActionPopover>
-          <QuickActionPopover icon="tag" label="Labels">
-            {() => <LabelList selectedIds={card.labels.map((label) => label.id)} onToggle={(label, shouldSelect) => void toggleLabel(label, shouldSelect)} />}
-          </QuickActionPopover>
+          {!isInbox && (
+            <>
+              <QuickActionPopover icon="user" label="Members">
+                {() => (
+                  <ul className="picker-list">
+                    {view.members.map((member) => (
+                      <li key={member.user_id}>
+                        <label className="picker-row">
+                          <input type="checkbox" checked={card.members.some((existing) => existing.user_id === member.user_id)} onChange={(e) => void toggleMember(member.user_id, e.target.checked)} />
+                          <MemberIdentity person={member} avatarSize="sm" />
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </QuickActionPopover>
+              <QuickActionPopover icon="tag" label="Labels">
+                {() => <LabelList selectedIds={card.labels.map((label) => label.id)} onToggle={(label, shouldSelect) => void toggleLabel(label, shouldSelect)} />}
+              </QuickActionPopover>
+            </>
+          )}
           <QuickActionPopover icon="clock" label="Dates">
             {() => (
               <div className="stack">
@@ -186,7 +192,7 @@ export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onCho
           )}
         </Popover>
       )}
-      {canEdit && (
+      {canEdit && !isInbox && (
         <button
           className={`button quick-action ${card.is_template ? "active" : ""}`}
           aria-pressed={card.is_template}
