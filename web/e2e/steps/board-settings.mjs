@@ -141,7 +141,7 @@ export const archiveLaneAndPanel = defineStep("archive-lane-and-panel", "archive
   await page.waitForSelector(".settings-page");
   await page.waitForSelector(".side-panel", { hidden: true });
   await closeBoardSettings();
-  await page.click('.archive-lane [aria-label="Open the archive panel"]');
+  await page.locator('.archive-lane [aria-label="Open the archive panel"]').click();
   await page.waitForSelector(".side-panel");
   await typeInto(".side-panel .archive-search", "Archive");
   await page.waitForFunction(() => document.querySelectorAll(".side-panel .archive-item").length === 1);
@@ -151,15 +151,13 @@ export const archiveLaneAndPanel = defineStep("archive-lane-and-panel", "archive
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
   // Phones get the panel at full width. The touch viewport reloads the page, so the panel is opened again.
   await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await page.waitForSelector('.archive-lane [aria-label="Open the archive panel"]');
-  await page.click('.archive-lane [aria-label="Open the archive panel"]');
+  await page.locator('.archive-lane [aria-label="Open the archive panel"]').click(); // waits for the reloaded board's button
   await page.waitForSelector(".side-panel .archive-item");
   if ((await page.$eval(".side-panel", (panel) => panel.offsetWidth)) < 380) problems.push("archive panel: not full width on a phone");
   await settle(); // the panel slides in
   await shot("09c-archive-panel-phone");
   await switchViewport({ width: 1280, height: 800 });
-  await page.waitForSelector('.archive-lane [aria-label="Open the archive panel"]');
-  await page.click('.archive-lane [aria-label="Open the archive panel"]');
+  await page.locator('.archive-lane [aria-label="Open the archive panel"]').click();
   await page.waitForSelector(".side-panel");
   await typeInto(".side-panel .archive-search", "Archive");
   await page.waitForFunction(() => document.querySelectorAll(".side-panel .archive-item").length === 1);
