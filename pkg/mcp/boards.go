@@ -111,6 +111,7 @@ type boardListOut struct {
 	ID        string         `json:"id"`
 	Title     string         `json:"title"`
 	Done      bool           `json:"done,omitempty" jsonschema:"cards in this list count as finished"`
+	Automated bool           `json:"has_automation,omitempty" jsonschema:"a card added to this list (created or moved into it) triggers a rule of the board that may move, copy or change it; look at the card again after moving one here"`
 	CardCount int            `json:"card_count"`
 	Cards     []boardCardOut `json:"cards"`
 }
@@ -180,7 +181,7 @@ func getBoard(ctx context.Context, c *Client, in getBoardIn) (getBoardOut, error
 		if list.Archived || (only != "" && list.ID != only) {
 			continue
 		}
-		listOut := boardListOut{ID: list.ID, Title: list.Title, Done: list.IsDone, Cards: []boardCardOut{}}
+		listOut := boardListOut{ID: list.ID, Title: list.Title, Done: list.IsDone, Automated: list.HasAutomation, Cards: []boardCardOut{}}
 		for _, card := range view.Cards {
 			if card.ListID != list.ID || card.Archived {
 				continue

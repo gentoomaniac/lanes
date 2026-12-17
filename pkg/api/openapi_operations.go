@@ -97,10 +97,13 @@ var operationDocs = map[string]operationDoc{
 	"DELETE /api/labels/{id}":      {ID: "deleteLabel", Desc: "Delete a label; it disappears from all cards."},
 
 	// Lists
-	"POST /api/boards/{id}/lists": {ID: "createList", Desc: "Add a list at the end of a board.", Body: createListRequest{}, Required: []string{"title"}, Response: list{}, Status: http.StatusCreated},
-	"PATCH /api/lists/{id}":       {ID: "updateList", Desc: "Rename a list, archive or restore it, or mark it as a Done list (its cards then count as done for blocking links).", Body: patchListRequest{}, Response: list{}},
-	"DELETE /api/lists/{id}":      {ID: "deleteList", Desc: "Delete an archived list for good with its cards; a list that is not archived gives 409."},
-	"POST /api/lists/{id}/move":   {ID: "moveList", Desc: "Move a list to a zero-based position among the board's lists.", Body: moveListRequest{}, Required: []string{"index"}, Response: moveResult{}},
+	"POST /api/boards/{id}/lists":       {ID: "createList", Desc: "Add a list at the end of a board.", Body: createListRequest{}, Required: []string{"title"}, Response: list{}, Status: http.StatusCreated},
+	"PATCH /api/lists/{id}":             {ID: "updateList", Desc: "Rename a list, archive or restore it, or mark it as a Done list (its cards then count as done for blocking links).", Body: patchListRequest{}, Response: list{}},
+	"DELETE /api/lists/{id}":            {ID: "deleteList", Desc: "Delete an archived list for good with its cards; a list that is not archived gives 409."},
+	"GET /api/lists/{id}/automation":    {ID: "getListAutomation", Desc: "Get the automation of a list: the actions that run when a card is added to it (created in it or moved into it from another list), whose rights they run with and whether it is paused. Members only (viewers and up); 404 when the list has none.", Response: listAutomation{}},
+	"PUT /api/lists/{id}/automation":    {ID: "setListAutomation", Desc: "Set the automation of a list, replacing the old one; the caller becomes the person whose rights it runs with. Editors only, and not for bots (403): a rule is standing behaviour that outlives a token. At least one and at most 10 actions, at most one move and 3 copies; the actions run top to bottom.", Body: putListAutomationRequest{}, Required: []string{"actions"}, Response: listAutomation{}},
+	"DELETE /api/lists/{id}/automation": {ID: "deleteListAutomation", Desc: "Remove the automation of a list; 204 also when there is none. Editors only."},
+	"POST /api/lists/{id}/move":         {ID: "moveList", Desc: "Move a list to a zero-based position among the board's lists.", Body: moveListRequest{}, Required: []string{"index"}, Response: moveResult{}},
 
 	// Cards
 	"POST /api/lists/{id}/cards":              {ID: "createCard", Desc: "Add a card at the end of a list.", Body: createCardRequest{}, Required: []string{"title"}, Response: cardDetail{}, Status: http.StatusCreated},

@@ -53,6 +53,8 @@ type apiList struct {
 	Title    string `json:"title"`
 	Archived bool   `json:"archived"`
 	IsDone   bool   `json:"is_done"`
+	// HasAutomation: a card added to the list triggers a stored rule, see "List automation" in docs/design.md.
+	HasAutomation bool `json:"has_automation"`
 }
 
 type apiCardSummary struct {
