@@ -13,11 +13,12 @@ import (
 // cardArrivalSites are the declarations that may put a card into a list: insert it, or move it
 // with moveTo. Each was looked at for whether it triggers the automation of the list (see
 // "List automation" in docs/design.md): createCard and moveCard do, and the rest on purpose
-// not (restoring a card, the board from a template, the copy and the move an automation makes
+// not (restoring a card, the board from a template, a card added to an inbox, which has no
+// automation, the copy and the move an automation makes
 // itself, which never chain). A new site is added here after deciding that.
 var cardArrivalSites = []string{
 	"createCard", "moveCard", "leaveArchivedList", "copyCardTo", "copyTemplateBoard",
-	"copyCardInAutomation", "moveCardInAutomation",
+	"copyCardInAutomation", "moveCardInAutomation", "createInboxCard",
 }
 
 // TestCardsOnlyArriveInListsWhereTheAutomationWasConsidered keeps a later path that adds cards to
