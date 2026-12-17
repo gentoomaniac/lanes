@@ -45,6 +45,12 @@ export interface WorkspaceCard {
   can_edit: boolean;
 }
 
+/** A label name of `GET /api/me/labels`, with the color of one of the labels of that name. */
+export interface WorkspaceLabel {
+  name: string;
+  color: string;
+}
+
 export interface WorkspaceCardPage {
   cards: WorkspaceCard[];
   truncated: boolean;

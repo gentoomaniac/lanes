@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
+	"github.com/gentoomaniac/lanes/pkg/budgets"
 )
 
 const workspaceCardsPath = "/api/me/cards"
@@ -250,6 +252,7 @@ func TestWorkspaceCardsAnswerBusyWhenTheQueryIsTooSlow(t *testing.T) {
 	f.addCard(f.todo, "One")
 	defer api.LowerWorkspaceQueryTimeout(time.Nanosecond)()
 	f.owner.expectStatus(http.StatusServiceUnavailable, "GET", workspaceCardsPath, nil)
+	f.owner.expectStatus(http.StatusServiceUnavailable, "GET", "/api/me/labels", nil)
 }
 
 func TestWorkspaceCardsFilterByTitle(t *testing.T) {
@@ -291,4 +294,92 @@ func TestWorkspaceCardsFilterByTitle(t *testing.T) {
 	}
 	f.owner.expectStatus(http.StatusOK, "GET", workspaceCardsPath+"?q="+strings.Repeat("é", 200), nil)
 	f.owner.expectStatus(http.StatusBadRequest, "GET", workspaceCardsPath+"?q="+strings.Repeat("é", 201), nil)
+}
+
+// labelCard makes a label on the board and puts it on the card.
+func labelCard(owner *client, boardID, card, name, color string) {
+	label := owner.expect(http.StatusCreated, "POST", "/api/boards/"+boardID+"/labels", obj{"name": name, "color": color})
+	owner.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+card+"/labels/"+strOf(owner.t, label, "id"), nil)
+}
+
+func TestWorkspaceCardsFilterByLabelNameAcrossBoards(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	second := createBoard(f.owner, obj{"title": "Second"})
+	secondList := createList(f.owner, second, "To do")
+	labelCard(f.owner, f.boardID, f.addCard(f.todo, "Bug here"), "Bug", "red")
+	labelCard(f.owner, second, createCard(f.owner, secondList, "Bug there"), "bug", "blue")
+	labelCard(f.owner, f.boardID, f.addCard(f.todo, "Urgent one"), "Urgent", "orange")
+	f.addCard(f.todo, "Plain")
+
+	titles := func(query string) []string {
+		got := workspaceTitles(f.owner, query)
+		slices.Sort(got)
+		return got
+	}
+	// The name matches ignoring case, on every board; several names are alternatives.
+	if got := titles("?labels=BUG"); !slices.Equal(got, []string{"Bug here", "Bug there"}) {
+		t.Errorf("labels=BUG %v", got)
+	}
+	if got := titles("?labels=bug&labels=urgent"); !slices.Equal(got, []string{"Bug here", "Bug there", "Urgent one"}) {
+		t.Errorf("two names %v", got)
+	}
+	if got := titles("?labels=nothing"); len(got) != 0 {
+		t.Errorf("unknown name %v", got)
+	}
+	if got := titles("?labels=&labels=%20"); len(got) != 4 {
+		t.Errorf("blank names are no filter, got %v", got)
+	}
+	// It combines with the other filters.
+	if got := titles("?labels=bug&q=bug%20h"); !slices.Equal(got, []string{"Bug here"}) {
+		t.Errorf("labels and q %v", got)
+	}
+
+	tooMany := "?"
+	for i := range 21 {
+		tooMany += fmt.Sprintf("labels=l%d&", i)
+	}
+	f.owner.expectStatus(http.StatusBadRequest, "GET", workspaceCardsPath+tooMany, nil)
+	f.owner.expectStatus(http.StatusOK, "GET", workspaceCardsPath+strings.TrimSuffix(strings.Replace(tooMany, "labels=l20&", "", 1), "&"), nil)
+	// Blank values count too, and a name is as long as a label name may be.
+	f.owner.expectStatus(http.StatusBadRequest, "GET", workspaceCardsPath+"?"+strings.Repeat("labels=&", 21), nil)
+	f.owner.expectStatus(http.StatusOK, "GET", workspaceCardsPath+"?labels="+strings.Repeat("é", budgets.TitleChars), nil)
+	f.owner.expectStatus(http.StatusBadRequest, "GET", workspaceCardsPath+"?labels="+strings.Repeat("é", budgets.TitleChars+1), nil)
+}
+
+func TestWorkspaceLabelsListTheNamesOfMyBoardsOnly(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	viewer, stranger := e.register("viewer"), e.register("stranger")
+	f.addBoardMember(viewer, "viewer")
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/labels", obj{"name": "Bug", "color": "red"})
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/labels", obj{"name": "bug", "color": "blue"})
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+f.boardID+"/labels", obj{"color": "green"}) // no name
+	// Neither a world-readable board of someone else nor an archived board of mine counts.
+	theirs := createBoard(stranger, obj{"title": "Theirs"})
+	stranger.expect(http.StatusCreated, "POST", "/api/boards/"+theirs+"/labels", obj{"name": "Foreign", "color": "red"})
+	stranger.expect(http.StatusOK, "PATCH", "/api/boards/"+theirs, stranger.makeWorld())
+	archived := createBoard(f.owner, obj{"title": "Old"})
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+archived+"/labels", obj{"name": "Archived", "color": "red"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+archived, obj{"archived": true})
+
+	names := func(c *client) []string {
+		got := []string{}
+		for _, label := range c.expectList(http.StatusOK, "GET", "/api/me/labels", nil) {
+			got = append(got, strings.ToLower(strOf(c.t, label, "name")))
+		}
+		return got
+	}
+	if got := names(f.owner); !slices.Equal(got, []string{"bug"}) {
+		t.Errorf("owner's label names %v, want one bug (archived board, unnamed label left out)", got)
+	}
+	if got := names(viewer); !slices.Equal(got, []string{"bug"}) {
+		t.Errorf("a viewer's label names %v", got)
+	}
+	if got := names(stranger); !slices.Equal(got, []string{"foreign"}) {
+		t.Errorf("a stranger sees the labels %v, want only the own", got)
+	}
+	e.newClient().expectStatus(http.StatusUnauthorized, "GET", "/api/me/labels", nil)
 }

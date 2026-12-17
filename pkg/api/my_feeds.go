@@ -29,6 +29,7 @@ type myActivityPage struct {
 func (s *Server) registerMyFeedRoutes() {
 	s.routeAuthed("GET /api/me/activity", s.listMyActivity)
 	s.routeAuthed("GET /api/me/cards", s.listWorkspaceCards)
+	s.routeAuthed("GET /api/me/labels", s.listWorkspaceLabels)
 }
 
 // listMyActivity returns the recorded changes the user made on boards, newest first. A board
