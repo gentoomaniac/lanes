@@ -7,9 +7,10 @@ not exist for the agent. Admin routes and token management are not reachable wit
 
 ## 1. Create a token
 
-Open Settings > Applications, "API tokens", pick a name, an expiry and a scope (a read-only token lets the agent look but not change
-anything) and copy the secret
-(`lanes_...`; it is shown once). Revoke it there when the agent is done. Give agents their own
+Open Settings > Applications, "API tokens", pick a name, an expiry and a scope and copy the secret
+(`lanes_...`; it is shown once). The scopes are `read` (the agent looks but changes nothing) and
+`write`; there are no finer ones. To let an agent see only one board, add a bot to that board
+and create the token on the bot (below). Revoke it there when the agent is done. Give agents their own
 token, so that you can revoke it alone.
 
 To give an agent its own identity (its comments and cards name it, and it sees only what it was
