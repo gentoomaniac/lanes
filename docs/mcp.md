@@ -78,9 +78,9 @@ the tools, `#LT-42` becomes a link to that card. Errors come back as tool errors
 | `search_cards` | Cards by words in title or description, optionally on one board |
 | `list_due_cards` | Open cards due in a date range (`from` inclusive, `to` exclusive) across all your boards, optionally only those assigned to you; at most 500, earliest first |
 | `get_card` | One card in full: description, checklists, latest comments (up to 50; `comments_total` is the card's `comment_count`; a comment lists the `attachments` added through its box), reactions, links, attachment metadata of the card |
-| `create_card` | Card at the bottom of a list, with description, labels, due date, members; or a copy of a template card (`template_card`) |
+| `create_card` | Card at the bottom of a list, with description, labels, due date, members; or a copy of a template card (`template_card`); `list` in the answer is where the card is, which may differ when the list has an automation |
 | `update_card` | Title, description, due date, labels and members (add/remove), archive, mark as a template, set or clear the card's emoji `marker` (an empty string clears it) |
-| `move_card` | To another list of the same board, at the top, bottom or an index |
+| `move_card` | To another list of the same board, at the top, bottom or an index; the answer names the list the card is in now and says `automation_ran` when an automation of the list ran and may have changed the card |
 | `add_comment` | Comment on a card |
 | `react` | Add or remove your emoji reaction on a card, a comment or a chat message (`get_card` shows the reactions) |
 | `create_list`, `rename_list`, `archive_list` | List management |

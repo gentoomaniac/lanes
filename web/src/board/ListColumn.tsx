@@ -64,7 +64,9 @@ export function ListColumn({ list, index, templateCards }: { list: List; index: 
 
   const addCard = async (body: { title: string } | { template_id: string }) => {
     const created = await api.post<CardDetail>(`/lists/${list.id}/cards`, body);
-    setView((current) => ({ ...current, cards: upsertCard(current.cards, toSummary(created)) }));
+    // An automation of the list may have archived the card or sent it elsewhere (and made copies).
+    if (!created.archived) setView((current) => ({ ...current, cards: upsertCard(current.cards, toSummary(created)) }));
+    if (created.archived || created.list_id !== list.id) await reload();
   };
 
   return (

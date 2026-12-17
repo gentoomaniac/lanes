@@ -1,5 +1,6 @@
 import type { BoardView } from "../../types";
-import { formatDateTime } from "../dates";
+import { type AutomationStep, describeAutomationStep } from "../automationSteps.ts";
+import { formatDateTime } from "../dates.ts";
 
 /** The part of a card or board activity item that says what happened. */
 interface RecordedChange {
@@ -14,10 +15,11 @@ interface RecordedChange {
  * the card on a line of its own. The board's lists and members name what the change mentions;
  * without them (`null`) the sentence stays general.
  */
-export function describeChange(item: RecordedChange, view: Pick<BoardView, "lists" | "members"> | null, card = "this card"): string {
+export function describeChange(item: RecordedChange, view: Pick<BoardView, "lists" | "members" | "labels"> | null, card = "this card"): string {
   const data = (item.data ?? {}) as Record<string, string | null>;
   const listTitle = (listId: string | null) => view?.lists.find((list) => list.id === listId)?.title ?? "another list";
   const memberName = (userId: string | null) => view?.members.find((member) => member.user_id === userId)?.name ?? "someone";
+  const byAutomation = data.automation_list_id ? ` (automation of "${listTitle(data.automation_list_id)}")` : "";
   switch (item.kind) {
     // Without a board at hand (the lists across boards) the lists are not named.
     case "card_created": {
@@ -41,7 +43,17 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
     case "attachment_added":
       return `attached ${data.filename}`;
     case "card_member_added":
-      return data.user_id === item.user_id ? `joined ${card}` : `added ${memberName(data.user_id)} to ${card}`;
+      return (data.user_id === item.user_id ? `joined ${card}` : `added ${memberName(data.user_id)} to ${card}`) + byAutomation;
+    case "automation_ran": {
+      if (!view) return "ran an automation";
+      const steps = (item.data?.steps ?? []) as AutomationStep[];
+      const labelName = (labelId?: string) => view?.labels.find((label) => label.id === labelId)?.name ?? "a label";
+      const stepText = (step: AutomationStep) => {
+        const text = describeAutomationStep(step, listTitle(step.list_id ?? null), labelName(step.label_id), memberName(step.user_id ?? null));
+        return step.skipped ? `${text} (skipped: ${step.skipped})` : text;
+      };
+      return `ran the automation of "${listTitle(data.list_id)}": ${steps.map(stepText).join(", ")}`;
+    }
     case "comment_added":
       return `commented on ${card}`;
     case "list_created":

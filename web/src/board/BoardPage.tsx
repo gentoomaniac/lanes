@@ -240,7 +240,7 @@ export function BoardPage() {
         const result = await api.post<MoveResult>(`/cards/${draggableId}/move`, { list_id: destination.droppableId, index: destination.index });
         // A linked card may have moved into or out of a Done list, which changes what it blocks.
         const isLinked = view.cards.some((card) => card.id === draggableId && card.link_count > 0);
-        if (result.renumbered || isLinked) await reload();
+        if (result.renumbered || isLinked || result.automation_ran) await reload();
       }
     } catch (e) {
       setToast(errorMessage(e));

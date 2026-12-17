@@ -217,11 +217,19 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 			return errTooManyCardCopies
 		}
 	}
+	copiesAllowed, err := s.takeCopyAllowance(r.Context(), me.ID, listID)
+	if err != nil {
+		return err
+	}
 	var cardID string
 	var created cardDetail
 	// The board is locked before the insert takes its foreign key locks on list and board;
-	// deleteList locks in this order too.
-	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+	// deleteList locks in this order too. The people of the list's automation are locked first.
+	plan, requireSamePeople := s.automationPlan(r.Context(), boardID, listID)
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
+		if err := requireSamePeople(tx); err != nil {
+			return err
+		}
 		var listArchived bool
 		if err := tx.QueryRow(r.Context(), `SELECT archived FROM lists WHERE id = $1`, listID).Scan(&listArchived); err != nil {
 			return err
@@ -264,6 +272,10 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		err = recordActivity(r.Context(), tx, activityEntry{
 			BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: activityCardCreated, Data: activityData,
 		})
+		if err != nil {
+			return err
+		}
+		_, err = s.runListAutomation(r.Context(), tx, arrival{boardID: boardID, listID: listID, cardID: cardID, copiesAllowed: copiesAllowed})
 		if err != nil {
 			return err
 		}
@@ -658,9 +670,30 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return badRequest("list_id is an archived list")
 	}
 
-	result := moveResult{ID: cardID, ListID: listID}
+	// A card that is likely to arrive in the list pays for the copies its automation may make
+	// before the transaction, see takeCopyAllowance; the transaction decides what really happens.
+	var likelyFromListID string
+	var isOpenCard bool
+	err = s.db.QueryRow(r.Context(), `SELECT list_id, NOT archived AND NOT is_template FROM cards WHERE id = $1`, cardID).
+		Scan(&likelyFromListID, &isOpenCard)
+	if err != nil {
+		return err
+	}
+	copiesAllowed := 0
+	if isOpenCard && likelyFromListID != listID {
+		if copiesAllowed, err = s.takeCopyAllowance(r.Context(), me.ID, listID); err != nil {
+			return err
+		}
+	}
+
+	result := moveResult{ID: cardID}
 	var fromListID string
-	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
+	plan, requireSamePeople := s.automationPlan(r.Context(), boardID, listID)
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
+		if err := requireSamePeople(tx); err != nil {
+			return err
+		}
+		result.ListID, result.AutomationRan = listID, false
 		var isCardArchived, isFromListArchived bool
 		err := tx.QueryRow(r.Context(),
 			`SELECT c.list_id, c.archived, l.archived FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, cardID).
@@ -674,21 +707,28 @@ func (s *Server) moveCard(w http.ResponseWriter, r *http.Request, me *user) erro
 				return err
 			}
 		}
-		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "cards", "list_id", body.ListID, cardID, body.Index)
+		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "cards", "list_id", listID, cardID, body.Index)
 		if err != nil {
 			return err
 		}
 		// Reordering within a list is not news to anybody.
-		if fromListID != body.ListID {
+		if fromListID != listID {
 			err = recordActivity(r.Context(), tx, activityEntry{
 				BoardID: &boardID, CardID: &cardID, ActorID: me.ID, Kind: activityCardMoved,
-				Data: map[string]any{"from_list_id": fromListID, "to_list_id": body.ListID},
+				Data: map[string]any{"from_list_id": fromListID, "to_list_id": listID},
 			})
 			if err != nil {
 				return err
 			}
+			run, err := s.runListAutomation(r.Context(), tx, arrival{boardID: boardID, listID: listID, cardID: cardID, copiesAllowed: copiesAllowed})
+			if err != nil {
+				return err
+			}
+			if run.Ran {
+				result.ListID, result.AutomationRan = run.ListID, true
+			}
 		}
-		return notify(r, tx, event{BoardID: boardID, Type: eventCardMoved, CardID: cardID, ListID: body.ListID})
+		return notify(r, tx, event{BoardID: boardID, Type: eventCardMoved, CardID: cardID, ListID: listID})
 	})
 	if err != nil {
 		return err

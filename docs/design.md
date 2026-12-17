@@ -2966,7 +2966,8 @@ cards you create. Built as part of the activity log task. Defaults taken:
   `card_restored`; direct only: `card_member_added`, `board_member_added`, `team_member_added`,
   `chat_mentioned` (`chat_message_id` set, plus the channel's board or team), `card_due_soon`.
   Card, board and list creation by the actor are the only way a card or list shows up for a
-  watcher of the board; renames, labels and due-complete toggles do not notify.
+  watcher of the board; renames, labels and due-complete toggles do not notify. `automation_ran`
+  (the run of a list's automation, see "List automation") is only in the feeds and notifies nobody.
 - **API.** `GET /api/notifications` returns entries `{id, kind, reason (mention|added|due|watching),
   is_read, created_at, actor, card, board, team, to_list, channel_id, data}`; actor, card, board
   and the other targets are `{id, title}` objects or null, resolved at read time. Only
@@ -3199,8 +3200,8 @@ Asked for by the user on 2026-12-17 (0.7.0), inspired by the "Automation" entry 
 Trello's automation (user: "leave out everything else"): no scheduled or sorting rules, no other triggers,
 no buttons, no general rule builder. This section was the plan; it is reviewed before work starts and
 becomes the description of what was built as the commits land. **Built so far:** the marker (commits 1 and 2),
-the shared card helpers (3) and the storage and routes of the rule (4); the run and the interface follow, and
-what the text says about them is still the plan. Every claim about existing code names the
+the shared card helpers (3), the storage and routes of the rule (4) and the run (5); the interface for rules
+follows, and what the text says about it is still the plan. Every claim about existing code names the
 file; names that do not exist yet are marked *new*.
 
 ### What the user gets
@@ -3246,11 +3247,9 @@ Paths that do **not** trigger, each on purpose:
 | Trello import (`pkg/trelloimport/import.go`, `insertCard`) | Writes straight into a new board that has no rules; there is no import into an existing board. The importer runs no Lanes handler. |
 | Moves, copies and creations **made by an automation** | No chaining: see decision 5. |
 
-Reading it the other way: there are exactly two trigger sites. A static guard test (*new*,
-`pkg/api/card_arrival_guard_internal_test.go`, in the style of `notify_guard_internal_test.go`) fails when
+Reading it the other way: there are exactly two trigger sites. A static guard test (`pkg/api/card_arrival_guard_internal_test.go`, in the style of `notify_guard_internal_test.go`) fails when
 `INSERT INTO cards` or `moveTo(..., "cards", "list_id", ...)` appears outside the functions that were
-looked at (`createCard`, `moveCard`, `leaveArchivedList`, `copyCardTo` once commit 3 moved the insert
-there, `copyTemplateBoard`, the automation's own move), so a later card-adding path has to decide whether
+looked at (`createCard`, `moveCard`, `leaveArchivedList`, `copyCardTo` (where the insert of a copy lives), `copyTemplateBoard`, the automation's own move), so a later card-adding path has to decide whether
 it triggers. Like `notify_guard_internal_test.go` it checks syntax only, and its doc comment says what it
 misses: SQL assembled from parts, and a statement in a helper that is not named.
 
@@ -3336,8 +3335,8 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
 
 **4. Where it runs, and the locks.**
 
-- **One function, two call sites.** `runListAutomation(ctx, tx, arrival)` (*new*,
-  `pkg/api/list_automation_run.go`) is called by `createCard` and `moveCard` inside their `inBoardTx`
+- **One function, two call sites.** `runListAutomation(ctx, tx, arrival)`
+  (`pkg/api/list_automation_run.go`) is called by `createCard` and `moveCard` inside their `inTxReplanned`
   callback: after the insert or move and its `recordActivity`, before the live event, so everything it does
   commits or rolls back with the triggering change (one transaction; the events go out on commit, see
   "Live updates"). `arrival` holds the board, the list and the card (events go out with an empty client id, see 6) and the
@@ -3441,8 +3440,8 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
   and keep the card where the user dropped it, not where the rule sent it): `card.updated` for the card,
   `card.moved` with the final list if it moved on, `card.created` for each copy. Clients refetch what they
   show (`web/src/board/liveUpdates.ts`), as for a change from another tab. The move answer tells the
-  client as well: `moveResult` (`pkg/api/lists.go`) gets `automation_ran` (omitted when false), and its `list_id` becomes the card's final list (today it
-  is the request's `body.ListID`, `pkg/api/cards.go`), which MCP's `move_card` reports; the frontend
+  client as well: `moveResult` (`pkg/api/lists.go`) gets `automation_ran` (omitted when false), and its `list_id` becomes the card's final list (it was the
+  request's list id), which MCP's `move_card` reports; the frontend
   reloads the board when it is true (`BoardPage.tsx` `handleDragEnd` and `CardModal.tsx` `moveToList` reload
   already for `renumbered`); `createCard` answers with the card as it is after the run (`loadCardDetail`
   runs last in the transaction). `addCard` in `ListColumn.tsx` upserts that answer into the view, so it
@@ -3498,9 +3497,11 @@ stay in step. `PUT` and `DELETE` need a `write` token (mutations, `admitToken`).
   `cardIsDone` (`pkg/api/links.go`: archived, `due_complete` or in a done list) is true, and all of an
   automation's ways to finish a card (move into a done list, archive, complete the due date) end there. The
   marker is the free-form addition on top. A hidden card has neither.
-- **Activity text** (`web/src/board/card/describeChange.ts`, `web/src/notifications/describe.ts`,
-  `ActivityPanel.tsx`): "Automation of «list» ran: moved the card to «Done», added label «x»" with skipped
-  steps struck through and a short reason; "added <name> (automation of «list»)" for the member entry.
+- **Activity text** (`web/src/board/card/describeChange.ts`, `ActivityPanel.tsx`; built): "ran the automation of
+  "list": moved the card to "Done", added the label "x"" with a skipped step followed by "(skipped: reason)"
+  (plain text, not struck through: `describeChange` returns a string); "added <name> to this card (automation of
+  "list")" for the member entry. The notification text needs no change: the run entry notifies nobody, the
+  automation's move and member entries read like a person's.
 - **Offline.** The saved board view carries the new fields without further work; the rule dialog needs the
   network (like the activity, it is not in the service worker's allowlist).
 
@@ -3573,7 +3574,7 @@ has none). The import runs no trigger (decision 1).
 4. **Rule storage and routes (built).** Migration 00048, `AutomationActionsPerList` and `AutomationCopiesPerList`, the three routes (bots refused), the list
    flags in the board view and in `patchList`, OpenAPI, the "Rule routes" tests; design "Content limits"
    and "Data model". No run yet.
-5. **Run the rule.** `runListAutomation`, the two call sites with their replanned transactions, the
+5. **Run the rule (built).** `runListAutomation`, the two call sites with their replanned transactions, the
    activity kind and its frontend text, events, `moveResult.automation_ran` with the client reload, the copy allowance, MCP `move_card`, the guard
    test and all the trigger, action, rights, loop and lock tests; this section turns from plan into
    description.

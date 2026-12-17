@@ -1,0 +1,309 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Running the automation of a list: see "List automation" in docs/design.md, which also says why
+// every check here is made again at run time.
+
+// automationUsersSQL selects the people a rule involves: whose rights it runs with and whom it
+// adds to cards. A transaction that may run the rule locks them, see automationPlan.
+const automationUsersSQL = `SELECT set_by::text FROM list_automations WHERE list_id = $1
+	UNION SELECT user_id::text FROM list_automation_actions WHERE list_id = $1 AND user_id IS NOT NULL`
+
+// Why a step was skipped, as the run entry records it.
+const (
+	skippedCardArchived  = "the card is archived"
+	skippedListArchived  = "the list is archived"
+	skippedListGone      = "the list does not exist"
+	skippedNoDueDate     = "the card has no due date"
+	skippedNotMember     = "not a member of this board"
+	skippedTooManyCopies = "too many cards created from copies"
+)
+
+// arrival is a card that was added to a list by the request of a user.
+type arrival struct {
+	boardID, listID, cardID string
+	// copiesAllowed is the number of copies the user's hourly allowance paid for, see
+	// takeCopyAllowance.
+	copiesAllowed int
+}
+
+// automationStep is an action as the run entry records it: with the copy it made and why it was
+// skipped, if it was.
+type automationStep struct {
+	automationAction
+	CardID  string `json:"card_id,omitempty"`
+	Skipped string `json:"skipped,omitempty"`
+}
+
+// automationRun says what a run did to the card.
+type automationRun struct {
+	Ran bool
+	// ListID is the list the card is in after the run.
+	ListID string
+}
+
+// automationPlan returns the plan function of inTxReplanned for a transaction that may run the
+// automation of the list (the people of the rule are only known by reading it), and the check
+// the transaction's callback starts with: under the locks, the rule still involves the same
+// people, else errPlanStale plans again.
+func (s *Server) automationPlan(ctx context.Context, boardID, listID string) (plan func() (txPlan, error), requireSamePeople func(tx pgx.Tx) error) {
+	var plannedUsers []string
+	plan = func() (txPlan, error) {
+		var err error
+		if plannedUsers, err = queryIDs(ctx, s.db, automationUsersSQL, listID); err != nil {
+			return txPlan{}, err
+		}
+		// The setter must stay active while the rule runs, and the people it adds must stay as
+		// they are while they are added, like the target of addCardMember.
+		users := rowLocks{}
+		for _, userID := range plannedUsers {
+			users[userID] = lockShare
+		}
+		return txPlan{Users: users, Boards: []string{boardID}}, nil
+	}
+	requireSamePeople = func(tx pgx.Tx) error {
+		return requireSameIDs(ctx, tx, plannedUsers, automationUsersSQL, listID)
+	}
+	return plan, requireSamePeople
+}
+
+// takeCopyAllowance charges the user's hourly allowance of cards made from copies for the
+// copies a card that arrives in the list is likely to make, and says how many copies the arrival
+// may make: the rule's copy actions, or none when the allowance is used up. It is taken once,
+// before the transaction: the transaction's plan and callback can run again. A charge for a card
+// that then does not arrive (it moved or was archived meanwhile, the owner of the rule lost
+// their rights) is not given back; it is only against the user's own allowance.
+func (s *Server) takeCopyAllowance(ctx context.Context, userID, listID string) (copiesAllowed int, err error) {
+	var copies int
+	err = s.db.QueryRow(ctx, `SELECT count(*) FROM list_automation_actions WHERE list_id = $1 AND kind = $2`, listID, automationCopy).Scan(&copies)
+	if err != nil || copies == 0 || !s.cardCopyStarts.allow(userID, copies) {
+		return 0, err
+	}
+	return copies, nil
+}
+
+// runListAutomation runs the rule of the list the card arrived in, as part of the transaction of
+// the change that brought it, so that all of it commits or none. The rule runs with the rights
+// of the person who saved it: a rule whose owner is deactivated or no editor any more is
+// skipped, and the request goes on; so is a card that is archived or a template. Actions that
+// cannot run (a list was archived, a member left, a budget is full) are skipped one by one and
+// recorded as such. The actions never call the handlers of the arrival, so nothing they do
+// triggers a rule.
+//
+// The caller holds the board and the people of the rule locked (automationPlan).
+func (s *Server) runListAutomation(ctx context.Context, tx pgx.Tx, in arrival) (automationRun, error) {
+	var setBy string
+	var isSetterPaused bool
+	err := tx.QueryRow(ctx,
+		`SELECT a.set_by, u.deactivated OR board_access_level($2, a.set_by) < $3
+		 FROM list_automations a JOIN users u ON u.id = a.set_by WHERE a.list_id = $1`,
+		in.listID, in.boardID, int(roleEditor)).Scan(&setBy, &isSetterPaused)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return automationRun{}, nil
+	}
+	if err != nil {
+		return automationRun{}, err
+	}
+	var isWork bool
+	if err := tx.QueryRow(ctx, `SELECT NOT archived AND NOT is_template FROM cards WHERE id = $1`, in.cardID).Scan(&isWork); err != nil {
+		return automationRun{}, err
+	}
+	if isSetterPaused || !isWork {
+		return automationRun{}, nil
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT kind, target_list_id, label_id, user_id, days, marker
+		 FROM list_automation_actions WHERE list_id = $1 ORDER BY position`, in.listID)
+	if err != nil {
+		return automationRun{}, err
+	}
+	actions, err := pgx.CollectRows(rows, pgx.RowToStructByPos[automationAction])
+	if err != nil || len(actions) == 0 {
+		return automationRun{}, err
+	}
+
+	card := automationCard{arrival: in, setBy: setBy, currentListID: in.listID}
+	steps := make([]automationStep, len(actions))
+	for i, action := range actions {
+		steps[i].automationAction = action
+		if card.isArchived {
+			steps[i].Skipped = skippedCardArchived
+			continue
+		}
+		if err := s.runAutomationAction(ctx, tx, &card, &steps[i]); err != nil {
+			return automationRun{}, err
+		}
+	}
+
+	err = recordActivity(ctx, tx, activityEntry{
+		BoardID: &in.boardID, CardID: &in.cardID, ActorID: setBy, Kind: activityAutomationRan,
+		Data: map[string]any{"list_id": in.listID, "steps": steps},
+	})
+	if err != nil {
+		return automationRun{}, err
+	}
+	if err := card.announce(ctx, tx); err != nil {
+		return automationRun{}, err
+	}
+	return automationRun{Ran: true, ListID: card.currentListID}, nil
+}
+
+// automationCard is the card a run works on as the earlier steps left it.
+type automationCard struct {
+	arrival
+	setBy string
+	// currentListID is the list the card is in now; listID (the arrival's) is the list of the rule.
+	currentListID string
+	isArchived    bool
+	copies        []copiedCard
+}
+
+type copiedCard struct{ cardID, listID string }
+
+// runAutomationAction runs one step. A step that cannot run is marked skipped with the reason;
+// only a failure of the database is an error, which ends the request.
+func (s *Server) runAutomationAction(ctx context.Context, tx pgx.Tx, card *automationCard, step *automationStep) error {
+	setCard := func(assignment string, args ...any) error {
+		_, err := tx.Exec(ctx, `UPDATE cards SET `+assignment+`, updated_at = now() WHERE id = $1`, append([]any{card.cardID}, args...)...)
+		return err
+	}
+	switch step.Kind {
+	case automationMove, automationCopy:
+		if step.Kind == automationCopy && len(card.copies) >= card.copiesAllowed {
+			step.Skipped = skippedTooManyCopies
+			return nil
+		}
+		var err error
+		if step.Skipped, err = openListSkipReason(ctx, tx, card.boardID, *step.ListID); err != nil || step.Skipped != "" {
+			return err
+		}
+		if step.Kind == automationCopy {
+			return s.copyCardInAutomation(ctx, tx, card, step)
+		}
+		return moveCardInAutomation(ctx, tx, card, *step.ListID)
+	case automationAddLabel:
+		return skipOnRefusal(step, s.addLabelToCard(ctx, tx, card.boardID, card.cardID, *step.LabelID))
+	case automationRemoveLabel:
+		_, err := tx.Exec(ctx, `DELETE FROM card_labels WHERE card_id = $1 AND label_id = $2`, card.cardID, *step.LabelID)
+		return err
+	case automationAddMember:
+		role, err := boardRoleOf(ctx, tx, *step.UserID, card.boardID)
+		if err != nil {
+			return err
+		}
+		if role < roleViewer {
+			step.Skipped = skippedNotMember
+			return nil
+		}
+		_, err = s.addMemberToCard(ctx, tx, card.boardID, card.cardID, *step.UserID, card.setBy, card.listID)
+		return skipOnRefusal(step, err)
+	case automationSetDue:
+		// The time of the day of the run, to the minute, in UTC.
+		dueAt := time.Now().UTC().AddDate(0, 0, *step.Days).Truncate(time.Minute)
+		return setCard(`due_at = $2`, dueAt)
+	case automationClearDue:
+		return setCard(`due_at = NULL`)
+	case automationCompleteDue:
+		tag, err := tx.Exec(ctx, `UPDATE cards SET due_complete = true, updated_at = now() WHERE id = $1 AND due_at IS NOT NULL`, card.cardID)
+		if err == nil && tag.RowsAffected() == 0 {
+			step.Skipped = skippedNoDueDate
+		}
+		return err
+	case automationArchive:
+		card.isArchived = true
+		return setCard(`archived = true`)
+	case automationSetMarker:
+		return setCard(`marker = $2`, *step.Marker)
+	case automationClearMarker:
+		return setCard(`marker = NULL`)
+	}
+	return nil
+}
+
+// openListSkipReason is the reason a move or copy cannot go to the list, empty when it can.
+func openListSkipReason(ctx context.Context, tx pgx.Tx, boardID, listID string) (string, error) {
+	var isArchived bool
+	err := tx.QueryRow(ctx, `SELECT archived FROM lists WHERE id = $1 AND board_id = $2`, listID, boardID).Scan(&isArchived)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return skippedListGone, nil
+	case err != nil:
+		return "", err
+	case isArchived:
+		return skippedListArchived, nil
+	}
+	return "", nil
+}
+
+// moveCardInAutomation puts the card at the end of the list. The move is a change of its own
+// that notifies the watchers of the list, as a person's move does, by the person whose rights
+// the rule runs with.
+func moveCardInAutomation(ctx context.Context, tx pgx.Tx, card *automationCard, toListID string) error {
+	if _, _, err := moveTo(ctx, tx, "cards", "list_id", toListID, card.cardID, math.MaxInt32); err != nil {
+		return err
+	}
+	err := recordActivity(ctx, tx, activityEntry{
+		BoardID: &card.boardID, CardID: &card.cardID, ActorID: card.setBy, Kind: activityCardMoved,
+		Data: map[string]any{"from_list_id": card.currentListID, "to_list_id": toListID, "automation_list_id": card.listID},
+	})
+	card.currentListID = toListID
+	return err
+}
+
+// copyCardInAutomation makes a copy of the card at the end of the list, within the board's
+// limit of open cards.
+func (s *Server) copyCardInAutomation(ctx context.Context, tx pgx.Tx, card *automationCard, step *automationStep) error {
+	if err := s.requireRoomForOpenCard(ctx, tx, card.boardID); err != nil {
+		return skipOnRefusal(step, err)
+	}
+	copyID, _, err := copyCardTo(ctx, tx, card.boardID, *step.ListID, card.cardID, "", card.setBy)
+	if err != nil {
+		return err
+	}
+	if err := refreshCardLinks(ctx, tx, copyID); err != nil {
+		return err
+	}
+	step.CardID = copyID
+	card.copies = append(card.copies, copiedCard{cardID: copyID, listID: *step.ListID})
+	return nil
+}
+
+// skipOnRefusal turns the refusal of a limit (a 400, or a 404 for something that went away) into
+// a skipped step. The helpers that refuse only read, so the transaction goes on. Any other error
+// is not about the rule and ends the request.
+func skipOnRefusal(step *automationStep, err error) error {
+	var refusal *apiError
+	if errors.As(err, &refusal) && (refusal.status == http.StatusBadRequest || refusal.status == http.StatusNotFound) {
+		step.Skipped = refusal.message
+		return nil
+	}
+	return err
+}
+
+// announce tells the viewers of the board what the run did. The events carry no client id, so the
+// tab of the person who moved the card refetches too: it would otherwise keep the card where the
+// person dropped it, not where the rule sent it.
+func (card *automationCard) announce(ctx context.Context, tx pgx.Tx) error {
+	events := []event{{BoardID: card.boardID, Type: eventCardUpdated, CardID: card.cardID}}
+	if card.currentListID != card.listID {
+		events = append(events, event{BoardID: card.boardID, Type: eventCardMoved, CardID: card.cardID, ListID: card.currentListID})
+	}
+	for _, copied := range card.copies {
+		events = append(events, event{BoardID: card.boardID, Type: eventCardCreated, CardID: copied.cardID, ListID: copied.listID})
+	}
+	for _, e := range events {
+		if err := emitBoardEvent(ctx, tx, "", e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
