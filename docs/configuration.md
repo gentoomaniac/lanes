@@ -128,6 +128,12 @@ board names off a lock screen.
   returns it. A browser's subscription belongs to that key. "Reset push keys" on the General tab (needs
   your password) makes a new pair and deletes every subscription, so all devices have to turn push
   on again; do it only if the database may have leaked.
+- **Turning it on.** Each person turns push on for a browser in their profile, Notifications ("Turn on
+  push notifications in this browser"; it asks the browser for permission and needs the desktop
+  notifications switched on, whose kind switches push follows). The block lists their devices, can
+  remove them and hides the text of push notifications. Once a browser has push, its open tab no longer
+  shows desktop notifications: the service worker does, and not while a Lanes window is in front when
+  "only when the Lanes tab is hidden" is on (Safari and every iPhone browser always show them).
 - **Ending access ends push.** Signing out everywhere, a password change or reset and the
   deactivation of an account delete the account's subscriptions.
 

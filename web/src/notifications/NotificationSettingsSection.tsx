@@ -1,6 +1,7 @@
 import { api } from "../api";
 import { BrowserNotificationSettings } from "../browserNotifications/BrowserNotificationSettings";
 import { SETTINGS_CHANNEL } from "../browserNotifications/support";
+import { PushNotificationSettings } from "../push/PushNotificationSettings";
 import { FormError } from "../components/FormError";
 import { useAction } from "../useAction";
 import { useLoad } from "../useLoad";
@@ -40,6 +41,7 @@ export function NotificationSettingsSection() {
           </label>
         ))}
         <BrowserNotificationSettings settings={settings} change={change} />
+        <PushNotificationSettings settings={settings} change={change} />
         <FormError message={error} />
       </div>
     </fieldset>

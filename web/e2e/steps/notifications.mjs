@@ -216,3 +216,65 @@ export const browserNotifications = defineStep("browser-notifications", "browser
 
   await other.close();
 });
+
+export const pushNotifications = defineStep("push-notifications", "push notifications: no block while the server has push off, the worker shows a push for the user", ["browser-notifications"], async (ctx) => {
+  const { browser, openSettingsPage, page, problems } = ctx;
+  const startUrl = page.url();
+  // The e2e server's public URL is plain http: push cannot be on, and nothing about it shows.
+  await openSettingsPage("/settings/preferences");
+  await page.waitForSelector("#notification-settings");
+  const config = await page.evaluate(() => fetch("/api/me/push/config").then((response) => response.json()));
+  if (config.enabled) problems.push(`push: the server has push on without an https public URL: ${JSON.stringify(config)}`);
+  // Kept: the block loads the config after the page is up; this is the time a wrong block would take to show.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  if (await page.$("#push-notification-settings")) problems.push("push: the settings show the push block while push is off");
+  const turnedOn = await page.evaluate(() =>
+    fetch("/api/admin/settings", { method: "PATCH", headers: { "X-Requested-With": "lanes", "Content-Type": "application/json" }, body: JSON.stringify({ push_enabled: true }) }).then((response) => response.status),
+  );
+  if (turnedOn !== 400) problems.push(`push: turning push on without an https public URL answered ${turnedOn}, not 400`);
+
+  // Headless Chrome cannot receive a push from a push service; the devtools protocol hands the worker one.
+  const origin = new URL(page.url()).origin;
+  await browser.defaultBrowserContext().overridePermissions(origin, ["notifications"]);
+  const devtools = await page.createCDPSession();
+  const registrations = [];
+  devtools.on("ServiceWorker.workerRegistrationUpdated", (event) => registrations.push(...event.registrations));
+  await devtools.send("ServiceWorker.enable");
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const registration = await (async () => {
+    for (let waited = 0; waited < 5000; waited += 100) {
+      const found = registrations.find((candidate) => candidate.scopeURL.startsWith(origin));
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return null;
+  })();
+  if (!registration) {
+    problems.push("push: the devtools do not know the service worker");
+    return;
+  }
+  const me = await page.evaluate(() => fetch("/api/me").then((response) => response.json()));
+  const shownNotifications = () =>
+    page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((notification) => `${notification.title}: ${notification.body} [${notification.tag}]`));
+  const push = (payload) => devtools.send("ServiceWorker.deliverPushMessage", { origin, registrationId: registration.registrationId, data: JSON.stringify(payload) });
+  const waitForShown = async (count) => {
+    for (let waited = 0; waited < 5000; waited += 100) {
+      const shown = await shownNotifications();
+      if (shown.length >= count) return shown;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return shownNotifications();
+  };
+
+  await push({ v: 1, user_id: me.id, id: 1, reason: "mention", only_hidden: false, unread: 1, title: "Anna", body: "mentioned you in a comment on SB-3 Ship it (Sprint board)", url: "/", tag: "notification-1" });
+  const shown = await waitForShown(1);
+  if (shown.join() !== "Anna: mentioned you in a comment on SB-3 Ship it (Sprint board) [notification-1]") problems.push(`push: the worker showed ${JSON.stringify(shown)}`);
+
+  // A push for somebody else never shows its text.
+  await push({ v: 1, user_id: "00000000-0000-0000-0000-000000000000", id: 2, reason: "mention", only_hidden: false, unread: 1, title: "Secret", body: "private text", url: "/", tag: "notification-2" });
+  const afterOther = await waitForShown(2);
+  if (afterOther.some((text) => text.includes("private text") || text.includes("Secret"))) problems.push(`push: a push for another user showed its text: ${JSON.stringify(afterOther)}`);
+  if (!afterOther.some((text) => text.startsWith("Lanes: You have a new notification"))) problems.push(`push: no generic notification for another user's push: ${JSON.stringify(afterOther)}`);
+  await devtools.detach();
+  await page.goto(startUrl);
+}, { expects: [/400/] });

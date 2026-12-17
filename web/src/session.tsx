@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, errorMessage, setUnauthorizedHandler } from "./api";
 import { ApiError } from "./httpResult";
 import { dropSavedBoardsWithoutAccess, syncWorker } from "./offlineSaving";
+import { leavePushForLogout } from "./push/pushStore";
 import { useOnline } from "./online";
 import { retryDelayMs } from "./retryDelay";
 import { isLogoutPending, LOGGING_OUT_ERROR, onLogoutPendingChange, setLogoutPending } from "./pendingLogout";
@@ -188,6 +189,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // request goes out: a slow, failed or never sent request (offline) must neither delay it nor
   // lose it. The app stays logged out until the server has agreed.
   const logout = useCallback(async () => {
+    // While the logout is pending nothing authenticated goes out, so this browser leaves push first.
+    await leavePushForLogout();
     const isStored = await setLogoutPending(true);
     await syncWorker(null);
     changeUser(null);
