@@ -2012,7 +2012,14 @@ Frontend (`web/src/chat/`, all of it mounted by `ChatDock` in the app shell for 
   passes the per-message guard's `since`, so a message it fetched on its own (an event) after
   the page was requested stays as it is instead of being replaced by the page's older copy,
   `keepChanged`; the page's own request is not outdated by those fetches, so a resync still
-  catches missed events), `MessageItem` has
+  catches missed events). A message that arrives while a page is fetched (an event, or the
+  user's own send; also before the first page is there) is missing from that page, so
+  `ChannelView` adds it with the hook's `append`, which notes it for every fetch in flight, and
+  the page that lands is followed by the messages that arrived after its fetch began and that it
+  lacks, in arrival order (`withArrived`; message ids are not ordered, so ids cannot tell them
+  from messages the page legitimately dropped). `ThreadView` needs none of this: every reply
+  event and its own send refetch the whole thread, which outdates the fetch in flight, and the
+  newer fetch starts after the reply exists. `MessageItem` has
   reply, edit and delete (own messages), `MessageScroller` adds the day separators.
 - **Composer.** A contenteditable element, because a textarea cannot hold chips. `#` opens
   `CardPicker` (search through `/api/search`, so only cards of boards the user belongs to),

@@ -142,3 +142,39 @@ export const chatTyping = defineStep("chat-typing", "chat: typing shows to the o
   if ((await otherPage.$eval(".chat-typing", (el) => el.textContent)) !== "") problems.push("chat: the typer sees their own typing notice");
   await closeChat(otherPage);
 });
+
+export const chatHistoryRace = defineStep("chat-history-race", "chat: a message that arrives while the history is loading is still there when it lands", ["chat-typing"], async (ctx) => {
+  const { apiSend, closeChat, openChat, otherPage, problems, sprintChannel } = ctx;
+  const historyPath = `/api/chat/channels/${sprintChannel.id}/messages`;
+  // The server answers the history at once, but the page gets the answer only once released:
+  // like a slow network after the server has read the messages.
+  await otherPage.evaluate((path) => {
+    const realFetch = window.fetch;
+    const released = new Promise((resolve) => (window.releaseHistory = resolve));
+    window.messageReads = 0;
+    window.fetch = async (input, init) => {
+      const pathname = new URL(typeof input === "string" ? input : input.url, location.href).pathname;
+      const response = await realFetch(input, init);
+      if (pathname === path) {
+        window.historyServed = true;
+        await released;
+      }
+      else if (pathname.startsWith("/api/chat/messages/")) window.messageReads++;
+      return response;
+    };
+  }, historyPath);
+  await otherPage.click(".chat-rail-button");
+  await otherPage.waitForSelector(".chat-panel:not([hidden])");
+  await otherPage.waitForFunction(() => window.historyServed);
+  const sent = await apiSend("POST", `/chat/channels/${sprintChannel.id}/messages`, { body: "sent while loading" });
+  try {
+    await otherPage.waitForFunction(() => window.messageReads > 0, { timeout: 5000 });
+    await otherPage.evaluate(() => window.releaseHistory());
+    await openChat(otherPage);
+    await otherPage.waitForFunction((body) => document.body.textContent.includes(body), { timeout: 5000 }, sent.body);
+  } catch {
+    problems.push("chat: a message that arrived while the history was loading is missing when it landed");
+  }
+  await otherPage.evaluate(() => window.releaseHistory());
+  await closeChat(otherPage);
+});

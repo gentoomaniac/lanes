@@ -4,6 +4,7 @@ import { newestRequestGuard } from "../newestRequest";
 import { withNewestPage, withOlderPage, type BackwardPages } from "../olderKept";
 import { keepChanged } from "./keepChanged";
 import type { ChatMessage, MessagePage } from "./types";
+import { withArrived } from "./withArrived";
 
 /**
  * The messages of a channel or the replies of a thread, newest at the end, as read from `path`
@@ -14,7 +15,8 @@ import type { ChatMessage, MessagePage } from "./types";
  *
  * `watchMessages` notes the moment a fetch of the page begins and returns a function telling
  * whether a message was fetched on its own since: such a message stays as it is when the page
- * arrives, because its data is newer than the page's.
+ * arrives, because its data is newer than the page's. A message added with `append` while a page
+ * is fetched (also before the first one is there) follows that page, which cannot hold it.
  */
 export function useMessageHistory(path: string, watchMessages?: () => (id: string) => boolean) {
   const [history, setHistory] = useState<BackwardPages<ChatMessage> | null>(null);
@@ -26,22 +28,34 @@ export function useMessageHistory(path: string, watchMessages?: () => (id: strin
   // only the newest request may apply its answer.
   const beginRequest = useMemo(newestRequestGuard, []);
 
+  // Messages appended while a fetch is in flight; each fetch takes those that came after it began.
+  // Nothing is kept while no fetch is in flight, which is what keeps the indexes fetches take
+  // into the array valid.
+  const arrivals = useRef<ChatMessage[]>([]);
+  const fetchesInFlight = useRef(0);
+
   const watchMessagesRef = useRef(watchMessages);
   watchMessagesRef.current = watchMessages;
 
   const refresh = useCallback(async (isResync = false) => {
     const isNewest = beginRequest();
     const isMessageChanged = watchMessagesRef.current?.() ?? (() => false);
+    const arrivalsBefore = arrivals.current.length;
+    fetchesInFlight.current++;
     try {
       const page = await api.get<MessagePage>(path);
       if (!isNewest()) return;
       setError("");
+      const arrived = arrivals.current.slice(arrivalsBefore);
       setHistory((current) => {
-        const newest = { items: keepChanged(page.messages, current?.items ?? [], isMessageChanged), hasOlder: page.has_more };
+        const kept = keepChanged(page.messages, current?.items ?? [], isMessageChanged);
+        const newest = { items: withArrived(kept, current?.items ?? [], arrived), hasOlder: page.has_more };
         return isResync ? newest : withNewestPage(current, newest);
       });
     } catch (problem) {
       if (isNewest()) setError(errorMessage(problem));
+    } finally {
+      if (--fetchesInFlight.current === 0) arrivals.current = [];
     }
   }, [path, beginRequest]);
 
@@ -63,5 +77,15 @@ export function useMessageHistory(path: string, watchMessages?: () => (id: strin
   const update = (change: (messages: ChatMessage[]) => ChatMessage[]) =>
     setHistory((current) => current && { ...current, items: change(current.items) });
 
-  return { messages: history?.items ?? null, hasMore: history?.hasOlder ?? false, error, refresh, loadOlder, update, markRequest: beginRequest.mark };
+  /** Adds a new message at the end, or replaces it if the list has it already. */
+  const append = (message: ChatMessage) => {
+    if (fetchesInFlight.current > 0) arrivals.current.push(message);
+    update((current) =>
+      current.some((existing) => existing.id === message.id)
+        ? current.map((existing) => (existing.id === message.id ? message : existing))
+        : [...current, message],
+    );
+  };
+
+  return { messages: history?.items ?? null, hasMore: history?.hasOlder ?? false, error, refresh, loadOlder, update, append, markRequest: beginRequest.mark };
 }

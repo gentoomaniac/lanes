@@ -9,12 +9,9 @@ import { announceTyping, TypingIndicator } from "./TypingIndicator";
 import type { ChatChannel, ChatMember, ChatMessage } from "./types";
 import { useMessageHistory } from "./useMessageHistory";
 
-/** Replaces the message with the same id; appends it if `append` and it is not there yet. */
-function upsert(messages: ChatMessage[], message: ChatMessage, append: boolean): ChatMessage[] {
-  if (messages.some((existing) => existing.id === message.id)) {
-    return messages.map((existing) => (existing.id === message.id ? message : existing));
-  }
-  return append ? [...messages, message] : messages;
+/** Replaces the message with the same id, if the list has it. */
+function replaceMessage(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
+  return messages.map((existing) => (existing.id === message.id ? message : existing));
 }
 
 /** Messages of a channel, newest at the bottom; older ones load when scrolling up. */
@@ -23,7 +20,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
   const beginMessageRequest = useMemo(newestRequestPerKeyGuard, [channel.id]);
   // A history page that was requested before a message was fetched on its own would replace
   // that message with older data.
-  const { messages, hasMore, error, refresh, loadOlder, update, markRequest: markHistoryRequest } = useMessageHistory(
+  const { messages, hasMore, error, refresh, loadOlder, update, append, markRequest: markHistoryRequest } = useMessageHistory(
     `/chat/channels/${channel.id}/messages`,
     beginMessageRequest.since,
   );
@@ -49,7 +46,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
       const isNewTopLevel = event.type === "message.created" && !event.parent_id;
       const isNewest = beginMessageRequest(shownId);
       api.get<ChatMessage>(`/chat/messages/${shownId}`).then(
-        (message) => isNewest() && update((current) => upsert(current, message, isNewTopLevel)),
+        (message) => isNewest() && (isNewTopLevel ? append(message) : update((current) => replaceMessage(current, message))),
         () => {},
       );
     }
@@ -70,7 +67,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
             members={members}
             canWrite={channel.can_write}
             onOpenThread={onOpenThread}
-            onChanged={(changed) => update((current) => upsert(current, changed, false))}
+            onChanged={(changed) => update((current) => replaceMessage(current, changed))}
             markRequest={() => markMessageRequest(message.id)}
           />
         )}
@@ -84,7 +81,7 @@ export function ChannelView({ channel, onOpenThread }: { channel: ChatChannel; o
           placeholder={`Message ${channel.name}`}
           onSubmit={async (body, fileIds) => {
             const sent = await api.post<ChatMessage>(`/chat/channels/${channel.id}/messages`, { body, file_ids: fileIds });
-            update((current) => upsert(current, sent, true));
+            append(sent);
           }}
         />
       ) : (
