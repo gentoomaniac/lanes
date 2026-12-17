@@ -68,7 +68,18 @@ type previewJob struct {
 	URL     string
 }
 
-// linkPreviewJobs holds the jobs that wait for a worker.
+// jobState is where a job is between the queue and the end of its fetch; a job without a state
+// is not known to the queue.
+type jobState int
+
+const (
+	jobWaiting jobState = iota + 1
+	jobRunning
+	jobRunningAgain
+)
+
+// linkPreviewJobs holds the jobs that wait for a worker, and tracks the running ones with their
+// "requested again" mark.
 type linkPreviewJobs struct {
 	fetcher *linkpreview.Fetcher
 	queue   chan previewJob
@@ -76,7 +87,7 @@ type linkPreviewJobs struct {
 	instanceLimit, boardLimit *rateLimiter
 
 	mu     sync.Mutex
-	queued map[previewJob]bool
+	states map[previewJob]jobState
 
 	// sweepNow wakes the sweep before its interval is over.
 	sweepNow chan struct{}
@@ -88,7 +99,7 @@ func newLinkPreviewJobs(fetcher *linkpreview.Fetcher, fetchesPerBoardHour int) *
 		queue:         make(chan previewJob, linkPreviewQueueSize),
 		instanceLimit: newRateLimiter(linkPreviewFetchesPerMinute, time.Minute),
 		boardLimit:    newRateLimiter(fetchesPerBoardHour, time.Hour),
-		queued:        map[previewJob]bool{},
+		states:        map[previewJob]jobState{},
 		sweepNow:      make(chan struct{}, 1),
 	}
 }
@@ -308,24 +319,49 @@ func (j *linkPreviewJobs) requestSweep() {
 	}
 }
 
-// enqueue adds a job unless it waits already or the queue is full.
+// enqueue adds a job unless it waits already or the queue is full. A job whose fetch is running
+// is marked to run again, so that two workers never fetch one address at once (they would
+// overwrite each other's files) and the request is not lost either.
 func (j *linkPreviewJobs) enqueue(job previewJob) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.queued[job] {
+	switch j.states[job] {
+	case jobRunning:
+		j.states[job] = jobRunningAgain
+		return
+	case jobWaiting, jobRunningAgain:
 		return
 	}
 	select {
 	case j.queue <- job:
-		j.queued[job] = true
+		j.states[job] = jobWaiting
 	default:
 	}
 }
 
-func (j *linkPreviewJobs) done(job previewJob) {
+// start marks the job taken from the queue as running.
+func (j *linkPreviewJobs) start(job previewJob) {
 	j.mu.Lock()
-	delete(j.queued, job)
+	j.states[job] = jobRunning
 	j.mu.Unlock()
+}
+
+// finish ends the run of the job and queues it again if it was requested meanwhile. The mark is
+// read and cleared under one lock, so that a request cannot fall between the two.
+func (j *linkPreviewJobs) finish(job previewJob) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	wasRequestedAgain := j.states[job] == jobRunningAgain
+	delete(j.states, job)
+	if !wasRequestedAgain {
+		return
+	}
+	select {
+	case j.queue <- job:
+		j.states[job] = jobWaiting
+	default:
+		// The sweep finds it again.
+	}
 }
 
 // waitForInstanceSlot waits until this instance may fetch another page; false when ctx ended.

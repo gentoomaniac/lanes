@@ -22,8 +22,9 @@ func (s *Server) startLinkPreviewWorkers(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				case job := <-s.previews.queue:
+					s.previews.start(job)
 					s.fetchLinkPreview(ctx, job)
-					s.previews.done(job)
+					s.previews.finish(job)
 				}
 			}
 		})
@@ -55,12 +56,27 @@ func isPreviewWanted(ctx context.Context, db querier, job previewJob) (bool, err
 	return isWanted, err
 }
 
+// isPreviewFresh tells whether the address has a stored preview, or failure entry, that has not
+// expired.
+func isPreviewFresh(ctx context.Context, db querier, job previewJob) (bool, error) {
+	var isFresh bool
+	err := db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM link_previews WHERE board_id = $1 AND url = $2 AND expires_at > now())`,
+		job.BoardID, job.URL).Scan(&isFresh)
+	return isFresh, err
+}
+
 // fetchLinkPreview fetches one page and caches the result, a failure as well (for a shorter time).
 func (s *Server) fetchLinkPreview(ctx context.Context, job previewJob) {
 	if enabled, err := linkPreviewsEnabled(ctx, s.db); err != nil || !enabled {
 		return
 	}
 	if wanted, err := isPreviewWanted(ctx, s.db, job); err != nil || !wanted {
+		return
+	}
+	// A request that came in during an earlier fetch of the address runs again afterwards and
+	// finds the result stored.
+	if isFresh, err := isPreviewFresh(ctx, s.db, job); err != nil || isFresh {
 		return
 	}
 	// Over the quota of its board the job is dropped: waiting would hold a worker, and the
