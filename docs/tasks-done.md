@@ -483,3 +483,5 @@
 110. **List automation and chat polish** (2026-12-17, review leftovers). The rule dialog keeps unsaved edits when the rule changes underneath and shows a hint; the row pickers carry numbered labels; a chat history page no longer overwrites a message refetched on its own after the page began. Queued: messages arriving during a history load can still be dropped (pre-existing).
 
 111. **Chat messages during a history load** (2026-12-17, review finding). Messages that arrive while a history page loads (events or your own send) are kept after the page; messages refetched after the page began replace its copy, also during the first load. e2e step `chat-history-race`.
+
+112. **lanes-web version in the settings** (2026-12-17, user request). The web image carries its version and commit; General and Overview show server and web app builds and warn when they differ.
