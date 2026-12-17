@@ -175,8 +175,12 @@ func (c poolCollector) Collect(ch chan<- prometheus.Metric) {
 type instanceStats struct {
 	ActiveUsers      int64 `json:"active_users"`
 	DeactivatedUsers int64 `json:"deactivated_users"`
-	Boards           int64 `json:"boards"`
-	Cards            int64 `json:"cards"`
+	// UsersSeen7d and UsersSeen30d count the active people who made an authenticated request
+	// in the window, by users.last_active_at.
+	UsersSeen7d  int64 `json:"users_seen_7d"`
+	UsersSeen30d int64 `json:"users_seen_30d"`
+	Boards       int64 `json:"boards"`
+	Cards        int64 `json:"cards"`
 	// FileBytes is what attachments, background photos and the link preview cache store.
 	FileBytes     int64 `json:"file_bytes"`
 	DatabaseBytes int64 `json:"database_bytes"`
@@ -187,13 +191,15 @@ func (s *Server) loadInstanceStats(ctx context.Context) (instanceStats, error) {
 	err := s.db.QueryRow(ctx, `
 		SELECT (SELECT count(*) FROM users WHERE NOT deactivated AND NOT is_bot),
 		       (SELECT count(*) FROM users WHERE deactivated AND NOT is_bot),
+		       (SELECT count(*) FROM users WHERE NOT deactivated AND NOT is_bot AND last_active_at > now() - interval '7 days'),
+		       (SELECT count(*) FROM users WHERE NOT deactivated AND NOT is_bot AND last_active_at > now() - interval '30 days'),
 		       (SELECT count(*) FROM boards WHERE kind = 'board'),
 		       (SELECT count(*) FROM cards c JOIN boards b ON b.id = c.board_id WHERE b.kind = 'board'),
 		       (SELECT coalesce(sum(size_bytes), 0) FROM attachments)
 		         + (SELECT coalesce(sum(size_bytes), 0) FROM background_photos)
 		         + (SELECT coalesce(sum(size_bytes), 0) FROM link_previews),
 		       pg_database_size(current_database())`).
-		Scan(&st.ActiveUsers, &st.DeactivatedUsers, &st.Boards, &st.Cards, &st.FileBytes, &st.DatabaseBytes)
+		Scan(&st.ActiveUsers, &st.DeactivatedUsers, &st.UsersSeen7d, &st.UsersSeen30d, &st.Boards, &st.Cards, &st.FileBytes, &st.DatabaseBytes)
 	return st, err
 }
 
@@ -211,6 +217,7 @@ type statsCollector struct {
 
 var (
 	usersDesc         = prometheus.NewDesc("lanes_users", "People by state (active, deactivated); bots are not counted.", []string{"state"}, nil)
+	usersSeenDesc     = prometheus.NewDesc("lanes_users_seen", "Active people who made a request within the window (7d, 30d); bots are not counted.", []string{"window"}, nil)
 	boardsDesc        = prometheus.NewDesc("lanes_boards", "Boards, archived ones included.", nil, nil)
 	cardsDesc         = prometheus.NewDesc("lanes_cards", "Cards, archived ones included.", nil, nil)
 	fileBytesDesc     = prometheus.NewDesc("lanes_file_bytes", "Bytes of attachments, background photos and link preview pictures.", nil, nil)
@@ -218,7 +225,7 @@ var (
 )
 
 func (c *statsCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, desc := range []*prometheus.Desc{usersDesc, boardsDesc, cardsDesc, fileBytesDesc, databaseBytesDesc} {
+	for _, desc := range []*prometheus.Desc{usersDesc, usersSeenDesc, boardsDesc, cardsDesc, fileBytesDesc, databaseBytesDesc} {
 		ch <- desc
 	}
 }
@@ -241,6 +248,8 @@ func (c *statsCollector) Collect(ch chan<- prometheus.Metric) {
 	st := cache.stats
 	ch <- prometheus.MustNewConstMetric(usersDesc, prometheus.GaugeValue, float64(st.ActiveUsers), "active")
 	ch <- prometheus.MustNewConstMetric(usersDesc, prometheus.GaugeValue, float64(st.DeactivatedUsers), "deactivated")
+	ch <- prometheus.MustNewConstMetric(usersSeenDesc, prometheus.GaugeValue, float64(st.UsersSeen7d), "7d")
+	ch <- prometheus.MustNewConstMetric(usersSeenDesc, prometheus.GaugeValue, float64(st.UsersSeen30d), "30d")
 	ch <- prometheus.MustNewConstMetric(boardsDesc, prometheus.GaugeValue, float64(st.Boards))
 	ch <- prometheus.MustNewConstMetric(cardsDesc, prometheus.GaugeValue, float64(st.Cards))
 	ch <- prometheus.MustNewConstMetric(fileBytesDesc, prometheus.GaugeValue, float64(st.FileBytes))
