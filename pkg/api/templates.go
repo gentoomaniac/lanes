@@ -202,27 +202,31 @@ func (s *Server) requireTemplateFits(ctx context.Context, tx pgx.Tx, templateID 
 		   SELECT cl.id, octet_length(cl.title) AS text_bytes FROM checklists cl JOIN open ON open.id = cl.card_id
 		 ), item_rows AS (
 		   SELECT octet_length(ci.text) AS text_bytes FROM checklist_items ci JOIN checklist_rows cl ON cl.id = ci.checklist_id
+		 ), rule_rows AS (
+		   SELECT a.id FROM list_automations a JOIN lists l ON l.id = a.list_id WHERE l.board_id = $1 AND NOT l.archived
 		 )
 		 SELECT (SELECT count(*) FROM open) + (SELECT count(*) FROM checklist_rows) + (SELECT count(*) FROM item_rows)
-		        + (SELECT count(*) FROM card_labels cl JOIN open ON open.id = cl.card_id),
+		        + (SELECT count(*) FROM card_labels cl JOIN open ON open.id = cl.card_id)
+		        + (SELECT count(*) FROM rule_rows) + (SELECT count(*) FROM list_automation_actions x JOIN rule_rows r ON r.id = x.rule_id),
 		        (SELECT coalesce(sum(text_bytes), 0) FROM open) + (SELECT coalesce(sum(text_bytes), 0) FROM checklist_rows)
 		        + (SELECT coalesce(sum(text_bytes), 0) FROM item_rows)`, templateID).Scan(&rows, &textBytes)
 	if err != nil {
 		return err
 	}
 	if rows > s.budgets.TemplateRows || textBytes > s.budgets.TemplateTextBytes {
-		return errors.Join(errTemplateTooBig, badRequest(fmt.Sprintf("the template is too big to copy: at most %d cards, checklists, items and labels on cards and %d bytes of text",
+		return errors.Join(errTemplateTooBig, badRequest(fmt.Sprintf("the template is too big to copy: at most %d cards, checklists, items, labels on cards, automation rules and actions and %d bytes of text",
 			s.budgets.TemplateRows, s.budgets.TemplateTextBytes)))
 	}
 	return nil
 }
 
 // copyTemplateBoard copies the template's labels, open lists and open cards (those not archived,
-// in lists that are not archived) with their labels and unchecked checklists to the new board.
-// Due and start dates only stay with keepDueDates; members, comments, attachments, links and
-// chat are never copied. The new board starts empty, so only a template that is bigger than the
-// budgets (they were lowered since) can exceed them: that is a 400 like any other create, and
-// the caller's transaction rolls the copy back.
+// in lists that are not archived) with their labels and unchecked checklists to the new board,
+// and the automation rules of the open lists (see copyAutomationRules). Due and start dates only
+// stay with keepDueDates; members, comments, attachments, links and chat are never copied. The
+// new board starts empty, so only a template that is bigger than the budgets (they were lowered
+// since) can exceed them: that is a 400 like any other create, and the caller's transaction rolls
+// the copy back.
 func (s *Server) copyTemplateBoard(ctx context.Context, tx pgx.Tx, templateID, boardID, creatorID string, keepDueDates bool) error {
 	// Postgres keeps running a statement when the deadline of the request has closed the connection,
 	// and holds the locks meanwhile; so each statement of the copy is bounded in the database too.
@@ -301,7 +305,62 @@ func (s *Server) copyTemplateBoard(ctx context.Context, tx pgx.Tx, templateID, b
 	if err := copyChecklists(ctx, tx, cards); err != nil {
 		return err
 	}
-	return pointCopiedRefsToCopies(ctx, tx, boardID, cards)
+	if err := pointCopiedRefsToCopies(ctx, tx, boardID, cards); err != nil {
+		return err
+	}
+	return copyAutomationRules(ctx, tx, creatorID, lists, labels)
+}
+
+// survivingAutomationActions is the CTE of the actions of the open lists' rules that the copy
+// keeps, with the ids of the new board's lists and labels they name. $1 and $2 are the old and
+// new ids of the lists, $3 and $4 those of the labels, $5 the person who makes the board. An
+// action whose target list was not copied (it is archived) would be skipped at every run, and
+// one that adds somebody else than the creator would need that person's row locked first: the
+// copy has no members, so it names nobody who is not on the new board by being its owner.
+const survivingAutomationActions = `survivors AS (
+	SELECT x.*, tm.new_id AS new_target_list_id, lb.new_id AS new_label_id
+	FROM list_automation_actions x JOIN list_automations a ON a.id = x.rule_id
+	     JOIN unnest($1::uuid[], $2::uuid[]) AS lm(old_id, new_id) ON lm.old_id = a.list_id
+	     LEFT JOIN unnest($1::uuid[], $2::uuid[]) AS tm(old_id, new_id) ON tm.old_id = x.target_list_id
+	     LEFT JOIN unnest($3::uuid[], $4::uuid[]) AS lb(old_id, new_id) ON lb.old_id = x.label_id
+	WHERE (x.target_list_id IS NULL OR tm.new_id IS NOT NULL)
+	  AND (x.label_id IS NULL OR lb.new_id IS NOT NULL)
+	  AND (x.user_id IS NULL OR x.user_id = $5))`
+
+// copyAutomationRules copies the rules of the template's open lists to the new board, in the
+// same positions, as rules of the person who makes the board: the actions run with their rights,
+// which they have as the board's owner or a member of its team. A bot that makes the board gets
+// no rules, because a bot cannot save rules (a rule it ran as would outlive its token). The rules
+// are written after the cards and by statements of their own, so nothing runs for the copied
+// cards. The limits of the settings are not checked: they are about saving, and the copy has
+// what the template has. The template's board is locked FOR SHARE by the caller, and every
+// change of a rule locks it FOR UPDATE, so the rules cannot change during the copy.
+func copyAutomationRules(ctx context.Context, tx pgx.Tx, creatorID string, lists, labels idPairs) error {
+	var isBot bool
+	if err := tx.QueryRow(ctx, `SELECT is_bot FROM users WHERE id = $1`, creatorID).Scan(&isBot); err != nil || isBot {
+		return err
+	}
+	// A rule is made for the actions that are kept; one with none left is not made.
+	rules, err := copyRows(ctx, tx,
+		`WITH `+survivingAutomationActions+`,
+		 src AS (
+		   SELECT a.id AS old_id, gen_random_uuid() AS new_id, lm.new_id AS list_id, a.position
+		   FROM list_automations a JOIN unnest($1::uuid[], $2::uuid[]) AS lm(old_id, new_id) ON lm.old_id = a.list_id
+		   WHERE EXISTS (SELECT 1 FROM survivors WHERE survivors.rule_id = a.id)
+		 ), ins AS (
+		   INSERT INTO list_automations (id, list_id, position, set_by) SELECT new_id, list_id, position, $5 FROM src
+		 )
+		 SELECT old_id, new_id FROM src`, lists.Old, lists.New, labels.Old, labels.New, creatorID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx,
+		`WITH `+survivingAutomationActions+`
+		 INSERT INTO list_automation_actions (rule_id, position, kind, target_list_id, label_id, user_id, days, marker, placement)
+		 SELECT rm.new_id, s.position, s.kind, s.new_target_list_id, s.new_label_id, s.user_id, s.days, s.marker, s.placement
+		 FROM survivors s JOIN unnest($6::uuid[], $7::uuid[]) AS rm(old_id, new_id) ON rm.old_id = s.rule_id`,
+		lists.Old, lists.New, labels.Old, labels.New, creatorID, rules.Old, rules.New)
+	return err
 }
 
 // pointCopiedRefsToCopies rewrites the #card:<id> references in the descriptions of the copied

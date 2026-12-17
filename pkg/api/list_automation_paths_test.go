@@ -88,21 +88,6 @@ func TestAutomationRunsForACardMadeFromATemplateAndForATokenOfABot(t *testing.T)
 	}
 }
 
-func TestBoardFromATemplateGetsNoAutomations(t *testing.T) {
-	t.Parallel()
-	f := newAutomationFixture(t)
-	f.putRuleAsOwner(f.todo, f.markerAction("✅"))
-	f.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+f.boardID, obj{"is_template": true})
-
-	newBoard := id(f.owner.expect(http.StatusCreated, "POST", "/api/boards", obj{"template_id": f.boardID}))
-	for _, l := range objsOf(t, f.owner.expect(http.StatusOK, "GET", "/api/boards/"+newBoard, nil), "lists") {
-		if l["has_automation"] != false {
-			t.Fatalf("a list of the new board has a rule: %v", l)
-		}
-		f.expectNoRule(id(l))
-	}
-}
-
 func TestMoveWithAnUpperCaseListIdRecordsTheIdInTheDatabasesSpelling(t *testing.T) {
 	t.Parallel()
 	f := newAutomationFixture(t)
