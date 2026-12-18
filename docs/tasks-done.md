@@ -511,3 +511,5 @@
 124. **Card context menu** (2026-12-18, LT-132). A right click on a card of the board (or the menu key, Shift+F10) opens a menu: assign members, add labels, link to card, move to list, archive. Only for board editors and not on archived cards; the request code is shared with the card dialog.
 
 125. **Plan: account security** (2026-12-18, LT-127, LT-128, LT-129). "Account security (planned)" in docs/design.md: sessions (list, end one or all others), two-step verification (TOTP, recovery codes, fresh factor for admin identity routes, first session inside the registration transaction) and the personal data export. Reviewed by Opus (five rounds) and Sol (four).
+
+126. **Live board overview and cards page** (2026-12-18, LT-123). The home page, the team boards page and the cards page follow an overview topic on the event stream and reload, throttled, when a board is gained, lost or changed. Hints go out as one audience notification; a stream knows at most 10,000 boards, each candidate path is cut at the cap before deduplication, loads have a 5 s deadline and 4 slots per server. Reviewed by Sonnet and Sol (seven rounds).
