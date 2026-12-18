@@ -5,6 +5,9 @@ export interface ViewCard {
   id: string;
   boardId: string;
   boardTitle: string;
+  /** Only cards of the workspace page know the look and owner of their board. */
+  boardBackground?: string;
+  boardOwner?: string;
   listTitle: string;
   title: string;
   /** The card's number on its board, and its reference with the board's slug. */
@@ -32,6 +35,8 @@ export interface WorkspaceCard {
   ref: string;
   board_id: string;
   board_title: string;
+  board_background: string;
+  board_owner: string;
   list_id: string;
   list_title: string;
   due_at: string | null;
@@ -61,6 +66,8 @@ export function fromWorkspaceCard(card: WorkspaceCard): ViewCard {
     id: card.id,
     boardId: card.board_id,
     boardTitle: card.board_title,
+    boardBackground: card.board_background,
+    boardOwner: card.board_owner,
     listTitle: card.list_title,
     title: card.title,
     number: card.number,

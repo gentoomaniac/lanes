@@ -1,0 +1,261 @@
+/* The workspace cards table: whitespace and thin dividers, secondary details in muted small print. */
+.workspace-table {
+  width: 100%;
+  min-width: 860px;
+  border-collapse: collapse;
+}
+
+.workspace-table th {
+  position: sticky;
+  top: 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.workspace-table td {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.workspace-row {
+  cursor: pointer;
+}
+
+.workspace-row:hover {
+  background: var(--surface-hover);
+}
+
+.workspace-card {
+  min-width: 240px;
+}
+
+.workspace-card-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.workspace-card-text {
+  min-width: 0;
+}
+
+.workspace-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.workspace-row-done .workspace-title {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.workspace-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.done-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  padding: 0;
+  border: 2px solid var(--text-muted);
+  border-radius: 50%;
+  background: none;
+  color: var(--surface);
+  cursor: pointer;
+}
+
+.done-toggle:hover:not(:disabled) {
+  border-color: var(--success);
+}
+
+.done-toggle.done {
+  background: var(--success);
+  border-color: var(--success);
+  /* The success colour is guaranteed readable on the surface, so the check is drawn in it. */
+  color: var(--surface);
+}
+
+.done-toggle:disabled {
+  cursor: default;
+}
+
+.workspace-list {
+  color: var(--text-muted);
+}
+
+.workspace-none {
+  color: var(--text-muted);
+}
+
+.workspace-due-date.due-overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* --warning is no themed text colour, so soon-due dates keep the text colour and get a dot. */
+.workspace-due-date.due-soon {
+  font-weight: 600;
+}
+
+.workspace-due-date.due-soon::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.workspace-due-date.due-done {
+  color: var(--text-muted);
+}
+
+.workspace-board-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.workspace-board-thumb {
+  flex: none;
+  width: 36px;
+  height: 26px;
+  border-radius: 3px;
+  background: var(--surface-sunken);
+}
+
+.workspace-board-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.workspace-board-owner {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.workspace-phone-meta {
+  display: none;
+}
+
+/* Phones: two lines per card (title, one muted meta line), no sideways scrolling. */
+@media (max-width: 640px) {
+  .workspace-table {
+    min-width: 0;
+  }
+
+  .workspace-table thead {
+    display: none;
+  }
+
+  .workspace-table tbody,
+  .workspace-table .workspace-row {
+    display: block;
+  }
+
+  .workspace-table .workspace-row {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .workspace-table td:not(.workspace-card) {
+    display: none;
+  }
+
+  .workspace-table td.workspace-card {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+
+  .workspace-card-meta {
+    display: none;
+  }
+
+  .workspace-card-cell {
+    gap: 8px;
+  }
+
+  .done-toggle {
+    position: relative;
+  }
+
+  /* The circle stays small; the tap target grows to 32px around it. */
+  .done-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+
+  .workspace-phone-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+    overflow: hidden;
+    white-space: nowrap;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .workspace-phone-meta > * {
+    flex: none;
+  }
+
+  .workspace-phone-meta > span:not(.workspace-phone-dots):not(.avatar-stack):not(:first-child)::before {
+    content: "· ";
+  }
+
+  .workspace-phone-meta > .workspace-phone-board {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .workspace-phone-meta > .avatar-stack {
+    margin-left: auto;
+  }
+
+  .workspace-phone-meta .avatar {
+    width: 18px;
+    height: 18px;
+    font-size: 8px;
+  }
+
+  .workspace-phone-dots {
+    display: inline-flex;
+    gap: 3px;
+  }
+
+  .workspace-phone-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px var(--border);
+  }
+}

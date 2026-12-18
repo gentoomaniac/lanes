@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
-import { colorValue } from "../board/colors";
 import { CardCalendar } from "../cardviews/CardCalendar";
-import { CardTable } from "../cardviews/CardTable";
+import { WorkspaceTable } from "../cardviews/WorkspaceTable";
 import { ViewSwitch } from "../cardviews/ViewSwitch";
 import { fromWorkspaceCard, type ViewCard, type WorkspaceCardPage, type WorkspaceLabel } from "../cardviews/viewCard";
 import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
 import type { Team } from "../types";
 import { useLoad } from "../useLoad";
-import { hasActiveFilters, isLabelChosen, toggleLabel, useCardsFilters } from "./cardsFilters";
+import { CardsFilterMenu } from "./CardsFilterMenu";
+import { activeFilterCount, SORT_OPTIONS, useCardsFilters } from "./cardsFilters";
 import "../cardviews/cardviews.css";
 
 type WorkspaceView = "table" | "calendar";
@@ -20,7 +20,6 @@ interface DueRange {
 }
 
 const TITLE_FILTER_DEBOUNCE_MS = 300;
-const MAX_TITLE_FILTER_LENGTH = 200;
 
 const MAX_SHOWN_NOTE = "Only the first 500 cards are shown; narrow them down with the scope or by showing the cards assigned to you.";
 
@@ -30,12 +29,9 @@ export function CardsPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const view: WorkspaceView = params.get("view") === "calendar" ? "calendar" : "table";
-  const scope = params.get("scope") ?? "all";
-  const isAssignedOnly = params.get("assigned") === "true";
-  const { filters, query: filterString } = useCardsFilters(params);
-  const { isShowingDone, title: titleFilter } = filters;
-  // What the field shows right now; the URL (and so the request) follows once typing pauses.
-  const [titleDraft, setTitleDraft] = useState(titleFilter);
+  const { filters, sort, query: filterString } = useCardsFilters(params);
+  // What the title field shows right now; the URL (and so the request) follows once typing pauses.
+  const [titleDraft, setTitleDraft] = useState(filters.title);
 
   const { data: teams } = useLoad<Team[]>("/teams", []);
   const { data: labelChoices } = useLoad<WorkspaceLabel[]>("/me/labels", []);
@@ -56,6 +52,11 @@ export function CardsPage() {
       { replace: true },
     );
 
+  // The URL can change without the field (back, forward, a link): the field follows.
+  useEffect(() => {
+    setTitleDraft((draft) => (draft.trim() === filters.title ? draft : filters.title));
+  }, [filters.title]);
+
   useEffect(() => {
     const timer = setTimeout(() => setParam("q", titleDraft.trim() || null), TITLE_FILTER_DEBOUNCE_MS);
     return () => clearTimeout(timer);
@@ -67,8 +68,6 @@ export function CardsPage() {
   const load = useCallback(async () => {
     if (isWaitingForRange || isOffline) return;
     const query = new URLSearchParams(filterString);
-    if (scope !== "all") query.set("scope", scope);
-    if (isAssignedOnly) query.set("assigned", "true");
     if (view === "calendar" && range) {
       query.set("due_from", range.from);
       query.set("due_to", range.to);
@@ -83,14 +82,17 @@ export function CardsPage() {
     } catch (e) {
       if (isNewest()) setError(errorMessage(e));
     }
-  }, [scope, isAssignedOnly, filterString, view, range, isWaitingForRange, isOffline, beginRequest]);
+  }, [filterString, view, range, isWaitingForRange, isOffline, beginRequest]);
   useEffect(() => {
     void load();
   }, [load]);
 
   // Cards loaded before the connection dropped stay readable but cannot be dragged.
-  const shownCards = useMemo(() => cards && cards.map((card) => ({ ...card, canEdit: card.canEdit && !isOffline })), [cards, isOffline]);
-
+  // A card marked done here leaves the list at once when done cards are hidden.
+  const shownCards = useMemo(
+    () => cards && cards.filter((card) => filters.isShowingDone || !card.isDone).map((card) => ({ ...card, canEdit: card.canEdit && !isOffline })),
+    [cards, isOffline, filters.isShowingDone],
+  );
 
   const setLabels = (labels: string[]) =>
     setParams(
@@ -108,17 +110,39 @@ export function CardsPage() {
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
-        next.delete("q");
-        next.delete("labels");
-        next.set("done", "show");
+        for (const name of ["scope", "assigned", "q", "labels", "done"]) next.delete(name);
         return next;
       },
       { replace: true },
     );
   };
-  const isEmptyByFilters = shownCards !== null && shownCards.length === 0 && hasActiveFilters(filters);
+  const isEmptyByFilters = shownCards !== null && shownCards.length === 0 && activeFilterCount(filters) > 0;
 
   const openCard = (card: ViewCard) => navigate(`/b/${card.boardId}/c/${card.id}`);
+
+  const toggleDone = async (card: ViewCard, isDone: boolean) => {
+    const setDone = (value: boolean) =>
+      setCards(
+        (current) =>
+          current &&
+          current.map((existing) =>
+            existing.id === card.id
+              ? {
+                  ...existing,
+                  dueComplete: value,
+                  isDone: value || (card.isDone && !card.dueComplete),
+                }
+              : existing,
+          ),
+      );
+    setDone(isDone);
+    try {
+      await api.patch(`/cards/${card.id}`, { due_complete: isDone });
+    } catch (e) {
+      setDone(card.dueComplete);
+      setError(errorMessage(e));
+    }
+  };
 
   const moveDue = async (card: ViewCard, dueAt: string) => {
     setCards((current) => current && current.map((existing) => (existing.id === card.id ? { ...existing, dueAt } : existing)));
@@ -134,49 +158,26 @@ export function CardsPage() {
     <main className="cards-page">
       <div className="cards-page-bar">
         <h1>Cards</h1>
-        <label>
-          <select aria-label="Which boards" value={scope} onChange={(event) => setParam("scope", event.target.value === "all" ? null : event.target.value)}>
-            <option value="all">All my boards</option>
-            <option value="personal">Personal boards</option>
-            {teams.map((team) => (
-              <option key={team.id} value={`team:${team.id}`}>
-                Team: {team.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="picker-row">
-          <input type="checkbox" checked={isAssignedOnly} onChange={(event) => setParam("assigned", event.target.checked ? "true" : null)} />
-          Only cards assigned to me
-        </label>
-        <label className="picker-row">
-          <input type="checkbox" checked={isShowingDone} onChange={(event) => setParam("done", event.target.checked ? "show" : null)} />
-          Show done cards
-        </label>
-        <input
-          type="search"
-          aria-label="Filter by title"
-          placeholder="Filter by title"
-          maxLength={MAX_TITLE_FILTER_LENGTH}
-          value={titleDraft}
-          onChange={(event) => setTitleDraft(event.target.value)}
-        />
-        {labelChoices.length > 0 && (
-          <details className="cards-label-filter">
-            <summary>{filters.labels.length > 0 ? `Labels (${filters.labels.length})` : "Labels"}</summary>
-            <div className="cards-label-choices">
-              {labelChoices.map((label) => (
-                <label key={label.name} className="picker-row">
-                  <input type="checkbox" checked={isLabelChosen(filters.labels, label.name)} onChange={() => setLabels(toggleLabel(filters.labels, label.name))} />
-                  <span className="label-chip" style={{ background: colorValue(label.color) }}>
-                    {label.name}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </details>
-        )}
         <span className="spacer" />
+        <select aria-label="Sort cards" value={sort} onChange={(event) => setParam("sort", event.target.value === "due" ? null : event.target.value)}>
+          {SORT_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <CardsFilterMenu
+          filters={filters}
+          teams={teams}
+          labelChoices={labelChoices}
+          titleDraft={titleDraft}
+          onTitleDraftChange={setTitleDraft}
+          onParamChange={setParam}
+          onLabelsChange={setLabels}
+        />
+        <button className="board-button" disabled={activeFilterCount(filters) === 0} onClick={clearFilters}>
+          Clear filters
+        </button>
         <ViewSwitch
           label="View"
           options={[
@@ -205,7 +206,11 @@ export function CardsPage() {
       )}
       <div className="cardviews-panel">
         {view === "table" ? (
-          isEmptyByFilters ? null : shownCards === null ? <p className="cardviews-empty">{isOffline ? "" : "Loading…"}</p> : <CardTable cards={shownCards} showBoard onOpen={openCard} />
+          isEmptyByFilters ? null : shownCards === null ? (
+            <p className="cardviews-empty">{isOffline ? "" : "Loading…"}</p>
+          ) : (
+            <WorkspaceTable cards={shownCards} onOpen={openCard} onToggleDone={(card, isDone) => void toggleDone(card, isDone)} />
+          )
         ) : (
           // Shown before the cards arrive: the calendar reports the days it needs, which starts the load.
           <CardCalendar cards={shownCards ?? []} showBoard onOpen={openCard} onMoveDue={(card, dueAt) => void moveDue(card, dueAt)} onRangeChange={setRange} />
