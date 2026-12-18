@@ -3756,7 +3756,7 @@ routes.
 2. *The cap of 100 live sessions per user*, the oldest by last use ends first.
 3. *Full IPv6 address on the page*, see above.
 
-### Two-step verification (planned, LT-128)
+### Two-step verification (built, LT-128)
 
 **Build status.** Commit 1 is built: `pkg/totp` (`NewSecret`, `EncodeSecret`, `DecodeSecret`,
 `StepOf`, `Code`, `Verify`, `URI`) with the RFC 6238 vectors. As built, differences: `Verify`
@@ -3870,10 +3870,33 @@ unknown person or a bot, `409` for themselves or a person who has it off; delete
 - The group-admin refusals (`requireLocalAdminTx`) already stood for all of these routes; commit 7 adds the reset to them
   and the tests that name the rule (`TestAGroupAdminCannotTurnOffTwoStepOfAnotherPerson`), and tests every route with a
   right, a missing and a wrong code, and with a session from before the enrolment.
-- **The web does not ask for the code of these admin changes yet** (commit 8 does, through the shared dialog); until then an
-  admin with two-step on makes them with the API.
+- A request that needs a code and has none is `403 code_required` (also for the provider link start), which the page
+  answers by asking (commit 8).
 
-The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
+Commit 8 is built, and with it the feature: the Security block (`TwoFactorSection.tsx`), the setup dialog with the QR code
+(`TwoFactorSetupDialog.tsx`, `QrCode.tsx`), the dialog of the recovery codes, the code prompt (`CodeDialog.tsx`,
+`CodePrompt.tsx`), the notice after a login with a recovery code (`RecoveryCodesNotice.tsx`, `recoveryNotice.ts`), the
+"Turn off two-step" button of the Users tab, `web/src/twoFactor.ts` with its tests and the e2e step `two-factor`. As built,
+differences:
+- **The QR library** is `qrcode-generator` 2.0.4 (exact in `package.json` and the lockfile), loaded by a dynamic `import()` when the
+  setup dialog opens. Its chunk is 21 kB (7.2 kB gzipped) next to the main bundle of 785 kB; the build keeps it out of the
+  service worker's file list (`shellAssets.ts`, which decides by the modules a chunk holds, not by its name; unit test), since the page is online only. Our own `<svg>` is
+  drawn from `getModuleCount()` and `isDark()` as one `<path>` of unit squares (`qrPath`); a unit test makes the matrix of
+  a known address and checks the path holds only its dark modules, and the e2e step checks the path of the real dialog.
+- **The code prompt.** `api.ts` handles `403 code_required` like `password_required`: it asks once (`setCodePrompt`, the
+  `CodePromptProvider` dialog), sends the request again with the code in the JSON body, and so the provider link, making an
+  admin, the password of an admin and the sign-in and mail settings work in the web for an admin with two-step on. The
+  Security block's own actions (turn off, new codes) ask in their own dialog, so that a wrong code shows there. For the
+  provider link, making an admin and the settings routes the server checks sudo first, so the order is the plan's: the
+  password dialog, then the code. The Security block's dialogs differ: the code is typed first and the shared password
+  dialog opens when the server wants it, so a code that waited in the password dialog for more than about 90 seconds has
+  expired and the request is refused with `wrong_code`, and the person types the next one.
+- **The login page** says the new reason `link_needs_code` (a provider login that matches a passwordless account with
+  two-step on) and, after a recovery code, the notice stays above the page until dismissed (it is memory only).
+- The settings page for a person without mail confirmation shows "Email address" above the two-step block, which offers the
+  "Send confirmation mail" button the setup needs.
+
+Built with the most care: it changes the login. **Opus review of the plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).
 
 **What the user gets.** Optional per account. Settings, Security, "Two-step verification": "Keep
@@ -4489,7 +4512,7 @@ enforced before anything can turn it on)
 8. Web: the Security block, the setup dialog with the QR code (the dependency, its bundle size),
    the recovery-code banner, the admin button, the e2e step. Docs: design.md ("Settings pages").
 
-**Open questions (default taken).**
+**Open questions (defaults taken).**
 1. *A key outside the database.* Default: the key in `server_settings` like every other server
    secret. Alternative: an environment variable `TWO_FACTOR_KEY` that wins when set, so a database
    dump alone reveals no second factor; it adds a key-loss story per deployment.
@@ -11738,7 +11761,9 @@ Built; sections of features that do not exist are not offered.
 - **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password; the OIDC link returns here),
   `/settings/security` (in the sidebar right after Profile; the "Sessions" block, with the devices signed in,
   "Sign out" per device and "Sign out all other devices", below it the "Sign out everywhere" section and last the
-  "Personal data export" block with "Download my data"; online only, see "Sessions: manage your devices" and
+  "Personal data export" block with "Download my data", and above the sessions the "Email address" block (while the address
+  needs confirming) and the "Two-step verification" block (status, "Turn on" with the setup dialog, "Turn off", "Make new
+  recovery codes"; see "Two-step verification"); online only, see "Sessions: manage your devices" and
   "Personal data export"),
   `/settings/storage` (the quota and the user's files, see "Storage page and my files"), `/settings/activity` (the changes I made, `GET /api/me/activity`,
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),

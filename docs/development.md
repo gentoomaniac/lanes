@@ -125,6 +125,9 @@ the ten recovery codes, and compute codes with `totpAt(secret, time)` on a
 log in to such an account with `Client.login(email, password, {secret})` and
 `submitLoginForm(page, {email, password, secret})` (`web/e2e/lib.mjs`), which compute the code with
 `web/e2e/totp.mjs` (same algorithm in `node:crypto`; importing it checks the RFC 6238 vectors).
+The step `two-factor` of the smoke test sets two-step up on the Security page (reading the key from the dialog and computing the
+code with `totp.mjs`), logs out and in with the code and with a recovery code, and turns it off. The QR code is drawn by
+`web/src/components/QrCode.tsx` from `qrcode-generator`, which loads only when the setup dialog opens.
 
 ## Go tests
 

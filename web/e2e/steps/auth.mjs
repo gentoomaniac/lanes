@@ -1,6 +1,7 @@
 // Steps of the login and the session: the app shell, the login page, registering, linked accounts, signing out everywhere.
 import { baseUrl, submitLoginForm } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
+import { decodeSecret, totpCode } from "../totp.mjs";
 
 export const manifest = defineStep("manifest", "web app manifest and icons", [], async (ctx) => {
   const { page, problems } = ctx;
@@ -253,6 +254,100 @@ export const sessions = defineStep("sessions", "sessions: the security page list
   await otherPage.waitForFunction(() => location.pathname === "/login", { timeout: 15000 });
   await ownerContext.close();
   await otherContext.close();
+});
+
+export const twoFactor = defineStep("two-factor", "two-step verification: set up on the security page, log out, log in with the code, then with a recovery code, turn it off", ["card-front"], async (ctx) => {
+  const { apiSend, browser, clickText, openSettingsPage, page: adminPage, problems, settle, shotsDir, switchViewport, unique } = ctx;
+  // The admin makes the person: sign-ups are limited per address and the other steps use most of them.
+  const person = { email: `two-factor-${unique}@example.com`, name: "Two Step", password: "correct horse battery" };
+  const temporaryPassword = "temporary-pass";
+  await apiSend("POST", "/admin/users", { email: person.email, name: person.name, password: temporaryPassword }, adminPage);
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  page.on("pageerror", (error) => problems.push(`two-factor pageerror: ${error.message}`));
+  await page.goto(`${baseUrl}/login`);
+  await apiSend("POST", "/auth/login", { email: person.email, password: temporaryPassword }, page);
+  await apiSend("PATCH", "/me", { current_password: temporaryPassword, password: person.password }, page);
+  await page.goto(`${baseUrl}/`);
+  await openSettingsPage("/settings/security", page);
+  const confirmPassword = async () => {
+    await page.waitForFunction(() => [...document.querySelectorAll(".confirm-dialog h2")].some((h) => h.textContent === "Confirm your password"));
+    await page.type(".confirm-dialog input[type=password]", person.password);
+    await clickText(".confirm-dialog button", "Confirm", page);
+    await page.waitForFunction(() => ![...document.querySelectorAll(".confirm-dialog h2")].some((h) => h.textContent === "Confirm your password"));
+  };
+  const logOut = async () => {
+    await page.click(".topbar .avatar-button");
+    await clickText(".popover .menu-item", "Log out", page);
+    await page.waitForSelector('input[type="email"]');
+  };
+  // The codes of the app: the setup used this 30 second step, so the next logins use the next one, which the server accepts too.
+  const nextStepCode = (secret) => totpCode(secret, Date.now() + 30000);
+
+  // Set up: the password, then the dialog with the QR code and the key, then the first code.
+  await page.click("#two-factor button.primary");
+  await confirmPassword();
+  await page.waitForSelector(".confirm-dialog svg.qr-code path");
+  const shapes = await page.$eval(".confirm-dialog svg.qr-code path", (path) => path.getAttribute("d"));
+  if (!/^(M\d+,\d+h1v1h-1z)+$/.test(shapes)) problems.push("two-factor: the QR code is not made of squares only");
+  const key = await page.$eval('.confirm-dialog input[aria-label="Setup key"]', (input) => input.value);
+  const secret = decodeSecret(key);
+  if (secret.length !== 20) problems.push(`two-factor: the key "${key}" is ${secret.length} bytes`);
+  await page.screenshot({ path: `${shotsDir}/05j-two-factor-setup.png` });
+  await page.type('.confirm-dialog input[autocomplete="one-time-code"]', totpCode(secret));
+  await clickText(".confirm-dialog button", "Turn on", page);
+  await page.waitForSelector(".recovery-codes li");
+  const recoveryCodes = await page.$$eval(".recovery-codes li", (items) => items.map((item) => item.textContent));
+  if (recoveryCodes.length !== 10 || recoveryCodes.some((code) => !/^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/.test(code))) problems.push(`two-factor: recovery codes ${JSON.stringify(recoveryCodes)}`);
+  await page.screenshot({ path: `${shotsDir}/05j-two-factor-recovery-codes.png` });
+  // The codes are shown once: nothing closes the dialog before they are saved.
+  await page.keyboard.press("Escape");
+  await settle(page);
+  if (!(await page.$(".recovery-codes"))) problems.push("two-factor: Escape closed the dialog of the recovery codes");
+  if (!(await page.$eval(".confirm-dialog .dialog-footer button", (button) => button.disabled))) problems.push("two-factor: Close is enabled before the codes were saved");
+  await page.click('.confirm-dialog input[type="checkbox"]');
+  await clickText(".confirm-dialog button", "Close", page);
+  await page.waitForFunction(() => document.querySelector("#two-factor")?.textContent.includes("is on"));
+
+  // Log out, and log in with the password and the code of the next step.
+  await logOut();
+  await submitLoginForm(page, { email: person.email, password: person.password });
+  await page.waitForSelector('input[autocomplete="one-time-code"]');
+  await page.screenshot({ path: `${shotsDir}/05j-two-factor-login.png` });
+  await page.type('input[autocomplete="one-time-code"]', nextStepCode(secret));
+  await page.click("button.primary");
+  await page.waitForSelector(".topbar .avatar-button");
+
+  // Log in again with a recovery code: it works once, and the page says how many are left.
+  await logOut();
+  await submitLoginForm(page, { email: person.email, password: person.password });
+  await page.waitForSelector('input[autocomplete="one-time-code"]');
+  await clickText(".auth-card button", "Use a recovery code", page);
+  await page.type('.auth-card input[autocapitalize="characters"]', recoveryCodes[0].toLowerCase());
+  await page.click("button.primary");
+  await page.waitForSelector(".topbar .avatar-button");
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some((notice) => notice.textContent.includes("You used a recovery code. 9 are left.")));
+  await page.screenshot({ path: `${shotsDir}/05j-two-factor-recovery-notice.png` });
+  await clickText('[role="status"] button', "OK", page);
+
+  // Turn it off with another recovery code (the app codes of this step and the next are spent), after the password.
+  await openSettingsPage("/settings/security", page);
+  await page.waitForFunction(() => document.querySelector("#two-factor")?.textContent.includes("9 recovery codes are left"));
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true }, page);
+  await page.waitForSelector("#two-factor button");
+  await clickText("#two-factor button", "Turn off", page);
+  await page.waitForSelector(".confirm-dialog input");
+  await page.type(".confirm-dialog input", recoveryCodes[1]);
+  await page.screenshot({ path: `${shotsDir}/05j-two-factor-turn-off-phone.png` });
+  await clickText(".confirm-dialog button", "Turn off", page);
+  await confirmPassword();
+  await page.waitForFunction(() => document.querySelector("#two-factor")?.textContent.includes("is off"));
+
+  // The login asks for the password alone again.
+  await logOut();
+  await submitLoginForm(page, { email: person.email, password: person.password });
+  await page.waitForSelector(".topbar .avatar-button");
+  await context.close();
 });
 
 export const personalExport = defineStep("personal-export", "personal export: the security page downloads the file, which holds the person's data and nothing of a second person", ["admin-creates-user"], async (ctx) => {

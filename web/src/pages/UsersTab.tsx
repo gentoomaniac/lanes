@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
+import { useConfirm } from "../components/Confirm";
 import { FormError } from "../components/FormError";
 import { InviteLinks } from "../components/InviteLinks";
 import { formatBytes } from "../formatBytes";
@@ -44,6 +45,7 @@ function StorageLimitForm({ target, onSave }: { target: AdminUser; onSave: (limi
 
 export function UsersTab() {
   const { user: me } = useSession();
+  const confirm = useConfirm();
   const { data: users, error: loadError, reload } = useLoad<AdminUser[]>("/admin/users", []);
   // The invite links offer the whole server or one of the admin's own teams.
   const { data: teams } = useLoad<Team[]>("/teams", []);
@@ -78,6 +80,16 @@ export function UsersTab() {
   const sendResetLink = async (target: AdminUser) => {
     setNotice("");
     if (await run(() => api.post(`/admin/users/${target.id}/reset-link`))) setNotice(`A reset link was sent to ${target.email}.`);
+  };
+
+  const turnOffTwoFactor = async (target: AdminUser) => {
+    const isConfirmed = await confirm({
+      title: "Turn off two-step verification?",
+      message: `${target.name} will log in with the password alone, and their recovery codes stop working. They are mailed about it. Do this only for someone who lost their authenticator and their recovery codes.`,
+      confirmLabel: "Turn off",
+      danger: true,
+    });
+    if (isConfirmed) await run(() => api.delete(`/admin/users/${target.id}/two-factor`));
   };
 
   const reset = async (event: FormEvent, target: AdminUser) => {
@@ -169,6 +181,7 @@ export function UsersTab() {
               </span>
               {target.is_bot && <span className="role-badge">bot</span>}
               {target.is_admin && <span className="role-badge">{target.admin_via_sso ? "admin via SSO" : "admin"}</span>}
+              {target.two_factor_enabled && <span className="role-badge">two-step</span>}
               {target.deactivated && <span className="role-badge status-revoked">deactivated</span>}
               {target.must_change_password && <span className="role-badge">password change pending</span>}
             </div>
@@ -191,6 +204,16 @@ export function UsersTab() {
               >
                 {target.is_bot ? (target.deactivated ? "Enable" : "Disable") : target.deactivated ? "Reactivate" : "Deactivate"}
               </button>
+              {target.two_factor_enabled && target.id !== me?.id && (
+                <button
+                  className="button"
+                  disabled={!!me?.is_admin_via_sso}
+                  title={me?.is_admin_via_sso ? "Only a local admin can turn off the two-step verification of another person" : undefined}
+                  onClick={() => void turnOffTwoFactor(target)}
+                >
+                  Turn off two-step
+                </button>
+              )}
               {!target.is_bot && (!me?.is_admin_via_sso || target.id === me.id) && (
                 <button
                   className="button"

@@ -25,21 +25,48 @@ export function setPasswordPrompt(prompt: (() => Promise<void>) | null) {
   askForPassword = prompt;
 }
 
+let askForCode: (() => Promise<string>) | null = null;
+
+/** The code dialog registers here: it resolves with the code the person typed, rejects when cancelled. */
+export function setCodePrompt(prompt: (() => Promise<string>) | null) {
+  askForCode = prompt;
+}
+
 /**
  * Sensitive actions answer 403 password_required until the password was confirmed recently
- * (see "Confirming the password" in docs/design.md). That is handled here for every request:
- * ask once, then retry.
+ * (see "Confirming the password" in docs/design.md), and code_required when the account has
+ * two-step verification on and the action needs a current code. Both are handled here for every
+ * request: ask once, then retry (the code goes into the JSON body as `code`).
  */
 async function request<T>(method: Method, path: string, body?: unknown, asText = false): Promise<T> {
-  try {
-    return await send<T>(method, path, body, asText);
-  } catch (error) {
-    if (!(error instanceof ApiError) || error.code !== "password_required" || !askForPassword) throw error;
-    await askForPassword().catch(() => {
-      throw error;
-    });
-    return send<T>(method, path, body, asText);
+  let sentBody = body;
+  let hasAskedForPassword = false;
+  let hasAskedForCode = false;
+  for (;;) {
+    try {
+      return await send<T>(method, path, sentBody, asText);
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      if (error.code === "password_required" && askForPassword && !hasAskedForPassword) {
+        hasAskedForPassword = true;
+        await askForPassword().catch(() => {
+          throw error;
+        });
+      } else if (error.code === "code_required" && askForCode && !hasAskedForCode && isJsonObject(sentBody)) {
+        hasAskedForCode = true;
+        const code = await askForCode().catch(() => {
+          throw error;
+        });
+        sentBody = { ...sentBody, code };
+      } else {
+        throw error;
+      }
+    }
   }
+}
+
+function isJsonObject(body: unknown): body is Record<string, unknown> {
+  return typeof body === "object" && body !== null && !(body instanceof FormData) && !Array.isArray(body);
 }
 
 const OFFLINE_MESSAGE = "You're offline. Changes are off until you're back online.";

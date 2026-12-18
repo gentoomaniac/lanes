@@ -685,6 +685,8 @@ export interface AdminUser extends User {
   storage_limit_mb: number | null;
   /** The admin right was given by a group of the OIDC provider. */
   admin_via_sso: boolean;
+  /** The account has two-step verification on, which an admin may turn off for someone who lost their device. */
+  two_factor_enabled: boolean;
 }
 
 export type InviteStatus = "active" | "expired" | "used" | "revoked";

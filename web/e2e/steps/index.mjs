@@ -46,6 +46,7 @@ export const steps = [
   auth.linkedAccounts,
   auth.signOutEverywhere,
   auth.sessions,
+  auth.twoFactor,
   profile.themes,
   profile.boardThemes,
   cards.search,
