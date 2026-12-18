@@ -17,6 +17,9 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    for teams are built (commits 1 to 3, 5 and 6 of the plan). Next admin from groups (commit 7)
    and the suggestions with a "via SSO" label (commit 8), with Sol reviews. The back-channel commit waits for the provider's logout-token shape
    (LT-121, question 8).
+4. **Summary email** (LT-126; user 2026-12-18: "Add an option for a daily summary email", then
+   "configurable if so boards or only specific ones etc"): plan approved (Opus, three rounds),
+   build in its 9 commits with Sonnet reviews; access at send time gets a Sol review.
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
