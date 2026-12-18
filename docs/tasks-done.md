@@ -501,3 +501,5 @@
 119. **Plan: live board overview and cards page** (2026-12-17, LT-123). Approved by Opus after two rounds; build next.
 
 120. **Board setting: show card covers** (2026-12-18, LT-130). Hides cover images and colours on a board without deleting them. Migration 00063.
+
+121. **Plan: summary email** (2026-12-18, LT-126). Approved by Opus after three rounds; build next.
