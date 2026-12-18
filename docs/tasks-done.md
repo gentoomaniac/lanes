@@ -507,3 +507,5 @@
 122. **Cards page: filters, new table, Standard or Compact** (2026-12-18, LT-125). Hides done cards by default; filters by text, labels and scope; sorts on the server. A cleaner table with the board and its owner, two lines per card on a phone. A personal "Cards table" setting brings back the dense table as Compact. All colours come from the theme. Migration 00064.
 
 123. **Admin rights from OIDC groups, and group suggestions** (2026-12-18, LT-113 commits 7 and 8). The groups claim can make people instance admins. A group-given admin may run the instance but not change sign-in, mail, mappings or other admins, nor widen board visibility; the right ends with the group or another issuer. The team mapping suggests the admin's own groups and marks group-given memberships "via SSO". Migrations 00065 and 00066.
+
+124. **Card context menu** (2026-12-18, LT-132). A right click on a card of the board (or the menu key, Shift+F10) opens a menu: assign members, add labels, link to card, move to list, archive. Only for board editors and not on archived cards; the request code is shared with the card dialog.
