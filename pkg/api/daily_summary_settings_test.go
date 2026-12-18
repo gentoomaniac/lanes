@@ -96,6 +96,9 @@ func TestTokensMayTurnTheSummaryOffAndNothingElse(t *testing.T) {
 		{"daily_summary_frequency": "weekly"},
 		{"daily_summary_weekday": 2},
 		{"daily_summary_time_zone": "UTC"},
+		{"daily_summary_boards": []string{}},
+		{"daily_summary_all_boards": false},
+		{"daily_summary_soon_days": 3},
 		{"daily_summary": false, "daily_summary_hour": 8},
 	} {
 		if status, _ := m.withToken(token, "PATCH", mailSettingsPath, body); status != http.StatusForbidden {

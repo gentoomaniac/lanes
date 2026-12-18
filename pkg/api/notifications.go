@@ -327,8 +327,19 @@ type notificationSettings struct {
 	DailySummaryFrequency string  `json:"daily_summary_frequency"`
 	DailySummaryWeekday   int     `json:"daily_summary_weekday"`
 	DailySummaryTimeZone  *string `json:"daily_summary_time_zone"`
-	DailySummaryAvailable bool    `json:"daily_summary_available"`
-	DailySummaryZoneValid bool    `json:"daily_summary_zone_valid"`
+	// DailySummaryBoards are the picked boards that the user is still a member of; they count only
+	// while DailySummaryAllBoards is false.
+	DailySummaryBoards        []string `json:"daily_summary_boards"`
+	DailySummaryAllBoards     bool     `json:"daily_summary_all_boards"`
+	DailySummaryAssignedOnly  bool     `json:"daily_summary_assigned_only"`
+	DailySummaryOverdue       bool     `json:"daily_summary_overdue"`
+	DailySummaryDue           bool     `json:"daily_summary_due"`
+	DailySummarySoon          bool     `json:"daily_summary_soon"`
+	DailySummarySoonDays      int      `json:"daily_summary_soon_days"`
+	DailySummaryChanged       bool     `json:"daily_summary_changed"`
+	DailySummaryNotifications bool     `json:"daily_summary_notifications"`
+	DailySummaryAvailable     bool     `json:"daily_summary_available"`
+	DailySummaryZoneValid     bool     `json:"daily_summary_zone_valid"`
 }
 
 type patchNotificationSettingsRequest struct {
@@ -355,6 +366,16 @@ type patchNotificationSettingsRequest struct {
 	DailySummaryFrequency *string `json:"daily_summary_frequency"`
 	DailySummaryWeekday   *int    `json:"daily_summary_weekday"`
 	DailySummaryTimeZone  *string `json:"daily_summary_time_zone"`
+	// DailySummaryBoards replaces the picked boards, see saveDailySummaryContent.
+	DailySummaryBoards        *[]string `json:"daily_summary_boards"`
+	DailySummaryAllBoards     *bool     `json:"daily_summary_all_boards"`
+	DailySummaryAssignedOnly  *bool     `json:"daily_summary_assigned_only"`
+	DailySummaryOverdue       *bool     `json:"daily_summary_overdue"`
+	DailySummaryDue           *bool     `json:"daily_summary_due"`
+	DailySummarySoon          *bool     `json:"daily_summary_soon"`
+	DailySummarySoonDays      *int      `json:"daily_summary_soon_days"`
+	DailySummaryChanged       *bool     `json:"daily_summary_changed"`
+	DailySummaryNotifications *bool     `json:"daily_summary_notifications"`
 }
 
 // notificationSettingColumns lists the columns in the field order of the two structs above; the
@@ -365,6 +386,8 @@ var notificationSettingColumns = []string{
 	"browser_added", "browser_due_soon", "browser_only_hidden", "push_show_text",
 	"mail_notifications", "mail_mentions", "mail_added", "mail_due_soon", "mail_card_updates", "mail_digest_minutes",
 	"daily_summary", "daily_summary_hour", "daily_summary_frequency", "daily_summary_weekday", "daily_summary_time_zone",
+	"daily_summary_all_boards", "daily_summary_assigned_only", "daily_summary_overdue", "daily_summary_due",
+	"daily_summary_soon", "daily_summary_soon_days", "daily_summary_changed", "daily_summary_notifications",
 }
 
 // notificationSettingSelect is what the responses read: the columns and the state of the address.
@@ -377,6 +400,8 @@ func (n *notificationSettings) fields() []any {
 		&n.BrowserAdded, &n.BrowserDueSoon, &n.BrowserOnlyHidden, &n.PushShowText,
 		&n.MailNotifications, &n.MailMentions, &n.MailAdded, &n.MailDueSoon, &n.MailCardUpdates, &n.MailDigestMinutes,
 		&n.DailySummary, &n.DailySummaryHour, &n.DailySummaryFrequency, &n.DailySummaryWeekday, &n.DailySummaryTimeZone,
+		&n.DailySummaryAllBoards, &n.DailySummaryAssignedOnly, &n.DailySummaryOverdue, &n.DailySummaryDue,
+		&n.DailySummarySoon, &n.DailySummarySoonDays, &n.DailySummaryChanged, &n.DailySummaryNotifications,
 	}
 }
 
@@ -392,16 +417,22 @@ func (p *patchNotificationSettingsRequest) fields() []any {
 		p.BrowserAdded, p.BrowserDueSoon, p.BrowserOnlyHidden, p.PushShowText,
 		p.MailNotifications, p.MailMentions, p.MailAdded, p.MailDueSoon, p.MailCardUpdates, p.MailDigestMinutes,
 		p.DailySummary, p.DailySummaryHour, p.DailySummaryFrequency, p.DailySummaryWeekday, p.DailySummaryTimeZone,
+		p.DailySummaryAllBoards, p.DailySummaryAssignedOnly, p.DailySummaryOverdue, p.DailySummaryDue,
+		p.DailySummarySoon, p.DailySummarySoonDays, p.DailySummaryChanged, p.DailySummaryNotifications,
 	}
 }
 
-// fillAvailability sets the read-only fields that say what the server can send at all.
-func (s *Server) fillAvailability(ctx context.Context, settings *notificationSettings) error {
+// completeSettings sets the fields that are not columns of the user: what the server can send at
+// all, and the boards of the summary.
+func (s *Server) completeSettings(ctx context.Context, userID string, settings *notificationSettings) error {
 	var err error
 	if settings.MailAvailable, err = s.mailCopiesAreAvailable(ctx); err != nil {
 		return err
 	}
-	settings.DailySummaryAvailable, err = s.dailySummaryIsAvailable(ctx)
+	if settings.DailySummaryAvailable, err = s.dailySummaryIsAvailable(ctx); err != nil {
+		return err
+	}
+	settings.DailySummaryBoards, err = s.dailySummaryBoardIDs(ctx, userID)
 	return err
 }
 
@@ -411,7 +442,7 @@ func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request,
 		`SELECT `+notificationSettingSelect+` FROM users WHERE id = $1`, me.ID).
 		Scan(settings.selectedFields()...)
 	if err == nil {
-		err = s.fillAvailability(r.Context(), &settings)
+		err = s.completeSettings(r.Context(), me.ID, &settings)
 	}
 	if err != nil {
 		return err
@@ -451,16 +482,20 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 				return err
 			}
 		}
-		return tx.QueryRow(r.Context(),
+		err := tx.QueryRow(r.Context(),
 			`UPDATE users SET `+strings.Join(assignments, ", ")+` WHERE id = $1 RETURNING `+notificationSettingSelect,
 			append([]any{me.ID}, body.fields()...)...).
 			Scan(settings.selectedFields()...)
+		if err != nil {
+			return err
+		}
+		return s.saveDailySummaryContent(r.Context(), tx, me.ID, body, settings)
 	})
 	if errors.Is(err, errMailAddressUnconfirmed) {
 		return s.answerWithMailConfirmation(w, r, m, me.ID)
 	}
 	if err == nil {
-		err = s.fillAvailability(r.Context(), &settings)
+		err = s.completeSettings(r.Context(), me.ID, &settings)
 	}
 	if err != nil {
 		return err
