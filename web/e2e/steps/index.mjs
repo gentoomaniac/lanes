@@ -38,6 +38,7 @@ export const steps = [
   cards.dropOnDescription,
   cards.commentFile,
   cards.cardFront,
+  boardSettings.boardCovers,
   offline.offlineReading,
   offline.savedDataCleared,
   offline.savedBoardsLost,

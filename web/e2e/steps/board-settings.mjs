@@ -560,3 +560,15 @@ export const templates = defineStep("templates", "templates: mark a board, creat
   await clickText(".popover .menu-item", "Retro notes");
   await page.waitForFunction(() => document.querySelectorAll(".card-front").length === 2);
 });
+
+export const boardCovers = defineStep("board-covers", "board settings: hiding the card covers removes them from the card front, showing them brings them back", ["card-front"], async (ctx) => {
+  const { clickText, closeBoardSettings, openBoardSettings, page } = ctx;
+  await openBoardSettings("background");
+  await clickText(".settings-page .switch-row", "Show card covers");
+  await closeBoardSettings();
+  await page.waitForFunction(() => document.querySelector(".card-front .card-cover-image") === null);
+  await openBoardSettings("background");
+  await clickText(".settings-page .switch-row", "Show card covers");
+  await closeBoardSettings();
+  await page.waitForSelector(".card-front .card-cover-image");
+});

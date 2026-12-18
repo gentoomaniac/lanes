@@ -29,6 +29,8 @@ type Export struct {
 		BackgroundImageScaled []ScaledImage `json:"backgroundImageScaled"`
 		BackgroundTopColor    string        `json:"backgroundTopColor"`
 		PermissionLevel       string        `json:"permissionLevel"`
+		// CardCovers is Trello's board switch for card covers; absent in older exports, which show them.
+		CardCovers *bool `json:"cardCovers"`
 	} `json:"prefs"`
 	Labels     []Label     `json:"labels"`
 	Lists      []List      `json:"lists"`

@@ -38,6 +38,36 @@ func TestShowArchiveLaneIsABoardSettingForEditors(t *testing.T) {
 	}
 }
 
+func TestShowCoversIsABoardSettingForEditors(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	editor, viewer := e.register("editor"), e.register("viewer")
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": editor.id, "role": "editor"})
+	f.owner.expect(http.StatusCreated, "POST", f.boardViewPath+"/members", obj{"user_id": viewer.id, "role": "viewer"})
+	stream := f.owner.mustOpenStream(f.boardID)
+
+	if objOf(t, f.owner.expect(http.StatusOK, "GET", f.boardViewPath, nil), "board")["show_covers"] != true {
+		t.Fatal("covers are shown on a new board")
+	}
+	viewer.expectStatus(http.StatusForbidden, "PATCH", f.boardViewPath, obj{"show_covers": false})
+	if editor.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"show_covers": false})["show_covers"] != false {
+		t.Fatal("an editor can hide the covers")
+	}
+	if got := stream.next(); got["type"] != "board.updated" {
+		t.Fatalf("event: %v", got)
+	}
+	if objOf(t, viewer.expect(http.StatusOK, "GET", f.boardViewPath, nil), "board")["show_covers"] != false {
+		t.Fatal("the setting is the board's, for everybody")
+	}
+	listing := f.owner.expect(http.StatusOK, "GET", "/api/boards", nil)
+	for _, entry := range listOf(t, listing, "personal") {
+		if entry.(obj)["show_covers"] != false {
+			t.Fatalf("the board listing lacks the setting: %v", entry)
+		}
+	}
+}
+
 func TestArchivedSearchAndPagination(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

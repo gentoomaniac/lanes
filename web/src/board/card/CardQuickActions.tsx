@@ -127,6 +127,7 @@ export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onCho
           <QuickActionPopover icon="image" label="Cover">
             {(closePopover) => (
               <div className="stack">
+                {!view.board.show_covers && <p className="hint">Covers are hidden on this board.</p>}
                 <div className="swatches">
                   {Object.keys(PALETTE).map((name) => (
                     <button

@@ -170,11 +170,12 @@ export function CardModal() {
     // An archived card is read-only for everything below, which asks the board context.
     <BoardContext.Provider value={{ ...board, canEdit }}>
       <Dialog title={card.title} onClose={close} className="card-dialog">
-        {card.cover_attachment_id ? (
-          <img className="card-dialog-cover-image" src={`/api/attachments/${card.cover_attachment_id}`} alt="" />
-        ) : (
-          card.cover_color && <div className="card-dialog-cover" style={{ background: colorValue(card.cover_color) }} />
-        )}
+        {view.board.show_covers &&
+          (card.cover_attachment_id ? (
+            <img className="card-dialog-cover-image" src={`/api/attachments/${card.cover_attachment_id}`} alt="" />
+          ) : (
+            card.cover_color && <div className="card-dialog-cover" style={{ background: colorValue(card.cover_color) }} />
+          ))}
         <button className="icon-button card-dialog-close" onClick={close} aria-label="Close">
           ✕
         </button>

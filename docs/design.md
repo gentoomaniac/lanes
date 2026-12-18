@@ -83,7 +83,7 @@ api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, crea
 teams(id, name, description, created_at)
 team_members(team_id, user_id, role: owner|admin|member, oidc_granted, oidc_kept, pk(team_id,user_id))  -- the flags: see "Single logout and group claims"
 boards(id, title, kind: board|inbox, owner_user_id NULL, owner_team_id NULL, created_by, visibility: members|instance|world,
-       background, color_theme, archived, is_template, link_previews_enabled, created_at)      -- exactly one of owner_user_id and owner_team_id is set;
+       background, color_theme, archived, is_template, show_covers, link_previews_enabled, created_at)      -- exactly one of owner_user_id and owner_team_id is set;
                                                                                               -- kind 'inbox' is a personal inbox, see "Personal inbox"
 board_members(board_id, user_id, role: editor|viewer)
 board_member_teams(board_id, team_id, role: editor|viewer)
@@ -201,7 +201,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/boards/archived` | closed boards I belong to (same rule as the home listing): array of boards plus `my_role`; restore with `PATCH {archived:false}` (editor), delete with `DELETE` (owner) |
 | `POST /api/boards` | `{title, owner_team_id?, visibility?, background}`: owned by the creator, or by the team (needs team membership); visibility defaults to `members`. With `template_id` (a board I can read that is marked as a template) and `keep_due_dates?`: a copy of its labels, lists and cards; `title` and `background` default to the template's, see "Templates" |
 | `GET /api/boards/{id}` | full board: board, my role, members, teams, labels, lists, cards (non-archived) with label ids, member ids, checklist counts, comment counts, reactions (`[{emoji, count, mine}]`, no names) |
-| `PATCH/DELETE /api/boards/{id}` | `{title, background, color_theme, archived, show_archive_lane, link_previews_enabled}` (editor; `color_theme` is the board's theme, see "Board themes"), `{visibility, activity_visibility, is_template}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
+| `PATCH/DELETE /api/boards/{id}` | `{title, background, color_theme, archived, show_archive_lane, show_covers, link_previews_enabled}` (editor; `color_theme` is the board's theme, see "Board themes"), `{visibility, activity_visibility, is_template}` and delete (owner only; `visibility: world` needs the password confirmed, see "Confirming the password") |
 | `POST /api/boards/{id}/transfer` | owner only: `{user_id or email}` or `{team_id}` (a team I am in); the previous owner stays an editor |
 | `PUT/DELETE /api/boards/{id}/star` | star / unstar (members only) |
 | `POST /api/boards/{id}/members`, `PATCH/DELETE .../members/{userId}` | people on the board, `{user_id or email, role: editor\|viewer}` (editor; a member may remove themselves) |
@@ -362,7 +362,7 @@ member endpoints) include `members: [{user_id, name, email, avatar_color, avatar
 deletes its boards. Member add/change returns the whole team.
 
 **Boards**: `{id, title, owner_user_id|null, owner_team_id|null, created_by, visibility, background,
-color_theme, archived, show_archive_lane, link_previews_enabled, activity_visibility: {editors, viewers, readers}, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
+color_theme, archived, show_archive_lane, show_covers, link_previews_enabled, activity_visibility: {editors, viewers, readers}, created_at, starred}`; exactly one of the two owner fields is set, `visibility` is
 `members`, `instance` or `world`. `GET /api/boards` returns `{personal, teams: [{team, boards}],
 shared, starred}`: `personal` are the boards I own, `teams` has every team I am in (also with no
 boards) with the boards that team owns, `shared` are the other boards I am a member of (added
@@ -3711,6 +3711,15 @@ Built. Files of cards and photos for board backgrounds.
 - **Cover.** `PATCH /api/cards/{id}` with `cover_attachment_id` (an image attachment of that
   card, not a comment's, or `null`); deleting the attachment clears it (`ON DELETE SET NULL`). The card front shows the
   image above the colour cover.
+  - **Hiding covers** (user, 2026-12-18; LT-130). `boards.show_covers` (default true, migration 63)
+    is a board setting any editor changes in the board settings ("Appearance", "Show card covers")
+    with `PATCH /api/boards/{id}`; like the background and the archive lane it sends `board.updated`
+    and is not audited. With it off the card front and the card dialog draw no cover image and no
+    cover colour; the data is untouched, so the cards API and the MCP tools still carry
+    `cover_color` and `cover_attachment_id`, and setting a cover stays possible (the Cover popover
+    says "Covers are hidden on this board."). Only the board view and the card dialog draw covers
+    (the inbox is a board with the default on). The Trello import maps `prefs.cardCovers`
+    (absent means on). A board made from a template takes over its `show_covers`, like its background.
 - **Board photos.** Background photos are a library of the board's *owner* (an account or a
   team), table `background_photos(id, owner_user_id | owner_team_id, filename, content_type,
   size_bytes, storage_key, uploaded_by, created_at)` (migration 17 moved the card-less

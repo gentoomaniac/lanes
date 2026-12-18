@@ -52,10 +52,13 @@ func TestBoardFromTemplateCopiesTheStructureAndNothingElse(t *testing.T) {
 	tpl := newTemplateBoard(e)
 	bob := e.register("bob")
 	tpl.addBoardMember(bob, "viewer")
-	tpl.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+tpl.boardID, obj{"visibility": "world"})
+	tpl.owner.expect(http.StatusOK, "PATCH", "/api/boards/"+tpl.boardID, obj{"visibility": "world", "show_covers": false})
 
 	created := bob.expect(http.StatusCreated, "POST", "/api/boards", obj{"template_id": tpl.boardID})
 	newID := id(created)
+	if created["show_covers"] != false {
+		t.Fatalf("the copy keeps the template's covers setting: %v", created)
+	}
 	if created["title"] != "Work" || created["background"] != "color:#123456" || created["visibility"] != "members" ||
 		created["is_template"] != false || created["owner_user_id"] != bob.id || created["created_by"] != bob.id {
 		t.Fatalf("the new board: %v", created)
