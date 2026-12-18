@@ -390,3 +390,16 @@ func TestResetLinkUnlinksLoginsAndEndsBotTokens(t *testing.T) {
 		t.Errorf("audit details: unlinked %v, bot tokens revoked %v, invites revoked %d, error %v", unlinked, botTokensRevoked, invitesRevoked, err)
 	}
 }
+
+func TestAUsedResetLinkConfirmsTheAddress(t *testing.T) {
+	t.Parallel()
+	m := newMailEnv(t)
+	bob := m.register("bob")
+	if got := bob.expect(http.StatusOK, "GET", mailSettingsPath, nil); got["mail_confirmed"] != false {
+		t.Fatalf("a new account is unconfirmed: %v", got)
+	}
+	m.reset(http.StatusNoContent, m.requestResetToken("bob@example.com"), "a-brand-new-password")
+	if n := m.count(`SELECT count(*) FROM users WHERE id = $1 AND confirmed_email = email`, bob.id); n != 1 {
+		t.Error("a used reset link did not confirm the address")
+	}
+}

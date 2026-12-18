@@ -259,6 +259,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/me/push/config` | session only (not in the OpenAPI document, like all `/api/me/push*` routes): `{enabled, vapid_public_key, key_id}`, the key a browser subscribes with; creates the key pair on first use; `{enabled: false}` while push is off, see "Web Push and mail copies" |
 | `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden, push_show_text}`, and the mail copy fields `{mail_notifications (off by default), mail_mentions, mail_added, mail_due_soon, mail_card_updates, mail_digest_minutes (5, 10, 30 or 60), mail_confirmed, mail_refused (copies were switched off by refusals of the mail server) and mail_available (mail is set up and the digests are on), all three read only}`, and the summary email fields `{daily_summary (off by default), daily_summary_hour (0 to 23), daily_summary_frequency (daily, weekdays or weekly), daily_summary_weekday (1 to 7, Sunday is 7), daily_summary_time_zone (a region name the database knows, `400` otherwise), daily_summary_boards (the picked boards, at most 100, each one the user is a member of, replaced as a whole; `GET` lists only those the user still is a member of), daily_summary_all_boards, daily_summary_assigned_only, the five section switches daily_summary_overdue, _due, _soon, _changed and _notifications (at least one stays on), daily_summary_soon_days (1 to 14), daily_summary_available and daily_summary_zone_valid (read only)}` (a token may turn `daily_summary` off and nothing else of it; turning it on is refused with `400` while `daily_summary_available` (mail is set up and `daily_summary_enabled` is on) is false or without a zone the database knows, and with an unconfirmed address it stores the rest of the patch with the switch off, mails the confirmation and answers `409 {confirmation_sent: true}`); a token may change the watch and desktop fields and turn copies off, but turning them on or changing another `mail_*` field is session only (`403`), and turning them on with an unconfirmed address changes nothing, mails the confirmation and answers `409 {confirmation_sent: true}`, see "Browser notifications" and "Web Push and mail copies" |
 | `POST /api/me/email/confirm` | session only (not in the OpenAPI document; the old path `/api/me/notification-mail/confirm` is an alias for one release): `{token}` from the confirmation mail confirms the address → `204`; `400` for a token that is wrong, used, expired, another user's or for an address the account no longer has; the page then turns copies on, or, when the link has `&for=summary`, the summary email, see "Web Push and mail copies" and "Daily summary mail" |
+| `POST /api/me/email/confirmation` | session only (not in the OpenAPI document): `{for}` is `mail-copies` (also when absent), `summary` or `two-factor` → `204` once the one-time confirmation link is mailed to the account's own address; `400` for another `for`, `409` while mail is off, `429` after 3 a day (the count the PATCHes that send the same mail share) |
 | `GET /api/notification-mail/unsubscribe?token=`, `POST /api/notification-mail/unsubscribe?token=` (and the same two at `/api/notification-mail/unsubscribe-summary`, which turn `daily_summary` off and take only a token of version `0x02`, as the others take only `0x01`; the `GET` redirects to `/unsubscribe?token=..&scope=summary`) | no login, cookie or CSRF header (the token in the link of a mail is the only authority; not in the OpenAPI document): `GET` answers `303` to the app page `/unsubscribe?token=` and changes nothing; `POST` (the one-click `List-Unsubscribe=One-Click` of RFC 8058, or the page's button) turns that user's mail copies off → `200`, `400` for a token that is forged, of another version or for another address, `429` per client address (120 an hour), see "Web Push and mail copies" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
@@ -3810,6 +3811,13 @@ e2e step "set up, log out, log in with the code" comes with commit 8.
 Commit 5a is built: migration `00071_email_confirmation.sql` renames the column, table and constraints, and the
 route is `POST /api/me/email/confirm` (the old path stays one release as an alias); no behaviour changed. The names
 in the text below are the new ones.
+Commit 5b is built: the shared send route `POST /api/me/email/confirmation {for}`, `templates.EmailConfirmation` with the
+three purposes (and the three previews of `make mail-preview`), the confirmation by a used reset link (`resetPassword` sets
+`confirmed_email = email`), and the Security page's "Email address" block (`EmailAddressSection.tsx`) with the button "Send
+confirmation mail", shown while mail is set up and the address is not confirmed, and the landing of the `for=two-factor`
+link. As built, differences: a link for the mail copies now carries `&for=mail-copies`; the page treats a missing or
+unknown `for` as the copies, so old links work. The block of the setup dialog that follows (commit 8) uses the same
+button.
 
 The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).
@@ -4967,7 +4975,7 @@ Built: the mailer and settings, invite mails, password reset links.
   button label come from the Go code, are escaped by `html/template`, and `html/template` also drops
   links that are not http(s). The plain text version is the same words wrapped at 72 columns, with
   the button's link on a line of its own. Mails: password reset (also the admin reset link; it warns that using it unlinks external logins),
-  invite (to the instance or a team), "signed out everywhere" (to the user themselves, see "Sign out everywhere"), the SMTP test mail, the confirmation of an address (for the mail copies or for the summary, `templates.MailFeature`), the digest of notifications and the summary email (`templates.DailySummary`, see "Daily summary mail"); a new mail is a function in
+  invite (to the instance or a team), "signed out everywhere" (to the user themselves, see "Sign out everywhere"), the SMTP test mail, the confirmation of an address (for the mail copies, the summary or two-step verification, `templates.EmailConfirmation` with a `ConfirmationPurpose`), the digest of notifications and the summary email (`templates.DailySummary`, see "Daily summary mail"); a new mail is a function in
   `mails.go`. `make mail-preview` writes all of them with sample data. The layout and voice are in
   [brand.md](brand.md#mails).
 - **Settings** (server settings, instance admins; keys in `server_settings`): `smtp_host`,
@@ -6949,7 +6957,7 @@ registers my email first it is not my email"), and no route changes `users.email
 `UPDATE ... email` in `pkg/api` writes the external identity's display copy, `oidc_linking.go`). A copy
 sent to an unconfirmed address would send card titles of an instance to a stranger who was registered under
 the victim's name. Decision: **copies go only to a confirmed address.** Turning the switch on mails a link
-`<public_url>/settings/preferences?confirm-mail=<token>`; the page posts the token
+`<public_url>/settings/preferences?confirm-mail=<token>&for=mail-copies` (links mailed before `for` existed have none and mean the same); the page posts the token
 (`POST /api/me/email/confirm`, first `/api/me/notification-mail/confirm`) and the server stores `users.confirmed_email` (first `notification_mail_confirmed_email`).
 Copies are sent only while it equals `users.email`, so a future email change ends them by itself. The
 token is 32 random bytes, only its hash stored with user and address in `email_confirmations` (first `notification_mail_confirmations`)
@@ -6983,7 +6991,7 @@ sent to `users.email` of that row (`502` "could not send the confirmation mail" 
 error). The limits are `mailConfirmations` (3 a day, `newAccountRateLimiter`, `429`) and `mailLimit` (50 an
 hour). Confirming deletes the token and sets the address in one transaction, so a token for an address that
 has changed meanwhile is spent and refused. `notification_mail_since` is set whenever a patch turns copies on
-from off. The link of the mail leads to `/settings/preferences?confirm-mail=` (where the settings block is; `/settings/notifications` is the list of notifications). A token may send `{"mail_notifications": false}` alone, nothing else with a `mail_` name
+from off. The link of the mail leads to `/settings/preferences?confirm-mail=` (for two-step verification `/settings/security`; where the settings block is; `/settings/notifications` is the list of notifications). A token may send `{"mail_notifications": false}` alone, nothing else with a `mail_` name
 (`validateMail`); bot tokens count as tokens.
 
 **A delay and batching, never "right now".**
@@ -7411,8 +7419,8 @@ read-only fields and describe the same address. `PATCH` rules, written like `val
   nothing; here the hour, frequency, zone, boards and sections the person just chose would be lost, and
   storing them with the switch off is harmless). The link,
   `/settings/preferences?confirm-mail=<token>&for=summary`, carries the purpose in the **query string**
-  instead of a column: the confirmation row and its table stay as they are (the account security plan renames them
-  `email_confirmations` and defines `for` for all uses: `mail-copies`, also when absent, `summary` and
+  instead of a column: the confirmation row and its table stay as they are (renamed `email_confirmations`, and `for`
+  is defined for all uses: `mail-copies`, also when absent, `summary` and
   `two-factor`, which turns no switch on), the token's meaning is unchanged
   (it confirms an address and nothing else), and `for` only tells the page which switch to turn on after the
   confirmation, which the page does with a plain `PATCH {daily_summary: true}` of the person's own session.
@@ -7422,10 +7430,10 @@ read-only fields and describe the same address. `PATCH` rules, written like `val
 - Turning it on from off clears the refusal message the way turning copies on does and resets
   `daily_summary_retry_at`; it leaves `daily_summary_last_*` alone (a summary already sent on the same local
   day still counts, so toggling the switch cannot make a second one).
-- **The confirmation mail says what it is for.** `templates.NotificationMailConfirmation`
-  (`pkg/mail/templates/mails.go`) talks about "a copy of your Lanes notifications" and mail copies. It gets
-  a purpose parameter (the `for` of the link) choosing a purpose line in one shared layout (copies, summary,
-  and two-step verification in the account security plan): the summary's has the subject "Confirm your
+- **The confirmation mail says what it is for.** `templates.EmailConfirmation`
+  (`pkg/mail/templates/mails.go`, first `NotificationMailConfirmation`) has a purpose parameter (the `for` of
+  the link) choosing a purpose line in one shared layout (copies, summary, and two-step verification): the
+  summary's has the subject "Confirm your
   address for your Lanes summary", the intro "You asked for a summary of your Lanes cards by mail. Use this
   button within 24 hours to confirm that this address is yours", and the small print "You got this mail
   because someone turned on the summary email for the Lanes account with this address". The link, the

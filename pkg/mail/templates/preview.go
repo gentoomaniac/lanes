@@ -41,11 +41,14 @@ func WritePreviews(dir string, site Site) error {
 			}
 			return NotificationDigest(site, "Ada Lovelace", entries, 4, site.URL+"/", site.URL+"/unsubscribe?token=sample")
 		}},
-		{"notification-mail-confirmation", func() (mail.Message, error) {
-			return NotificationMailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample", MailCopies)
+		{"email-confirmation-copies", func() (mail.Message, error) {
+			return EmailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample&for=mail-copies", ConfirmForCopies)
 		}},
-		{"summary-confirmation", func() (mail.Message, error) {
-			return NotificationMailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample&for=summary", MailSummary)
+		{"email-confirmation-summary", func() (mail.Message, error) {
+			return EmailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample&for=summary", ConfirmForSummary)
+		}},
+		{"email-confirmation-two-factor", func() (mail.Message, error) {
+			return EmailConfirmation(site, "Ada Lovelace", site.URL+"/settings/security?confirm-mail=sample&for=two-factor", ConfirmForTwoFactor)
 		}},
 		{"daily-summary", func() (mail.Message, error) { return DailySummary(site, sampleSummary(site, false, true)) }},
 		{"weekly-summary", func() (mail.Message, error) { return DailySummary(site, sampleSummary(site, true, true)) }},

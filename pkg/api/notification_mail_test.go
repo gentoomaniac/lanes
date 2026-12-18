@@ -3,12 +3,13 @@ package api_test
 import (
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 )
 
 const mailSettingsPath = "/api/me/notification-settings"
 
-var confirmationLink = regexp.MustCompile(`/settings/preferences\?confirm-mail=([A-Za-z0-9_-]+)`)
+var confirmationLink = regexp.MustCompile(`/settings/(?:preferences|security)\?confirm-mail=([A-Za-z0-9_-]+)(?:&for=([a-z-]+))?`)
 
 // confirmationTokenIn returns the token of the n-th mail the server received (1 is the first).
 func (m mailEnv) confirmationTokenIn(n int) string {
@@ -181,6 +182,9 @@ func TestTokensMayTurnMailCopiesOffAndNothingElse(t *testing.T) {
 		if status, _ := m.withToken(token, "POST", "/api/me/email/confirm", obj{"token": "x"}); status != http.StatusForbidden {
 			t.Errorf("%s: confirm: %d, want 403", name, status)
 		}
+		if status, _ := m.withToken(token, "POST", "/api/me/email/confirmation", obj{"for": "two-factor"}); status != http.StatusForbidden {
+			t.Errorf("%s: send the confirmation: %d, want 403", name, status)
+		}
 	}
 	if got := bob.expect(http.StatusOK, "GET", mailSettingsPath, nil); got["mail_notifications"] != true || got["mail_mentions"] != true {
 		t.Fatalf("a refused patch changed the settings: %v", got)
@@ -194,4 +198,44 @@ func TestTokensMayTurnMailCopiesOffAndNothingElse(t *testing.T) {
 		t.Errorf("a token turns copies off: %d %v", status, got)
 	}
 	m.newClient().expectStatus(http.StatusUnauthorized, "POST", "/api/me/email/confirm", obj{"token": "x"})
+	m.newClient().expectStatus(http.StatusUnauthorized, "POST", "/api/me/email/confirmation", obj{"for": "two-factor"})
+}
+
+func TestTheSendRouteMailsTheLinkOfEachPurpose(t *testing.T) {
+	t.Parallel()
+	m := newMailEnv(t)
+	bob := m.register("bob")
+	// An absent "for" is the mail copies', and the three of a day are all there is.
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/email/confirmation", obj{})
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/email/confirmation", obj{"for": "summary"})
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/email/confirmation", obj{"for": "two-factor"})
+	bob.expectStatus(http.StatusTooManyRequests, "POST", "/api/me/email/confirmation", obj{"for": "two-factor"})
+	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/email/confirmation", obj{"for": "something-else"})
+
+	wants := []struct{ forValue, page, line string }{
+		{"mail-copies", "/settings/preferences", "a copy of your Lanes notifications"},
+		{"summary", "/settings/preferences", "a summary of your Lanes cards"},
+		{"two-factor", "/settings/security", "to turn on two-step verification for your Lanes account"},
+	}
+	messages := m.smtp.WaitForMessages(t, len(wants))
+	for i, want := range wants {
+		text := messages[i].Text(t)
+		found := confirmationLink.FindStringSubmatch(text)
+		if found == nil || found[2] != want.forValue || !strings.Contains(text, want.page+"?confirm-mail=") || !strings.Contains(text, want.line) {
+			t.Errorf("mail %d for %s: %s", i+1, want.forValue, text)
+		}
+	}
+
+	// The token is the same kind for all of them, and confirming for two-step turns no copies on.
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/email/confirm", obj{"token": m.confirmationTokenIn(3)})
+	got := bob.expect(http.StatusOK, "GET", mailSettingsPath, nil)
+	if got["mail_confirmed"] != true || got["mail_notifications"] != false || got["daily_summary"] != false {
+		t.Fatalf("after confirming for two-step verification: %v", got)
+	}
+}
+
+func TestTheSendRouteIsAConflictWhileMailIsOff(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.register("ada").expectStatus(http.StatusConflict, "POST", "/api/me/email/confirmation", obj{"for": "two-factor"})
 }
