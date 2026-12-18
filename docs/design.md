@@ -6629,6 +6629,14 @@ queries and one template.
 for bots or teams, a second summary per person, per-board hours, push or chat variants, other languages than
 English.
 
+**Built so far** (commits of section 13; updated with each commit, the "As built" note at the end of the
+section is written last): 1 the shared refusal rule (`countMailRefusal`, `pkg/api/notification_mail.go`); 2 and 3 the
+settings (migrations A and B, `pkg/api/daily_summary_settings.go`); 4 the unsubscribe scope
+(`unsubscribeScope`, `pkg/api/mail_unsubscribe.go`); 5 the schedule and the claim: `dailySummaryDueSQL` and
+`dailySummaryClaimSQL` in `pkg/api/daily_summary.go`, `claimDailySummary` and `releaseDailySummary`, tested
+through the real statement with a fake clock, minute by minute, against the table of section 12 (the claim
+takes the clock as `$1`; nothing calls it yet, the job comes with commit 7).
+
 ### 1. Data model (two migrations; numbers are the next free ones when built, 00063 and 00064 are taken by the unmerged OIDC work)
 
 **Migration A, schedule** (commit 2). Columns of `users`, like the `mail_*` ones:
