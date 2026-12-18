@@ -94,7 +94,7 @@ type liveToken struct {
 	// test uses to hold the updates back while a burst of changes happens.
 	beforeFlush atomic.Pointer[func()]
 
-	// dispatched counts the frames the streams delivered, for the tests.
+	// dispatched counts the frames the streams delivered and handled, for the tests.
 	dispatched atomic.Int64
 }
 
@@ -563,7 +563,6 @@ func (t *liveToken) consume(stream *liveStream, events *eventStream) {
 		}
 	}()
 	for frame := range events.Frames {
-		t.dispatched.Add(1)
 		switch frame.Name {
 		case "board":
 			var e boardEvent
@@ -578,7 +577,7 @@ func (t *liveToken) consume(stream *liveStream, events *eventStream) {
 				IsSuspended bool `json:"suspended"`
 			}
 			if json.Unmarshal(frame.Data, &overview) != nil {
-				continue
+				break
 			}
 			t.wakeKind(liveBoards)
 			switch {
@@ -592,6 +591,9 @@ func (t *liveToken) consume(stream *liveStream, events *eventStream) {
 		case "notification":
 			t.wakeKind(liveNotifications)
 		}
+		// Counted once the frame has woken its subscribers, so a test that waits for the
+		// count knows the changes are marked.
+		t.dispatched.Add(1)
 	}
 }
 
