@@ -503,3 +503,5 @@
 120. **Board setting: show card covers** (2026-12-18, LT-130). Hides cover images and colours on a board without deleting them. Migration 00063.
 
 121. **Plan: summary email** (2026-12-18, LT-126). Approved by Opus after three rounds; build next.
+
+122. **Cards page: filters, new table, Standard or Compact** (2026-12-18, LT-125). Hides done cards by default; filters by text, labels and scope; sorts on the server. A cleaner table with the board and its owner, two lines per card on a phone. A personal "Cards table" setting brings back the dense table as Compact. All colours come from the theme. Migration 00064.
