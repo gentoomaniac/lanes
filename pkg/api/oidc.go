@@ -575,7 +575,7 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		if err != nil {
 			return err
 		}
-		token, expires, err := createSession(r.Context(), tx, userID)
+		session, err := createSession(r.Context(), tx, userID, s.sessionOriginOf(r, settings.ID))
 		if err != nil {
 			return err
 		}
@@ -591,7 +591,7 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		// its own does not.
 		if claims.isFreshSignIn() {
 			if _, err = tx.Exec(r.Context(), `UPDATE sessions SET sudo_until = now() + make_interval(secs => $2) WHERE token_hash = $1`,
-				hashToken(token), sudoWindow.Seconds()); err != nil {
+				hashToken(session.token), sudoWindow.Seconds()); err != nil {
 				return err
 			}
 		}
@@ -602,10 +602,10 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 		if err != nil {
 			return err
 		}
-		if err := s.recordSessionOIDC(r.Context(), tx, settings, claims, token, isAdminSession); err != nil {
+		if err := s.recordSessionOIDC(r.Context(), tx, settings, claims, session.token, isAdminSession); err != nil {
 			return err
 		}
-		s.setSessionCookie(w, token, expires)
+		s.setSessionCookie(w, session.token, session.expires)
 		return nil
 	})
 	var failure oidcFailure

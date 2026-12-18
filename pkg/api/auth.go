@@ -134,6 +134,8 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 	// install is never locked out. The advisory lock makes concurrent requests on an empty
 	// instance take turns, so only one of them is the first.
 	var created *user
+	var session newSession
+	origin := s.sessionOriginOf(r, authMethodPassword)
 	plan, err := s.signupPlan(r.Context(), inviteHash(body.InviteToken))
 	if err != nil {
 		return err
@@ -162,6 +164,13 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 		if err != nil {
 			return err
 		}
+		// The account never exists without its first session: it is a password session of a
+		// brand-new account, so there is nothing to cap, and a second step enrolled right after
+		// the commit finds it.
+		session, err = createSession(r.Context(), tx, created.ID, origin)
+		if err != nil {
+			return err
+		}
 		details := map[string]any{"method": "password", "first_account": isFirst}
 		if invite.ID != "" {
 			details["invite_id"] = invite.ID
@@ -177,9 +186,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *user) error
 	if err != nil {
 		return err
 	}
-	if err := s.startSession(w, r, created.ID); err != nil {
-		return err
-	}
+	s.setSessionCookie(w, session.token, session.expires)
 	writeJSON(w, http.StatusCreated, created)
 	return nil
 }
@@ -289,7 +296,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 	defer release()
 	var outcome loginOutcome
 	err = s.inTx(withoutAuthentication(r.Context()), func(tx pgx.Tx) error {
-		return s.checkPasswordLogin(r.Context(), tx, body, &outcome)
+		return s.checkPasswordLogin(r.Context(), tx, body, s.sessionOriginOf(r, authMethodPassword), &outcome)
 	})
 	countsAsFailedAttempt = !outcome.passwordMatched
 	if outcome.failure != "" {
@@ -304,7 +311,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 		return err
 	}
 	s.metrics.loginRan("password", "success")
-	s.setSessionCookie(w, outcome.token, outcome.expires)
+	s.setSessionCookie(w, outcome.session.token, outcome.session.expires)
 	writeJSON(w, http.StatusOK, outcome.user)
 	return nil
 }
@@ -314,8 +321,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 // reset by each attempt.
 type loginOutcome struct {
 	user    user
-	token   string
-	expires time.Time
+	session newSession
 	// passwordMatched is whether the right password was given, whatever became of the account.
 	passwordMatched bool
 	// failure is why the login was refused, for the audit log; failedUserID is whose account it
@@ -325,7 +331,7 @@ type loginOutcome struct {
 
 // checkPasswordLogin finds the user by their email, checks the password and the account state
 // and, if all is well, starts the session and audits the login.
-func (s *Server) checkPasswordLogin(ctx context.Context, tx pgx.Tx, body loginRequest, outcome *loginOutcome) error {
+func (s *Server) checkPasswordLogin(ctx context.Context, tx pgx.Tx, body loginRequest, origin sessionOrigin, outcome *loginOutcome) error {
 	invalid := newError(http.StatusUnauthorized, "wrong email or password")
 	// The user is found by the address: nobody is logged in, so no row is held when it is locked.
 	allowLateLocks(tx)
@@ -357,7 +363,7 @@ func (s *Server) checkPasswordLogin(ctx context.Context, tx pgx.Tx, body loginRe
 		outcome.failure, outcome.failedUserID = "deactivated", u.ID
 		return newError(http.StatusForbidden, "this account is deactivated")
 	}
-	outcome.token, outcome.expires, err = createSession(ctx, tx, u.ID)
+	outcome.session, err = createSession(ctx, tx, u.ID, origin)
 	if err != nil {
 		return err
 	}
@@ -527,33 +533,50 @@ type execer interface {
 // expiredSessionsPerLogin bounds how many expired sessions a login deletes.
 const expiredSessionsPerLogin = 100
 
+// authMethodPassword is sessions.auth_method of a password sign-in; a sign-in through a provider
+// stores the provider's id (google, github, or the id of the OIDC provider).
+const authMethodPassword = "password"
+
+// sessionOrigin is where a session was started, kept for the person's list of their sessions.
+type sessionOrigin struct {
+	// device is deviceLabel of the User-Agent, never the raw header.
+	device string
+	// ip is the client address, as clientIP sees it.
+	ip string
+	// method is authMethodPassword or the id of the provider.
+	method string
+}
+
+// sessionOriginOf describes the request that starts a session.
+func (s *Server) sessionOriginOf(r *http.Request, method string) sessionOrigin {
+	return sessionOrigin{device: deviceLabel(r.UserAgent()), ip: s.clientIP(r), method: method}
+}
+
+// newSession is the secret of a created session, which only the browser gets, and its expiry.
+type newSession struct {
+	token   string
+	expires time.Time
+}
+
 // createSession stores a new session for the user and returns its secret and expiry.
-func createSession(ctx context.Context, db execer, userID string) (token string, expires time.Time, err error) {
-	token, err = newToken()
+func createSession(ctx context.Context, db execer, userID string, origin sessionOrigin) (newSession, error) {
+	token, err := newToken()
 	if err != nil {
-		return "", time.Time{}, err
+		return newSession{}, err
 	}
-	expires = time.Now().Add(sessionTTL)
+	expires := time.Now().Add(sessionTTL)
 	// A bounded batch that skips sessions a request holds locked, so a login never waits for one.
 	if _, err := db.Exec(ctx, `DELETE FROM sessions WHERE token_hash IN
 		(SELECT token_hash FROM sessions WHERE expires_at < now() LIMIT $1 FOR UPDATE SKIP LOCKED)`, expiredSessionsPerLogin); err != nil {
-		return "", time.Time{}, err
+		return newSession{}, err
 	}
-	if _, err := db.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
-		hashToken(token), userID, expires); err != nil {
-		return "", time.Time{}, err
+	if _, err := db.Exec(ctx,
+		`INSERT INTO sessions (token_hash, user_id, expires_at, device, created_ip, auth_method) VALUES ($1, $2, $3, $4, $5, $6)`,
+		hashToken(token), userID, expires, origin.device, origin.ip, origin.method); err != nil {
+		return newSession{}, err
 	}
 	_, err = db.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, userID)
-	return token, expires, err
-}
-
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID string) error {
-	token, expires, err := createSession(r.Context(), s.db, userID)
-	if err != nil {
-		return err
-	}
-	s.setSessionCookie(w, token, expires)
-	return nil
+	return newSession{token: token, expires: expires}, err
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, token string, expires time.Time) {

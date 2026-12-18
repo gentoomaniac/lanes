@@ -162,7 +162,7 @@ func TestLoginDoesNotWaitForExpiredSessionsInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := createSession(ctx, pool, userID); err != nil {
+	if _, err := createSession(ctx, pool, userID, sessionOrigin{}); err != nil {
 		t.Fatal(err)
 	}
 	var expired int

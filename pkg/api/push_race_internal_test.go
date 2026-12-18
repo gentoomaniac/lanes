@@ -160,15 +160,15 @@ func newUserWithTwoSessions(t *testing.T, pool *pgxpool.Pool, name string) (user
 	if err := pool.QueryRow(ctx, `INSERT INTO users (email, name, password_hash) VALUES ($1, $1, 'x') RETURNING id`, name+"@example.com").Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
-	browserSecret, _, err := createSession(ctx, pool, userID)
+	browser, err := createSession(ctx, pool, userID, sessionOrigin{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	keptSecret, _, err = createSession(ctx, pool, userID)
+	kept, err := createSession(ctx, pool, userID, sessionOrigin{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return userID, browserSecret, keptSecret
+	return userID, browser.token, kept.token
 }
 
 // TestARemovalRacingTheRepairPutLeavesTheDeviceRemoved runs the PUT of a device and its removal from
