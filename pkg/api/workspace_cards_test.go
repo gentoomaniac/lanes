@@ -383,3 +383,39 @@ func TestWorkspaceLabelsListTheNamesOfMyBoardsOnly(t *testing.T) {
 	}
 	e.newClient().expectStatus(http.StatusUnauthorized, "GET", "/api/me/labels", nil)
 }
+
+func TestWorkspaceCardsSortAndNameTheirBoard(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	first := f.addCard(f.todo, "banana")
+	f.addCard(f.todo, "Apple")
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+first, obj{"due_at": "2030-01-01T10:00:00Z"})
+	f.owner.expect(http.StatusOK, "PATCH", "/api/cards/"+f.addCard(f.todo, "Cherry"), obj{"due_at": "2029-01-01T10:00:00Z"})
+
+	for query, want := range map[string][]string{
+		"":              {"Cherry", "banana", "Apple"},
+		"?sort=due":     {"Cherry", "banana", "Apple"},
+		"?sort=title":   {"Apple", "banana", "Cherry"},
+		"?sort=updated": {"Cherry", "banana", "Apple"},
+		"?sort=board":   {"Cherry", "banana", "Apple"},
+	} {
+		if got := workspaceTitles(f.owner, query); !slices.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", query, got, want)
+		}
+	}
+	f.owner.expectStatus(http.StatusBadRequest, "GET", workspaceCardsPath+"?sort=random", nil)
+
+	card := objsOf(t, f.owner.expect(http.StatusOK, "GET", workspaceCardsPath, nil), "cards")[0]
+	if card["board_owner"] != "owner" || card["board_background"] == "" {
+		t.Errorf("a card names its board's owner and background: %v", card)
+	}
+	team := id(f.owner.expect(http.StatusCreated, "POST", "/api/teams", obj{"name": "Crew"}))
+	teamBoard := createBoard(f.owner, obj{"title": "Team board", "owner_team_id": team})
+	createCard(f.owner, createList(f.owner, teamBoard, "To do"), "Team card")
+	for _, card := range objsOf(t, f.owner.expect(http.StatusOK, "GET", workspaceCardsPath+"?scope=team:"+team, nil), "cards") {
+		if card["board_owner"] != "Crew" {
+			t.Errorf("a team board names its team: %v", card)
+		}
+	}
+}
