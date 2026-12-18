@@ -29,6 +29,7 @@ import { ApplicationsPage } from "./pages/settings/ApplicationsPage";
 import { NotificationsPage } from "./notifications/NotificationsPage";
 import { PreferencesPage } from "./pages/settings/PreferencesPage";
 import { ProfilePage } from "./pages/settings/ProfilePage";
+import { SecurityPage } from "./pages/settings/SecurityPage";
 import { StoragePage } from "./pages/settings/StoragePage";
 import { SettingsLayout } from "./pages/settings/SettingsLayout";
 import { rememberSettingsReturn } from "./pages/settings/returnPath";
@@ -109,6 +110,7 @@ export function App() {
               <Route path="cards" element={<Navigate to="/cards" replace />} />
               <Route path="notifications" element={<NotificationsPage />} />
               <Route path="preferences" element={<PreferencesPage />} />
+              <Route path="security" element={<SecurityPage />} />
               <Route path="applications" element={<ApplicationsPage />} />
               <Route path="teams/:teamId" element={<TeamLayout />}>
                 <Route index element={<TeamRedirect />} />

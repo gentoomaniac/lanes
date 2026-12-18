@@ -47,11 +47,11 @@ test("the board settings addresses live under the board", () => {
   assert.equal(boardSettingsPath("b1", "people"), "/b/b1/settings/people");
 });
 
-test("the storage page is a personal page right after the profile", () => {
+test("the security and storage pages are personal pages right after the profile", () => {
   const [personal] = settingsSections([], false);
   assert.deepEqual(
-    personal.items.slice(0, 2).map((item) => item.label),
-    ["Profile", "Storage"],
+    personal.items.slice(0, 3).map((item) => item.label),
+    ["Profile", "Security", "Storage"],
   );
   assert.equal(currentSettingsItem([personal], "/settings/storage")?.label, "Storage");
 });

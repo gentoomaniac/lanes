@@ -5,7 +5,7 @@ import { Dialog } from "./Dialog";
 import { FormError } from "./FormError";
 
 /**
- * The breach button of the profile: ends every session, token and invite link of the user. The
+ * The breach button of the security page: ends every session, token and invite link of the user. The
  * unlink choice is only offered when logins are linked and a password remains to log in with.
  */
 export function SignOutEverywhereSection({ canUnlinkProviders }: { canUnlinkProviders: boolean }) {
@@ -14,7 +14,9 @@ export function SignOutEverywhereSection({ canUnlinkProviders }: { canUnlinkProv
     <fieldset id="sign-out-everywhere">
       <legend>Sign out everywhere</legend>
       <div className="stack">
-        <p className="hint">If you think someone else got into your account, end all your sessions, tokens and invite links at once.</p>
+        <p className="hint">
+          “Sign out all other devices” above keeps this one. If you think someone else got into your account, this ends all your sessions, this one too, and your API tokens and invite links at once.
+        </p>
         <div>
           <button className="button danger-solid" onClick={() => setIsOpen(true)}>
             Sign out everywhere

@@ -950,7 +950,8 @@ Later on 2026-12-15:
   personal bot tokens and invite links); "if someone registers my email first it is not my
   email", so email verification at registration is not needed.
 - **Sign out everywhere** (user, 2026-12-16, on the password reset decision: "a good point to add
-  a button that logs out all devices and sessions for a breach case"). The profile has a
+  a button that logs out all devices and sessions for a breach case"). The Security page
+  (`/settings/security`, built with the sessions list; it was on the profile before) has a
   "Sign out everywhere" section with a confirmation dialog that says what happens and an
   optional checkbox, off by default, "Also unlink Google, GitHub and single sign-on".
   `POST /api/me/sign-out-everywhere {unlink_providers?}` ends every session of the user (this
@@ -3003,8 +3004,8 @@ that decide the designs:
 
 ### Sessions: manage your devices (built, LT-129)
 
-**Build status.** Commits 1 to 3 are built (4, the page, is not):
-commit 1: the migration (`00069_session_origin.sql`; the numbers 67 and
+**Build status.** All four commits are built (the page: `SecurityPage.tsx`, `SessionsSection.tsx`, the e2e step
+`sessions`). Commit 1: the migration (`00069_session_origin.sql`; the numbers 67 and
 68 belong to the summary email branch, and goose runs without allow-missing), `sessionOrigin`
 for the three callers of `createSession` (guarded by `TestOnlyTheKnownCallersCreateSessions`),
 `deviceLabel`, and the sign-up that creates its first session inside the registration
@@ -11034,6 +11035,9 @@ Built; sections of features that do not exist are not offered.
   `boards`, `link-types` and `audit-log` (`adminSections`). They were segmented tabs on one
   page before; the page's name is the h1 of each.
 - **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password; the OIDC link returns here),
+  `/settings/security` (in the sidebar right after Profile; the "Sessions" block, with the devices signed in,
+  "Sign out" per device and "Sign out all other devices", and below it the "Sign out everywhere" section; online only, see
+  "Sessions: manage your devices"),
   `/settings/storage` (the quota and the user's files, see "Storage page and my files"), `/settings/activity` (the changes I made, `GET /api/me/activity`,
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
   `/settings/notifications` (the list of everything that concerns me, see "Personal notifications"),

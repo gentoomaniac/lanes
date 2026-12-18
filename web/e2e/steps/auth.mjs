@@ -177,7 +177,7 @@ export const linkedAccounts = defineStep("linked-accounts", "linked accounts: th
   await page.waitForSelector(".card-front");
 });
 
-export const signOutEverywhere = defineStep("sign-out-everywhere", "sign out everywhere: the profile button asks for the password and ends the session of a second browser too", ["card-front"], async (ctx) => {
+export const signOutEverywhere = defineStep("sign-out-everywhere", "sign out everywhere: the security page button asks for the password and ends the session of a second browser too", ["card-front"], async (ctx) => {
   const { apiSend, browser, clickText, openSettingsPage, problems, shotsDir, switchViewport, unique } = ctx;
   const leaverContext = await browser.createBrowserContext();
   const leaverPage = await leaverContext.newPage();
@@ -193,7 +193,7 @@ export const signOutEverywhere = defineStep("sign-out-everywhere", "sign out eve
   await secondDevicePage.goto(`${baseUrl}/`);
   await secondDevicePage.waitForSelector(".topbar .avatar-button");
   await leaverPage.goto(`${baseUrl}/`);
-  await openSettingsPage("/settings/profile", leaverPage);
+  await openSettingsPage("/settings/security", leaverPage);
   await leaverPage.click("#sign-out-everywhere button");
   await leaverPage.waitForSelector(".confirm-dialog");
   await leaverPage.screenshot({ path: `${shotsDir}/05h2-sign-out-everywhere-dialog.png` });
@@ -211,4 +211,46 @@ export const signOutEverywhere = defineStep("sign-out-everywhere", "sign out eve
   await secondDevicePage.waitForFunction(() => location.pathname === "/login", { timeout: 15000 });
   await leaverContext.close();
   await secondDeviceContext.close();
+});
+
+export const sessions = defineStep("sessions", "sessions: the security page lists the devices, and signing one out ends that browser's session", ["card-front"], async (ctx) => {
+  const { apiSend, browser, clickText, openSettingsPage, problems, settle, shotsDir, switchViewport, unique } = ctx;
+  const ownerContext = await browser.createBrowserContext();
+  const ownerPage = await ownerContext.newPage();
+  ownerPage.on("pageerror", (error) => problems.push(`sessions owner pageerror: ${error.message}`));
+  await ownerPage.goto(`${baseUrl}/register`);
+  const owner = { email: `sessions-${unique}@example.com`, name: "Sessions", password: "correct horse battery" };
+  await apiSend("POST", "/auth/register", owner, ownerPage);
+  const otherContext = await browser.createBrowserContext();
+  const otherPage = await otherContext.newPage();
+  otherPage.on("pageerror", (error) => problems.push(`sessions other pageerror: ${error.message}`));
+  await otherPage.goto(`${baseUrl}/login`);
+  await apiSend("POST", "/auth/login", { email: owner.email, password: owner.password }, otherPage);
+  await otherPage.goto(`${baseUrl}/`);
+  await otherPage.waitForSelector(".topbar .avatar-button");
+  await ownerPage.goto(`${baseUrl}/`);
+
+  await openSettingsPage("/settings/security", ownerPage);
+  await ownerPage.waitForSelector("#sessions .member-row");
+  const rows = await ownerPage.$$eval("#sessions .member-row", (found) => found.map((row) => ({ text: row.textContent, hasButton: !!row.querySelector("button") })));
+  const thisDevice = rows.filter((row) => row.text.includes("This device"));
+  if (rows.length !== 2 || thisDevice.length !== 1 || thisDevice[0].hasButton || rows.filter((row) => row.hasButton).length !== 1) problems.push(`sessions list: ${JSON.stringify(rows)}`);
+  await ownerPage.screenshot({ path: `${shotsDir}/05i-sessions-light.png` });
+  await ownerPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await settle(ownerPage);
+  await ownerPage.screenshot({ path: `${shotsDir}/05i-sessions-dark.png` });
+  await ownerPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true }, ownerPage);
+  await ownerPage.waitForSelector("#sessions .member-row");
+  await settle(ownerPage);
+  await ownerPage.screenshot({ path: `${shotsDir}/05i-sessions-phone.png` });
+
+  await clickText("#sessions .member-row button", "Sign out", ownerPage);
+  await ownerPage.waitForFunction(() => [...document.querySelectorAll(".confirm-dialog h2")].some((h) => h.textContent === "Confirm your password"));
+  await ownerPage.type(".confirm-dialog input[type=password]", owner.password);
+  await clickText(".confirm-dialog button", "Confirm", ownerPage);
+  await ownerPage.waitForFunction(() => document.querySelectorAll("#sessions .member-row").length === 1, { timeout: 10000 });
+  await otherPage.waitForFunction(() => location.pathname === "/login", { timeout: 15000 });
+  await ownerContext.close();
+  await otherContext.close();
 });
