@@ -280,6 +280,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/admin/oidc/my-groups` | instance admins only: `{groups: [...]}`, the groups (first 200) that the caller's own current session was signed in with, empty for any other session; feeds the suggestions of the mapping form |
 | `PATCH/DELETE /api/admin/boards/{id}`, `POST /api/admin/boards/{id}/join` | instance admins only: `{archived, visibility, owner_user_id or owner_team_id}` (`visibility: world` and a transfer need the password confirmed, see "Confirming the password"; 403 `password_required`) / delete / join as editor |
 | `GET /api/auth/registration` | public: `{mode, is_first_account, mail_enabled, default_color_theme, login_providers: [{id, name}]}` for the login and register pages (the instance's colour theme, so even the login page wears it; the providers make the "Sign in with ..." buttons) |
+| `POST /api/auth/login`, `POST /api/auth/two-factor` | the password login answers `202 {two_factor_required: true}` and the cookie `lanes_2fa` instead of a session for an account with two-step on; the second call takes `{code}` (app code or recovery code) and the cookie and answers the user; `401` with `code` `sign_in_again`, `wrong_code` or `code_used`, `429`; see "Two-step verification" |
 | `GET /api/auth/oidc/start?provider=&next=&invite=`, `GET /api/auth/oidc/callback` | browser redirects of the OIDC login, see "Login with OIDC"; not in openapi.json; a failure goes to `/login?oidc_error=<code>` |
 | `GET /api/me/identities`, `DELETE /api/me/identities/{provider}` | session only: the linked external accounts `{identities: [{provider, name, email, linked_at}], has_password}` / unlink one (`409` while the account has no password) |
 | `POST /api/me/identities/{provider}/link`, `POST /api/me/sudo/oidc` | session only, `{next}` → `{url}`: start linking the provider's account (needs sudo mode) / confirming the identity at the provider; send the browser to `url` |
@@ -3799,6 +3800,13 @@ built, differences from the text above:
   use up its wrong-code budget (10 per 15 minutes, 50 a day) and so keep the owner from passing the
   second step for a window; someone who knows only the email cannot, since a code is tried only
   with a live challenge, which needs the right password. The way back is waiting or an admin.
+Commit 4 is built: the login page asks for the code after a `202` (`LoginCodeForm.tsx`, `loginStep.ts`
+with its test), and the e2e `Client.login`, `submitLoginForm({secret})` and `web/e2e/totp.mjs`
+(which checks the RFC 6238 vectors when it is imported). As built, differences: the page shows
+"Use a recovery code" as a toggle of the one field, and an ended challenge (`sign_in_again`) returns
+to the password form with a fixed message. The browser path has no e2e step yet: nothing in the
+app can turn two-step on until the setup routes (commit 6) and the dialog (commit 8) exist, so the
+e2e step "set up, log out, log in with the code" comes with commit 8.
 
 The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).

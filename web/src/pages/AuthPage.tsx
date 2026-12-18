@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { Logo } from "../components/Logo";
+import { LoginCodeForm } from "./LoginCodeForm";
 import { ProviderIcon } from "../components/ProviderIcon";
+import { needsSecondStep, type TwoFactorRequired } from "../loginStep";
 import { syncWorker } from "../offlineSaving";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
@@ -35,6 +37,8 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  // After the right password of an account with two-step on, the page asks for the code.
+  const [isCodeStep, setIsCodeStep] = useState(false);
   const registration = useRegistrationInfo();
   const searchParams = useSearchParams()[0];
   const inviteToken = searchParams.get("invite") ?? "";
@@ -55,23 +59,40 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
   const isInviteValid = invite?.valid ?? false;
   // Without a valid link the server only registers people in the open mode (or the first account).
   const isRegistrationClosed = registration !== null && !registration.is_first_account && registration.mode !== "open" && !(registration.mode === "invite" && isInviteValid);
+  // The worker drops what it saved for anyone else before the first board of this user is read.
+  const finishLogin = async (loggedIn: User) => {
+    await syncWorker(loggedIn.id);
+    // Reading /me through the worker saves it, so that the first offline start knows who this is.
+    setUser(await api.get<User>("/me").catch(() => loggedIn));
+    navigate(afterLogin, { replace: true });
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setIsBusy(true);
     setError("");
     try {
-      const loggedIn = await api.post<User>(isRegister ? "/auth/register" : "/auth/login", isRegister ? { email, name, password, invite_token: isInviteValid ? inviteToken : undefined } : { email, password });
-      // The worker drops what it saved for anyone else before the first board of this user is read.
-      await syncWorker(loggedIn.id);
-      // Reading /me through the worker saves it, so that the first offline start knows who this is.
-      setUser(await api.get<User>("/me").catch(() => loggedIn));
-      navigate(afterLogin, { replace: true });
+      const answer = await api.post<User | TwoFactorRequired>(isRegister ? "/auth/register" : "/auth/login", isRegister ? { email, name, password, invite_token: isInviteValid ? inviteToken : undefined } : { email, password });
+      if (needsSecondStep(answer)) setIsCodeStep(true);
+      else await finishLogin(answer);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setIsBusy(false);
     }
   };
+
+  if (isCodeStep) {
+    return (
+      <LoginCodeForm
+        onLoggedIn={finishLogin}
+        onBack={(message) => {
+          setIsCodeStep(false);
+          setPassword("");
+          setError(message ?? "");
+        }}
+      />
+    );
+  }
 
   if (isRegister && (registration === null || !isInviteChecked)) return <p className="page-message">Loading…</p>;
 
