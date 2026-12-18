@@ -10,6 +10,7 @@ import { PALETTE } from "../colors";
 import { fromInputValue, toInputValue } from "../dates";
 import { LabelList } from "../LabelList";
 import { setWatching } from "../watching";
+import { setCardLabel, setCardMember } from "./cardRequests";
 
 function QuickActionPopover({ icon, label, children }: { icon: IconName; label: string; children: (close: () => void) => ReactNode }) {
   return (
@@ -38,13 +39,13 @@ export function CardQuickActions({ card, canEditBoard, setCard, patchCard, onCho
 
   const toggleLabel = (label: Label, shouldSelect: boolean) =>
     attempt(async () => {
-      await (shouldSelect ? api.put(`/cards/${card.id}/labels/${label.id}`) : api.delete(`/cards/${card.id}/labels/${label.id}`));
+      await setCardLabel(card.id, label.id, shouldSelect);
       setCard((current) => ({ ...current, labels: shouldSelect ? [...current.labels, label] : current.labels.filter((existing) => existing.id !== label.id) }));
     });
 
   const toggleMember = (userId: string, shouldSelect: boolean) =>
     attempt(async () => {
-      await (shouldSelect ? api.put(`/cards/${card.id}/members/${userId}`) : api.delete(`/cards/${card.id}/members/${userId}`));
+      await setCardMember(card.id, userId, shouldSelect);
       const member = view.members.find((candidate) => candidate.user_id === userId)!;
       setCard((current) => ({ ...current, members: shouldSelect ? [...current.members, member] : current.members.filter((existing) => existing.user_id !== userId) }));
     });
