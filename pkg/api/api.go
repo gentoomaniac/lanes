@@ -134,6 +134,12 @@ type Server struct {
 	boardCopies       *userGate
 	boardCopyStarts   *rateLimiter
 	boardCopyDeadline time.Duration
+	// exports, exportStarts and exportRefusals limit the personal data exports, see
+	// personal_export.go; exportLimits holds their numbers.
+	exports        *userGate
+	exportStarts   *rateLimiter
+	exportRefusals *rateLimiter
+	exportLimits   limits
 	// cardCopyStarts limits the cards made from template cards.
 	cardCopyStarts *rateLimiter
 	// slugRenames limits the slugs a user tries to take, see board_slugs.go.
@@ -307,6 +313,10 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		boardCopies:               newUserGate(lim.BoardCopySlots, lim.BoardCopyQueue, lim.BoardCopyWait, errBoardCopyRunning),
 		boardCopyStarts:           newRateLimiter(lim.BoardCopiesPerUserPerHour, rateWindow),
 		boardCopyDeadline:         lim.BoardCopyDeadline,
+		exports:                   newUserGate(lim.ExportSlots, lim.ExportQueue, lim.ExportWait, errExportRunning),
+		exportStarts:              newRateLimiter(lim.ExportPerHour, rateWindow),
+		exportRefusals:            newRateLimiter(1, rateWindow),
+		exportLimits:              lim,
 		cardCopyStarts:            newRateLimiter(lim.CardCopiesPerUserPerHour, rateWindow),
 		slugRenames:               newRateLimiter(lim.SlugRenamesPerUserPerHour, rateWindow),
 		avatarSlots:               make(chan struct{}, maxConcurrentAvatarUploads),
@@ -376,6 +386,7 @@ func (s *Server) registerRoutes() {
 	s.registerSudoRoutes()
 	s.registerSignOutEverywhereRoutes()
 	s.registerSessionRoutes()
+	s.registerPersonalExportRoutes()
 	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
 	s.registerAdminOverviewRoutes()

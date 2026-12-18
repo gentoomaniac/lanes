@@ -88,7 +88,7 @@ curl -H "Authorization: Bearer lanes_..." -H "Content-Type: application/json" \
 ```
 
 A token acts as its user. It cannot manage tokens, change the profile or password, log out, list or
-end login sessions (`/api/me/sessions`) or use the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `Retry-After`).
+end login sessions (`/api/me/sessions`), download the personal data export (`/api/me/export`) or use the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `Retry-After`).
 A token created with the scope `read` can only make GET and HEAD requests; a write request gets
 403.
 
@@ -99,6 +99,18 @@ to, like a person (add it from the member search; it shows a "bot of <owner>" ba
 deleting a bot, or deactivating its owner, ends its tokens at once; what a deleted bot wrote
 stays. Instance admins disable bots in the Users tab.
 Agents use the same tokens through MCP: [mcp.md](mcp.md); the code is `pkg/mcp`.
+
+**Personal data export.** `POST /api/me/export` (login session and sudo mode, see "Personal data
+export" in [design.md](design.md)) streams one JSON file of what is stored about the person
+(`pkg/api/personal_export*.go`). A new personal column or table has to be decided, or the tests
+fail: add a `users` column to `exportedUserColumns` (and the struct and the mapping in
+`personal_export_sections.go`) or to `exportLeftOutUserColumns` with its reason; a table that points
+at `users` goes into `exportedUserRefs` or `exportLeftOutUserRefs`; a new audit kind needs an entry in
+`exportAuditKinds` (what stays of its details) or in `exportAuditKindsLeftOut`. Adding a field
+or a section keeps `version` 1; renaming, removing or changing the meaning of a field raises it
+(`exportVersion`) and is listed in design.md. The golden file `pkg/api/testdata/personal_export.json`
+pins the shape; `UPDATE_SNAPSHOTS=1 go test ./pkg/api -run TestPersonalExportHasThePlannedShape`
+rewrites it, read its diff.
 
 ## Go tests
 
