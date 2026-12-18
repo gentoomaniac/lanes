@@ -490,9 +490,10 @@ func TestTokensAreNoWayThroughTheSecondStep(t *testing.T) {
 	clock := newTestClock()
 	e := newEnv(t, withClock(clock))
 	ada := e.register("ada")
-	secret, _ := e.enableTwoFactor(t, ada.id)
+	// The tokens exist before two-step is on: a session that did not pass the second step cannot make one.
 	read := ada.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": "read", "scope": "read"})
 	write := ada.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": "write", "scope": "write"})
+	secret, _ := e.enableTwoFactor(t, ada.id)
 
 	browser := startSecondStep(e, "ada")
 	for name, refused := range map[string]struct {

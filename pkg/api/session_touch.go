@@ -58,6 +58,9 @@ func (s *Server) sweepExpiredSessions(ctx context.Context) {
 		if _, err := s.deleteExpiredLoginChallenges(ctx); err != nil && ctx.Err() == nil {
 			log.Error().Err(err).Msg("delete expired login challenges")
 		}
+		if _, err := s.deleteStaleEnrolments(ctx); err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("delete stale two-step enrolments")
+		}
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():

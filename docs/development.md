@@ -116,8 +116,11 @@ rewrites it, read its diff.
 checks the codes and builds the `otpauth://` address; its tests run the RFC 6238 appendix B vectors
 (SHA-1, cut to 6 digits), so a change of the algorithm shows there first. See "Two-step
 verification" in [design.md](design.md). The second login step is `pkg/api/two_factor_login.go`;
-until the enrolment routes exist, tests turn it on with `env.enableTwoFactor(t, userID)`, which
-returns the secret and the ten recovery codes, and compute codes with `totpAt(secret, time)` on a
+the enrolment is `pkg/api/two_factor.go` and its routes (`/api/me/two-factor`, session only).
+Tests turn it on through the routes with `enrol(t, client, clock)`, or with
+`env.enableTwoFactor(t, userID)`, which writes the rows directly (the session of the client is then
+one from before the enrolment, as after a real one on another device) and returns the secret and
+the ten recovery codes, and compute codes with `totpAt(secret, time)` on a
 `testClock` (`withClock`), so that a test chooses the 30 second step of a code. The e2e scripts
 log in to such an account with `Client.login(email, password, {secret})` and
 `submitLoginForm(page, {email, password, secret})` (`web/e2e/lib.mjs`), which compute the code with

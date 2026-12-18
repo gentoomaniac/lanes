@@ -112,7 +112,7 @@ func TestLogoutWaitsForALinkThatCheckedTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.linkIdentity(r, link, provider, oidcClaims{Subject: "sub"}, userID, sessionID); err != nil {
+	if err := s.linkIdentity(r, link, provider, oidcClaims{Subject: "sub"}, userID, sessionID, false); err != nil {
 		t.Fatal(err)
 	}
 

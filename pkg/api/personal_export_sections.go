@@ -115,7 +115,7 @@ var exportLeftOutUserRefs = map[string]string{
 	"trello_connect_states.user_id":     "secrets of the Trello link",
 	"trello_connections.user_id":        "the Trello token",
 	"trello_imports.user_id":            "import jobs",
-	"user_two_factor.user_id":           "the sealed secret is never exported; the status follows with the status route (LT-128)",
+	"user_two_factor.user_id":           "the sealed secret is never exported; the account reports only whether two-step is on",
 	"two_factor_recovery_codes.user_id": "hashes of the recovery codes",
 	"login_challenges.user_id":          "login flow secrets",
 	"users.bot_owner_user_id":           "bots are other accounts",
@@ -188,18 +188,26 @@ type exportUserRow struct {
 }
 
 type exportAccount struct {
-	ID                 string      `json:"id"`
-	Email              string      `json:"email"`
-	Name               string      `json:"name"`
-	CreatedAt          exportTime  `json:"created_at"`
-	LastLoginAt        *exportTime `json:"last_login_at"`
-	LastActiveAt       *exportTime `json:"last_active_at"`
-	IsInstanceAdmin    bool        `json:"is_instance_admin"`
-	AdminFromSSOGroups bool        `json:"admin_from_sso_groups"`
-	HasPassword        bool        `json:"has_password"`
-	AvatarColor        string      `json:"avatar_color"`
-	HasAvatar          bool        `json:"has_avatar"`
-	StorageLimitMB     *int        `json:"storage_limit_mb"`
+	ID                 string          `json:"id"`
+	Email              string          `json:"email"`
+	Name               string          `json:"name"`
+	CreatedAt          exportTime      `json:"created_at"`
+	LastLoginAt        *exportTime     `json:"last_login_at"`
+	LastActiveAt       *exportTime     `json:"last_active_at"`
+	IsInstanceAdmin    bool            `json:"is_instance_admin"`
+	AdminFromSSOGroups bool            `json:"admin_from_sso_groups"`
+	HasPassword        bool            `json:"has_password"`
+	AvatarColor        string          `json:"avatar_color"`
+	HasAvatar          bool            `json:"has_avatar"`
+	StorageLimitMB     *int            `json:"storage_limit_mb"`
+	TwoFactor          exportTwoFactor `json:"two_factor"`
+}
+
+// exportTwoFactor says whether the second login step is on and how many recovery codes are left;
+// never the secret or a code.
+type exportTwoFactor struct {
+	Enabled           bool `json:"enabled"`
+	RecoveryCodesLeft int  `json:"recovery_codes_left"`
 }
 
 type exportSettings struct {
@@ -286,11 +294,24 @@ func (x *personalExport) account(ctx context.Context) error {
 		boardIDs = []string{}
 	}
 
+	var twoFactor exportTwoFactor
+	err = x.tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM user_two_factor WHERE user_id = $1 AND enabled_at IS NOT NULL)`, x.me.ID).Scan(&twoFactor.Enabled)
+	if err != nil {
+		return err
+	}
+	if twoFactor.Enabled {
+		err = x.tx.QueryRow(ctx, `SELECT count(*) FROM two_factor_recovery_codes WHERE user_id = $1 AND used_at IS NULL`, x.me.ID).Scan(&twoFactor.RecoveryCodesLeft)
+		if err != nil {
+			return err
+		}
+	}
+
 	account := exportAccount{
 		ID: row.ID, Email: row.Email, Name: row.Name, CreatedAt: row.CreatedAt,
 		LastLoginAt: row.LastLoginAt, LastActiveAt: row.LastActiveAt, IsInstanceAdmin: row.IsAdmin,
 		AdminFromSSOGroups: row.AdminFromGroups, HasPassword: row.HasPassword, AvatarColor: row.AvatarColor,
-		HasAvatar: row.HasAvatar, StorageLimitMB: row.StorageLimitMB,
+		HasAvatar: row.HasAvatar, StorageLimitMB: row.StorageLimitMB, TwoFactor: twoFactor,
 	}
 	settings := exportSettings{
 		Theme: row.Theme, ColorTheme: row.ColorTheme, UseBoardThemes: row.UseBoardThemes,

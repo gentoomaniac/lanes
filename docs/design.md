@@ -193,6 +193,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/me/export` | the personal data export, see "Personal data export": needs sudo mode, answers `200` with `application/json` (a download `lanes-export-<date>.json`, streamed, no body to send); `429` for a second one at a time or the 4th start in an hour, `503 busy, try again`; login session only, with the CSRF header |
 | `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}`, `GET`/`POST /api/me/files/cleanup` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
 | `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota", and `inbox_count`, the open cards of the personal inbox, see "Personal inbox"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, cards_table, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes"; `cards_table` is `standard` (default) or `compact`, the layout of the cards page table, see "Workspace page") |
+| `GET /api/me/two-factor`, `POST /api/me/two-factor/setup`, `/enable`, `/disable`, `/recovery-codes` | two-step verification of the password login, session only (not with a token), `no-store` answers; see "Two-step verification" section 7: status `{enabled, enabled_at, recovery_codes_left, has_password}` / setup (sudo) `{secret, otpauth_uri}` / enable `{code}` (sudo) `{recovery_codes}` / disable `{code}` and new recovery codes `{code}` (sudo, a session that passed the second step, a current code) |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{id}` | bot accounts, see "Bot accounts": list my bots (`?team_id=` the team's, for its owners and admins) / create `{name, team_id?}` / rename or `{disabled}` / delete; login session only |
@@ -3792,8 +3793,8 @@ built, differences from the text above:
   codes left) joins the export with the status route (commit 6). `auth.login` keeps
   `second_factor` and `recovery_codes_left` in the export, `auth.two_factor_failed` its `reason`
   and `limit` for the account it is about.
-- **Tests not written yet:** the mail on the first wrong code, the admin reset clearing the
-  counters and the mail reset's confirmation belong to the commits that build them. The unlocked
+- **Tests not written yet:** the admin reset clearing the counters belongs to the commit that
+  builds it (the first wrong code's mail is tested with commit 6). The unlocked
   read followed by a deleted or re-owned challenge needs no hook: the test holds the user's lock
   while the request waits for it, changes the challenge and releases the lock (401 `sign_in_again`,
   no session, no step or recovery code spent).
@@ -3818,6 +3819,38 @@ confirmation mail", shown while mail is set up and the address is not confirmed,
 link. As built, differences: a link for the mail copies now carries `&for=mail-copies`; the page treats a missing or
 unknown `for` as the copies, so old links work. The block of the setup dialog that follows (commit 8) uses the same
 button.
+Commit 6 is built: `pkg/api/two_factor.go` (status, setup, enable, disable, new recovery codes, the mails, the sweep),
+`requireFactorSessionTx` on both token routes and on the link start, the link authorisation (`factor_checked_at`) with the
+refused auto-link, the audit kinds `auth.two_factor_enabled`, `auth.two_factor_disabled` and
+`auth.two_factor_codes_regenerated` (own rows without details in the export), the OpenAPI entries, and the account of
+the export, which says only `two_factor: {enabled, recovery_codes_left}`. As built, differences:
+- **No third event type.** Enrolling ends the open streams of the replaced session with the existing `session.ended`
+  event for its id (the hub closes that session's streams, which is the effect `session.credential_replaced` was to
+  have), so `events_hub.go` is untouched. The secret is replaced by `replaceSessionSecretAndStamp` with
+  `prev_secret_hash` cleared; test: the old cookie is `401`, its stream ends, the other sessions are gone.
+- **One budget helper.** `countingWrongCodes` reserves the address, account and day limits of the second login step
+  before the check of enable, disable, new codes and the link start; a wrong or used code stays counted (audit row
+  `auth.two_factor_failed` with `reason` and `action`, throttles summarised as for the login), a right code, any
+  other refusal and a server failure give the attempt back. `checkFactorCode` is the one check of an enabled account
+  (the row `FOR UPDATE`, then the same `checkCode` as the login, so an app code spends its step and a recovery code
+  is marked used).
+- **The link start** reads `code` from its body. Sudo, the factor session and the code are checked in one
+  transaction under the user's lock, the row of `oidc_logins` is written by `beginOIDC` right after, so a start that
+  fails after the check has spent the code (the person tries again with the next one). A request without a code is
+  `403 code_required` (a code of its own, which the page answers by asking for one; `403 two_factor_required` stays for a
+  session that did not pass the second step); a code sent for an account without two-step is ignored. The client address
+  limit and the provider check come before the code is checked, so that neither spends a right one. The callback fails closed with `unavailable`. The verified-email
+  auto-link of a passwordless account with two-step on answers the new reason `link_needs_code` (accounts with a
+  password keep `link_required`).
+- **Setup** reads the mail state before the transaction (`409 email_unconfirmed` only while mail is set up), refuses a
+  bot (`409`; a session of a bot can only be made by SQL) and answers `no-store`, as do the status and the enable answer.
+- **Mails.** `templates.TwoFactor` has five variants (turned on, off, new codes, recovery code used, password used but the
+  second step failed) and `make mail-preview` shows them. One limiter, `twoFactorMails` (3 per user and hour), covers
+  all of them; the mail is sent by a worker after the commit and only while mail is on. The warning goes out on the first
+  wrong or replayed code of a challenge and on every request that the daily cap refuses (so at most 3 an hour).
+- **The sweep** of pending enrolments (`deleteStaleEnrolments`, older than an hour) runs in the loop of the session sweep.
+- The first wrong code's mail and the tests of the management routes are in `two_factor_test.go`; the admin reset
+  clearing the counters, the group-admin refusals and the `two_factor_enabled` field come with commit 7.
 
 The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).
@@ -4839,7 +4872,9 @@ log should also contain setting changes, not only board activity".
     `push_subscriptions_dropped`), `auth.signed_out_everywhere` (`sessions_ended`, `invites_revoked`,
     `identities_unlinked` when asked), `auth.sudo` (`method`), `auth.sudo_failed`, `auth.oidc_failed` (`purpose`,
     `reason`), `auth.two_factor_failed` (`reason`: `wrong_code`, `code_used`, `throttled` with `limit`,
-    `budget_exceeded` with `dropped`; never the code), and `auth.login` also carries `second_factor`
+    `budget_exceeded` with `dropped`, and `action` for a wrong code of a management route; never the code),
+    `auth.two_factor_enabled`, `auth.two_factor_disabled` and `auth.two_factor_codes_regenerated` (no details),
+    and `auth.login` also carries `second_factor`
     (`totp` or `recovery`) and `recovery_codes_left` after the second step;
   - `account.registered` (`method`, `first_account`, `invite_id`);
   - `account.export_started` (the person asked for the personal data export; written before the first
@@ -4975,7 +5010,7 @@ Built: the mailer and settings, invite mails, password reset links.
   button label come from the Go code, are escaped by `html/template`, and `html/template` also drops
   links that are not http(s). The plain text version is the same words wrapped at 72 columns, with
   the button's link on a line of its own. Mails: password reset (also the admin reset link; it warns that using it unlinks external logins),
-  invite (to the instance or a team), "signed out everywhere" (to the user themselves, see "Sign out everywhere"), the SMTP test mail, the confirmation of an address (for the mail copies, the summary or two-step verification, `templates.EmailConfirmation` with a `ConfirmationPurpose`), the digest of notifications and the summary email (`templates.DailySummary`, see "Daily summary mail"); a new mail is a function in
+  invite (to the instance or a team), "signed out everywhere" (to the user themselves, see "Sign out everywhere"), the SMTP test mail, the confirmation of an address (for the mail copies, the summary or two-step verification, `templates.EmailConfirmation` with a `ConfirmationPurpose`), the notices about the second login step (`templates.TwoFactor`, five variants, see "Two-step verification"), the digest of notifications and the summary email (`templates.DailySummary`, see "Daily summary mail"); a new mail is a function in
   `mails.go`. `make mail-preview` writes all of them with sample data. The layout and voice are in
   [brand.md](brand.md#mails).
 - **Settings** (server settings, instance admins; keys in `server_settings`): `smtp_host`,

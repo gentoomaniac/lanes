@@ -57,6 +57,73 @@ func SignedOutEverywhere(site Site, name string, unlinkedProviders bool, loginLi
 	})
 }
 
+// TwoFactorEvent is what happened to the second login step of an account.
+type TwoFactorEvent int
+
+const (
+	TwoFactorTurnedOn TwoFactorEvent = iota
+	TwoFactorTurnedOff
+	TwoFactorNewRecoveryCodes
+	// TwoFactorRecoveryCodeUsed is a login that used a recovery code.
+	TwoFactorRecoveryCodeUsed
+	// TwoFactorSecondStepFailed is a login that knew the password but not the code.
+	TwoFactorSecondStepFailed
+)
+
+// TwoFactorNotice is what the mail about the second login step says. Device and Address describe
+// the login the event is about; RecoveryCodesLeft is only for TwoFactorRecoveryCodeUsed.
+type TwoFactorNotice struct {
+	Event             TwoFactorEvent
+	When              time.Time
+	Device, Address   string
+	RecoveryCodesLeft int
+}
+
+// TwoFactor tells the owner of an account that its second login step changed or was used, so that
+// a change they did not make is noticed. securityLink leads to the security settings.
+func TwoFactor(site Site, name string, notice TwoFactorNotice, securityLink string) (mail.Message, error) {
+	when := notice.When.UTC().Format("2006-01-02 15:04 MST")
+	from := notice.Device
+	if notice.Address != "" {
+		from += " (" + notice.Address + ")"
+	}
+	var subject, heading string
+	var intro []string
+	outro := "If this was not you, someone may have your password: change it and sign out everywhere."
+	switch notice.Event {
+	case TwoFactorTurnedOn:
+		subject, heading = "Two-step verification was turned on for your Lanes account", "Two-step verification is on"
+		intro = []string{"Two-step verification was turned on for your account at " + when + ". Logging in with your password now also asks for a code from your authenticator app."}
+	case TwoFactorTurnedOff:
+		subject, heading = "Two-step verification was turned off for your Lanes account", "Two-step verification is off"
+		intro = []string{"Two-step verification was turned off for your account at " + when + ". Logging in with your password no longer asks for a code."}
+	case TwoFactorNewRecoveryCodes:
+		subject, heading = "New recovery codes were made for your Lanes account", "New recovery codes"
+		intro = []string{"New recovery codes were made for your account at " + when + ". The old ones no longer work."}
+	case TwoFactorRecoveryCodeUsed:
+		subject, heading = "A recovery code was used on your Lanes account", "A recovery code was used"
+		intro = []string{
+			fmt.Sprintf("A recovery code was used to log in to your account at %s from %s. You have %d left.", when, from, notice.RecoveryCodesLeft),
+			"Recovery codes work once each. Make new ones in the security settings when you are running low.",
+		}
+		outro = "If this was not you, someone has your password and a recovery code: sign out everywhere and make new recovery codes."
+	case TwoFactorSecondStepFailed:
+		subject, heading = "Your Lanes password was used, but the second step failed", "The second step failed"
+		intro = []string{
+			fmt.Sprintf("Someone entered your password at %s from %s but not the right code from your authenticator app, so they were not logged in.", when, from),
+		}
+		outro = "If this was not you, your password is known: change it and sign out everywhere."
+	}
+	return message(site, subject, Content{
+		Preheader: heading + ".",
+		Heading:   heading,
+		Intro:     append([]string{"Hello " + name + ","}, intro...),
+		Button:    &Button{Label: "Open security settings", URL: securityLink},
+		Outro:     []string{outro},
+		Reason:    "You got this mail because of a change to, or a use of, the second login step of your Lanes account.",
+	})
+}
+
 // Invite mails an invite link. teamName is empty for an invite to the instance itself.
 func Invite(site Site, inviterName, teamName, link string, expiresAt time.Time) (mail.Message, error) {
 	where := "Lanes"

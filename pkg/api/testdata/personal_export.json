@@ -11,7 +11,11 @@
     "last_active_at": "<time>",
     "last_login_at": "<time>",
     "name": "ada",
-    "storage_limit_mb": null
+    "storage_limit_mb": null,
+    "two_factor": {
+      "enabled": false,
+      "recovery_codes_left": 0
+    }
   },
   "api_tokens": [
     {
