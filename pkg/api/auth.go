@@ -480,10 +480,13 @@ func (s *Server) sessionAuth(r *http.Request) (authResult, error) {
 	secretHash := hashToken(secret)
 	u := &user{}
 	var isGroupAdmin bool
+	var sessionID string
+	// The session is read in a CTE under other names, so that its id does not clash with the user's.
 	err := s.db.QueryRow(r.Context(),
-		`SELECT `+userColumns+`, (is_admin AND admin_from_groups) FROM users
-		 WHERE NOT deactivated AND id = (SELECT user_id FROM sessions WHERE `+secretMatches("$1")+` AND expires_at > now())`,
-		secretHash).Scan(append(u.scanTargets(), &isGroupAdmin)...)
+		`WITH live AS (SELECT id AS session_id, user_id AS session_user_id FROM sessions WHERE `+secretMatches("$1")+` AND expires_at > now())
+		 SELECT `+userColumns+`, (is_admin AND admin_from_groups), session_id FROM users
+		 JOIN live ON id = session_user_id WHERE NOT deactivated`,
+		secretHash).Scan(append(u.scanTargets(), &isGroupAdmin, &sessionID)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return authResult{}, nil
 	}
@@ -491,7 +494,7 @@ func (s *Server) sessionAuth(r *http.Request) (authResult, error) {
 		u.IsAdmin, err = s.groupAdminApplies(r, s.db, u.ID)
 		u.IsAdminViaSSO = u.IsAdmin
 	}
-	return authResult{user: u, sessionSecretHash: secretHash}, err
+	return authResult{user: u, sessionID: sessionID, sessionSecretHash: secretHash}, err
 }
 
 // sessionGrace is how long the previous secret of a session still works after sudo mode

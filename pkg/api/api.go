@@ -158,7 +158,9 @@ type Server struct {
 	// passwordCost is the bcrypt cost of new password hashes.
 	passwordCost int
 	// lastActive throttles the writes of users.last_active_at, see last_active.go.
-	lastActive *lastActiveTracker
+	lastActive *touchTracker
+	// sessionTouches throttles the writes of sessions.last_used_at, see session_touch.go.
+	sessionTouches *touchTracker
 	// downloadBytesPerImport and downloadBytesPerDay are the download budgets of Trello imports.
 	downloadBytesPerImport, downloadBytesPerDay int64
 }
@@ -312,7 +314,8 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		trelloStartLimit:          newRateLimiter(trelloImportsPerUserPerHour, rateWindow),
 		trustedProxies:            cfg.TrustedProxies,
 		passwordCost:              opts.PasswordCost,
-		lastActive:                newLastActiveTracker(lastActiveInterval, opts.Now),
+		lastActive:                newTouchTracker(lastActiveInterval, opts.Now),
+		sessionTouches:            newTouchTracker(sessionTouchInterval, opts.Now),
 		downloadBytesPerImport:    opts.DownloadBytesPerImport,
 		downloadBytesPerDay:       opts.DownloadBytesPerDay,
 		anonymousBoardSendTimeout: lim.AnonymousBoardSendTimeout,
@@ -339,6 +342,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		s.startLinkPreviewWorkers(ctx)
 		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })
 		s.workers.start("audit log cleanup", func() { s.cleanUpAuditLog(ctx) })
+		s.workers.start("expired session sweep", func() { s.sweepExpiredSessions(ctx) })
 		s.workers.start("stale OIDC ID token sweep", func() { s.sweepStaleIDTokens(ctx) })
 		s.workers.start("list clean-up", func() { s.runListCleanups(ctx) })
 		s.workers.start("draft attachment cleanup", func() { s.cleanUpDraftAttachments(ctx) })
@@ -515,6 +519,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler, loginR
 	me := auth.user
 	if me != nil {
 		s.touchLastActive(r.Context(), me.ID)
+		s.touchSession(r, auth.sessionID)
 	}
 	r = withAuth(r, auth)
 	if loginRequired && me == nil {

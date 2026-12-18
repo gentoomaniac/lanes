@@ -75,6 +75,9 @@ type authResult struct {
 	// tokenID is set when an API token authenticated the request; the session cookie is then
 	// not looked at at all.
 	tokenID string
+	// sessionID is sessions.id of the cookie session that authenticated the request, empty for a
+	// token or a logged-out visitor. It is stable while the secret rotates.
+	sessionID string
 	// sessionSecretHash is the hash of the session cookie that authenticated the request, nil
 	// for a token or a logged-out visitor. Write transactions look the session up again with it.
 	sessionSecretHash []byte

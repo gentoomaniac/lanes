@@ -12,9 +12,13 @@ import (
 // so that an authenticated request does not write every time.
 const lastActiveInterval = 5 * time.Minute
 
-// lastActiveTracker remembers, per process, when each user's last_active_at was last written.
-// After a restart the first request writes again, which is cheap and harmless.
-type lastActiveTracker struct {
+// touchTrackerCapacity bounds a touchTracker, so that a flood of keys cannot grow it.
+const touchTrackerCapacity = 10_000
+
+// touchTracker remembers, per process, when a key (a user for last_active_at, a session for
+// last_used_at) was last written. After a restart the first request writes again, which is cheap
+// and harmless.
+type touchTracker struct {
 	interval time.Duration
 	now      func() time.Time
 
@@ -22,20 +26,40 @@ type lastActiveTracker struct {
 	writtenAt map[string]time.Time
 }
 
-func newLastActiveTracker(interval time.Duration, now func() time.Time) *lastActiveTracker {
-	return &lastActiveTracker{interval: interval, now: now, writtenAt: map[string]time.Time{}}
+func newTouchTracker(interval time.Duration, now func() time.Time) *touchTracker {
+	return &touchTracker{interval: interval, now: now, writtenAt: map[string]time.Time{}}
 }
 
-// due says whether the user's last_active_at should be written now, and counts it as written if so.
-func (t *lastActiveTracker) due(userID string) (time.Time, bool) {
+// due says whether the key should be written now, and counts it as written if so.
+func (t *touchTracker) due(key string) (time.Time, bool) {
 	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if last, ok := t.writtenAt[userID]; ok && now.Sub(last) < t.interval {
+	last, known := t.writtenAt[key]
+	if known && now.Sub(last) < t.interval {
 		return now, false
 	}
-	t.writtenAt[userID] = now
+	if !known && len(t.writtenAt) >= touchTrackerCapacity {
+		t.makeRoom(now)
+	}
+	t.writtenAt[key] = now
 	return now, true
+}
+
+// makeRoom drops the entries that are older than the interval and, if the tracker is still full,
+// an arbitrary one. A lost entry only costs one extra write.
+func (t *touchTracker) makeRoom(now time.Time) {
+	for key, last := range t.writtenAt {
+		if now.Sub(last) >= t.interval {
+			delete(t.writtenAt, key)
+		}
+	}
+	for key := range t.writtenAt {
+		if len(t.writtenAt) < touchTrackerCapacity {
+			return
+		}
+		delete(t.writtenAt, key)
+	}
 }
 
 // touchLastActive notes that the user made an authenticated request (cookie session or API
