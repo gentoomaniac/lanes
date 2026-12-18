@@ -254,3 +254,64 @@ export const sessions = defineStep("sessions", "sessions: the security page list
   await ownerContext.close();
   await otherContext.close();
 });
+
+export const personalExport = defineStep("personal-export", "personal export: the security page downloads the file, which holds the person's data and nothing of a second person", ["admin-creates-user"], async (ctx) => {
+  const { apiSend, browser, clickText, email, openSettingsPage, problems, settle, shotsDir, switchViewport, unique } = ctx;
+  // The exporter is the first account, in a browser of its own. The second person is the user the admin step made:
+  // registrations are limited per address, and the earlier steps used most of them.
+  const exporterContext = await browser.createBrowserContext();
+  const exporterPage = await exporterContext.newPage();
+  exporterPage.on("pageerror", (error) => problems.push(`export pageerror: ${error.message}`));
+  await exporterPage.goto(`${baseUrl}/login`);
+  const password = "correct horse battery";
+  const exporter = await apiSend("POST", "/auth/login", { email, password }, exporterPage);
+  const second = { email: `created-${unique}@example.com`, name: "Carl Created" };
+  const users = await exporterPage.evaluate(async () => (await fetch("/api/admin/users")).json());
+  second.id = users.find((user) => user.email === second.email)?.id;
+  if (!second.id) problems.push(`export: no user ${second.email}`);
+
+  // A board of the exporter with the second person on it and a comment of the exporter.
+  const board = await apiSend("POST", "/boards", { title: "Export board" }, exporterPage);
+  await apiSend("POST", `/boards/${board.id}/members`, { user_id: second.id, role: "editor" }, exporterPage);
+  const list = await apiSend("POST", `/boards/${board.id}/lists`, { title: "Todo" }, exporterPage);
+  const card = await apiSend("POST", `/lists/${list.id}/cards`, { title: "Plan" }, exporterPage);
+  await apiSend("POST", `/cards/${card.id}/comments`, { body: "the exporter's own words" }, exporterPage);
+
+  await exporterPage.goto(`${baseUrl}/`);
+  await openSettingsPage("/settings/security", exporterPage);
+  await exporterPage.waitForSelector("#personal-export button");
+  await (await exporterPage.$("#personal-export")).screenshot({ path: `${shotsDir}/05i2-personal-export-light.png` });
+  await exporterPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await settle(exporterPage);
+  await (await exporterPage.$("#personal-export")).screenshot({ path: `${shotsDir}/05i2-personal-export-dark.png` });
+  await exporterPage.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+
+  // The first answer is the request for the password; the file is the answer after it.
+  const download = exporterPage.waitForResponse((response) => response.url().includes("/api/me/export") && response.status() === 200, { timeout: 15000 });
+  download.catch(() => {});
+  await clickText("#personal-export button", "Download my data", exporterPage);
+  await exporterPage.waitForFunction(() => [...document.querySelectorAll(".confirm-dialog h2")].some((h) => h.textContent === "Confirm your password"));
+  await exporterPage.type(".confirm-dialog input[type=password]", password);
+  await clickText(".confirm-dialog button", "Confirm", exporterPage);
+  const text = await (await download).text();
+  await exporterPage.waitForFunction(() => document.querySelector("#personal-export [role=status]")?.textContent.startsWith("Downloaded"), { timeout: 10000 });
+  await settle(exporterPage);
+  await (await exporterPage.$("#personal-export")).screenshot({ path: `${shotsDir}/05i2-personal-export-done-light.png` });
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true }, exporterPage);
+  await exporterPage.waitForSelector("#personal-export button");
+  await settle(exporterPage);
+  await (await exporterPage.$("#personal-export")).screenshot({ path: `${shotsDir}/05i2-personal-export-phone.png` });
+
+  const file = JSON.parse(text);
+  const comments = (file.comments ?? []).map((comment) => comment.body);
+  const memberships = (file.board_memberships ?? []).map((membership) => `${membership.title}:${membership.role}`);
+  if (file.format !== "lanes-personal-export" || file.version !== 1 || file.meta?.complete !== true) problems.push(`export header: ${JSON.stringify([file.format, file.version, file.meta])}`);
+  if (file.account?.email !== email || file.account?.id !== exporter.id) problems.push(`export account: ${JSON.stringify(file.account)}`);
+  if (!comments.includes("the exporter's own words")) problems.push(`export comments: ${JSON.stringify(comments)}`);
+  if (!memberships.includes("Export board:owner")) problems.push(`export memberships: ${JSON.stringify(memberships)}`);
+  for (const forbidden of [second.email, second.name, second.id]) {
+    if (forbidden && text.includes(forbidden)) problems.push(`the export holds ${JSON.stringify(forbidden)} of the second person`);
+  }
+  await apiSend("DELETE", `/boards/${board.id}`, undefined, exporterPage);
+  await exporterContext.close();
+});

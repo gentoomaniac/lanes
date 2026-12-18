@@ -3925,7 +3925,12 @@ differences from the text below:
   this also catches a new table keyed by a user) and `TestEveryAuditKindIsListedForTheExport` (the audit
   kind constants of the package, read from the source, against `exportAuditKinds` and
   `exportAuditKindsLeftOut`).
-- Commit 2 (the Security page block and the e2e step) is not built yet.
+- **Commit 2 is built:** `PersonalExportSection.tsx` on the Security page (after "Sign out everywhere"; the
+  two-step block will go above it), `api.postForText` (a POST whose 2xx body is returned as it came, so the saved file is
+  the server's text and not a parsed and printed copy; `fromFetch` got the `asText` flag),
+  `personalExport.ts` (`checkExport`, unit tested) and the e2e step `personal-export` (a second
+  person on a board, the download through the password dialog, the file's shape and that nothing of
+  the second person is in it). The file is saved under the name of its `exported_at` date.
 
 
 **What the user gets.** Settings, Security, "Personal data export": "Download a .json file
@@ -11103,8 +11108,9 @@ Built; sections of features that do not exist are not offered.
   page before; the page's name is the h1 of each.
 - **Personal pages.** `/settings/profile` (name, email, avatar, linked accounts, password; the OIDC link returns here),
   `/settings/security` (in the sidebar right after Profile; the "Sessions" block, with the devices signed in,
-  "Sign out" per device and "Sign out all other devices", and below it the "Sign out everywhere" section; online only, see
-  "Sessions: manage your devices"),
+  "Sign out" per device and "Sign out all other devices", below it the "Sign out everywhere" section and last the
+  "Personal data export" block with "Download my data"; online only, see "Sessions: manage your devices" and
+  "Personal data export"),
   `/settings/storage` (the quota and the user's files, see "Storage page and my files"), `/settings/activity` (the changes I made, `GET /api/me/activity`,
   newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
   `/settings/notifications` (the list of everything that concerns me, see "Personal notifications"),

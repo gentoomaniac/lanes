@@ -116,5 +116,6 @@ export const steps = [
   admin.serverSettingsDark,
   offline.reconnect,
   profile.storage,
+  auth.personalExport,
   offline.logoutOffline,
 ];

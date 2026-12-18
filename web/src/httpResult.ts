@@ -66,11 +66,14 @@ function parseJson(body: string): unknown {
   }
 }
 
-function classify<T>(answer: RawAnswer): HttpResult<T> {
+/** With asText a 2xx body is the data as it came (a download), not parsed. */
+function classify<T>(answer: RawAnswer, asText = false): HttpResult<T> {
   if (isGatewayPage(answer)) return { kind: "unavailable", status: answer.status };
   if (answer.status === 204) return { kind: "success", data: undefined as T };
+  const isSuccess = answer.status >= 200 && answer.status < 300;
+  if (asText && isSuccess) return { kind: "success", data: answer.body as T };
   const json = parseJson(answer.body);
-  if (answer.status >= 200 && answer.status < 300) {
+  if (isSuccess) {
     return json === undefined ? { kind: "failure", status: 0, message: UNREADABLE_ANSWER } : { kind: "success", data: json as T };
   }
   // nginx answers an oversized body with an HTML page, so the error may not be JSON.
@@ -81,10 +84,10 @@ function classify<T>(answer: RawAnswer): HttpResult<T> {
 }
 
 /** Runs a fetch and classifies its answer; a rejection or a body that is cut off is no answer. */
-export async function fromFetch<T>(doFetch: () => Promise<Response>): Promise<HttpResult<T>> {
+export async function fromFetch<T>(doFetch: () => Promise<Response>, asText = false): Promise<HttpResult<T>> {
   try {
     const response = await doFetch();
-    return classify({ status: response.status, statusText: response.statusText, contentType: response.headers.get("Content-Type"), body: await response.text() });
+    return classify({ status: response.status, statusText: response.statusText, contentType: response.headers.get("Content-Type"), body: await response.text() }, asText);
   } catch {
     return NO_ANSWER;
   }

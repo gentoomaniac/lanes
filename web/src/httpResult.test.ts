@@ -88,3 +88,15 @@ test("the server's message and the 413 text come through", async () => {
   const tooLarge = await playXhr({ status: 413, type: "text/html", body: "<html>" });
   assert.throws(() => settle(tooLarge, () => {}), { message: "The file is too large." });
 });
+
+test("a download is the text of the answer, errors are still read as JSON", async () => {
+  const file = '{"format": "x",\n  "complete": true}\n';
+  const download = await fromFetch<string>(async () => new Response(file, { status: 200, headers: { "Content-Type": "application/json" } }), true);
+  assert.deepEqual(download, { kind: "success", data: file });
+  const refused = await fromFetch<string>(async () => new Response('{"error":"busy","code":"x"}', { status: 429, headers: { "Content-Type": json } }), true);
+  assert.equal(refused.kind, "failure");
+  assert.throws(
+    () => settle(refused, () => {}),
+    (e) => e instanceof ApiError && e.status === 429 && e.code === "x",
+  );
+});
