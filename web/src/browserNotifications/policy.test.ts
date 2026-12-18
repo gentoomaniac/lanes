@@ -27,6 +27,21 @@ const allOn: NotificationSettings = {
   mail_refused: false,
   mail_available: false,
   daily_summary: false,
+  daily_summary_hour: 7,
+  daily_summary_frequency: "daily",
+  daily_summary_weekday: 7,
+  daily_summary_time_zone: null,
+  daily_summary_boards: [],
+  daily_summary_all_boards: true,
+  daily_summary_assigned_only: true,
+  daily_summary_overdue: true,
+  daily_summary_due: true,
+  daily_summary_soon: true,
+  daily_summary_soon_days: 7,
+  daily_summary_changed: true,
+  daily_summary_notifications: true,
+  daily_summary_available: false,
+  daily_summary_zone_valid: true,
 };
 
 const entry = (fields: Partial<NotificationEntry>) =>

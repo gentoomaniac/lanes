@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useState } from "react";
 import { api } from "../api";
 import { FormError } from "../components/FormError";
 import { useSession } from "../session";
 import { useAction } from "../useAction";
-import { CONFIRM_PARAM, completeConfirmation, confirmationNotice, confirmPurpose, DIGEST_MINUTES, FOR_PARAM, isConfirmationSent, mailCopyState, turnOnPatch } from "./mailCopiesLogic";
+import { DIGEST_MINUTES, isConfirmationSent, mailCopyState } from "./mailCopiesLogic";
+import { MailAddressNote } from "./MailAddressNote";
 import type { NotificationSettings } from "./types";
 
 const KINDS: { key: "mail_mentions" | "mail_added" | "mail_due_soon" | "mail_card_updates"; label: string }[] = [
@@ -22,42 +22,11 @@ interface Props {
 
 const save = (patch: Partial<NotificationSettings>) => api.patch<NotificationSettings>("/me/notification-settings", patch);
 
-/** The "Mail copies" block of the Notifications fieldset; also where the link of the confirmation mail leads. */
+/** The "Mail copies" block of the Notifications fieldset. */
 export function MailCopiesSettings({ settings, onSaved }: Props) {
   const { user } = useSession();
-  const [params, setParams] = useSearchParams();
   const { run, error, isBusy } = useAction();
   const [notice, setNotice] = useState("");
-  const token = params.get(CONFIRM_PARAM);
-  const purpose = confirmPurpose(params.get(FOR_PARAM));
-  const usedToken = useRef("");
-
-  // The token works once, so a second run of the effect (React's development checks) must not use it again.
-  useEffect(() => {
-    if (!token || usedToken.current === token) return;
-    usedToken.current = token;
-    void run(async () => {
-      const outcome = await completeConfirmation(token, {
-        confirm: (confirmed) => api.post<void>("/me/notification-mail/confirm", { token: confirmed }),
-        turnOn: () => save(turnOnPatch(purpose)),
-      });
-      setParams((current) => {
-        const rest = new URLSearchParams(current);
-        rest.delete(CONFIRM_PARAM);
-        rest.delete(FOR_PARAM);
-        return rest;
-      }, { replace: true });
-      if (outcome.kind === "failed") throw outcome.error;
-      if (outcome.kind === "on") {
-        onSaved(outcome.settings);
-        setNotice(confirmationNotice(purpose, true));
-        return;
-      }
-      onSaved(await api.get<NotificationSettings>("/me/notification-settings"));
-      setNotice(confirmationNotice(purpose, false));
-    });
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- run and onSaved are new on every render; the token decides when this runs
-  }, [token]);
 
   if (!settings || !user) return null;
   const state = mailCopyState(settings);
@@ -85,9 +54,7 @@ export function MailCopiesSettings({ settings, onSaved }: Props) {
         <input type="checkbox" checked={settings.mail_notifications} disabled={isBusy} onChange={(event) => void change({ mail_notifications: event.target.checked })} /> Send me my notifications by
         mail
       </label>
-      {state === "on" && <p className="hint">The mails go to {user.email}. Each one has a link that turns them off.</p>}
-      {state === "unconfirmed" && <p className="hint">Turning this on first mails a link to {user.email}; the copies start once you opened it.</p>}
-      {state === "refused" && <p className="form-error">The mail server refused {user.email}, so mail copies were turned off. Turn them on to try again.</p>}
+      <MailAddressNote state={state} email={user.email} feature="mail copies" />
       {notice && <p className="hint" role="status">{notice}</p>}
       {KINDS.map(({ key, label }) => (
         <label key={key} className="picker-row">

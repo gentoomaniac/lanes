@@ -232,6 +232,8 @@ export const pushNotifications = defineStep("push-notifications", "push notifica
   const mailSettings = await page.evaluate(() => fetch("/api/me/notification-settings").then((response) => response.json()));
   if (mailSettings.mail_available !== false || mailSettings.mail_notifications !== false || mailSettings.mail_confirmed !== false) problems.push(`mail copies: the settings say ${JSON.stringify(mailSettings)}`);
   if (await page.$("#mail-copies-settings")) problems.push("mail copies: the settings show the block while mail is off");
+  if (mailSettings.daily_summary_available !== false || mailSettings.daily_summary !== false) problems.push(`summary email: the settings say ${JSON.stringify(mailSettings)}`);
+  if (await page.$("#daily-summary-settings")) problems.push("summary email: the settings show the block while mail is off");
   const turnedOn = await page.evaluate(() =>
     fetch("/api/admin/settings", { method: "PATCH", headers: { "X-Requested-With": "lanes", "Content-Type": "application/json" }, body: JSON.stringify({ push_enabled: true }) }).then((response) => response.status),
   );

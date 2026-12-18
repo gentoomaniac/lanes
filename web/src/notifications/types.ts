@@ -70,8 +70,31 @@ export interface NotificationSettings {
   mail_refused: boolean;
   /** Mail is set up and the admin has not turned the digests off. */
   mail_available: boolean;
-  /** The summary email is on. */
+  /** The summary email, see "Daily summary mail" in docs/design.md. Off until the user turns it on. */
   daily_summary: boolean;
+  /** The local hour, 0 to 23. */
+  daily_summary_hour: number;
+  daily_summary_frequency: "daily" | "weekdays" | "weekly";
+  /** The weekday of the weekly summary, 1 (Monday) to 7 (Sunday). */
+  daily_summary_weekday: number;
+  /** An IANA name; null until the summary was first turned on. */
+  daily_summary_time_zone: string | null;
+  /** The ids of the picked boards; they count only while daily_summary_all_boards is off. */
+  daily_summary_boards: string[];
+  daily_summary_all_boards: boolean;
+  /** Only cards assigned to the user, else all cards of the boards. */
+  daily_summary_assigned_only: boolean;
+  daily_summary_overdue: boolean;
+  daily_summary_due: boolean;
+  daily_summary_soon: boolean;
+  /** The length of the "due soon" range in days, 1 to 14. */
+  daily_summary_soon_days: number;
+  daily_summary_changed: boolean;
+  daily_summary_notifications: boolean;
+  /** Mail is set up and the admin has not turned the summary off. */
+  daily_summary_available: boolean;
+  /** False when the saved zone is one the server no longer knows; the summary is paused until another is saved. */
+  daily_summary_zone_valid: boolean;
 }
 
 /** The names of the on/off switches among the notification settings. */
