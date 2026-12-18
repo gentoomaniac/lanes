@@ -3750,6 +3750,11 @@ routes.
 
 ### Two-step verification (planned, LT-128)
 
+**Build status.** Commit 1 is built: `pkg/totp` (`NewSecret`, `EncodeSecret`, `DecodeSecret`,
+`StepOf`, `Code`, `Verify`, `URI`) with the RFC 6238 vectors. As built, differences: `Verify`
+returns the matched step and does **not** know the replay guard; the caller compares the step with
+`last_used_step`.
+
 The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).
 

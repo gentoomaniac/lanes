@@ -112,6 +112,11 @@ or a section keeps `version` 1; renaming, removing or changing the meaning of a 
 pins the shape; `UPDATE_SNAPSHOTS=1 go test ./pkg/api -run TestPersonalExportHasThePlannedShape`
 rewrites it, read its diff.
 
+**Two-step verification.** `pkg/totp` (RFC 6238 on RFC 4226, standard library only) computes and
+checks the codes and builds the `otpauth://` address; its tests run the RFC 6238 appendix B vectors
+(SHA-1, cut to 6 digits), so a change of the algorithm shows there first. See "Two-step
+verification" in [design.md](design.md).
+
 ## Go tests
 
 Integration tests get their database from `pkg/dbtest`: it migrates once per test binary into a
