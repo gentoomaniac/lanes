@@ -26,6 +26,8 @@ export interface User {
   show_board_backgrounds: boolean;
   /** The user wants link previews on cards; false hides them (and their pictures are not requested). */
   show_link_previews: boolean;
+  /** The layout of the table on the cards page. */
+  cards_table: "standard" | "compact";
   is_admin: boolean;
   /** A bot account: it only exists for API tokens and cannot log in. */
   is_bot: boolean;

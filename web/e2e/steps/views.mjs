@@ -197,6 +197,32 @@ export const workspaceCards = defineStep("workspace-cards", "workspace cards pag
   await shootTable("05h4-workspace-table-phone");
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) problems.push("workspace: the table scrolls sideways on a phone");
   await switchViewport({ width: 1280, height: 800 });
+
+  // The layout setting: compact is chosen on the preferences page, is denser and fits a phone.
+  await page.goto(`${baseUrl}/cards?done=show`);
+  await page.waitForSelector(".workspace-row");
+  const rowHeight = () => page.$eval(".workspace-row", (row) => row.getBoundingClientRect().height);
+  const standardRowHeight = await rowHeight();
+  for (const theme of ["forest", "ember"]) {
+    await apiSend("PATCH", "/me", { color_theme: theme });
+    await shootTable(`05h6-workspace-standard-${theme}`);
+  }
+  await apiSend("PATCH", "/me", { color_theme: "" });
+  await page.goto(`${baseUrl}/settings/preferences`);
+  await page.waitForSelector('input[name="cards-table"]');
+  await page.$$eval('input[name="cards-table"]', (inputs) => inputs[1].click());
+  if (!(await waitUntil(async () => (await api("/me")).cards_table === "compact", { timeoutMs: 5000, pollMs: 250 }))) problems.push("workspace: the preferences page did not save the compact layout");
+  await shootTable("05h5-workspace-compact");
+  if (!(await page.$(".compact-table"))) problems.push("workspace: the compact setting shows no compact table");
+  else if ((await rowHeight()) >= standardRowHeight) problems.push("workspace: a compact row is not lower than a standard one");
+  await page.click(".compact-sort");
+  if (!page.url().includes("sort=title")) problems.push("workspace: a compact header does not set the sort");
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await shootTable("05h7-workspace-compact-phone");
+  if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) problems.push("workspace: the compact table scrolls sideways on a phone");
+  await switchViewport({ width: 1280, height: 800 });
+  await apiSend("PATCH", "/me", { cards_table: "standard" });
+
   for (const card of (await api(`/boards/${boardId}`)).cards.filter((card) => card.title.startsWith("Filter "))) await apiSend("PATCH", `/cards/${card.id}`, { archived: true });
   await page.goto(`${baseUrl}/cards?view=calendar`);
   await page.waitForSelector(".cards-page .calendar-grid");

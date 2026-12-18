@@ -4,6 +4,7 @@ import { boardBackgroundStyle } from "../backgrounds";
 import { colorValue } from "../board/colors";
 import { dueState, formatDate, formatDateTime } from "../board/dates";
 import { useSession } from "../session";
+import { DoneToggle } from "./DoneToggle";
 import type { ViewCard } from "./viewCard";
 import "./workspaceTable.css";
 
@@ -38,27 +39,11 @@ export function WorkspaceTable({ cards, onOpen, onToggleDone }: Props) {
         </thead>
         <tbody>
           {cards.map((card) => {
-            // Done by its list, not by its due date: the card's own toggle cannot undo that.
-            const isDoneByList = card.isDone && !card.dueComplete;
-            const isToggleable = card.canEdit && !isDoneByList;
             return (
               <tr key={card.id} className={`workspace-row ${card.isDone ? "workspace-row-done" : ""}`} onClick={() => onOpen(card)}>
                 <td className="workspace-card">
                   <div className="workspace-card-cell">
-                    <button
-                      className={`done-toggle ${card.isDone ? "done" : ""}`}
-                      role="checkbox"
-                      aria-checked={card.isDone}
-                      aria-label={`Done: ${card.title}`}
-                      disabled={!isToggleable}
-                      title={isDoneByList ? "Done because of its list" : card.canEdit ? (card.isDone ? "Mark as not done" : "Mark as done") : "You cannot change this card"}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onToggleDone(card, !card.isDone);
-                      }}
-                    >
-                      {card.isDone && <Icon name="check" size={12} />}
-                    </button>
+                    <DoneToggle card={card} onToggle={(isDone) => onToggleDone(card, isDone)} />
                     <div className="workspace-card-text">
                       <button
                         className="card-table-open workspace-title"

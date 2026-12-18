@@ -43,7 +43,9 @@ type user struct {
 	ShowBoardBackgrounds bool `json:"show_board_backgrounds"`
 	// ShowLinkPreviews is the user's choice to see link previews on cards; the server fetches them regardless.
 	ShowLinkPreviews bool `json:"show_link_previews"`
-	IsAdmin          bool `json:"is_admin"`
+	// CardsTable is the layout of the table of the cards page: "standard" or "compact".
+	CardsTable string `json:"cards_table" enum:"standard,compact"`
+	IsAdmin    bool   `json:"is_admin"`
 	// IsBot marks an account that only exists for API tokens, see bots.go.
 	IsBot     bool      `json:"is_bot"`
 	CreatedAt time.Time `json:"created_at"`
@@ -63,12 +65,12 @@ const noPasswordHash = "!"
 const hasPasswordSQL = `password_hash <> '` + noPasswordHash + `'`
 
 // userColumns is a var because the avatar URL is built by SQL; see avatarURLColumn. Scan it with user.scanTargets.
-var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme, use_board_themes, show_board_backgrounds, show_link_previews`
+var userColumns = `id, email, name, avatar_color, ` + avatarURLColumn("") + `, theme, is_admin, is_bot, created_at, must_change_password, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, cards_table`
 
 // scanTargets are the fields userColumns selects, in its order: the one place that keeps a
 // query of userColumns and its Scan in step. Append the targets of extra columns after them.
 func (u *user) scanTargets() []any {
-	return []any{&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme, &u.UseBoardThemes, &u.ShowBoardBackgrounds, &u.ShowLinkPreviews}
+	return []any{&u.ID, &u.Email, &u.Name, &u.AvatarColor, &u.AvatarURL, &u.Theme, &u.IsAdmin, &u.IsBot, &u.CreatedAt, &u.MustChangePassword, &u.ColorTheme, &u.UseBoardThemes, &u.ShowBoardBackgrounds, &u.ShowLinkPreviews, &u.CardsTable}
 }
 
 func scanUser(row pgx.Row) (*user, error) {

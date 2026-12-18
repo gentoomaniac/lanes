@@ -74,7 +74,7 @@ browser ──HTTP :8080──▶ nginx (web container)
 
 ```
 users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avatar_updated_at NULL,
-      theme, color_theme, show_link_previews, use_board_themes, show_board_backgrounds, is_admin, created_at, must_change_password, deactivated, last_login_at,
+      theme, color_theme, show_link_previews, use_board_themes, show_board_backgrounds, cards_table, is_admin, created_at, must_change_password, deactivated, last_login_at,
       last_active_at, is_bot, bot_owner_user_id NULL, bot_owner_team_id NULL,
       bot_admin_disabled)   -- bots: see "Bot accounts"
 sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_until NULL)
@@ -184,7 +184,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/logout` | clears session; `204`, or `200 {end_session_url}` when the session came from the OIDC provider and `oidc_rp_logout` is on (see "Single logout and group claims") |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
 | `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}`, `GET`/`POST /api/me/files/cleanup` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
-| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota", and `inbox_count`, the open cards of the personal inbox, see "Personal inbox"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes") |
+| `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota", and `inbox_count`, the open cards of the personal inbox, see "Personal inbox"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, cards_table, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes"; `cards_table` is `standard` (default) or `compact`, the layout of the cards page table, see "Workspace page") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | API tokens, see below: list / create `{name, expires_in_days?, scope?}` (the secret is in this one response only) / revoke |
 | `GET/POST /api/bots`, `PATCH/DELETE /api/bots/{id}` | bot accounts, see "Bot accounts": list my bots (`?team_id=` the team's, for its owners and admins) / create `{name, team_id?}` / rename or `{disabled}` / delete; login session only |
@@ -4293,21 +4293,30 @@ need the full width. Its controls live in the URL (`?view=calendar`, `?scope=per
   rolls back with an error note when that fails. A card that is done because its list is a done
   list (not its own due date) shows the check but cannot be toggled; viewers see it read-only too.
   Done cards are struck through and dimmed.
-- **Phones (640 px and narrower):** no header row and no sideways scrolling; two lines per card.
-  Line one is the done toggle and the title (two lines at most, ellipsis). Line two is one muted
-  line that never wraps: `ref · list · due date · checklist progress · board` with the labels as
-  small colour dots after the reference (name in `title` and `aria-label`) and at most two tiny
-  avatars with "+N" at the end. Overdue stays red inside the line. No board thumbnail, owner or
-  "Changed" date there. The toggle circle is 18 px with a 32 px tap area.
+- **Phones, standard layout (640 px and narrower):** no header row and no sideways scrolling; two
+  lines per card. Line one is the done toggle and the title (two lines at most, ellipsis). Line two
+  is one muted line that never wraps: `ref · list · due date · checklist progress · board` with
+  the labels as small colour dots after the reference (name in `title` and `aria-label`) and at
+  most two tiny avatars with "+N" at the end. Overdue stays red inside the line. No board
+  thumbnail, owner or "Changed" date there. The toggle circle is 18 px with a 32 px tap area.
+- **Table layout setting** (user, 2026-12-18: "make it a user setting", standard or compact):
+  `users.cards_table` (`standard`, the default, or `compact`; migration 00064; `GET`/`PATCH
+  /api/me`; a radio pair with a hint each under "Cards table" in Settings, Preferences). The bar,
+  sort and filters work the same in both; the calendar is not affected.
+  - **Compact** is the dense table of before the redesign in the new look: one line per card with
+    every column (card with its reference in front of the title, board, list, labels, members,
+    due, checklist, updated), the round done toggle, muted secondary text, label chips, thin
+    dividers and the same hover. The headers of the columns the server can sort by (card, board,
+    due, updated) set the page's `sort`. On phones a line is the toggle, the title with an
+    ellipsis and the due date on the right.
 - **Colours come from the theme.** The table uses only the theme's tokens: `--text-muted` for
-  secondary text (list, reference, "·", meta line, struck-through done titles, the toggle
-  outline), `--border` for dividers and the outline of the label dots, `--surface-hover`,
-  `--danger` for overdue, `--success` for done, and the surface colour for the check mark drawn
-  on it; `--warning` is not a themed text colour, so soon-due dates keep the text colour and show
-  a warning dot. The theme engine already keeps `--text-muted`, `--danger` and `--success` at
-  4.5:1 or better on every surface (checked: all presets, light and dark, lowest muted text
-  4.85:1 on the hover surface of Ollert dark; the custom themes are covered by the engine's
-  sweep tests).
+  secondary text (list, reference, "·", meta line, struck-through done titles, the toggle outline), `--border` for
+  dividers and the outline of the label dots, `--surface-hover`, `--danger` for overdue,
+  `--success` for done, and the surface colour for the check mark drawn on it; `--warning` is not
+  a themed text colour, so soon-due dates keep the text colour and show a warning dot. The theme
+  engine already keeps `--text-muted`, `--danger` and `--success` at 4.5:1 or better on every
+  surface (checked: all presets, light and dark, lowest muted text 4.85:1 on the hover surface
+  of Ollert dark; the custom themes are covered by the engine's sweep tests).
 - **Offline:** nothing of this page is saved for offline reading (it spans boards, which the
   offline copy does not); it says so. The views of a single board do work offline, see below.
 - The workspace page does not follow live events: they are per board, and one stream per tab
