@@ -59,6 +59,9 @@ type serverSettings struct {
 	// NotificationMailEnabled turns the mail copies of notifications (the digests) on or off for
 	// everyone; they are sent only while mail is set up.
 	NotificationMailEnabled bool `json:"notification_mail_enabled"`
+	// DailySummaryEnabled turns the summary email on or off for everyone; it is sent only while
+	// mail is set up.
+	DailySummaryEnabled bool `json:"daily_summary_enabled"`
 	// VAPIDKeyID names the key of the push subscriptions, empty until the first browser asks for
 	// it. It is read only; the key itself never leaves the server.
 	VAPIDKeyID string `json:"vapid_key_id"`
@@ -192,6 +195,7 @@ type settingsPatch struct {
 	PushExtraHosts        *string `json:"push_extra_hosts"`
 
 	NotificationMailEnabled *bool `json:"notification_mail_enabled"`
+	DailySummaryEnabled     *bool `json:"daily_summary_enabled"`
 
 	AutomationActionsPerRule *int `json:"automation_actions_per_rule"`
 	AutomationRulesPerList   *int `json:"automation_rules_per_list"`

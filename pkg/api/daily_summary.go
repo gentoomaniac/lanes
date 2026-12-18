@@ -6,6 +6,24 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/rs/zerolog/log"
+
+	"github.com/gentoomaniac/lanes/pkg/mail"
+)
+
+const (
+	settingDailySummary = "daily_summary_enabled"
+
+	dailySummaryInterval = time.Minute
+	// dailySummariesPerRun bounds one run. Many people pick the same hour in the same zone, so more
+	// can be due; the rest stay due and the next runs, a minute apart, take them, well inside the
+	// window of 6 hours.
+	dailySummariesPerRun = 200
+	// A summary that failed is tried again after this long, while the window is open; after a
+	// refusal of the address the wait is longer.
+	dailySummaryRetryDelay = 5 * time.Minute
+	// dailySummaryReleaseTimeout bounds giving a claim back once the jobs are stopping.
+	dailySummaryReleaseTimeout = 5 * time.Second
 )
 
 // The schedule and the claim of the summary email, see "When a user is due" and "The job and
@@ -93,4 +111,156 @@ func (s *Server) releaseDailySummary(ctx context.Context, claim *dailySummaryCla
 		 WHERE id = $1 AND daily_summary_last_at = $2 AND daily_summary_last_date = $6`,
 		claim.userID, claim.at, claim.prevAt, claim.prevDate, retryAt, claim.date)
 	return err
+}
+
+// dailySummarizer runs the summaries. Its one goroutine claims and sends one user at a time, so a
+// crash or a hung connection loses at most the summary in flight.
+type dailySummarizer struct {
+	s *Server
+	// perRun is the most users one run serves, dailySummariesPerRun but for a test.
+	perRun int
+	// clock is the time of a run; the database's, so that servers whose clocks differ agree.
+	clock func(ctx context.Context) (time.Time, error)
+}
+
+func newDailySummarizer(s *Server) *dailySummarizer {
+	return &dailySummarizer{s: s, perRun: dailySummariesPerRun, clock: func(ctx context.Context) (now time.Time, err error) {
+		err = s.db.QueryRow(ctx, `SELECT now()`).Scan(&now)
+		return now, err
+	}}
+}
+
+// runDailySummaries runs the summaries every minute until ctx ends.
+func (s *Server) runDailySummaries(ctx context.Context) {
+	summarizer := newDailySummarizer(s)
+	ticker := time.NewTicker(dailySummaryInterval)
+	defer ticker.Stop()
+	for {
+		err := summarizer.run(ctx)
+		if ctx.Err() == nil {
+			s.metrics.jobRan("daily summaries", resultOf(err))
+			if err != nil {
+				log.Error().Err(err).Msg("run daily summaries")
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// run sends the summaries that are due. While the admin switch is off or mail is not set up (an unset
+// public URL included, as no link could be built) nothing is claimed, so that the window can still
+// catch up when mail comes back.
+func (d *dailySummarizer) run(ctx context.Context) error {
+	isOn, err := readSetting[bool](ctx, d.s, d.s.db, settingDailySummary)
+	if err != nil || !isOn {
+		return err
+	}
+	m, err := d.s.loadMailer(ctx)
+	if err != nil || m == nil {
+		return err
+	}
+	linkKey, err := d.s.mailLinkKey(ctx)
+	if err != nil {
+		return err
+	}
+	for range d.perRun {
+		if ctx.Err() != nil {
+			return nil
+		}
+		// The clock is read for every claim, so that a slow run does not shorten the wait of a
+		// release, which counts from the time of its claim.
+		now, err := d.clock(ctx)
+		if err != nil {
+			return err
+		}
+		claim, err := d.s.claimDailySummary(ctx, now)
+		if err != nil || claim == nil {
+			return err
+		}
+		d.send(ctx, m, linkKey, claim)
+	}
+	return nil
+}
+
+// send builds and mails the summary of a claim, and settles the claim by the outcome. Nothing
+// to say, or a user who no longer wants it, leaves the claim standing: the day is used.
+func (d *dailySummarizer) send(ctx context.Context, m *mailer, linkKey []byte, claim *dailySummaryClaim) {
+	msg, err := d.s.dailySummaryMail(ctx, m, linkKey, claim)
+	if errors.Is(err, errSummaryTooSlow) {
+		// A retry would be as slow and keep the database busy again: this person gets none today.
+		log.Warn().Str("user", claim.userID).Msg("a summary took too long to build, none is sent today")
+		d.s.metrics.jobRan("daily summaries", "too slow")
+		return
+	}
+	if errors.Is(err, errSummaryChoicesChanged) {
+		// What was built is not what the person asks for now: the claim is given back for the next run,
+		// which builds it as they chose. Not at once: the claim picks the same user first again, and
+		// someone who keeps changing their settings would use up the run and starve the others.
+		log.Info().Str("user", claim.userID).Msg("a summary was built before its settings changed, it is built in the next run")
+		d.release(ctx, claim, dailySummaryInterval)
+		return
+	}
+	if err != nil {
+		log.Error().Err(err).Str("user", claim.userID).Msg("build a summary")
+		d.release(ctx, claim, dailySummaryRetryDelay)
+		return
+	}
+	if msg == nil {
+		return
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, mailSendTimeout)
+	defer cancel()
+	err = m.Send(sendCtx, *msg)
+	var refusal *mail.RecipientRefusedError
+	switch {
+	case err == nil:
+		d.markSent(ctx, claim.userID)
+	case errors.As(err, &refusal):
+		d.s.recordDelivery(context.WithoutCancel(ctx), claim.userID, channelSummary, outcomeFailed)
+		log.Warn().Int("code", refusal.Err.Code).Str("user", claim.userID).Msg("the mail server refused the address of a summary")
+		// Both give the same wait: the release writes it with the claim it gives back, and the count
+		// writes it under the refusal rule, which sets the wait of the digests from the database's clock
+		// when it is not told one. Telling it keeps the summary's wait on the clock of its claim.
+		d.release(ctx, claim, mailRefusalRetryDelay)
+		retryAt := claim.at.Add(mailRefusalRetryDelay)
+		isGivenUp, err := d.s.countMailRefusal(context.WithoutCancel(ctx), claim.userID, summaryRetryColumn, &retryAt)
+		if err != nil {
+			log.Error().Err(err).Str("user", claim.userID).Msg("count a refusal of a summary")
+		} else if isGivenUp {
+			d.s.recordDelivery(context.WithoutCancel(ctx), claim.userID, channelSummary, outcomeDropped)
+		}
+	default:
+		// A timeout after the DATA command is ambiguous: the server may have accepted the mail, and the
+		// retry then sends a second one. Never retrying would lose summaries on every flaky connection.
+		d.s.recordDelivery(context.WithoutCancel(ctx), claim.userID, channelSummary, outcomeFailed)
+		log.Warn().Err(withoutReply(err)).Str("user", claim.userID).Msg("summary failed, will be tried again")
+		d.release(ctx, claim, dailySummaryRetryDelay)
+	}
+}
+
+// release gives a claim back and makes the user wait for delay. It also works while the jobs are
+// stopping, which is when the mail in flight was aborted.
+func (d *dailySummarizer) release(ctx context.Context, claim *dailySummaryClaim, delay time.Duration) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dailySummaryReleaseTimeout)
+	defer cancel()
+	if err := d.s.releaseDailySummary(ctx, claim, claim.at.Add(delay)); err != nil {
+		log.Error().Err(err).Str("user", claim.userID).Msg("release a summary")
+	}
+}
+
+// markSent records a summary the mail server accepted: the refusals of the address are forgotten
+// and the wait of an earlier failure is over. The mail is sent and cannot be taken back, so a
+// failure here is only logged, and it is written even while the jobs are stopping.
+func (d *dailySummarizer) markSent(ctx context.Context, userID string) {
+	ctx = context.WithoutCancel(ctx)
+	_, err := d.s.db.Exec(ctx,
+		`UPDATE users SET notification_mail_refusals = 0, notification_mail_first_refusal_at = NULL, daily_summary_retry_at = NULL WHERE id = $1`, userID)
+	if err != nil {
+		log.Error().Err(err).Str("user", userID).Msg("mark a summary as sent")
+	}
+	d.s.recordDelivery(ctx, userID, channelSummary, outcomeSent)
 }

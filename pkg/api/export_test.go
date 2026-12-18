@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
 	"github.com/gentoomaniac/lanes/pkg/mail"
@@ -145,6 +146,40 @@ func BuildSummaryMailWith(ctx context.Context, pool *pgxpool.Pool, userID string
 	s := &Server{db: pool, summaryBuild: summaryBuildSettings{timeout: options.Timeout, statementTimeout: options.StatementTimeout, afterBuild: options.AfterBuild}}
 	m := &mailer{publicURL: "https://lanes.example.com"}
 	return s.dailySummaryMail(ctx, m, []byte("a key for the tests, 32 bytes long"), &dailySummaryClaim{userID: userID, at: now, prevAt: prevAt})
+}
+
+// SummaryRunner sends the summaries of a database the way the job does every minute, for a
+// clock the test sets.
+type SummaryRunner struct{ summarizer *dailySummarizer }
+
+func NewSummaryRunner(pool *pgxpool.Pool, cfg config.Config) *SummaryRunner {
+	return &SummaryRunner{summarizer: newDailySummarizer(&Server{db: pool, cfg: cfg, metrics: newMetrics(cfg)})}
+}
+
+// LimitBuildTo makes the build of a summary give up after the times.
+func (r *SummaryRunner) LimitBuildTo(total, statement time.Duration) {
+	r.summarizer.s.summaryBuild = summaryBuildSettings{timeout: total, statementTimeout: statement}
+}
+
+// OnBuilt makes the job run fn between the build of a summary and the check before sending.
+func (r *SummaryRunner) OnBuilt(fn func()) { r.summarizer.s.summaryBuild.afterBuild = fn }
+
+// JobRuns is how often the job counted a result (a run's, or "too slow" for one summary).
+func (r *SummaryRunner) JobRuns(result string) float64 {
+	var metric dto.Metric
+	if err := r.summarizer.s.metrics.jobRuns.WithLabelValues("daily summaries", result).Write(&metric); err != nil {
+		panic(err)
+	}
+	return metric.GetCounter().GetValue()
+}
+
+// LimitTo makes a run serve at most n users.
+func (r *SummaryRunner) LimitTo(n int) { r.summarizer.perRun = n }
+
+// RunAt is one run of the job at the time.
+func (r *SummaryRunner) RunAt(ctx context.Context, now time.Time) error {
+	r.summarizer.clock = func(context.Context) (time.Time, error) { return now, nil }
+	return r.summarizer.run(ctx)
 }
 
 // SummaryClaimer claims the users who are due for a summary, as the job does with every tick.

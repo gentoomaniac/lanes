@@ -26,6 +26,7 @@ const allOn: NotificationSettings = {
   mail_confirmed: false,
   mail_refused: false,
   mail_available: false,
+  daily_summary: false,
 };
 
 const entry = (fields: Partial<NotificationEntry>) =>

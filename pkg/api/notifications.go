@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 )
 
 // Columns of users that say what a user watches automatically.
@@ -463,8 +465,9 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	isTurningMailOn := body.MailNotifications != nil && *body.MailNotifications
+	isTurningSummaryOn := body.DailySummary != nil && *body.DailySummary
 	var m *mailer
-	if isTurningMailOn {
+	if isTurningMailOn || isTurningSummaryOn {
 		var err error
 		if m, err = s.requireMailer(r.Context()); err != nil {
 			return err
@@ -474,17 +477,35 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 	for i, column := range notificationSettingColumns {
 		assignments[i] = fmt.Sprintf("%s = coalesce($%d, %s)", column, i+2, column)
 	}
-	assignments = append(assignments, mailTurnedOnAssignments(slices.Index(notificationSettingColumns, "mail_notifications")+2)...)
+	summaryColumn := slices.Index(notificationSettingColumns, "daily_summary")
+	assignments = append(assignments, mailTurnedOnAssignments(slices.Index(notificationSettingColumns, "mail_notifications")+2, summaryColumn+2)...)
 	var settings notificationSettings
+	// Turning the summary on with an address that is not confirmed stores the rest of the patch (the
+	// hour, the boards and so on are worth keeping), leaves the switch off and mails the link.
+	isSummaryUnconfirmed := false
 	err := s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+		args := body.fields()
+		isSummaryUnconfirmed = false
 		if isTurningMailOn {
 			if err := requireConfirmedMailAddress(r.Context(), tx, me.ID); err != nil {
 				return err
 			}
 		}
+		if isTurningSummaryOn {
+			if err := requireSummaryZone(r.Context(), tx, me.ID, body.DailySummaryTimeZone); err != nil {
+				return err
+			}
+			err := requireConfirmedMailAddress(r.Context(), tx, me.ID)
+			if errors.Is(err, errMailAddressUnconfirmed) {
+				isSummaryUnconfirmed = true
+				args[summaryColumn] = (*bool)(nil)
+			} else if err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRow(r.Context(),
 			`UPDATE users SET `+strings.Join(assignments, ", ")+` WHERE id = $1 RETURNING `+notificationSettingSelect,
-			append([]any{me.ID}, body.fields()...)...).
+			append([]any{me.ID}, args...)...).
 			Scan(settings.selectedFields()...)
 		if err != nil {
 			return err
@@ -492,7 +513,10 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 		return s.saveDailySummaryContent(r.Context(), tx, me.ID, body, settings)
 	})
 	if errors.Is(err, errMailAddressUnconfirmed) {
-		return s.answerWithMailConfirmation(w, r, m, me.ID)
+		return s.answerWithMailConfirmation(w, r, m, me.ID, templates.MailCopies)
+	}
+	if err == nil && isSummaryUnconfirmed {
+		return s.answerWithMailConfirmation(w, r, m, me.ID, templates.MailSummary)
 	}
 	if err == nil {
 		err = s.completeSettings(r.Context(), me.ID, &settings)

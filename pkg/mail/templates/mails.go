@@ -86,19 +86,38 @@ func Test(site Site) (mail.Message, error) {
 	})
 }
 
-// NotificationMailConfirmation mails the link that confirms the address for mail copies of
-// notifications.
-func NotificationMailConfirmation(site Site, name, link string) (mail.Message, error) {
-	return message(site, "Confirm your address for Lanes notifications", Content{
-		Preheader: "Confirm this address to get your notifications by mail.",
+// MailFeature is what a confirmed address is asked for, which the confirmation mail says.
+type MailFeature int
+
+const (
+	// MailCopies are the digests of notifications.
+	MailCopies MailFeature = iota
+	// MailSummary is the summary email.
+	MailSummary
+)
+
+// NotificationMailConfirmation mails the link that confirms the address for a mail feature.
+func NotificationMailConfirmation(site Site, name, link string, feature MailFeature) (mail.Message, error) {
+	subject := "Confirm your address for Lanes notifications"
+	what := "a copy of your Lanes notifications by mail"
+	reason := "You got this mail because someone turned on mail copies of notifications for the Lanes account with this address."
+	preheader := "Confirm this address to get your notifications by mail."
+	if feature == MailSummary {
+		subject = "Confirm your address for your Lanes summary"
+		what = "a summary of your Lanes cards by mail"
+		reason = "You got this mail because someone turned on the summary email for the Lanes account with this address."
+		preheader = "Confirm this address to get your summary by mail."
+	}
+	return message(site, subject, Content{
+		Preheader: preheader,
 		Heading:   "Confirm your address",
 		Intro: []string{
 			"Hello " + name + ",",
-			"You asked for a copy of your Lanes notifications by mail. Use this button within 24 hours to confirm that this address is yours.",
+			"You asked for " + what + ". Use this button within 24 hours to confirm that this address is yours.",
 		},
 		Button: &Button{Label: "Confirm address", URL: link},
 		Outro:  []string{"If this was not you, ignore this mail. Nothing is sent to this address until the link is used."},
-		Reason: "You got this mail because someone turned on mail copies of notifications for the Lanes account with this address.",
+		Reason: reason,
 	})
 }
 

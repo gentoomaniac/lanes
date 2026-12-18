@@ -6,6 +6,7 @@ import (
 	netmail "net/mail"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gentoomaniac/lanes/pkg/mail"
 	"github.com/gentoomaniac/lanes/pkg/mail/mailtest"
@@ -87,6 +88,22 @@ func TestHeaderInjectionIsRejected(t *testing.T) {
 	}
 	if parsed.Header.Get("Bcc") != "" {
 		t.Error("a header was injected")
+	}
+}
+
+func TestCancellingTheContextAbortsASendInProgress(t *testing.T) {
+	server := mailtest.New(t, mail.TLSNone)
+	ctx, cancel := context.WithCancel(context.Background())
+	server.OnRecipient(func() {
+		cancel()
+		time.Sleep(300 * time.Millisecond) // the client has to notice before the server answers
+	})
+	err := mail.NewSMTP(server.Config()).Send(ctx, mail.Message{To: "bob@example.com", Subject: "Hello", Text: "Hi Bob"})
+	if err == nil {
+		t.Fatal("the mail was sent although the context was cancelled")
+	}
+	if got := server.Messages(); len(got) != 0 {
+		t.Errorf("the server accepted %d messages", len(got))
 	}
 }
 

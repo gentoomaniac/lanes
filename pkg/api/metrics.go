@@ -61,7 +61,7 @@ func newMetrics(cfg config.Config) *metrics {
 			Name: "lanes_job_runs_total", Help: "Runs of the background jobs by job and result (ok, error, or the final status of a Trello import).",
 		}, []string{"job", "result"}),
 		deliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "lanes_notification_deliveries_total", Help: "Notifications sent outside the app by channel (push, mail) and outcome (sent, failed, dropped).",
+			Name: "lanes_notification_deliveries_total", Help: "Notifications sent outside the app by channel (push, mail, summary) and outcome (sent, failed, dropped).",
 		}, []string{"channel", "outcome"}),
 		logins: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lanes_logins_total", Help: "Sign-in attempts by method (password, oidc) and outcome (success, failure); attempts refused by a rate limit are not counted.",

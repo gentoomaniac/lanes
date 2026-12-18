@@ -1,7 +1,7 @@
 // Run with `npm test`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { completeConfirmation, isConfirmationSent, mailCopyState } from "./mailCopiesLogic.ts";
+import { completeConfirmation, confirmationNotice, confirmPurpose, isConfirmationSent, mailCopyState, turnOnPatch } from "./mailCopiesLogic.ts";
 import type { NotificationSettings } from "./types.ts";
 
 const base = { mail_available: true, mail_notifications: false, mail_confirmed: true, mail_refused: false } as NotificationSettings;
@@ -12,6 +12,16 @@ test("the state of the copies follows what the server says", () => {
   assert.equal(mailCopyState({ ...base, mail_confirmed: false }), "unconfirmed");
   assert.equal(mailCopyState({ ...base, mail_refused: true, mail_confirmed: true }), "refused");
   assert.equal(mailCopyState(base), "off");
+});
+
+test("the link of the summary turns on the summary and any other link the copies", () => {
+  assert.equal(confirmPurpose("summary"), "summary");
+  assert.equal(confirmPurpose(null), "copies");
+  assert.equal(confirmPurpose("anything else"), "copies");
+  assert.deepEqual(turnOnPatch("summary"), { daily_summary: true });
+  assert.deepEqual(turnOnPatch("copies"), { mail_notifications: true });
+  assert.match(confirmationNotice("summary", true), /summary email is on/);
+  assert.match(confirmationNotice("copies", false), /Turn mail copies on/);
 });
 
 test("only a 409 means that the confirmation was mailed", () => {

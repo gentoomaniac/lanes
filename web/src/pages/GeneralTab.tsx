@@ -11,6 +11,7 @@ import { useIsAdminViaSSO } from "./localAdminOnly";
 import type { RegistrationMode, ServerSettings } from "../types";
 import { useLoad } from "../useLoad";
 import { LinkPreviewCache } from "./LinkPreviewCache";
+import { DailySummaryAdmin } from "./DailySummaryAdmin";
 import { MailCopiesAdmin } from "./MailCopiesAdmin";
 import { PushSettings } from "./PushSettings";
 import "./admin.css";
@@ -129,6 +130,7 @@ export function GeneralTab() {
       <h2>Notifications outside the app</h2>
       <PushSettings settings={settings} save={save} onKeysReset={(keyId) => setSettings({ ...settings, vapid_key_id: keyId })} />
       <MailCopiesAdmin settings={settings} save={save} />
+      <DailySummaryAdmin settings={settings} save={save} />
       <h2>Integrations</h2>
       <TrelloKeyForm key={settings.trello_api_key} apiKey={settings.trello_api_key} onSave={(apiKey) => save({ trello_api_key: apiKey })} />
       <FormError message={error} />

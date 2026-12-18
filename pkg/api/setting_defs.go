@@ -64,6 +64,7 @@ var settingDefs = []settingDef{
 	{settingPushEnabled, settingPlain},
 	{settingPushExtraHosts, settingPlain},
 	{settingNotificationMail, settingPlain},
+	{settingDailySummary, settingPlain},
 
 	{settingOIDCIssuer, settingPlain},
 	{settingOIDCClientID, settingPlain},
@@ -287,5 +288,11 @@ var scalarSettings = []settingField{
 		fallback: func(s *Server) bool { return s.cfg.NotificationMailEnabled != "false" },
 		shown:    func(r *serverSettings) *bool { return &r.NotificationMailEnabled },
 		patched:  func(p *settingsPatch) **bool { return &p.NotificationMailEnabled },
+	},
+	scalarSetting[bool]{
+		key:      settingDailySummary,
+		fallback: func(s *Server) bool { return s.cfg.DailySummaryEnabled != "false" },
+		shown:    func(r *serverSettings) *bool { return &r.DailySummaryEnabled },
+		patched:  func(p *settingsPatch) **bool { return &p.DailySummaryEnabled },
 	},
 }

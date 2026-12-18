@@ -141,6 +141,9 @@ func (m *SMTP) Send(ctx context.Context, msg Message) error {
 		return err
 	}
 	defer conn.Close()
+	// A cancelled context stops a conversation that is in progress by closing its connection;
+	// without this it would only have stopped the dialing.
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	deadline := time.Now().Add(sendTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d

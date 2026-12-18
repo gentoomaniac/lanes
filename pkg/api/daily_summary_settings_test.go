@@ -14,7 +14,7 @@ func TestSummarySettingsStartAtTheDefaults(t *testing.T) {
 	want := obj{
 		"daily_summary": false, "daily_summary_hour": float64(7), "daily_summary_frequency": "daily",
 		"daily_summary_weekday": float64(7), "daily_summary_time_zone": nil,
-		"daily_summary_available": false, "daily_summary_zone_valid": true,
+		"daily_summary_available": true, "daily_summary_zone_valid": true,
 	}
 	for key, value := range want {
 		if got[key] != value {
@@ -57,17 +57,6 @@ func TestSummaryScheduleIsValidated(t *testing.T) {
 		obj{"daily_summary_hour": 23, "daily_summary_weekday": 1, "daily_summary_frequency": "weekly"})
 	if got["daily_summary_hour"] != float64(23) || got["daily_summary_weekday"] != float64(1) || got["daily_summary_frequency"] != "weekly" {
 		t.Fatalf("schedule: %v", got)
-	}
-}
-
-func TestSummaryCannotBeTurnedOnYet(t *testing.T) {
-	t.Parallel()
-	m := newMailEnv(t)
-	bob := m.register("bob")
-	bob.expectStatus(http.StatusBadRequest, "PATCH", mailSettingsPath, obj{"daily_summary": true, "daily_summary_time_zone": "UTC"})
-	bob.expect(http.StatusOK, "PATCH", mailSettingsPath, obj{"daily_summary": false})
-	if len(m.smtp.Messages()) != 0 {
-		t.Error("a refused switch mailed a confirmation")
 	}
 }
 

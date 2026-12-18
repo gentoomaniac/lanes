@@ -42,7 +42,10 @@ func WritePreviews(dir string, site Site) error {
 			return NotificationDigest(site, "Ada Lovelace", entries, 4, site.URL+"/", site.URL+"/unsubscribe?token=sample")
 		}},
 		{"notification-mail-confirmation", func() (mail.Message, error) {
-			return NotificationMailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample")
+			return NotificationMailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample", MailCopies)
+		}},
+		{"summary-confirmation", func() (mail.Message, error) {
+			return NotificationMailConfirmation(site, "Ada Lovelace", site.URL+"/settings/preferences?confirm-mail=sample&for=summary", MailSummary)
 		}},
 		{"daily-summary", func() (mail.Message, error) { return DailySummary(site, sampleSummary(site, false, true)) }},
 		{"weekly-summary", func() (mail.Message, error) { return DailySummary(site, sampleSummary(site, true, true)) }},

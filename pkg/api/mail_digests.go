@@ -336,7 +336,7 @@ func (d *mailDigester) markSent(ctx context.Context, userID string, ids []int64)
 func (d *mailDigester) countRefusal(ctx context.Context, userID string, refusal *mail.RecipientRefusedError) error {
 	d.s.recordDelivery(ctx, userID, channelMail, outcomeFailed)
 	log.Warn().Int("code", refusal.Err.Code).Str("user", userID).Msg("the mail server refused the address of a mail digest")
-	isGivenUp, err := d.s.countMailRefusal(ctx, userID, digestRetryColumn)
+	isGivenUp, err := d.s.countMailRefusal(ctx, userID, digestRetryColumn, nil)
 	if isGivenUp && err == nil {
 		d.s.recordDelivery(ctx, userID, channelMail, outcomeDropped)
 	}

@@ -4,7 +4,7 @@ import { api } from "../api";
 import { FormError } from "../components/FormError";
 import { useSession } from "../session";
 import { useAction } from "../useAction";
-import { CONFIRM_PARAM, completeConfirmation, DIGEST_MINUTES, isConfirmationSent, mailCopyState } from "./mailCopiesLogic";
+import { CONFIRM_PARAM, completeConfirmation, confirmationNotice, confirmPurpose, DIGEST_MINUTES, FOR_PARAM, isConfirmationSent, mailCopyState, turnOnPatch } from "./mailCopiesLogic";
 import type { NotificationSettings } from "./types";
 
 const KINDS: { key: "mail_mentions" | "mail_added" | "mail_due_soon" | "mail_card_updates"; label: string }[] = [
@@ -29,6 +29,7 @@ export function MailCopiesSettings({ settings, onSaved }: Props) {
   const { run, error, isBusy } = useAction();
   const [notice, setNotice] = useState("");
   const token = params.get(CONFIRM_PARAM);
+  const purpose = confirmPurpose(params.get(FOR_PARAM));
   const usedToken = useRef("");
 
   // The token works once, so a second run of the effect (React's development checks) must not use it again.
@@ -38,21 +39,22 @@ export function MailCopiesSettings({ settings, onSaved }: Props) {
     void run(async () => {
       const outcome = await completeConfirmation(token, {
         confirm: (confirmed) => api.post<void>("/me/notification-mail/confirm", { token: confirmed }),
-        turnOn: () => save({ mail_notifications: true }),
+        turnOn: () => save(turnOnPatch(purpose)),
       });
       setParams((current) => {
         const rest = new URLSearchParams(current);
         rest.delete(CONFIRM_PARAM);
+        rest.delete(FOR_PARAM);
         return rest;
       }, { replace: true });
       if (outcome.kind === "failed") throw outcome.error;
       if (outcome.kind === "on") {
         onSaved(outcome.settings);
-        setNotice("Your address is confirmed and mail copies are on.");
+        setNotice(confirmationNotice(purpose, true));
         return;
       }
       onSaved(await api.get<NotificationSettings>("/me/notification-settings"));
-      setNotice("Your address is confirmed. Turn mail copies on below.");
+      setNotice(confirmationNotice(purpose, false));
     });
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- run and onSaved are new on every render; the token decides when this runs
   }, [token]);
