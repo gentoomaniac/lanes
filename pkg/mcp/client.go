@@ -83,6 +83,11 @@ func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = withClientAddress(r)
 	recorder := &boundedRecorder{header: http.Header{}, status: http.StatusOK}
 	t.handler.ServeHTTP(recorder, r)
+	// A handler that returned because the request's context ended did not answer; what it wrote
+	// is not an answer, whatever its status says.
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
 	if recorder.tooBig {
 		return nil, fmt.Errorf("the API answer is larger than %d MiB", maxResponseBytes>>20)
 	}
