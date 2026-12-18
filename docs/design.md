@@ -3754,6 +3754,12 @@ routes.
 `StepOf`, `Code`, `Verify`, `URI`) with the RFC 6238 vectors. As built, differences: `Verify`
 returns the matched step and does **not** know the replay guard; the caller compares the step with
 `last_used_step`.
+Commit 2 is built: `storedKey`, `keyedCipher` and `tokenCipher` on top (`stored_key.go`), and
+`two_factor_seal.go` (`twoFactorCipher`, `sealTwoFactorSecret`, `openTwoFactorSecret`). As built,
+differences: the cipher is cached in `Server.twoFactorAEAD` by `twoFactorCipher(ctx)`, which a
+caller runs **before** its transaction; the seal and open functions take the cipher as an argument
+and never read the database, so they are safe inside a transaction. The additional data is
+`totp`, a zero byte and the user id (the label first, so the two cannot be confused).
 
 The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).
@@ -9892,7 +9898,8 @@ log in to Trello, then select which boards to import". Built; the JSON file uplo
 - **Token handling.** One row per user in `trello_connections`: API key and token as JSON,
   encrypted with AES-GCM (the user id is authenticated data). Lanes has no other server secret,
   so the 32-byte key is generated on first use and stored in `server_settings`
-  (`trello_token_key`, never returned by the settings API). That protects against partial leaks
+  (`trello_token_key`, never returned by the settings API; `tokenCipher` is `keyedCipher` on the
+  key that `storedKey` reads or creates, `pkg/api/stored_key.go`, shared with the two-step key). That protects against partial leaks
   (a dump of one table, a backup of the table), not against someone with the whole database.
   The token is never returned to the browser and never logged (it travels in an `Authorization`
   header to Trello, not in URLs, so it is not in error texts either). A connection lasts one
