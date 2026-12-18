@@ -186,6 +186,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/logout` | clears session; `204`, or `200 {end_session_url}` when the session came from the OIDC provider and `oidc_rp_logout` is on (see "Single logout and group claims") |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
 | `GET /api/me/sessions`, `DELETE /api/me/sessions/{id}`, `POST /api/me/sessions/sign-out-others` | the person's own sessions, see "Sessions: manage your devices": list `{sessions: [{id, device, created_ip, last_ip, auth_method, created_at, last_used_at, expires_at, current}], next_cursor}` (`?limit=`, `?cursor=`; no sudo) / end another one (`?also_push=<subscription id>` repeatable; sudo; 404 for an unknown, malformed or foreign id, 409 for the current one) / end all others and drop the push subscriptions (`{ended}`; sudo); login session only, with the CSRF header |
+| `POST /api/me/export` | the personal data export, see "Personal data export": needs sudo mode, answers `200` with `application/json` (a download `lanes-export-<date>.json`, streamed, no body to send); `429` for a second one at a time or the 4th start in an hour, `503 busy, try again`; login session only, with the CSRF header |
 | `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}`, `GET`/`POST /api/me/files/cleanup` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
 | `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota", and `inbox_count`, the open cards of the personal inbox, see "Personal inbox"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, cards_table, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes"; `cards_table` is `standard` (default) or `compact`, the layout of the cards page table, see "Workspace page") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
@@ -1325,7 +1326,7 @@ contract. Plan, in three steps:
      mail) also revokes all the user's tokens, so reactivation does not bring old tokens back.
      A password change by the user does not touch tokens (they are revoked one by one).
    - **Not available with a token** (403): `/api/me/tokens*` (a stolen token must not mint
-     more, and a session mints only in sudo mode), `POST /api/me/sudo`, `POST /api/me/sign-out-everywhere`, `/api/me/sessions*`, `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
+     more, and a session mints only in sudo mode), `POST /api/me/sudo`, `POST /api/me/sign-out-everywhere`, `/api/me/sessions*`, `POST /api/me/export`, `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
      under `/api/admin/` (decision: admins' tokens may not use admin routes; use a session).
      Everything else works with the token's user rights, including `GET /api/me/events`; revoking
      a token sends `token.revoked` on `user_events`, which ends the streams opened with it (each
@@ -3884,7 +3885,48 @@ enforced before anything can turn it on)
    trying) versus 100.
 10. *Enabling ends every other session* (default: yes, with their push subscriptions).
 
-### Personal data export (planned, LT-127)
+### Personal data export (built, LT-127)
+
+**Build status.** Commit 1 is built: `pkg/api/personal_export.go` (route, gate, audit rows, the
+streaming writer), `personal_export_sections.go` (the sections and the guard maps),
+`personal_export_audit.go` (the allow-list), the OpenAPI entry, the golden file
+`testdata/personal_export.json` and the tests (`personal_export*_test.go`). No migration. As built,
+differences from the text below:
+- **Order.** The sudo check comes first, then the gate and the hourly start, then the start row of
+  the audit log. A request that only needs the password uses no start, so the plan's "give back a
+  start the server refused with a 4xx" has nothing to give back (the start row failing is a 500).
+- **Streaming.** Each section is one query whose rows are read one by one (not keyset pages of
+  1,000); one row is in memory at a time, and the snapshot transaction (`REPEATABLE READ READ
+  ONLY`) holds no lock against writers. A failure before the first flushed byte (the buffer holds
+  32 KiB) is an ordinary `500`; after it the handler aborts the connection (`http.ErrAbortHandler`),
+  so the client sees a broken file and no terminating chunk.
+- **Deadlines.** The write deadline is backed by `closeConnectionAfter` (the connection watchdog of the
+  anonymous board views): on HTTP/2 a stream reset queues behind a data frame that a client which
+  stopped reading keeps blocked, so the connection is closed at the deadline and on any failed
+  export. The start row is written inside the 60 second query budget, so a stalled insert cannot
+  hold the slot. The response has `X-Content-Type-Options: nosniff`.
+- **Truncated sections.** An array has no place for a flag, so a section that was cut at its row
+  cap is followed by a sibling member `<section>_truncated: true`, and its name is in
+  `meta.truncated`. `ExportAuditRowCap` (5,000) is a limit of its own next to `ExportRowCap`.
+- **Safer than "as stored".** Comments, chat messages and notifications are only exported for
+  places the person can read **now** (not a board they left or a channel they lost): what they wrote there may quote what they cannot read any more, and the same rule
+  (`board_access_level`, the channel rule of `channelsSQL`, `canReadSQL`) decides what the app shows
+  them. They come back when the person is a member again. `meta.notes` says so. The inbox is out
+  (it is no board for `board_access_level`).
+- **Added fields** (version 1 allows them): `account.admin_from_sso_groups`; `settings.cards_table`,
+  `settings.daily_summary` (the schedule and the boards the person still belongs to) and
+  `settings.mail_copies.confirmed_email` (the person's own address); chat messages have `team_id`
+  (a team channel has no board); audit rows have `target_type`, `target_id` (kept for boards, teams,
+  tokens, invites and the person themselves) and, where somebody else acted, `actor_kind`; all times
+  are UTC.
+- **Guards.** `TestEveryColumnOfUsersIsInTheExportOrLeftOut` (the columns of `users`, against
+  `exportedUserColumns` and `exportLeftOutUserColumns`), `TestEveryReferenceToAUserIsInTheExportOrLeftOut`
+  (every foreign key that points at `users`, against `exportedUserRefs` and `exportLeftOutUserRefs`:
+  this also catches a new table keyed by a user) and `TestEveryAuditKindIsListedForTheExport` (the audit
+  kind constants of the package, read from the source, against `exportAuditKinds` and
+  `exportAuditKindsLeftOut`).
+- Commit 2 (the Security page block and the e2e step) is not built yet.
+
 
 **What the user gets.** Settings, Security, "Personal data export": "Download a .json file
 containing your personal information." A button asks for the password (sudo) and downloads
@@ -4224,6 +4266,11 @@ log should also contain setting changes, not only board activity".
     `identities_unlinked` when asked), `auth.sudo` (`method`), `auth.sudo_failed`, `auth.oidc_failed` (`purpose`,
     `reason`);
   - `account.registered` (`method`, `first_account`, `invite_id`);
+  - `account.export_started` (the person asked for the personal data export; written before the first
+    byte, and a failing write refuses the export), `account.exported` (`bytes`, `rows` per section,
+    `truncated`), `account.export_failed` (`reason`: `query`, `write_deadline`, `bytes_cap`; `bytes`),
+    `account.export_cancelled` (the client went away; `bytes`) and `account.export_refused` (`reason`:
+    `limit`, `busy`; one row per person, reason and hour);
   - `password.changed` (the user's own change; their other sessions end), `password.reset_requested`
     (a reset link was issued: anonymous when the person asked, the admin when an admin sent it;
     asking for an unknown or deactivated address records nothing, as nothing happens), `password.reset`
@@ -11165,6 +11212,12 @@ counted by `Server.clientIP`, see "Client address" below.
   measuring holds the template FOR SHARE; the Trello imports keep counting every start, as before), 2 at once with 4 more waiting
   up to 10 seconds (then `503 busy, try again`), and a minute end to end, after which the context rolls
   the copy back (`limits.BoardCopy*`). A template over the size budget is refused, see "Templates".
+- **Personal data export** (`userGate`, `limits.Export*`, see "Personal data export"): a person has one at a
+  time (`429`) and at most 3 starts per hour (`429` with `Retry-After`); of all people 2 run at once and 4 more
+  wait up to 10 seconds, then `503 busy, try again`. The queries have 60 seconds (`ExportTimeout`) and the whole
+  response an absolute write deadline of 2 minutes (`ExportWriteTimeout`, set once and never extended), so a client
+  that does not read frees its slot when it passes; the file stops at 64 MiB (`ExportMaxBytes`, a failure, not a
+  cut), and a section at 100,000 rows (5,000 for the audit log). Refusals are audited once per person, reason and hour.
 - **Trello file imports and previews** (`userGate`, pkg/api/file_import_gate.go): both
   parse an export in memory and the import writes for a long time, so they are admitted before
   the body is read. A user has one at a time (`429`) and at most 30 starts per hour (`429`,

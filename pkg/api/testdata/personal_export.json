@@ -1,0 +1,273 @@
+{
+  "account": {
+    "admin_from_sso_groups": false,
+    "avatar_color": "#5c5878",
+    "created_at": "<time>",
+    "email": "ada@example.com",
+    "has_avatar": false,
+    "has_password": true,
+    "id": "<id 1>",
+    "is_instance_admin": true,
+    "last_active_at": "<time>",
+    "last_login_at": "<time>",
+    "name": "ada",
+    "storage_limit_mb": null
+  },
+  "api_tokens": [
+    {
+      "created_at": "<time>",
+      "expires_at": null,
+      "last_used_at": null,
+      "name": "ci",
+      "revoked_at": null,
+      "scope": "write"
+    }
+  ],
+  "audit": [
+    {
+      "address": "127.0.0.1",
+      "at": "<time>",
+      "details": {
+        "expires_at": null,
+        "name": "ci",
+        "scope": "write"
+      },
+      "kind": "token.created",
+      "role": "actor",
+      "target_id": "<id 2>",
+      "target_type": "token"
+    },
+    {
+      "address": "127.0.0.1",
+      "at": "<time>",
+      "details": {
+        "other_user": true,
+        "role": "viewer"
+      },
+      "kind": "board.member_added",
+      "role": "actor",
+      "target_id": "<id 3>",
+      "target_type": "board"
+    },
+    {
+      "address": "127.0.0.1",
+      "at": "<time>",
+      "details": {
+        "other_user": true,
+        "role": "member"
+      },
+      "kind": "team.member_added",
+      "role": "actor",
+      "target_id": "<id 4>",
+      "target_type": "team"
+    },
+    {
+      "address": "127.0.0.1",
+      "at": "<time>",
+      "details": {},
+      "kind": "user.created",
+      "role": "actor",
+      "target_type": "user"
+    },
+    {
+      "address": "127.0.0.1",
+      "at": "<time>",
+      "details": {
+        "other_user": true,
+        "role": "member"
+      },
+      "kind": "team.member_added",
+      "role": "actor",
+      "target_id": "<id 4>",
+      "target_type": "team"
+    },
+    {
+      "address": "127.0.0.1",
+      "at": "<time>",
+      "details": {
+        "name": "Crew"
+      },
+      "kind": "team.created",
+      "role": "actor",
+      "target_id": "<id 4>",
+      "target_type": "team"
+    },
+    {
+      "address": "127.0.0.1",
+      "at": "<time>",
+      "details": {
+        "method": "password"
+      },
+      "kind": "auth.sudo",
+      "role": "actor",
+      "target_id": "<id 1>",
+      "target_type": "user"
+    },
+    {
+      "address": "127.0.0.1",
+      "at": "<time>",
+      "details": {
+        "first_account": true,
+        "method": "password"
+      },
+      "kind": "account.registered",
+      "role": "actor",
+      "target_id": "<id 1>",
+      "target_type": "user"
+    }
+  ],
+  "board_memberships": [
+    {
+      "board_id": "<id 3>",
+      "role": "owner",
+      "title": "Ada private",
+      "via": "owner"
+    },
+    {
+      "board_id": "<id 5>",
+      "role": "owner",
+      "title": "Sprint",
+      "via": "team"
+    }
+  ],
+  "chat_messages": [
+    {
+      "board_id": null,
+      "body": "ada-chat-line",
+      "channel_id": "<id 6>",
+      "created_at": "<time>",
+      "deleted": false,
+      "edited_at": null,
+      "id": "<id 7>",
+      "team_id": "<id 4>",
+      "thread_of": null
+    }
+  ],
+  "comments": [
+    {
+      "board_id": "<id 5>",
+      "body": "ada-comment-one",
+      "card_id": "<id 8>",
+      "created_at": "<time>",
+      "edited_at": null,
+      "id": "<id 9>"
+    }
+  ],
+  "exported_at": "<time>",
+  "format": "lanes-personal-export",
+  "instance": "https://lanes.example.com",
+  "linked_logins": [],
+  "meta": {
+    "complete": true,
+    "notes": [
+      "This is not a board export: boards, cards, descriptions, attachments and reactions are not included.",
+      "Your personal inbox is not included.",
+      "Comments and chat messages on boards and channels you can no longer read are not included.",
+      "Other people appear nowhere, not even by name."
+    ],
+    "rows": {
+      "api_tokens": 1,
+      "audit": 8,
+      "board_memberships": 2,
+      "chat_messages": 1,
+      "comments": 1,
+      "linked_logins": 0,
+      "notifications": 1,
+      "owned_boards": 1,
+      "push_devices": 1,
+      "sessions": 1,
+      "teams": 1
+    },
+    "truncated": []
+  },
+  "notifications": [
+    {
+      "board_id": "<id 5>",
+      "card_id": "<id 8>",
+      "created_at": "<time>",
+      "id": 2,
+      "kind": "comment_added",
+      "read_at": null
+    }
+  ],
+  "owned_boards": [
+    {
+      "board_id": "<id 3>",
+      "created_at": "<time>",
+      "title": "Ada private",
+      "visibility": "members"
+    }
+  ],
+  "push_devices": [
+    {
+      "created_at": "<time>",
+      "label": "Unknown browser",
+      "last_success_at": null
+    }
+  ],
+  "sessions": [
+    {
+      "auth_method": "password",
+      "created_at": "<time>",
+      "created_ip": "127.0.0.1",
+      "device": "Unknown browser",
+      "last_ip": "127.0.0.1",
+      "last_used_at": "<time>"
+    }
+  ],
+  "settings": {
+    "cards_table": "standard",
+    "color_theme": "",
+    "daily_summary": {
+      "all_boards": true,
+      "assigned_only": true,
+      "board_ids": [],
+      "changed": true,
+      "due": true,
+      "enabled": false,
+      "frequency": "daily",
+      "hour": 7,
+      "notifications": true,
+      "overdue": true,
+      "soon": true,
+      "soon_days": 7,
+      "time_zone": null,
+      "weekday": 7
+    },
+    "mail_copies": {
+      "confirmed_email": null,
+      "mail_added": true,
+      "mail_card_updates": true,
+      "mail_digest_minutes": 10,
+      "mail_due_soon": true,
+      "mail_mentions": true,
+      "mail_notifications": false
+    },
+    "notifications": {
+      "browser_added": true,
+      "browser_card_updates": true,
+      "browser_chat_messages": false,
+      "browser_due_soon": true,
+      "browser_mentions": true,
+      "browser_notifications": false,
+      "browser_only_hidden": true,
+      "watch_cards_added_to": true,
+      "watch_created_boards": true,
+      "watch_created_cards": true
+    },
+    "push_show_text": true,
+    "show_board_backgrounds": true,
+    "show_link_previews": true,
+    "theme": "dark",
+    "use_board_themes": true
+  },
+  "teams": [
+    {
+      "from_sso_groups": false,
+      "name": "Crew",
+      "role": "owner",
+      "team_id": "<id 4>"
+    }
+  ],
+  "version": 1
+}

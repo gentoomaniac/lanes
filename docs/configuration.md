@@ -563,6 +563,25 @@ it: **push on a device stops when its session ends or expires** (30 days, fixed)
 at the next visit, when the app subscribes again. Subscriptions from before this existed have no
 session; "sign out all other devices" removes them too.
 
+**Personal data export.** `POST /api/me/export` gives a person what Lanes stores
+about them: one JSON file (`lanes-export-<date>.json`, format `lanes-personal-export`, version 1).
+It holds the account and settings, linked logins (provider and email, no subject), push devices
+(label and times, never the endpoint or keys), the person's teams and board memberships with their
+own role, the comments and chat messages they wrote on boards and channels they can read now,
+their notifications (kind, ids and times, no text), the audit log rows about their account (an
+allow-list; other people's names, emails and ids are left out), their API tokens (name, scope and
+dates, never the secret) and their live sessions. It is not a board export: boards, cards,
+attachments and the personal inbox are not in it, and nobody else's data is. It needs the password
+(sudo mode) and a login session; an API token cannot ask for it. Each person may start 3 per hour
+and one at a time, the server runs 2 at once and lets 4 more wait 10 seconds, the queries have 60
+seconds and the whole download 2 minutes (a client that stops reading loses its place then). A
+section stops at 100,000 rows (5,000 for the audit log) and says so (`<section>_truncated`,
+`meta.truncated`); a file over 64 MiB fails instead of being cut. The last member of a good file is
+`meta` with `"complete": true`; a download without it was cut and must be discarded. Every export is in the audit log (`account.export_started`, `account.exported` and the
+others), also the refused ones. The limits are constants, no settings; the state is in memory. The
+file is not encrypted and holds personal data and the text of the person's comments: keep it like a
+password.
+
 **Trello account import.** With `TRELLO_API_KEY` (or the key in the server settings) people connect
 their Trello account on "Import from Trello" and choose boards; without a key they paste their
 own key and token; the page walks them through it ("Get a token" opens Trello's authorize page

@@ -55,6 +55,17 @@ type limits struct {
 	BoardCopyWait                  time.Duration
 	BoardCopiesPerUserPerHour      int
 	BoardCopyDeadline              time.Duration
+	// The personal data export streams a person's data from one snapshot: ExportSlots at once, up to
+	// ExportQueue more wait ExportWait, a user has one at a time and starts at most ExportPerHour.
+	// A section is cut at ExportRowCap rows (ExportAuditRowCap for the audit log), the file fails at
+	// ExportMaxBytes, the queries have ExportTimeout and the whole response ExportWriteTimeout, so
+	// a slow reader cannot hold a slot.
+	ExportSlots, ExportQueue          int
+	ExportWait                        time.Duration
+	ExportPerHour                     int
+	ExportRowCap, ExportAuditRowCap   int
+	ExportMaxBytes                    int64
+	ExportTimeout, ExportWriteTimeout time.Duration
 	// CardCopiesPerUserPerHour bounds the cards a user makes from template cards.
 	CardCopiesPerUserPerHour int
 	// SlugRenamesPerUserPerHour bounds the board slugs a user tries to take: whether a slug is
@@ -91,6 +102,15 @@ func defaultLimits() limits {
 		BoardCopyWait:                     10 * time.Second,
 		BoardCopiesPerUserPerHour:         20,
 		BoardCopyDeadline:                 time.Minute,
+		ExportSlots:                       2,
+		ExportQueue:                       4,
+		ExportWait:                        10 * time.Second,
+		ExportPerHour:                     3,
+		ExportRowCap:                      100_000,
+		ExportAuditRowCap:                 5_000,
+		ExportMaxBytes:                    64 << 20,
+		ExportTimeout:                     time.Minute,
+		ExportWriteTimeout:                2 * time.Minute,
 		CardCopiesPerUserPerHour:          200,
 		SlugRenamesPerUserPerHour:         30,
 		TypingInterval:                    3 * time.Second,
