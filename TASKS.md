@@ -16,7 +16,8 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 3. **Account security** (LT-129 sessions, LT-127 data export, LT-128 two-step verification; user
    2026-12-17): plan "Account security (planned)" in docs/design.md approved (Opus five rounds, Sol
    four). Build in that order, each in its plan's commits, with Sonnet and Sol reviews. Sessions and the
-   data export are built (LT-129, LT-127); two-step is left.
+   data export are built (LT-129, LT-127). Two-step: part 1 (plan commits 1-4, the enforced login
+   step) is built; part 2 (5a-8, setup and the Security block) is left.
 
 4. **MCP live updates** (LT-133; user 2026-12-18: "a second option for an agent"): plan "MCP live
    updates (planned, LT-133)" in docs/design.md approved (Opus one round, Sol three). Build its six
