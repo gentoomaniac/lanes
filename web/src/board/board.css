@@ -698,3 +698,36 @@
     max-height: 180px;
   }
 }
+
+/* The card menu: popovers beside each other, positioned by CardContextMenu */
+.context-menu-layer {
+  display: contents;
+}
+
+.context-menu {
+  min-width: 200px;
+  padding: 4px;
+}
+
+.context-menu .menu-item {
+  /* The label swatch of the labels submenu fills the row like in the card's label picker. */
+  min-height: 34px;
+}
+
+.menu-submenu-mark {
+  margin-left: auto;
+  color: var(--text-muted);
+  display: inline-flex;
+}
+
+.menu-check {
+  width: 14px;
+  flex: none;
+  display: inline-flex;
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}

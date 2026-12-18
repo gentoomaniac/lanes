@@ -1,5 +1,6 @@
 // Steps of the team, the board and its cards: creating them, the card dialog, attachments, search, filters and links.
 import { writeFileSync } from "node:fs";
+import { waitUntil } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const team = defineStep("team", "create team", ["register"], async (ctx) => {
@@ -329,6 +330,79 @@ export const filterByLabel = defineStep("filter-by-label", "filter by label hide
   await page.waitForSelector(".filter-status", { hidden: true });
   if ((await cardCount()) !== 3 || (await page.$(".filter-status"))) problems.push("clearing the filter did not bring the cards back");
   Object.assign(ctx, { cardCount });
+});
+
+export const cardContextMenu = defineStep("card-context-menu", "right click a card: label it, move it to another list, archive it", ["card-links"], async (ctx) => {
+  const { api, apiSend, page, problems, settle, shot, waitForApi, waitForText } = ctx;
+  const boardId = page.url().split("/b/")[1].split("/")[0];
+  const lists = (await api(`/boards/${boardId}`)).lists;
+  const created = await apiSend("POST", `/lists/${lists.find((list) => list.title === "To do").id}/cards`, { title: "Menu card" });
+  await page.reload();
+  const cardIn = (listTitle) => page.waitForFunction(
+    (listTitle) => [...document.querySelectorAll(`.list[aria-label="${listTitle}"] .card-front`)].find((card) => card.textContent.includes("Menu card")),
+    {},
+    listTitle,
+  );
+  const itemNames = () => page.$$eval('.context-menu [role^="menuitem"]', (items) => items.map((item) => item.textContent.trim()));
+
+  await (await waitForText(".card-front", "Menu card")).click({ button: "right" });
+  await page.waitForSelector('.context-menu[role="menu"]');
+  const names = await itemNames();
+  if (names.join("|") !== "Assign members|Add labels|Link to card|Move to list|Archive") problems.push(`card menu items: ${names.join("|")}`);
+  await settle();
+  await shot("05b-card-menu-light");
+
+  await page.click('.context-menu [role="menuitem"][data-submenu="labels"]');
+  await page.waitForSelector('.context-menu [role="menuitemcheckbox"]');
+  await settle();
+  await shot("05b-card-menu-labels-light");
+  // The same menu in the dark scheme (the account follows the system).
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await settle();
+  await shot("05b-card-menu-labels-dark");
+  await page.click('.context-menu [role="menuitem"][data-submenu="members"]');
+  await page.waitForSelector('.context-menu [role="group"], .context-menu[aria-label="Assign members"]');
+  await settle();
+  await shot("05b-card-menu-members-dark");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  await page.click('.context-menu [role="menuitem"][data-submenu="labels"]');
+  await page.waitForSelector('.context-menu[aria-label="Add labels"]');
+
+  const labelAdded = waitForApi("PUT", `/cards/${created.id}/labels/`);
+  await page.click('.context-menu[aria-label="Add labels"] [role="menuitemcheckbox"]');
+  await labelAdded;
+  await page.waitForFunction(() => [...document.querySelectorAll(".card-front")].some((card) => card.textContent.includes("Menu card") && card.querySelector(".label-chip")));
+  if (!(await page.$('.context-menu[aria-label="Add labels"] [aria-checked="true"]'))) problems.push("the label is not checked in the open menu");
+
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('.context-menu[aria-label="Add labels"]', { hidden: true });
+  if (!(await page.$(".context-menu"))) problems.push("Escape in a submenu closed the whole menu");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".context-menu", { hidden: true });
+  const focusedTitle = await page.evaluate(() => document.activeElement.textContent);
+  if (!focusedTitle.includes("Menu card")) problems.push("focus did not return to the card after closing the menu");
+
+  await page.keyboard.press("ContextMenu");
+  await page.waitForSelector('.context-menu[role="menu"]');
+  await page.click('.context-menu [role="menuitem"][data-submenu="move"]');
+  await page.waitForSelector('.context-menu[aria-label="Move to list"]');
+  const targets = await itemNames();
+  if (targets.includes("To do")) problems.push("the move submenu offers the list the card is in");
+  const moved = waitForApi("POST", `/cards/${created.id}/move`);
+  await waitForText('.context-menu[aria-label="Move to list"] [role="menuitem"]', "Doing").then((item) => item.click());
+  await moved;
+  await cardIn("Doing");
+
+  await (await waitForText(".card-front", "Menu card")).click({ button: "right" });
+  await page.waitForSelector('.context-menu[role="menu"]');
+  const archived = waitForApi("PATCH", `/cards/${created.id}`);
+  await waitForText('.context-menu [role="menuitem"]', "Archive").then((item) => item.click());
+  await archived;
+  await waitUntil(async () => !(await page.evaluate(() => [...document.querySelectorAll(".card-front")].some((card) => card.textContent.includes("Menu card")))));
+  const card = await api(`/cards/${created.id}`);
+  if (!card.archived || card.labels.length !== 1) problems.push("the archived card lost its label or is not archived");
+  // The later steps count the cards of the board.
+  await apiSend("DELETE", `/cards/${created.id}`);
 });
 
 export const cardLinks = defineStep("card-links", "card links: a blocker marks the blocked card until it is in a Done list", ["filter-by-label"], async (ctx) => {

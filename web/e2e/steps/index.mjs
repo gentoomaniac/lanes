@@ -50,6 +50,7 @@ export const steps = [
   cards.search,
   cards.filterByLabel,
   cards.cardLinks,
+  cards.cardContextMenu,
   automation.automation,
   boardSettings.boardBackgroundArchive,
   boardSettings.deleteArchivedList,
