@@ -6,6 +6,7 @@ import { LoginCodeForm } from "./LoginCodeForm";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { needsSecondStep, type TwoFactorRequired } from "../loginStep";
 import { syncWorker } from "../offlineSaving";
+import { announceRecoveryCodeUse } from "../recoveryNotice";
 import { useRegistrationInfo } from "../registration";
 import { useSession } from "../session";
 import type { InviteInfo, User } from "../types";
@@ -26,6 +27,7 @@ const OIDC_ERRORS: Record<string, string> = {
   already_linked: "That provider account is linked to another user already.",
   unverified: "The provider did not confirm your email address, so it cannot be matched to an account.",
   first_account: "The first account of this server has to be created with an email and a password.",
+  link_needs_code: "An account with this email exists, and it has two-step verification on. Sign in the way you did before, then link this provider in your profile; that asks for a code.",
 };
 
 export function AuthPage({ mode }: { mode: "login" | "register" }) {
@@ -60,7 +62,8 @@ export function AuthPage({ mode }: { mode: "login" | "register" }) {
   // Without a valid link the server only registers people in the open mode (or the first account).
   const isRegistrationClosed = registration !== null && !registration.is_first_account && registration.mode !== "open" && !(registration.mode === "invite" && isInviteValid);
   // The worker drops what it saved for anyone else before the first board of this user is read.
-  const finishLogin = async (loggedIn: User) => {
+  const finishLogin = async (loggedIn: User & { recovery_codes_left?: number }) => {
+    if (loggedIn.recovery_codes_left !== undefined) announceRecoveryCodeUse(loggedIn.recovery_codes_left);
     await syncWorker(loggedIn.id);
     // Reading /me through the worker saves it, so that the first offline start knows who this is.
     setUser(await api.get<User>("/me").catch(() => loggedIn));

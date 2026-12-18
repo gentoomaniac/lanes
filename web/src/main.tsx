@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import "./styles.css";
 import "./theme/theme.css";
+import { CodePromptProvider } from "./components/CodePrompt";
 import { ConfirmProvider } from "./components/Confirm";
 import { LightboxProvider } from "./components/Lightbox";
 import { PasswordPromptProvider } from "./components/PasswordPrompt";
@@ -21,6 +22,7 @@ createRoot(document.getElementById("root")!).render(
             <App />
           </LightboxProvider>
           <PasswordPromptProvider />
+          <CodePromptProvider />
         </ConfirmProvider>
       </SessionProvider>
     </BrowserRouter>

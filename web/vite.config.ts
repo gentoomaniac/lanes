@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { shellAssets } from "./shellAssets.ts";
 
 // The dev and preview servers proxy /api to a running `lanes serve` (LANES_API, default :8000).
 const apiProxy = { "/api": process.env.LANES_API ?? "http://127.0.0.1:8000" };
@@ -18,7 +19,7 @@ function serviceWorker(): Plugin {
     name: "lanes-service-worker",
     apply: "build",
     generateBundle(_, bundle) {
-      const files = ["/", ...PUBLIC_SHELL_FILES, ...Object.keys(bundle).filter((name) => name.startsWith("assets/")).map((name) => `/${name}`)];
+      const files = ["/", ...PUBLIC_SHELL_FILES, ...shellAssets(bundle)];
       const version = createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 12);
       const source = readFileSync(new URL("./sw.template.js", import.meta.url), "utf8")
         .replace("__BUILD_VERSION__", () => version)

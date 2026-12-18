@@ -3,6 +3,7 @@ import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { BrowserNotifier } from "./browserNotifications/BrowserNotifier";
 import { ChatDock } from "./chat/ChatDock";
 import { OidcNotice } from "./components/OidcNotice";
+import { RecoveryCodesNotice } from "./components/RecoveryCodesNotice";
 import { loginReturnPath } from "./loginReturn";
 import { TopBar } from "./components/TopBar";
 import { BoardEntry, CardEntry, CardNumberEntry } from "./board/RefRoutes";
@@ -66,6 +67,7 @@ function AppShell() {
       <div className="app-main">
         <TopBar />
         {user && <OidcNotice />}
+        {user && <RecoveryCodesNotice />}
         {/* A new key starts the page over when the connection is back after a read failed. */}
         <Fragment key={connectionEpoch}>
           <Outlet />
