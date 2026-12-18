@@ -51,7 +51,25 @@ var (
 	errMailAddressUnconfirmed = errors.New("the address for mail copies is not confirmed")
 )
 
+// confirmationPurpose is what an address confirmation is for: the wording of the mail and the
+// page the link leads to. The name is the "for" of the send route and of the link; the page turns
+// on the matching switch afterwards, except for two-step verification, which has none.
+type confirmationPurpose struct {
+	name string
+	page string
+	mail templates.ConfirmationPurpose
+}
+
+var (
+	confirmForCopies    = confirmationPurpose{"mail-copies", "/settings/preferences", templates.ConfirmForCopies}
+	confirmForSummary   = confirmationPurpose{"summary", "/settings/preferences", templates.ConfirmForSummary}
+	confirmForTwoFactor = confirmationPurpose{"two-factor", "/settings/security", templates.ConfirmForTwoFactor}
+)
+
+var confirmationPurposes = []confirmationPurpose{confirmForCopies, confirmForSummary, confirmForTwoFactor}
+
 func (s *Server) registerNotificationMailRoutes() {
+	s.routeAuthed("POST /api/me/email/confirmation", s.sendEmailConfirmation)
 	s.routeAuthed("POST /api/me/email/confirm", s.confirmEmail)
 	// The old path stays for one release: open tabs and links in flight still use it.
 	s.routeAuthed("POST /api/me/notification-mail/confirm", s.confirmEmail)
@@ -124,8 +142,8 @@ func requireConfirmedMailAddress(ctx context.Context, tx pgx.Tx, userID string) 
 
 // answerWithMailConfirmation mails the confirmation link and answers the PATCH that asked for a
 // mail feature with 409 and confirmation_sent, as the feature was not turned on.
-func (s *Server) answerWithMailConfirmation(w http.ResponseWriter, r *http.Request, m *mailer, userID string, feature templates.MailFeature) error {
-	if err := s.sendMailConfirmation(r.Context(), m, userID, feature); err != nil {
+func (s *Server) answerWithMailConfirmation(w http.ResponseWriter, r *http.Request, m *mailer, userID string, purpose confirmationPurpose) error {
+	if err := s.sendMailConfirmation(r.Context(), m, userID, purpose); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusConflict, map[string]any{
@@ -136,10 +154,10 @@ func (s *Server) answerWithMailConfirmation(w http.ResponseWriter, r *http.Reque
 }
 
 // sendMailConfirmation stores a new token for the address of the account, replacing the old one,
-// and mails the link to that address, never to one from the request. The link of the summary
-// says so in "for": the token confirms an address and nothing else, and the page only needs to
-// know which switch to turn on afterwards.
-func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID string, feature templates.MailFeature) error {
+// and mails the link to that address, never to one from the request. The link says its purpose
+// in "for": the token confirms an address and nothing else, and the page only needs to know
+// which switch to turn on afterwards.
+func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID string, purpose confirmationPurpose) error {
 	if !s.mailConfirmations.allow(userID, 1) {
 		return errTooManyMailConfirmations
 	}
@@ -165,11 +183,8 @@ func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID str
 	if err != nil {
 		return err
 	}
-	link := "/settings/preferences?confirm-mail=" + url.QueryEscape(token)
-	if feature == templates.MailSummary {
-		link += "&for=summary"
-	}
-	msg, err := templates.NotificationMailConfirmation(m.site(), name, m.link(link), feature)
+	link := purpose.page + "?confirm-mail=" + url.QueryEscape(token) + "&for=" + purpose.name
+	msg, err := templates.EmailConfirmation(m.site(), name, m.link(link), purpose.mail)
 	if err != nil {
 		return err
 	}
@@ -178,6 +193,39 @@ func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID str
 		log.Warn().Err(err).Str("user", userID).Msg("mail address confirmation failed")
 		return newError(http.StatusBadGateway, "could not send the confirmation mail")
 	}
+	return nil
+}
+
+type sendEmailConfirmationRequest struct {
+	For string `json:"for"`
+}
+
+// sendEmailConfirmation mails the confirmation link for the purpose in "for" (mail copies when it
+// is absent). It is the button of the pages that need a confirmed address, with mail off it is a
+// 409, and it shares the 3 a day of the PATCHes that send the same mail.
+func (s *Server) sendEmailConfirmation(w http.ResponseWriter, r *http.Request, me *user) error {
+	var body sendEmailConfirmationRequest
+	if err := readJSON(r, &body); err != nil {
+		return err
+	}
+	if body.For == "" {
+		body.For = confirmForCopies.name
+	}
+	i := slices.IndexFunc(confirmationPurposes, func(p confirmationPurpose) bool { return p.name == body.For })
+	if i < 0 {
+		return badRequest(`"for" must be mail-copies, summary or two-factor`)
+	}
+	m, err := s.loadMailer(r.Context())
+	if err != nil {
+		return err
+	}
+	if m == nil {
+		return newError(http.StatusConflict, errMailOff.message)
+	}
+	if err := s.sendMailConfirmation(r.Context(), m, me.ID, confirmationPurposes[i]); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

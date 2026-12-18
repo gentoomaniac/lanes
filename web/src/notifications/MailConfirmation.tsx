@@ -36,7 +36,7 @@ export function MailConfirmation({ onSaved }: Props) {
     setShownPurpose(purpose);
     void run(async () => {
       const outcome = await completeConfirmation(token, {
-        confirm: (confirmed) => api.post<void>("/me/notification-mail/confirm", { token: confirmed }),
+        confirm: (confirmed) => api.post<void>("/me/email/confirm", { token: confirmed }),
         turnOn: () => api.patch<NotificationSettings>(PATH, turnOnPatch(purpose)),
       });
       setParams((current) => {

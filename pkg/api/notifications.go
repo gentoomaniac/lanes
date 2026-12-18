@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 )
 
 // Columns of users that say what a user watches automatically.
@@ -513,10 +511,10 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 		return s.saveDailySummaryContent(r.Context(), tx, me.ID, body, settings)
 	})
 	if errors.Is(err, errMailAddressUnconfirmed) {
-		return s.answerWithMailConfirmation(w, r, m, me.ID, templates.MailCopies)
+		return s.answerWithMailConfirmation(w, r, m, me.ID, confirmForCopies)
 	}
 	if err == nil && isSummaryUnconfirmed {
-		return s.answerWithMailConfirmation(w, r, m, me.ID, templates.MailSummary)
+		return s.answerWithMailConfirmation(w, r, m, me.ID, confirmForSummary)
 	}
 	if err == nil {
 		err = s.completeSettings(r.Context(), me.ID, &settings)

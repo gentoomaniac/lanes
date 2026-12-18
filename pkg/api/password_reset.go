@@ -218,12 +218,12 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, _ *user) 
 			return err
 		}
 		err = tx.QueryRow(r.Context(),
-			`UPDATE users SET password_hash = $2, must_change_password = false WHERE id = $1 RETURNING email`,
+			`UPDATE users SET password_hash = $2, must_change_password = false, confirmed_email = email WHERE id = $1 RETURNING email`,
 			userID, hash).Scan(&email)
 		if err != nil {
 			return err
 		}
-		// The link proved the mailbox, not who registered the account: someone who signed up
+		// The link proved the mailbox, which confirmed the address above, not who registered the account: someone who signed up
 		// with this address first may have linked a login of their own, made a bot or issued
 		// invite links their friends could register with later.
 		ended, err := endAllAccess(r.Context(), tx, userID, true)

@@ -16,6 +16,7 @@ test("the state of the copies follows what the server says", () => {
 
 test("the link of the summary turns on the summary and any other link the copies", () => {
   assert.equal(confirmPurpose("summary"), "summary");
+  assert.equal(confirmPurpose("mail-copies"), "copies");
   assert.equal(confirmPurpose(null), "copies");
   assert.equal(confirmPurpose("anything else"), "copies");
   assert.deepEqual(turnOnPatch("summary"), { daily_summary: true });

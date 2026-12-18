@@ -86,38 +86,58 @@ func Test(site Site) (mail.Message, error) {
 	})
 }
 
-// MailFeature is what a confirmed address is asked for, which the confirmation mail says.
-type MailFeature int
+// ConfirmationPurpose is what a confirmed address is asked for, which the confirmation mail says.
+type ConfirmationPurpose int
 
 const (
-	// MailCopies are the digests of notifications.
-	MailCopies MailFeature = iota
-	// MailSummary is the summary email.
-	MailSummary
+	// ConfirmForCopies is the digests of notifications.
+	ConfirmForCopies ConfirmationPurpose = iota
+	// ConfirmForSummary is the summary email.
+	ConfirmForSummary
+	// ConfirmForTwoFactor is turning on two-step verification.
+	ConfirmForTwoFactor
 )
 
-// NotificationMailConfirmation mails the link that confirms the address for a mail feature.
-func NotificationMailConfirmation(site Site, name, link string, feature MailFeature) (mail.Message, error) {
-	subject := "Confirm your address for Lanes notifications"
-	what := "a copy of your Lanes notifications by mail"
-	reason := "You got this mail because someone turned on mail copies of notifications for the Lanes account with this address."
-	preheader := "Confirm this address to get your notifications by mail."
-	if feature == MailSummary {
-		subject = "Confirm your address for your Lanes summary"
-		what = "a summary of your Lanes cards by mail"
-		reason = "You got this mail because someone turned on the summary email for the Lanes account with this address."
-		preheader = "Confirm this address to get your summary by mail."
-	}
-	return message(site, subject, Content{
-		Preheader: preheader,
+// confirmationWording is the part of the confirmation mail that depends on its purpose; the
+// layout, the button, the 24 hours and the outro are the same for all.
+type confirmationWording struct {
+	subject, preheader, request, reason string
+}
+
+var confirmationWordings = map[ConfirmationPurpose]confirmationWording{
+	ConfirmForCopies: {
+		subject:   "Confirm your address for Lanes notifications",
+		preheader: "Confirm this address to get your notifications by mail.",
+		request:   "You asked for a copy of your Lanes notifications by mail.",
+		reason:    "You got this mail because someone turned on mail copies of notifications for the Lanes account with this address.",
+	},
+	ConfirmForSummary: {
+		subject:   "Confirm your address for your Lanes summary",
+		preheader: "Confirm this address to get your summary by mail.",
+		request:   "You asked for a summary of your Lanes cards by mail.",
+		reason:    "You got this mail because someone turned on the summary email for the Lanes account with this address.",
+	},
+	ConfirmForTwoFactor: {
+		subject:   "Confirm your address to turn on two-step verification",
+		preheader: "Confirm this address to turn on two-step verification.",
+		request:   "You asked to turn on two-step verification for your Lanes account.",
+		reason:    "You got this mail because someone is turning on two-step verification for the Lanes account with this address.",
+	},
+}
+
+// EmailConfirmation mails the link that confirms the address of the account for a purpose.
+func EmailConfirmation(site Site, name, link string, purpose ConfirmationPurpose) (mail.Message, error) {
+	wording := confirmationWordings[purpose]
+	return message(site, wording.subject, Content{
+		Preheader: wording.preheader,
 		Heading:   "Confirm your address",
 		Intro: []string{
 			"Hello " + name + ",",
-			"You asked for " + what + ". Use this button within 24 hours to confirm that this address is yours.",
+			wording.request + " Use this button within 24 hours to confirm that this address is yours.",
 		},
 		Button: &Button{Label: "Confirm address", URL: link},
 		Outro:  []string{"If this was not you, ignore this mail. Nothing is sent to this address until the link is used."},
-		Reason: reason,
+		Reason: wording.reason,
 	})
 }
 
