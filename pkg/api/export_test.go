@@ -118,3 +118,32 @@ func UnsubscribeToken(ctx context.Context, pool *pgxpool.Pool, scope, userID, ad
 	scopes := map[string]unsubscribeScope{"copies": copiesUnsubscribe, "summary": summaryUnsubscribe}
 	return newUnsubscribeToken(scopes[scope], key, userID, address)
 }
+
+// SummaryClaimer claims the users who are due for a summary, as the job does with every tick.
+type SummaryClaimer struct{ s *Server }
+
+func NewSummaryClaimer(pool *pgxpool.Pool) *SummaryClaimer {
+	return &SummaryClaimer{s: &Server{db: pool}}
+}
+
+// SummaryClaim is a user a claim picked.
+type SummaryClaim struct {
+	UserID string
+	// PrevAt is the claim the picked one replaced.
+	PrevAt *time.Time
+	claim  *dailySummaryClaim
+}
+
+// Claim picks one user who is due at now; it returns nil when nobody is.
+func (c *SummaryClaimer) Claim(ctx context.Context, now time.Time) (*SummaryClaim, error) {
+	claim, err := c.s.claimDailySummary(ctx, now)
+	if claim == nil || err != nil {
+		return nil, err
+	}
+	return &SummaryClaim{UserID: claim.userID, PrevAt: claim.prevAt, claim: claim}, nil
+}
+
+// Release gives the claim back, as a failed mail does.
+func (c *SummaryClaimer) Release(ctx context.Context, claim *SummaryClaim, retryAt time.Time) error {
+	return c.s.releaseDailySummary(ctx, claim.claim, retryAt)
+}
