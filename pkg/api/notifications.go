@@ -319,6 +319,16 @@ type notificationSettings struct {
 	MailConfirmed     bool `json:"mail_confirmed"`
 	MailRefused       bool `json:"mail_refused"`
 	MailAvailable     bool `json:"mail_available"`
+	// The summary email, see daily_summary_settings.go. DailySummaryAvailable and
+	// DailySummaryZoneValid are read only: whether the server can send summaries, and whether the
+	// stored zone is one the database knows (true while there is none).
+	DailySummary          bool    `json:"daily_summary"`
+	DailySummaryHour      int     `json:"daily_summary_hour"`
+	DailySummaryFrequency string  `json:"daily_summary_frequency"`
+	DailySummaryWeekday   int     `json:"daily_summary_weekday"`
+	DailySummaryTimeZone  *string `json:"daily_summary_time_zone"`
+	DailySummaryAvailable bool    `json:"daily_summary_available"`
+	DailySummaryZoneValid bool    `json:"daily_summary_zone_valid"`
 }
 
 type patchNotificationSettingsRequest struct {
@@ -339,19 +349,26 @@ type patchNotificationSettingsRequest struct {
 	MailDueSoon          *bool `json:"mail_due_soon"`
 	MailCardUpdates      *bool `json:"mail_card_updates"`
 	MailDigestMinutes    *int  `json:"mail_digest_minutes"`
+
+	DailySummary          *bool   `json:"daily_summary"`
+	DailySummaryHour      *int    `json:"daily_summary_hour"`
+	DailySummaryFrequency *string `json:"daily_summary_frequency"`
+	DailySummaryWeekday   *int    `json:"daily_summary_weekday"`
+	DailySummaryTimeZone  *string `json:"daily_summary_time_zone"`
 }
 
 // notificationSettingColumns lists the columns in the field order of the two structs above; the
-// read-only mail_confirmed and mail_refused follow them in the first.
+// read-only mail_confirmed, mail_refused and daily_summary_zone_valid follow them in the first.
 var notificationSettingColumns = []string{
 	settingWatchCreatedBoards, settingWatchCreatedCards, settingWatchCardsAddedTo,
 	"browser_notifications", "browser_chat_messages", "browser_mentions", "browser_card_updates",
 	"browser_added", "browser_due_soon", "browser_only_hidden", "push_show_text",
 	"mail_notifications", "mail_mentions", "mail_added", "mail_due_soon", "mail_card_updates", "mail_digest_minutes",
+	"daily_summary", "daily_summary_hour", "daily_summary_frequency", "daily_summary_weekday", "daily_summary_time_zone",
 }
 
 // notificationSettingSelect is what the responses read: the columns and the state of the address.
-var notificationSettingSelect = strings.Join(notificationSettingColumns, ", ") + ", " + mailConfirmedSQL + ", " + mailRefusedSQL
+var notificationSettingSelect = strings.Join(notificationSettingColumns, ", ") + ", " + mailConfirmedSQL + ", " + mailRefusedSQL + ", " + dailySummaryZoneValidSQL
 
 func (n *notificationSettings) fields() []any {
 	return []any{
@@ -359,12 +376,13 @@ func (n *notificationSettings) fields() []any {
 		&n.BrowserNotifications, &n.BrowserChatMessages, &n.BrowserMentions, &n.BrowserCardUpdates,
 		&n.BrowserAdded, &n.BrowserDueSoon, &n.BrowserOnlyHidden, &n.PushShowText,
 		&n.MailNotifications, &n.MailMentions, &n.MailAdded, &n.MailDueSoon, &n.MailCardUpdates, &n.MailDigestMinutes,
+		&n.DailySummary, &n.DailySummaryHour, &n.DailySummaryFrequency, &n.DailySummaryWeekday, &n.DailySummaryTimeZone,
 	}
 }
 
 // selectedFields are the targets of a query of notificationSettingSelect.
 func (n *notificationSettings) selectedFields() []any {
-	return append(n.fields(), &n.MailConfirmed, &n.MailRefused)
+	return append(n.fields(), &n.MailConfirmed, &n.MailRefused, &n.DailySummaryZoneValid)
 }
 
 func (p *patchNotificationSettingsRequest) fields() []any {
@@ -373,7 +391,18 @@ func (p *patchNotificationSettingsRequest) fields() []any {
 		p.BrowserNotifications, p.BrowserChatMessages, p.BrowserMentions, p.BrowserCardUpdates,
 		p.BrowserAdded, p.BrowserDueSoon, p.BrowserOnlyHidden, p.PushShowText,
 		p.MailNotifications, p.MailMentions, p.MailAdded, p.MailDueSoon, p.MailCardUpdates, p.MailDigestMinutes,
+		p.DailySummary, p.DailySummaryHour, p.DailySummaryFrequency, p.DailySummaryWeekday, p.DailySummaryTimeZone,
 	}
+}
+
+// fillAvailability sets the read-only fields that say what the server can send at all.
+func (s *Server) fillAvailability(ctx context.Context, settings *notificationSettings) error {
+	var err error
+	if settings.MailAvailable, err = s.mailCopiesAreAvailable(ctx); err != nil {
+		return err
+	}
+	settings.DailySummaryAvailable, err = s.dailySummaryIsAvailable(ctx)
+	return err
 }
 
 func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -382,7 +411,7 @@ func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request,
 		`SELECT `+notificationSettingSelect+` FROM users WHERE id = $1`, me.ID).
 		Scan(settings.selectedFields()...)
 	if err == nil {
-		settings.MailAvailable, err = s.mailCopiesAreAvailable(r.Context())
+		err = s.fillAvailability(r.Context(), &settings)
 	}
 	if err != nil {
 		return err
@@ -397,6 +426,9 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	if err := body.validateMail(authOf(r.Context())); err != nil {
+		return err
+	}
+	if err := s.validateDailySummary(r.Context(), authOf(r.Context()), body); err != nil {
 		return err
 	}
 	isTurningMailOn := body.MailNotifications != nil && *body.MailNotifications
@@ -428,7 +460,7 @@ func (s *Server) patchNotificationSettings(w http.ResponseWriter, r *http.Reques
 		return s.answerWithMailConfirmation(w, r, m, me.ID)
 	}
 	if err == nil {
-		settings.MailAvailable, err = s.mailCopiesAreAvailable(r.Context())
+		err = s.fillAvailability(r.Context(), &settings)
 	}
 	if err != nil {
 		return err
