@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -343,7 +344,7 @@ type createCardIn struct {
 	Description  string   `json:"description,omitempty" jsonschema:"Markdown"`
 	Labels       []string `json:"labels,omitempty" jsonschema:"label names or ids of the board"`
 	Due          string   `json:"due,omitempty" jsonschema:"RFC 3339 time or YYYY-MM-DD"`
-	Members      []string `json:"members,omitempty" jsonschema:"board members, by name, email or user id"`
+	Members      []string `json:"members,omitempty" jsonschema:"board members, by name, email or user id, or \"me\" for yourself"`
 }
 
 type createCardOut struct {
@@ -371,7 +372,7 @@ func createCard(ctx context.Context, c *Client, in createCardIn) (createCardOut,
 	if err != nil {
 		return createCardOut{}, err
 	}
-	memberIDs, err := view.memberIDs(in.Members)
+	memberIDs, err := c.memberIDs(ctx, view, in.Members)
 	if err != nil {
 		return createCardOut{}, err
 	}
@@ -440,6 +441,27 @@ func applyCardChanges(ctx context.Context, c *Client, cardID string, patch map[s
 	return nil
 }
 
+// memberIDs resolves board members like view.memberIDs, and "me" to the caller's own account.
+// The API says who that is, so that it is the bot for a bot token.
+func (c *Client) memberIDs(ctx context.Context, view *apiBoardView, refs []string) ([]string, error) {
+	if !slices.Contains(refs, "me") {
+		return view.memberIDs(refs)
+	}
+	var me struct {
+		ID string `json:"id"`
+	}
+	if err := c.get(ctx, "/api/me", nil, &me); err != nil {
+		return nil, err
+	}
+	resolved := slices.Clone(refs)
+	for i, ref := range resolved {
+		if ref == "me" {
+			resolved[i] = me.ID
+		}
+	}
+	return view.memberIDs(resolved)
+}
+
 type updateCardIn struct {
 	CardID        string   `json:"card_id"`
 	Title         *string  `json:"title,omitempty"`
@@ -451,8 +473,8 @@ type updateCardIn struct {
 	Marker        *string  `json:"marker,omitempty" jsonschema:"one emoji that shows in front of the card's title, for example ✅; an empty string clears it"`
 	AddLabels     []string `json:"add_labels,omitempty" jsonschema:"label names or ids of the board"`
 	RemoveLabels  []string `json:"remove_labels,omitempty"`
-	AddMembers    []string `json:"add_members,omitempty" jsonschema:"board members, by name, email or user id"`
-	RemoveMembers []string `json:"remove_members,omitempty"`
+	AddMembers    []string `json:"add_members,omitempty" jsonschema:"board members, by name, email or user id, or \"me\" for yourself"`
+	RemoveMembers []string `json:"remove_members,omitempty" jsonschema:"board members, by name, email or user id, or \"me\" for yourself"`
 }
 
 type updateCardOut struct {
@@ -514,8 +536,8 @@ func updateCard(ctx context.Context, c *Client, in updateCardIn) (updateCardOut,
 		}{
 			{&addLabels, in.AddLabels, view.labelIDs},
 			{&removeLabels, in.RemoveLabels, view.labelIDs},
-			{&addMembers, in.AddMembers, view.memberIDs},
-			{&removeMembers, in.RemoveMembers, view.memberIDs},
+			{&addMembers, in.AddMembers, func(refs []string) ([]string, error) { return c.memberIDs(ctx, view, refs) }},
+			{&removeMembers, in.RemoveMembers, func(refs []string) ([]string, error) { return c.memberIDs(ctx, view, refs) }},
 		} {
 			if *step.into, err = step.ids(step.refs); err != nil {
 				return updateCardOut{}, err

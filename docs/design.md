@@ -1469,6 +1469,12 @@ contract. Plan, in three steps:
      and the server trusts a bearer token, not the network.
    - Tools take boards and lists by id or title (ambiguity is an error), cards by id, labels and
      members by name; outputs are compact. API errors become tool errors with the API's message.
+   - **"me" as a member** (user, 2026-12-18, LT-134): where a tool takes board members
+     (`create_card` `members`, `update_card` `add_members` and `remove_members`), "me" stands for
+     the token's own account, which `GET /api/me` names as the caller (a bot for a bot token); it
+     is never taken from the arguments, and it can be mixed with other names. It is what lets an
+     agent add itself to a card without knowing its own name. `list_due_cards` already took
+     `assigned_to: "me"`.
    - Limits of the API show through: moving a card to another board is not possible, the board
      view carries `has_description` instead of a description excerpt, and boards have no
      description to set. MCP resources and prompts are built (below). Scopes stay read
