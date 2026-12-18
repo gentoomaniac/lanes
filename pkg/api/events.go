@@ -31,6 +31,10 @@ const (
 	// process 503.
 	maxStreamsPerUser = 20
 	maxStreams        = 5000
+	// maxTokenStreamsPerUser is how many of a user's streams may be opened with API tokens
+	// (agents, scripts, `lanes mcp`), which are the automatable ones. Tabs open with a session and
+	// are not counted, so tokens can never take more than this share of maxStreamsPerUser.
+	maxTokenStreamsPerUser = 8
 
 	minListenBackoff = time.Second
 	maxListenBackoff = 30 * time.Second

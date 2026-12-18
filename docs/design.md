@@ -535,7 +535,9 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   must be written within 10s, or the stream ends: a reader that stopped reading cannot hold its
   handler (which also runs the session check). If the LISTEN connection breaks, all streams are
   closed and it reconnects with backoff (1s to 30s); browsers reconnect and refetch.
-- **Caps.** A user may hold 20 streams; more get `429`. A
+- **Caps.** A user may hold 20 streams; more get `429`. At most 8 of them may be opened with an
+  API token (agents, scripts, `lanes mcp`; a tab's session stream is not counted, so tokens never
+  crowd tabs out); the 9th token stream gets `429` "too many open live streams for tokens". A
   server process holds at most 5000 streams; more get `503`. Constants in `pkg/api/events.go`.
 - **One stream per tab.** Browsers allow six HTTP/1.1 connections per host, so a tab holds a single
   stream for everything (decided 2026-12-15; before, each tab had a board and a chat stream and

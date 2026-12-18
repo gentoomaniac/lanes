@@ -75,6 +75,7 @@ func (sets subscriberSets) remove(key string, sub *subscriber) {
 
 var (
 	errTooManyStreams       = newError(http.StatusTooManyRequests, "too many open live streams")
+	errTooManyTokenStreams  = newError(http.StatusTooManyRequests, "too many open live streams for tokens")
 	errServerStreamsAtLimit = newError(http.StatusServiceUnavailable, "too many live streams, try again later")
 )
 
@@ -129,6 +130,8 @@ func (h *hub) subscribe(userID, tokenID, sessionID, boardID string, topic overvi
 		return nil, errServerStreamsAtLimit
 	case len(h.byOwner[userID]) >= maxStreamsPerUser:
 		return nil, errTooManyStreams
+	case tokenID != "" && h.tokenStreamsOf(userID) >= maxTokenStreamsPerUser:
+		return nil, errTooManyTokenStreams
 	}
 	h.count++
 	h.byOwner.add(userID, sub)
@@ -139,6 +142,17 @@ func (h *hub) subscribe(userID, tokenID, sessionID, boardID string, topic overvi
 		h.byBoard.add(boardID, sub)
 	}
 	return sub, nil
+}
+
+// tokenStreamsOf counts the streams of the user that were opened with a token. Callers hold h.mu.
+func (h *hub) tokenStreamsOf(userID string) int {
+	n := 0
+	for sub := range h.byOwner[userID] {
+		if sub.tokenID != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // openStreams is the number of open streams, for the metrics.

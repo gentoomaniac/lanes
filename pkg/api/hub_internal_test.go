@@ -30,6 +30,40 @@ func TestHubCapsStreamsPerOwnerAndInTotal(t *testing.T) {
 	}
 }
 
+func TestHubCapsTheStreamsOpenedWithTokens(t *testing.T) {
+	t.Parallel()
+	h := newHub()
+	var tokenStreams []*subscriber
+	for i := range maxTokenStreamsPerUser {
+		sub, err := h.subscribe("ada", fmt.Sprint("token-", i%2), "", "", overviewNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokenStreams = append(tokenStreams, sub)
+	}
+	if _, err := h.subscribe("ada", "token-0", "", "", overviewNone); err != errTooManyTokenStreams {
+		t.Fatalf("token stream over the token cap: %v", err)
+	}
+
+	// Tabs fill the rest of the user's allowance, and other users are not affected.
+	for range maxStreamsPerUser - maxTokenStreamsPerUser {
+		if _, err := h.subscribe("ada", "", "tab-session", "", overviewNone); err != nil {
+			t.Fatalf("a tab stream while the tokens are at their cap: %v", err)
+		}
+	}
+	if _, err := h.subscribe("ada", "", "tab-session", "", overviewNone); err != errTooManyStreams {
+		t.Fatalf("tab stream over the user cap: %v", err)
+	}
+	if _, err := h.subscribe("bob", "token-0", "", "", overviewNone); err != nil {
+		t.Fatalf("another user's token stream: %v", err)
+	}
+
+	h.unsubscribe(tokenStreams[0])
+	if _, err := h.subscribe("ada", "token-0", "", "", overviewNone); err != nil {
+		t.Fatalf("token stream after one was closed: %v", err)
+	}
+}
+
 func TestDroppedStreamIsDoneWithEventsStillQueued(t *testing.T) {
 	t.Parallel()
 	h := newHub()
