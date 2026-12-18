@@ -1589,7 +1589,7 @@ the API calls of that tool, counts against the token's rate limit, and runs unde
   that names nothing, so a resource cannot reveal that a board exists. Other API errors (429,
   5xx) stay protocol errors with the API's message, like tool errors. A bot has no inbox; `lanes://inbox` then
   gives the API's answer, not an empty resource.
-- **What is listed.** `resources/list`: `lanes://boards` and `lanes://inbox`, which exist for
+- **What is listed.** `resources/list`: `lanes://boards`, `lanes://inbox` and `lanes://notifications`, which exist for
   every caller. `resources/templates/list`: `lanes://board/{board}` and `lanes://card/{card}`.
   A client finds boards by reading `lanes://boards`, which holds only readable boards, and
   cards through the board resource, whose cards carry their reference. One resource per board
@@ -1906,12 +1906,13 @@ older protocol over HTTP does not get live updates in this plan; see "Legacy HTT
 | `lanes://notifications` (new) | a `notification` frame: a new notification (mention, added to a card, due date, watched change) for the token's user | every stream of the feed gets the frame (the hub sends it to all of a user's streams) and the dirty set absorbs the repeats; a feed with only this subscription opens one plain user stream |
 
 - **`lanes://notifications` is new** (none exists; `list_notifications` is only a tool). It is
-  the read-only view of that tool (unread, newest first, capped like the inbox), built by the
+  the read-only view of that tool (unread, newest first, the newest 50, the API's page cap, with the resource's `truncated` note), built by the
   same function with the same API call and rights, as the resource principle above says. Marking
   as read sends no frame, so "updated" means "something new arrived"; marking notifications read
   shrinks the list without an update, and the next update comes with the next new one. Without
-  it an agent could hear of a mention only by polling, which is the point of the feature.
-- **Not subscribable:** `resources/list` stays the same two fixed URIs for everybody, so listing
+  it an agent could hear of a mention only by polling, which is the point of the feature. As
+  built it is a fixed resource, so `resources/list` shows it (a third URI, the same for everybody).
+- **Not subscribable:** `resources/list` stays the same three fixed URIs for everybody, so listing
   leaks nothing. Chat has no resource; its frames on the stream are ignored. `list_changed` is
   not used: no list of resources depends on data.
 - **URI string and ids.** A subscription is registered under the exact string the client sent
