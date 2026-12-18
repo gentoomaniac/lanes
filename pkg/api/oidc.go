@@ -293,40 +293,19 @@ func (s *Server) checkCodeToLink(r *http.Request, me *user, typedCode string) (i
 	if err != nil {
 		return false, err
 	}
-	check := func() error {
-		return s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
-			isFactorChecked = false
-			if err := requireSudoTx(r, tx, me); err != nil {
-				return err
-			}
-			isOn, err := twoFactorIsOn(r.Context(), tx, me.ID)
-			if err != nil || !isOn {
-				return err
-			}
-			if err := requireFactorSessionTx(r, tx, me); err != nil {
-				return err
-			}
-			if typedCode == "" {
-				return errCurrentCodeRequired
-			}
-			code, err := normalizeCode(typedCode)
-			if err != nil {
-				return err
-			}
-			if _, err := s.checkFactorCode(r.Context(), tx, me.ID, code, aead); err != nil {
-				return err
-			}
-			isFactorChecked = true
-			return nil
-		})
+	// A code of an account without two-step is ignored, and a request without one guesses nothing.
+	guess, err := s.startCodeGuess(r, me.ID, "link", typedCode != "")
+	if err != nil {
+		return false, err
 	}
-	// Without a code nothing is guessed; a code of an account without two-step is ignored.
-	if typedCode == "" {
-		err = check()
-		return isFactorChecked, err
-	}
-	err = s.countingWrongCodes(r, me.ID, "link", check)
-	return isFactorChecked, err
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+		if err := requireSudoTx(r, tx, me); err != nil {
+			return err
+		}
+		isFactorChecked, err = s.requireFreshFactorTx(r, tx, me, typedCode, aead)
+		return err
+	})
+	return isFactorChecked, guess.finish(err)
 }
 
 // startOIDCReauth starts signing in again at the provider, which opens the sudo window for an

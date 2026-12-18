@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/cipher"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,16 +27,19 @@ type adminUser struct {
 	StorageUsedBytes int64 `json:"storage_used_bytes"`
 	// AdminViaSSO marks an admin whose right a group of the OIDC provider gave.
 	AdminViaSSO bool `json:"admin_via_sso"`
+	// TwoFactorEnabled says the account has two-step verification on, which an admin may turn off for it.
+	TwoFactorEnabled bool `json:"two_factor_enabled"`
 }
 
 // adminUserColumns reads the stored admin right, group-given or not, as the list is for the admins
 // who manage it (userColumns leaves out a group-given right, see there).
-var adminUserColumns = userColumnsWith("is_admin") + `, deactivated, last_login_at, last_active_at, ` + botOwnerNameForAdmins("users.") + `, storage_limit_mb, ` + uploadedBytesSQL("users.") + `, admin_from_groups`
+var adminUserColumns = userColumnsWith("is_admin") + `, deactivated, last_login_at, last_active_at, ` + botOwnerNameForAdmins("users.") + `, storage_limit_mb, ` + uploadedBytesSQL("users.") + `, admin_from_groups,
+	EXISTS (SELECT 1 FROM user_two_factor WHERE user_id = users.id AND enabled_at IS NOT NULL)`
 
 func scanAdminUser(row pgx.Row) (adminUser, error) {
 	var u adminUser
 	err := row.Scan(append(u.scanTargets(),
-		&u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner, &u.StorageLimitMB, &u.StorageUsedBytes, &u.AdminViaSSO)...)
+		&u.Deactivated, &u.LastLoginAt, &u.LastActiveAt, &u.BotOwner, &u.StorageLimitMB, &u.StorageUsedBytes, &u.AdminViaSSO, &u.TwoFactorEnabled)...)
 	return u, err
 }
 
@@ -43,6 +47,7 @@ func (s *Server) registerAdminUserRoutes() {
 	s.routeAuthed("GET /api/admin/users", s.listUsers)
 	s.routeAuthed("POST /api/admin/users", s.createUser)
 	s.routeAuthed("PATCH /api/admin/users/{id}", s.patchUser)
+	s.routeAuthed("DELETE /api/admin/users/{id}/two-factor", s.resetTwoFactor)
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, me *user) error {
@@ -191,6 +196,9 @@ type patchUserRequest = struct {
 	Password    *string `json:"password"`
 	// StorageLimitMB: null goes back to the server setting, 0 is unlimited.
 	StorageLimitMB optionalLimit `json:"storage_limit_mb"`
+	// Code is a current code of the admin's own second step, asked while they have two-step on for
+	// a change that could give them another local-admin identity (see requireFreshFactorTx).
+	Code string `json:"code"`
 }
 
 // patchUser changes admin rights, deactivates or reactivates a user, or resets the password
@@ -220,6 +228,15 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 			return err
 		}
 		newHash = &hash
+	}
+
+	aead, err := s.twoFactorCipher(r.Context())
+	if err != nil {
+		return err
+	}
+	guess, err := s.startCodeGuess(r, me.ID, "admin", body.Code != "")
+	if err != nil {
+		return err
 	}
 
 	var updated adminUser
@@ -252,7 +269,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		if err != nil {
 			return err
 		}
-		if err := s.checkUserPatch(r, tx, me, targetID, body, newHash, locked); err != nil {
+		if err := s.checkUserPatch(r, tx, me, targetID, body, newHash, locked, aead); err != nil {
 			return err
 		}
 		var wasStorageLimitMB *int
@@ -325,7 +342,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, me *user) err
 		}
 		return endUserSessions(r.Context(), tx, targetID, isDeactivated && !locked.wasDeactivated)
 	})
-	if err != nil {
+	if err := guess.finish(err); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, updated)
@@ -376,8 +393,8 @@ func loadLockedUsers(ctx context.Context, tx pgx.Tx, targetID string, isDeactiva
 
 // checkUserPatch refuses a change the acting admin may not make to the target: the admin must
 // still be an active admin, a bot has its own restrictions, and the sensitive changes need a
-// recently confirmed password.
-func (s *Server) checkUserPatch(r *http.Request, tx pgx.Tx, me *user, targetID string, body patchUserRequest, newHash *string, locked lockedUsers) error {
+// recently confirmed password, and those that give an account a local-admin login a code as well.
+func (s *Server) checkUserPatch(r *http.Request, tx pgx.Tx, me *user, targetID string, body patchUserRequest, newHash *string, locked lockedUsers, aead cipher.AEAD) error {
 	// The admin check at the top ran before the body was read and may be outdated: an admin who
 	// was demoted or deactivated meanwhile, or whose session ended, must not go on. The acting
 	// admin may be group-given, who is no member of activeAdmins, so the right is checked as the
@@ -419,8 +436,20 @@ func (s *Server) checkUserPatch(r *http.Request, tx pgx.Tx, me *user, targetID s
 	// Taking over a group-given admin right by hand, in either direction, is such a change too.
 	isGrantingAdmin := body.IsAdmin != nil && (*body.IsAdmin != locked.wasAdmin || locked.wasAdminFromGroups)
 	isReactivating := locked.wasDeactivated && body.Deactivated != nil && !*body.Deactivated
-	if isGrantingAdmin || isReactivating || newHash != nil {
-		return requireSudoTx(r, tx, me)
+	if !isGrantingAdmin && !isReactivating && newHash == nil {
+		return nil
+	}
+	if err := requireSudoTx(r, tx, me); err != nil {
+		return err
+	}
+	// What gives another account a local-admin login could let a stolen session make an identity
+	// that resets the admin's own second step: an admin with two-step on proves it again.
+	isMakingLocalAdmin := body.IsAdmin != nil && *body.IsAdmin && (!locked.wasAdmin || locked.wasAdminFromGroups)
+	isSettingLocalAdminPassword := newHash != nil && locked.wasAdmin && !locked.wasAdminFromGroups
+	isReactivatingAdmin := isReactivating && locked.wasAdmin
+	if isMakingLocalAdmin || isSettingLocalAdminPassword || isReactivatingAdmin {
+		_, err := s.requireFreshFactorTx(r, tx, me, body.Code, aead)
+		return err
 	}
 	return nil
 }

@@ -3852,6 +3852,27 @@ the export, which says only `two_factor: {enabled, recovery_codes_left}`. As bui
 - The first wrong code's mail and the tests of the management routes are in `two_factor_test.go`; the admin reset
   clearing the counters, the group-admin refusals and the `two_factor_enabled` field come with commit 7.
 
+Commit 7 is built: `DELETE /api/admin/users/{id}/two-factor` (`resetTwoFactor`: a local admin and sudo; `404` for an
+unknown person or a bot, `409` for themselves or a person who has it off; deletes the rows and challenges, writes
+`user.two_factor_reset`, clears the person's wrong-code, daily and start counters, mails them
+(`templates.TwoFactorResetByAdmin`) and leaves sessions and tokens alone), `two_factor_enabled` in `GET /api/admin/users`,
+`requireFreshFactorTx` and `docs/operations.md`. As built, differences:
+- `requireFreshFactorTx(r, tx, me, code, aead)` is the one helper of section 6 and also what the provider link start
+  uses: while the acting person has two-step on it is `requireFactorSessionTx` plus a current code, which `checkFactorCode`
+  spends; it says whether a code was checked. The routes take `code` in their body (`patchUserRequest`, `settingsPatch`,
+  `groupMappingsBody`) and wrap their transaction in a `codeGuess` (`startCodeGuess` before, `finish` after), so a wrong or
+  used code counts on the same limits and a request without a code reserves nothing.
+- The cases in `checkUserPatch`: making someone admin (a new admin, or taking over a group-given right by hand), setting
+  the password of a local admin and reactivating an admin. Removing an admin right asks for nothing more than before. In
+  `patchSettings` it follows `requireLocalAdminTx` and `requireSudoTx` whenever `isLocalAdminOnlyChange` (the OIDC, Google and
+  GitHub fields, the mail settings, `public_url`); the mappings `PUT` asks for it before it compares the list with the
+  stored one, so an unchanged `PUT` needs the code too.
+- The group-admin refusals (`requireLocalAdminTx`) already stood for all of these routes; commit 7 adds the reset to them
+  and the tests that name the rule (`TestAGroupAdminCannotTurnOffTwoStepOfAnotherPerson`), and tests every route with a
+  right, a missing and a wrong code, and with a session from before the enrolment.
+- **The web does not ask for the code of these admin changes yet** (commit 8 does, through the shared dialog); until then an
+  admin with two-step on makes them with the API.
+
 The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).
 

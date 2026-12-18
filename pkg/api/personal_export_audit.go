@@ -83,6 +83,7 @@ var exportAuditKinds = map[string]*auditExportRule{
 		}},
 	},
 	auditUserCreated:       ownRow,
+	auditTwoFactorReset:    ownRow,
 	auditUserAvatarRemoved: ownRow,
 	auditBotCreated:        {asActor: kindOnly},
 	auditBotUpdated:        {asActor: kindOnly},
