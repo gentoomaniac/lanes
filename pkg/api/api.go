@@ -4,6 +4,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"crypto/cipher"
 	"encoding/json"
 	"errors"
 	"math"
@@ -155,6 +156,8 @@ type Server struct {
 	// typingByUser caps the typing events of one user over all places, so that many threads do not
 	// add up to a flood.
 	typingByUser *rateLimiter
+	// twoFactorAEAD is the cipher of the two-step key once it is loaded, see twoFactorCipher.
+	twoFactorAEAD atomic.Pointer[cipher.AEAD]
 	// trelloQueue holds the account imports that wait for a worker, see trello_import.go.
 	trelloQueue chan *trelloImportJob
 	// trelloStartLimit caps how often one user can start account imports.

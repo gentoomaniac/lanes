@@ -100,6 +100,11 @@ password reset lets a locked-out owner back in at once. Sign-up allows 10 attemp
 address and hour. These limits are fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
 below.
 
+Two-step verification (planned, not yet switchable) will seal each user's authenticator secret
+with the key `two_factor_key`, which is generated on first use and kept in the `server_settings`
+table, like the Trello key but separate from it. A database backup keeps it; losing it makes
+every second factor unreadable and an admin has to reset them.
+
 ## Push notifications
 
 With push on, a browser that was allowed to ("Turn on push notifications in this browser" in the

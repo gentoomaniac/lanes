@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
@@ -32,7 +31,6 @@ const (
 	// settingTrelloTokenKey holds the key that encrypts the stored tokens. It is generated on
 	// first use: Lanes has no other server secret to derive one from.
 	settingTrelloTokenKey = "trello_token_key"
-	trelloTokenKeyBytes   = 32
 )
 
 // Shapes of what Trello hands out, checked because both go into a request header.
@@ -260,39 +258,9 @@ func (s *Server) openCredentials(ctx context.Context, userID string, sealed []by
 	return credentials, json.Unmarshal(plain, &credentials)
 }
 
-// tokenCipher returns the cipher of the token key, creating the key on first use. Two servers
-// racing to create it end up with the same stored key: the first insert wins.
+// tokenCipher returns the cipher of the Trello token key, see keyedCipher.
 func (s *Server) tokenCipher(ctx context.Context) (cipher.AEAD, error) {
-	encoded, err := getSetting(ctx, s.db, settingTrelloTokenKey, "")
-	if err != nil {
-		return nil, err
-	}
-	if encoded == "" {
-		fresh := make([]byte, trelloTokenKeyBytes)
-		if _, err := rand.Read(fresh); err != nil {
-			return nil, err
-		}
-		raw, err := json.Marshal(base64.StdEncoding.EncodeToString(fresh))
-		if err != nil {
-			return nil, err
-		}
-		if _, err := s.db.Exec(ctx, `INSERT INTO server_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING`,
-			settingTrelloTokenKey, raw); err != nil {
-			return nil, err
-		}
-		if encoded, err = getSetting(ctx, s.db, settingTrelloTokenKey, ""); err != nil {
-			return nil, err
-		}
-	}
-	key, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
+	return s.keyedCipher(ctx, settingTrelloTokenKey)
 }
 
 // cleanUpTrello deletes expired connections now and then, until the server stops.
