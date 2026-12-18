@@ -18,6 +18,11 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    four). Build in that order, each in its plan's commits, with Sonnet and Sol reviews. Sessions and the
    data export are built (LT-129, LT-127); two-step is left.
 
+4. **MCP live updates** (LT-133; user 2026-12-18: "a second option for an agent"): plan "MCP live
+   updates (planned, LT-133)" in docs/design.md approved (Opus one round, Sol three). Build its six
+   commits in order, with Sonnet and Sol reviews; stdio first. Release v0.11.0 once it is on main
+   (user, LT-131).
+
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
 ## Later
