@@ -4291,7 +4291,7 @@ Built: the mailer and settings, invite mails, password reset links.
   button label come from the Go code, are escaped by `html/template`, and `html/template` also drops
   links that are not http(s). The plain text version is the same words wrapped at 72 columns, with
   the button's link on a line of its own. Mails: password reset (also the admin reset link; it warns that using it unlinks external logins),
-  invite (to the instance or a team), "signed out everywhere" (to the user themselves, see "Sign out everywhere") and the SMTP test mail; a new mail is a function in
+  invite (to the instance or a team), "signed out everywhere" (to the user themselves, see "Sign out everywhere"), the SMTP test mail, the confirmation of an address (for the mail copies or for the summary, `templates.MailFeature`), the digest of notifications and the summary email (`templates.DailySummary`, see "Daily summary mail"); a new mail is a function in
   `mails.go`. `make mail-preview` writes all of them with sample data. The layout and voice are in
   [brand.md](brand.md#mails).
 - **Settings** (server settings, instance admins; keys in `server_settings`): `smtp_host`,
@@ -5864,7 +5864,7 @@ Asked for by the user on 2026-12-17 (cards LT-116 Web Push and LT-115 mail copie
 plan and was built commit by commit (section 7); the paragraphs "As built" say where the code differs
 from it. Every claim about code names the file it was read in.
 
-**Built:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push (LT-116). Commits 7 (the message headers, the recipient error and `smtp_reply_to`), 8 (the address confirmation), 9 (the digest, the unsubscribe link and the settings API) and 10 (the page and the admin card): the mail copies (LT-115). Not built: the Overview numbers of "notifications and mail sent" (LT-114); the counter `lanes_notification_deliveries_total` and the log table exist. Not built: the daily summary mail (LT-126, planned in "Daily summary mail" below).
+**Built:** commits 1 (`pkg/webpush`), 2 (the delivery log and the hub callback), 3 (the VAPID keys and the push switch), 4 (the subscriptions), 5 (the sender) and 6 (the service worker and the page): Web Push (LT-116). Commits 7 (the message headers, the recipient error and `smtp_reply_to`), 8 (the address confirmation), 9 (the digest, the unsubscribe link and the settings API) and 10 (the page and the admin card): the mail copies (LT-115). Not built: the Overview numbers of "notifications and mail sent" (LT-114); the counter `lanes_notification_deliveries_total` and the log table exist. The daily summary mail (LT-126) is built, see "Daily summary mail" below.
 
 **The idea.** Push and mail are two more places a `notifications` row is delivered to, next to the
 bell and the desktop notification of an open tab. They add no fan-out, no kinds and no second list:
@@ -6608,13 +6608,13 @@ Commits 1 to 6 are LT-116 and 7 to 10 LT-115; they share only commit 2, so push 
     page's `PUT` answer `410` so the browser unsubscribes itself. The alternative, no tombstone, lets the
     device come back at its next page load.
 
-## Daily summary mail (planned)
+## Daily summary mail
 
 Asked for by the user on 2026-12-18 (card LT-126): "Add an option for a daily summary email", and the same
 day: the summary "should be configurable, if so boards or only specific ones etc" (speech to text turned
 "summary" into "Sunday"; the plan also offers a weekly summary on a chosen day, Sunday by default). The
-defaults below were taken on the card; this section is the plan, nothing is built yet. Every claim about
-existing code names the file it was read in.
+defaults below were taken on the card. The section was the plan and is built as written, except for what
+the "As built" note at its end lists. Every claim about existing code names the file it was read in.
 
 **The idea.** A second, separate mail next to the mail copies: once a day (or on weekdays, or once a week)
 at an hour the user picks, in the user's time zone, one mail lists what needs attention: overdue cards,
@@ -6629,15 +6629,7 @@ queries and one template.
 for bots or teams, a second summary per person, per-board hours, push or chat variants, other languages than
 English.
 
-**Built so far** (commits of section 13; updated with each commit, the "As built" note at the end of the
-section is written last): 1 the shared refusal rule (`countMailRefusal`, `pkg/api/notification_mail.go`); 2 and 3 the
-settings (migrations A and B, `pkg/api/daily_summary_settings.go`); 4 the unsubscribe scope
-(`unsubscribeScope`, `pkg/api/mail_unsubscribe.go`); 5 the schedule and the claim: `dailySummaryDueSQL` and
-`dailySummaryClaimSQL` in `pkg/api/daily_summary.go`, `claimDailySummary` and `releaseDailySummary`, tested
-through the real statement with a fake clock, minute by minute, against the table of section 12 (the claim
-takes the clock as `$1`; nothing calls it yet, the job comes with commit 7); 8 the page: `DailySummarySettings.tsx` with `dailySummaryLogic.ts` in `web/src/notifications/` (shown only while `daily_summary_available`; changes save at once; the address note is `MailAddressNote.tsx`, shared with the copies block; turning on sends the browser's zone unless a valid one is saved, a `409` shows "we mailed a link" and the stored choices; the board picker is searchable, stops at 100, keeps a picked archived board in the list marked "archived" and says "No board is selected, so no summary is sent" for an empty pick; the five sections cannot all be unchecked; the hours read in the browser's 12 or 24 hour format; `MailCopiesSettings.tsx` reads `for` of the confirmation link and turns on the matching switch); 7 the job and what turns it on: `dailySummarizer` (`pkg/api/daily_summary.go`, the worker "daily summaries", a tick a minute, at most 200 users a run), the `409` flow with the confirmation link `for=summary` and its own mail text (`templates.MailFeature`), the admin switch `daily_summary_enabled` (`DAILY_SUMMARY_ENABLED`, the General tab), the Overview rows, `countMailRefusal` switching off both features on the third refusal; 6 the content and the template: `buildDailySummary` and `dailySummaryMail` (`pkg/api/daily_summary_content.go`), `summaryLineOfNotification` (`pkg/api/notification_text.go`), `templates.DailySummary` (`pkg/mail/templates/summary.go`; the layout got a section subtitle and a settings link), `make mail-preview`; the query plan of "changed" was measured (5,000 assigned cards with 40 activity rows each and one card with 200,000: 0.3 s per summary, 0.03 s with an index on `activity (card_id, created_at)`), which is slow for no one, so no index was added.
-
-### 1. Data model (two migrations; numbers are the next free ones when built, 00063 and 00064 are taken by the unmerged OIDC work)
+### 1. Data model (two migrations, `daily_summary_schedule` and `daily_summary_content`)
 
 **Migration A, schedule** (commit 2). Columns of `users`, like the `mail_*` ones:
 
@@ -6652,7 +6644,9 @@ takes the clock as `$1`; nothing calls it yet, the job comes with commit 7); 8 t
 | `daily_summary_last_date` | `date` | the **local** date of that claim, the "one per local day" guard |
 | `daily_summary_retry_at` | `timestamptz` | no attempt before this (the wait after a failed mail) |
 
-Plus `CREATE INDEX users_daily_summary_idx ON users (id) WHERE daily_summary` (the job scans only users who
+Plus `CREATE INDEX activity_card_created_idx ON activity (card_id, created_at DESC) WHERE card_id IS NOT NULL`
+(the "changed" section skips the old history of a card with it) and
+`CREATE INDEX users_daily_summary_idx ON users (id) WHERE daily_summary` (the job scans only users who
 have it on), and the delivery log: **the channel `CHECK` of `notification_deliveries` is inline**
 (`pkg/db/migrations/00056`, line 7, so its name is `notification_deliveries_channel_check`); the migration
 drops it and adds one that also allows `'summary'` (summaries must not eat the 24-a-day cap of the digests,
@@ -6919,8 +6913,9 @@ Sections, each only when its switch is on. `N` is `daily_summary_soon_days`:
   a card due at 17:00 is due today. Undated cards appear only in "Changed". A weekly summary sent on
   Sunday covers the coming seven local days in "Due this week", and the range after it is the optional
   extra.
-- **Caps.** Each query asks for 51 rows next to a `count(*) OVER ()`, shows 50 and says "and N more" with a
-  link to the Cards page (`/cards`). The number is exact.
+- **Caps.** Each query asks for 51 rows, shows 50 and, when there was a 51st, writes "(50+)" in the title and
+  the subject and "and more" with a link to the Cards page (`/cards`). The sections are not counted
+  exactly: counting reads every match, which a shared board with a long history makes expensive.
 - **Changed since the last summary** is built from **card activity**, not from `cards.updated_at`.
   `cards.updated_at` is only written by the `UPDATE cards ... updated_at = now()` statements of
   `pkg/api/cards.go` (the edit of title, description, due date and so on), `inbox_move.go`,
@@ -6939,10 +6934,16 @@ Sections, each only when its switch is on. `N` is `daily_summary_soon_days`:
   `kind <> 'card_due_soon'` (a reminder is no change). The cut-off is `greatest(prev_at, $now - 7 days)`
   (`prev_at` as returned by the claim; a released retry returns the same value again); the first summary
   uses 24 hours for `daily` and `weekdays` and 7 days for `weekly`. Cards already listed in an earlier
-  section of the mail are not repeated. Cost: the lookup runs per candidate card through
-  `activity_card_idx` (`activity (card_id) WHERE card_id IS NOT NULL`, `pkg/db/migrations/00010`, line 54),
-  then filters on `created_at`, `user_id` and `kind`; commit 6 checks the plan on a large fixture and adds
-  an index on `(card_id, created_at)` only if a card with a long history makes it slow.
+  section of the mail are not repeated. **A change counts only if the user may see it:** a comment,
+  an event addressed to them (a notification for it exists, and the kind is not one the board's setting
+  hides), or anything else only while the board's activity setting shows them its changes, so that a third
+  person's member addition and a run of the list's automation stay out when the setting hides them. Cost:
+  the lookup runs per candidate card through `activity_card_created_idx` (`activity (card_id, created_at
+  DESC) WHERE card_id IS NOT NULL`, in migration A), which skips the old history of a card.
+- **Limits of a build.** One summary is built within 30 seconds in all, and no statement runs longer than 10
+  seconds (`statement_timeout` of the transaction); a recipient whose summary exceeds them gets none that day
+  (the claim stands), a warning without content is logged and `lanes_job_runs_total{job="daily summaries",
+  result="too slow"}` counts it.
 - **Notifications.** The count is of unread rows of the user that pass `canReadSQL` (counted up to 1000,
   shown as "1000+"), **excluding `reasonChat`** (`notificationReasonSQL`, `pkg/api/notifications.go`: a
   chat *message* has reason `chat` and is left out, a chat *mention* has reason `mention` and **stays**),
@@ -7040,9 +7041,18 @@ text and HTML come from the one layout.
   default while mail is on), next to `notification_mail_enabled` in the General tab's "Notifications outside
   the app" card, so an operator can stop the summaries without stopping the mentions or the reverse.
 - **Access lost between the query and the send.** The content is built in one `REPEATABLE READ`
-  transaction right before sending, so the window is one mail handoff to SMTP; a user removed from a board
-  in that window still gets titles that were readable a moment earlier, as a push is checked "milliseconds
-  before sending" and cannot be recalled. Nothing is cached between ticks.
+  transaction, which can take a while, so **right before the handoff** a second, short transaction checks
+  it again (`confirmSummary`): the user is still active, a person and has the summary on at the address the
+  mail goes to, and every card and notification the mail names is still one they may be told about by the
+  rules of the build (a "changed" card also still by a change they may see: the board's activity setting may
+  have hidden it meanwhile). What was lost is dropped, the unread count is counted again with the permissions
+  of now (capped as in the build), and the mail goes when nothing is left. If the person changed what the
+  summary holds meanwhile (the boards they picked or the mode, the cards' scope, the sections, the range, the
+  frequency or the zone) the build is stale: the claim is given back with a wait of one run interval, so that
+  the next run builds it as they chose (`errSummaryChoicesChanged`); not at once, as someone who keeps changing
+  their settings would use up the 200 of a run and starve the others. The
+  accepted race is only the window between that check and the SMTP handoff, as a push is checked
+  "milliseconds before sending" and cannot be recalled. Nothing is cached between ticks.
 - **Chosen boards deleted, left, lost or archived:** deleted: gone by cascade; left or lost: skipped at
   read time and kept (a temporary loss keeps the selection); archived: skipped by the archived condition and
   kept, and **the picker shows a selected archived board marked "archived"** (loaded from the archived
@@ -7289,6 +7299,61 @@ commit 8, so no half-finished feature is visible to users.
 16. **The 12-hour rule.** Default: kept, with its documented cost (an hour moved across midnight right
     after a summary loses one). The alternative is dropping it and accepting a second summary within hours
     after a move of the zone to the east.
+
+### As built
+
+Built in nine commits in the order of section 13 (`claude/summary-email`); the migrations are
+`daily_summary_schedule` and `daily_summary_content`. Where the code differs from the plan:
+
+1. **Time zone validity.** `daily_summary_zone_valid` is true while no zone is stored; only a stored name
+   the database does not know makes it false (and the page warn).
+2. **The zone helper** is also checked for `NULL` in the claim (`daily_summary_time_zone IS NOT NULL AND
+   daily_summary_zone_ok(...)` inside the `CASE`), since the helper answers true for `NULL`.
+3. **"Changed" and the board's activity setting.** The query asks `activityShownSQL` once per card instead
+   of `canReadSQL` per activity row. For a member of the board the two are the same, and the card with a
+   long history stops being slow (5,000 assigned cards with 40 rows each and one card with 200,000: 1.9 s
+   became 0.3 s).
+4. **An index on `activity (card_id, created_at DESC)`** is in migration A (the access review asked for
+   it): without it that build took 0.3 s, with it 0.03 s.
+5. **Unsubscribe headers** come from one helper, `unsubscribeHeaders` (`mail_unsubscribe.go`), which the
+   digest uses too; `templates.DailySummary` returns no headers, like `NotificationDigest`.
+6. **Content tests** build the message through a test hook (`BuildSummaryMail`) and assert on it; the SMTP
+   round trip is covered by the job tests (`mailtest`).
+7. **Title length.** The API caps card titles at 512 characters, so the "5000 characters" case is a unit
+   test of `templates`; the API test uses about 500.
+8. **Size.** With every section at its cap and titles cut at 120, the HTML stays under 100 KB (where Gmail
+   clips) and HTML plus text under 160 KB; the plan's "under 100 KB" holds for the HTML, not for both parts
+   together at the worst case.
+9. **The empty selection rule** counts picked boards that pass `isMemberOfBoard`, archived ones included
+   (their cards are skipped by the archived conditions).
+10. **`updated_at`.** Confirmed by a test: a move and a member change leave `cards.updated_at` alone.
+11. **Cancelling the jobs context.** `mail.SMTP.Send` only used its context to dial, so the plan's "the
+    mail in flight is aborted" was not true; it now closes the connection when the context ends (for every
+    mail, a request that is cancelled mid-send included). The claim is then released with a context that
+    survives the shutdown.
+12. **`countMailRefusal`** takes the time of the wait (nil: an hour by the database's clock), so that the
+    summary's wait follows the clock of its claim; the digest passes nil and is unchanged.
+13. **The page.** The fields of the block stay enabled while the switch is off (the plan had them disabled),
+    so that what a person chooses before turning it on is stored by the `409` flow, as the plan intends. The
+    address note is `MailAddressNote.tsx`, shared with the copies block, whose refusal text now says that both
+    features were turned off.
+14. **Send-time check, activity visibility and limits** (the access review): the mail is checked again in a
+    short transaction right before it is handed over (cards and their changes, the unread count, and the
+    choices that decide the content; if those changed, the build is stale and its claim is given back for
+    the next run, one run interval later, so that nobody can hold up the others); "changed" asks the board's
+    activity setting for every change but comments and events addressed to the user; sections are capped
+    without an exact count ("50+", "and more"), and a build has a deadline and a statement timeout, after
+    which the recipient is skipped for the day.
+15. **The confirmation link.** The page that turns on what the link was for (`MailConfirmation.tsx`, in
+    `NotificationSettingsSection.tsx`) is not part of the copies block, which is hidden while the digests are
+    off: the answer to a link (an expired one included) shows whichever block is visible. The days of the
+    "due soon" range are saved when the field is left, and a change the server refused shows the stored values
+    again.
+16. **The clock of a run.** The job reads the database's time for every claim, not once per run, so that a slow
+    run does not shorten the 5 minute wait of a release.
+17. **Tests of the schedule** are Go tests against the real statement (`daily_summary_schedule_test.go`),
+    including every row of the table of section 12; they all agreed with what the plan measured.
+
 ## Templates
 
 Board and card templates (Lanes card "Board and card templates"; defaults taken, see QUESTIONS.md). A template is
@@ -11193,6 +11258,18 @@ out until someone needs it. Plain HTTP and HTTPS on one port, or a redirect port
 offered.
 
 ## Known limitations
+
+The summary email (see "Daily summary mail"):
+- A crash between the claim and the mail server accepting the summary loses that summary and never
+  doubles it; a timeout after the `DATA` command is treated as transient, so the retry can, rarely,
+  send a second one.
+- At least 12 hours lie between two claims of a user: moving the hour from 23:00 to 00:00 right after a
+  23:00 summary skips that day's. Changing the weekday of a weekly summary in the middle of a week can give
+  two summaries in that week (the guard is one per local day).
+- The catch-up of 6 hours ends at local midnight, so hours 22 and 23 have 2 and 1 hours and a summary
+  missed beyond the window is not replayed.
+- "Changed" misses title edits, label changes, adding a checklist item and removing a member, because the
+  activity log has no kind for them (each would need an activity row written by its handler first).
 
 Accepted for now (low impact, found in review 2026-12-15):
 - `board_access_level` is called per board in the lists (home page, search, admin panel). At
