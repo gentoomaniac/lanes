@@ -116,7 +116,7 @@ func TestSummaryJobDoesNothingWithoutMail(t *testing.T) {
 	e := newEnv(t)
 	e.register("ada")
 	bob := e.register("bob")
-	e.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', notification_mail_confirmed_email = email WHERE id = $1`, bob.id)
+	e.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', confirmed_email = email WHERE id = $1`, bob.id)
 	if err := api.NewSummaryRunner(e.pool, config.Config{}).RunAt(t.Context(), time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestSummaryJobGivesTheClaimBackWhenTheJobsStop(t *testing.T) {
 func TestSummaryIsNotMailedToAnAddressThatChangedMeanwhile(t *testing.T) {
 	t.Parallel()
 	j := newSummaryJob(t)
-	j.exec(`UPDATE users SET notification_mail_confirmed_email = 'old@example.com' WHERE id = $1`, j.bob.id)
+	j.exec(`UPDATE users SET confirmed_email = 'old@example.com' WHERE id = $1`, j.bob.id)
 	j.runAt(j.now)
 	if len(j.smtp.Messages()) != 0 || j.isClaimed() {
 		t.Fatal("a summary was sent to an address that is not confirmed")
@@ -276,7 +276,7 @@ func TestSummaryConfirmationStoresTheChoicesAndServesBothFeatures(t *testing.T) 
 	}
 
 	// The link confirms the address; the page then turns the summary on, and the copies stay off.
-	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/notification-mail/confirm", obj{"token": m.confirmationTokenIn(1)})
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/email/confirm", obj{"token": m.confirmationTokenIn(1)})
 	on := bob.expect(http.StatusOK, "PATCH", mailSettingsPath, obj{"daily_summary": true})
 	if on["daily_summary"] != true || on["mail_notifications"] != false || on["daily_summary_hour"] != float64(9) {
 		t.Fatalf("turned on: %v", on)
@@ -332,7 +332,7 @@ func TestTurningTheSummaryOnForgetsTheRefusalsAndTheWait(t *testing.T) {
 	t.Parallel()
 	m := newMailEnv(t)
 	bob := m.register("bob")
-	m.exec(`UPDATE users SET notification_mail_confirmed_email = email, notification_mail_refused_at = now(), notification_mail_refusals = 2,
+	m.exec(`UPDATE users SET confirmed_email = email, notification_mail_refused_at = now(), notification_mail_refusals = 2,
 	        daily_summary_retry_at = now() + interval '1 hour', daily_summary_last_date = '2026-12-18' WHERE id = $1`, bob.id)
 	on := bob.expect(http.StatusOK, "PATCH", mailSettingsPath, obj{"daily_summary": true, "daily_summary_time_zone": "UTC"})
 	if on["mail_refused"] != false {
@@ -349,7 +349,7 @@ func TestSummaryJobServesAtMostItsLimitPerRun(t *testing.T) {
 	j := newSummaryJob(t)
 	for i := range 4 {
 		user := j.register("extra" + strconv.Itoa(i))
-		j.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', notification_mail_confirmed_email = email WHERE id = $1`, user.id)
+		j.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', confirmed_email = email WHERE id = $1`, user.id)
 	}
 	j.runner.LimitTo(2)
 	for _, served := range []int{2, 4, 5} {
@@ -438,7 +438,7 @@ func TestSummaryJobDoesNotLetSomeoneWhoKeepsChangingSettingsHoldUpTheOthers(t *t
 	j := newSummaryJob(t)
 	cleo := j.register("cleo")
 	j.addBoardMember(cleo, "editor")
-	j.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', notification_mail_confirmed_email = email WHERE id = $1`, cleo.id)
+	j.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', confirmed_email = email WHERE id = $1`, cleo.id)
 	j.exec(`INSERT INTO card_members (card_id, user_id) SELECT id, $1 FROM cards`, cleo.id)
 
 	// Every build of anybody finds bob's settings changed, so his never goes through.

@@ -39,7 +39,7 @@ func (s summarySchedule) addUser(zone string, hour int) string {
 	address := fmt.Sprintf("user%d@example.com", summaryUserCount.Add(1))
 	var id string
 	err := s.pool.QueryRow(context.Background(),
-		`INSERT INTO users (email, name, password_hash, notification_mail_confirmed_email, daily_summary, daily_summary_time_zone, daily_summary_hour)
+		`INSERT INTO users (email, name, password_hash, confirmed_email, daily_summary, daily_summary_time_zone, daily_summary_hour)
 		 VALUES ($1, 'user', 'x', $1, true, $2, $3) RETURNING id`, address, zone, hour).Scan(&id)
 	if err != nil {
 		s.t.Fatal(err)
@@ -410,14 +410,14 @@ func TestSummaryUsersWhoAreNotDueAreNeverClaimed(t *testing.T) {
 	for _, change := range []string{
 		`daily_summary = false`,
 		`deactivated = true`,
-		`notification_mail_confirmed_email = NULL`,
-		`notification_mail_confirmed_email = 'other@example.com'`,
+		`confirmed_email = NULL`,
+		`confirmed_email = 'other@example.com'`,
 		`daily_summary_retry_at = '2027-06-01 12:00+00'`,
 		`daily_summary_time_zone = NULL`,
 	} {
 		s.exec(`UPDATE users SET `+change+` WHERE id = $1`, s.addUser("UTC", 7))
 	}
-	s.exec(`INSERT INTO users (email, name, password_hash, is_bot, bot_owner_user_id, notification_mail_confirmed_email, daily_summary, daily_summary_time_zone)
+	s.exec(`INSERT INTO users (email, name, password_hash, is_bot, bot_owner_user_id, confirmed_email, daily_summary, daily_summary_time_zone)
 	        SELECT 'bot@example.com', 'bot', 'x', true, id, 'bot@example.com', true, 'UTC' FROM users LIMIT 1`)
 	if got := s.scan(time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 6, 1, 12, 0, 0, 0, time.UTC)); len(got) != 0 {
 		t.Fatalf("claimed %d users who are not due", len(got))

@@ -34,7 +34,7 @@ func newSummaryContent(t *testing.T) *summaryContent {
 	bob := m.register("bob")
 	f.addBoardMember(bob, "editor")
 	c := &summaryContent{mailEnv: m, boardFixture: f, bob: bob, now: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)}
-	c.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', notification_mail_confirmed_email = email WHERE id = $1`, bob.id)
+	c.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', confirmed_email = email WHERE id = $1`, bob.id)
 	c.exec(`UPDATE notifications SET read_at = now()`) // what setting the board up made is not part of the tests
 	c.settle(c.now.Add(-30 * 24 * time.Hour))
 	return c
@@ -327,7 +327,7 @@ func TestSummaryOfAnInstanceAdminHoldsNoOneElsesBoards(t *testing.T) {
 	c := newSummaryContent(t)
 	c.addCard(c.todo, "Private card", at(c, -time.Hour))
 	c.exec(`UPDATE users SET daily_summary = true, daily_summary_time_zone = 'UTC', daily_summary_assigned_only = false,
-	        notification_mail_confirmed_email = email WHERE id = $1`, c.admin.id)
+	        confirmed_email = email WHERE id = $1`, c.admin.id)
 	if msg := c.buildFor(c.admin, c.now, nil); msg != nil {
 		t.Fatalf("an instance admin got the cards of a board they are not on:\n%s", msg.Text)
 	}
@@ -603,14 +603,14 @@ func TestSummaryIsNotBuiltForAUserWhoStoppedWantingIt(t *testing.T) {
 	for _, change := range []string{
 		`daily_summary = false`,
 		`deactivated = true`,
-		`notification_mail_confirmed_email = 'other@example.com'`,
+		`confirmed_email = 'other@example.com'`,
 		`daily_summary_time_zone = 'Mars/Olympus'`,
 	} {
 		c.set(change)
 		if msg := c.build(nil); msg != nil {
 			t.Errorf("%s: a summary was built", change)
 		}
-		c.set(`daily_summary = true, deactivated = false, notification_mail_confirmed_email = email, daily_summary_time_zone = 'UTC'`)
+		c.set(`daily_summary = true, deactivated = false, confirmed_email = email, daily_summary_time_zone = 'UTC'`)
 	}
 	expectIn(t, c.text(), "Card")
 }
@@ -725,7 +725,7 @@ func TestSummaryIsCheckedAgainRightBeforeItIsSent(t *testing.T) {
 		"the account is deactivated": `deactivated = true`,
 		"the summary is turned off":  `daily_summary = false`,
 		"the address is changed":     `email = 'new-address@example.com'`,
-		"the address is unconfirmed": `notification_mail_confirmed_email = NULL`,
+		"the address is unconfirmed": `confirmed_email = NULL`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

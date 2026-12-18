@@ -31,7 +31,7 @@ func newDigestFixture(t *testing.T) digestFixture {
 	// What setting the board up made is not part of the tests, and the copies were turned on long
 	// enough ago for anything the tests make to be newer.
 	m.exec(`UPDATE notifications SET mailed_at = now()`)
-	m.exec(`UPDATE users SET mail_notifications = true, notification_mail_confirmed_email = email,
+	m.exec(`UPDATE users SET mail_notifications = true, confirmed_email = email,
 	        notification_mail_since = now() - interval '2 days' WHERE id = $1`, bob.id)
 	return digestFixture{
 		mailEnv: m, boardFixture: f, bob: bob, card: card,
@@ -263,10 +263,10 @@ func TestUsersWhoCannotBeMailedDoNotUseUpTheBatch(t *testing.T) {
 	f.age(11 * time.Minute)
 	// Bob comes after every user with no digest yet, and a run takes 200 users.
 	f.exec(`UPDATE users SET notification_mail_last_at = now() - interval '1 day' WHERE id = $1`, f.bob.id)
-	f.exec(`INSERT INTO users (email, name, password_hash, mail_notifications, notification_mail_confirmed_email, notification_mail_since)
+	f.exec(`INSERT INTO users (email, name, password_hash, mail_notifications, confirmed_email, notification_mail_since)
 	        SELECT 'other' || i || '@example.com', CASE WHEN i % 2 = 0 THEN 'capped' ELSE 'waiting' END, 'x', true, 'other' || i || '@example.com', now() - interval '2 days'
 	        FROM generate_series(1, 402) i`)
-	f.exec(`UPDATE users SET email = notification_mail_confirmed_email WHERE name IN ('capped', 'waiting')`)
+	f.exec(`UPDATE users SET email = confirmed_email WHERE name IN ('capped', 'waiting')`)
 	f.exec(`INSERT INTO notifications (user_id, activity_id, created_at)
 	        SELECT id, (SELECT min(id) FROM activity), now() - interval '1 hour' FROM users WHERE name IN ('capped', 'waiting')`)
 	f.exec(`INSERT INTO notification_deliveries (user_id, channel, outcome)
@@ -287,7 +287,7 @@ func TestTurningTheDigestsOffStopsTheBatchThatIsRunning(t *testing.T) {
 	f.addBoardMember(cleo, "editor")
 	cleo.expectStatus(http.StatusNoContent, "PUT", "/api/cards/"+f.card+"/watch", nil)
 	f.exec(`UPDATE notifications SET mailed_at = now()`)
-	f.exec(`UPDATE users SET mail_notifications = true, notification_mail_confirmed_email = email,
+	f.exec(`UPDATE users SET mail_notifications = true, confirmed_email = email,
 	        notification_mail_since = now() - interval '2 days' WHERE id = $1`, cleo.id)
 	f.comment("for both")
 	f.exec(`UPDATE notifications SET created_at = now() - interval '11 minutes' WHERE mailed_at IS NULL`)
@@ -311,7 +311,7 @@ func TestDigestRevalidatesTheAccountTheSwitchesAndTheAddress(t *testing.T) {
 		"copies turned off":       `UPDATE users SET mail_notifications = false WHERE id = $1`,
 		"deactivated":             `UPDATE users SET deactivated = true WHERE id = $1`,
 		"the address changed":     `UPDATE users SET email = 'bob@elsewhere.example' WHERE id = $1`,
-		"the address unconfirmed": `UPDATE users SET notification_mail_confirmed_email = NULL WHERE id = $1`,
+		"the address unconfirmed": `UPDATE users SET confirmed_email = NULL WHERE id = $1`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -332,7 +332,7 @@ func TestDigestSendsNothingToBots(t *testing.T) {
 	f := newDigestFixture(t)
 	bot := id(f.bob.expect(http.StatusCreated, "POST", "/api/bots", obj{"name": "Triage"}))
 	f.exec(`UPDATE users SET mail_notifications = true, notification_mail_since = now() - interval '2 days',
-	        notification_mail_confirmed_email = email WHERE id = $1`, bot)
+	        confirmed_email = email WHERE id = $1`, bot)
 	f.exec(`INSERT INTO notifications (user_id, activity_id, created_at) SELECT $1, min(id), now() - interval '1 hour' FROM activity`, bot)
 	f.run()
 	if len(f.smtp.Messages()) != 0 {

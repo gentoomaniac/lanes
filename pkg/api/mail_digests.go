@@ -50,7 +50,7 @@ const (
 // and below the cap of digests of the last 24 hours. It is part of the query that picks the users,
 // so that those who cannot be mailed never use up its limit.
 var mailRecipientSQL = `mu.mail_notifications AND NOT mu.deactivated AND NOT mu.is_bot
-	  AND mu.notification_mail_confirmed_email = mu.email
+	  AND mu.confirmed_email = mu.email
 	  AND (mu.notification_mail_last_at IS NULL OR mu.notification_mail_last_at <= now() - make_interval(mins => mu.mail_digest_minutes))
 	  AND (mu.notification_mail_retry_at IS NULL OR mu.notification_mail_retry_at <= now())
 	  AND (SELECT count(*) FROM notification_deliveries d

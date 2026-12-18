@@ -35,7 +35,7 @@ var exportedUserColumns = map[string]string{
 
 	"mail_notifications": "mail_notifications", "mail_mentions": "mail_mentions", "mail_added": "mail_added",
 	"mail_due_soon": "mail_due_soon", "mail_card_updates": "mail_card_updates",
-	"mail_digest_minutes": "mail_digest_minutes", "notification_mail_confirmed_email": "notification_mail_confirmed_email",
+	"mail_digest_minutes": "mail_digest_minutes", "confirmed_email": "confirmed_email",
 
 	"daily_summary": "daily_summary", "daily_summary_hour": "daily_summary_hour",
 	"daily_summary_frequency": "daily_summary_frequency", "daily_summary_weekday": "daily_summary_weekday",
@@ -85,41 +85,41 @@ var exportedUserRefs = map[string]string{
 }
 
 var exportLeftOutUserRefs = map[string]string{
-	"activity.user_id":                        "board and team activity is content of the board",
-	"attachments.uploaded_by":                 "files are content of the board",
-	"background_photos.owner_user_id":         "files",
-	"background_photos.uploaded_by":           "files",
-	"board_stars.user_id":                     "board list state",
-	"board_visits.user_id":                    "board list state",
-	"boards.created_by":                       "the board belongs to its owner",
-	"card_links.created_by":                   "cards are content of the board",
-	"card_members.user_id":                    "cards are content of the board",
-	"cards.created_by":                        "cards are content of the board",
-	"chat_files.uploaded_by":                  "files are content of the board",
-	"chat_reads.user_id":                      "read positions",
-	"invites.created_by":                      "the invite secrets and addresses are not stored",
-	"list_automation_actions.user_id":         "automation is content of the board",
-	"list_automations.created_by":             "automation is content of the board",
-	"list_automations.updated_by":             "automation is content of the board",
-	"list_cleanups.created_by":                "automation is content of the board",
-	"list_cleanups.updated_by":                "automation is content of the board",
-	"notification_deliveries.user_id":         "delivery bookkeeping",
-	"notification_mail_confirmations.user_id": "pending confirmation secrets",
-	"oidc_group_exclusions.user_id":           "internal sync state",
-	"oidc_logins.user_id":                     "login flow secrets",
-	"password_resets.user_id":                 "reset secrets",
-	"push_endpoint_tombstones.user_id":        "push endpoints",
-	"push_subscription_aliases.user_id":       "push endpoints",
-	"reactions.user_id":                       "reactions are content of the board",
-	"server_settings.updated_by":              "instance settings",
-	"trello_connect_states.user_id":           "secrets of the Trello link",
-	"trello_connections.user_id":              "the Trello token",
-	"trello_imports.user_id":                  "import jobs",
-	"user_two_factor.user_id":                 "the sealed secret is never exported; the status follows with the status route (LT-128)",
-	"two_factor_recovery_codes.user_id":       "hashes of the recovery codes",
-	"login_challenges.user_id":                "login flow secrets",
-	"users.bot_owner_user_id":                 "bots are other accounts",
-	"watches.user_id":                         "subscriptions to objects of boards",
+	"activity.user_id":                  "board and team activity is content of the board",
+	"attachments.uploaded_by":           "files are content of the board",
+	"background_photos.owner_user_id":   "files",
+	"background_photos.uploaded_by":     "files",
+	"board_stars.user_id":               "board list state",
+	"board_visits.user_id":              "board list state",
+	"boards.created_by":                 "the board belongs to its owner",
+	"card_links.created_by":             "cards are content of the board",
+	"card_members.user_id":              "cards are content of the board",
+	"cards.created_by":                  "cards are content of the board",
+	"chat_files.uploaded_by":            "files are content of the board",
+	"chat_reads.user_id":                "read positions",
+	"invites.created_by":                "the invite secrets and addresses are not stored",
+	"list_automation_actions.user_id":   "automation is content of the board",
+	"list_automations.created_by":       "automation is content of the board",
+	"list_automations.updated_by":       "automation is content of the board",
+	"list_cleanups.created_by":          "automation is content of the board",
+	"list_cleanups.updated_by":          "automation is content of the board",
+	"notification_deliveries.user_id":   "delivery bookkeeping",
+	"email_confirmations.user_id":       "pending confirmation secrets",
+	"oidc_group_exclusions.user_id":     "internal sync state",
+	"oidc_logins.user_id":               "login flow secrets",
+	"password_resets.user_id":           "reset secrets",
+	"push_endpoint_tombstones.user_id":  "push endpoints",
+	"push_subscription_aliases.user_id": "push endpoints",
+	"reactions.user_id":                 "reactions are content of the board",
+	"server_settings.updated_by":        "instance settings",
+	"trello_connect_states.user_id":     "secrets of the Trello link",
+	"trello_connections.user_id":        "the Trello token",
+	"trello_imports.user_id":            "import jobs",
+	"user_two_factor.user_id":           "the sealed secret is never exported; the status follows with the status route (LT-128)",
+	"two_factor_recovery_codes.user_id": "hashes of the recovery codes",
+	"login_challenges.user_id":          "login flow secrets",
+	"users.bot_owner_user_id":           "bots are other accounts",
+	"watches.user_id":                   "subscriptions to objects of boards",
 }
 
 // exportTime is a time that is written in UTC, whatever the time zone of the server is.
@@ -171,7 +171,7 @@ type exportUserRow struct {
 	MailDueSoon               bool        `db:"mail_due_soon"`
 	MailCardUpdates           bool        `db:"mail_card_updates"`
 	MailDigestMinutes         int         `db:"mail_digest_minutes"`
-	NotificationMailConfirmed *string     `db:"notification_mail_confirmed_email"`
+	ConfirmedEmail            *string     `db:"confirmed_email"`
 	DailySummary              bool        `db:"daily_summary"`
 	DailySummaryHour          int         `db:"daily_summary_hour"`
 	DailySummaryFrequency     string      `db:"daily_summary_frequency"`
@@ -306,7 +306,7 @@ func (x *personalExport) account(ctx context.Context) error {
 		MailCopies: exportMailCopies{
 			Notifications: row.MailNotifications, Mentions: row.MailMentions, Added: row.MailAdded,
 			DueSoon: row.MailDueSoon, CardUpdates: row.MailCardUpdates, DigestMinutes: row.MailDigestMinutes,
-			ConfirmedEmail: row.NotificationMailConfirmed,
+			ConfirmedEmail: row.ConfirmedEmail,
 		},
 		DailySummary: exportDailySummary{
 			Enabled: row.DailySummary, Hour: row.DailySummaryHour, Frequency: row.DailySummaryFrequency,

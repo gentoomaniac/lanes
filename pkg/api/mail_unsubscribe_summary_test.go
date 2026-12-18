@@ -98,7 +98,7 @@ func TestSummaryUnsubscribeIgnoresCookiesAndRefusesForgedTokens(t *testing.T) {
 	f := newSummaryFixture(t)
 	token := f.token("summary")
 	cleo := f.register("cleo")
-	f.exec(`UPDATE users SET daily_summary = true, notification_mail_confirmed_email = email WHERE id = $1`, cleo.id)
+	f.exec(`UPDATE users SET daily_summary = true, confirmed_email = email WHERE id = $1`, cleo.id)
 
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil || len(raw) != 49 || raw[0] != 2 {
@@ -135,7 +135,7 @@ func TestSummaryUnsubscribeIgnoresCookiesAndRefusesForgedTokens(t *testing.T) {
 	}
 
 	// A token is for the address the mails went to.
-	f.exec(`UPDATE users SET daily_summary = true, notification_mail_confirmed_email = 'bob@elsewhere.example' WHERE id = $1`, f.bob.id)
+	f.exec(`UPDATE users SET daily_summary = true, confirmed_email = 'bob@elsewhere.example' WHERE id = $1`, f.bob.id)
 	if got := f.linkRequestAt(&http.Client{}, "POST", summaryUnsubscribePath, token, "").StatusCode; got != http.StatusBadRequest {
 		t.Errorf("a token of another address: %d, want 400", got)
 	}
