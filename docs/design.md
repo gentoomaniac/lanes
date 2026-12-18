@@ -2922,6 +2922,1098 @@ for 4, 6 and 7 (they decide who is signed out and who gets rights), Opus for thi
     teamless invites, and change the registration mode. Alternative: group admins are full admins
     (simpler; the provider then can make itself permanent through them).
 
+## Account security (planned)
+
+Asked by the user on 2026-12-18 (a screenshot of Trello's account settings with three blocks:
+"Sessions", "Two-step verification" and "Personal data export"; cards LT-129, LT-128 and LT-127).
+The three plans below are independent features that share one page, **Settings, Security**
+(`/settings/security`, new, in the "Personal settings" group after Profile). Whichever lands first
+creates the page; the others add their block. Build order: sessions (LT-129, the smallest; it
+makes the page and the device label), the export (LT-127), then two-step verification (LT-128,
+the one that changes the login). The "Sign out everywhere" section moves from the profile to this
+page, below the session list, where it belongs; the password, the linked accounts and the API
+tokens stay where they are.
+
+Dependencies between the plans: two-step verification builds on LT-129 (the extra `sessions`
+columns, ending other sessions, the session-bound push subscriptions). The export builds on LT-129
+too, so its first commit already has the sessions section; only two-step adds its own section to
+the export later. Two-step also uses the OIDC admin work (LT-113, commit 7: the `admin_from_groups`
+column and `requireLocalAdminTx`), which has merged to main (`0f8956b1`, checked: `requireLocalAdminTx`
+is in `admin_users.go` and `isLocalAdminOnlyChange` in `settings.go`); the group-admin refusals of the
+admin reset and of the delegation rule below are part of two-step commit 7.
+
+Checked in the code of 2026-12-18 (`pkg/api/auth.go`, `sudo.go`, `sign_out_everywhere.go`,
+`password_reset.go`, `api_tokens.go`, `oidc.go`, `push_keys.go`, `trello_account.go`). The facts
+that decide the designs:
+
+- `sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_until,
+  prev_secret_hash, prev_valid_until)`. The user agent and the address are not stored. `id` is
+  stable while the secret rotates (sudo), and rows that point at `sessions.id` cascade
+  (`session_oidc`, `oidc_logins`).
+- Sessions are made by `createSession` in three places: sign-up (`startSession`), the password
+  login (`checkPasswordLogin`) and the provider callback (`oidc.go`). A password reset makes none.
+- `authenticate` (`api.go`) runs for every request and calls `touchLastActive` per user (an
+  in-memory tracker, at most one write per 5 minutes per user and process). There is no
+  per-session write.
+- Push subscriptions already carry a device label derived from the User-Agent (`pushLabel`:
+  browser and system family, no versions, at most 80 characters).
+- The only secret that is encrypted at rest is the Trello token: AES-GCM with the key
+  `trello_token_key` in `server_settings` (`tokenCipher`, the user id as authenticated data). The
+  VAPID private key, the SMTP password and the OIDC client secret are plain text in
+  `server_settings` ("the database is trusted"). `mail_link_key` is a stored random key like the
+  Trello one.
+- Sudo mode is the password (or a fresh provider sign-in) and lives in `sessions.sudo_until`;
+  `requireSudoTx` is the check inside a write transaction. Which routes a token may call is
+  decided by route pattern (`isSessionOnly`).
+- `endAllAccess` takes everything back (sessions, push subscriptions, tokens, bot tokens, invites,
+  reset links); `endOtherSessions` (password change) deletes the other sessions and all push
+  subscriptions.
+- The audit log writes an entry in the action's transaction (`recordAudit`); refusals go through
+  `auditRefusal`. Its address column is the client address (`clientIP`).
+
+### Sessions: manage your devices (planned, LT-129)
+
+**What the user gets.** On Settings, Security, a "Sessions" block lists the account's live
+sessions, most recently used first: the device ("Firefox on Linux"), the address, when it signed
+in, when it was last used, how it signed in ("Password", "Google", "GitHub", "Single sign-on") and
+a "This device" mark on the one the page runs in. Each other row has "Sign out"; the block has
+"Sign out all other devices". "Sign out everywhere" (the breach case: it also ends tokens, bot
+tokens, invite links and reset links, and this session) stays, as the section below the list,
+with a sentence that says how it differs.
+
+**Data model** (one migration, the next free number, with a down migration like the others;
+`migrations_roundtrip_test` covers it):
+
+```
+sessions + device text NOT NULL DEFAULT ''        -- "Firefox on Linux", derived from the User-Agent at sign-in
+         + created_ip text NOT NULL DEFAULT ''    -- clientIP of the sign-in
+         + auth_method text NOT NULL DEFAULT ''   -- password | oidc | google | github (the provider ids)
+         + last_used_at timestamptz NULL          -- NULL until first touched; the list then shows created_at
+         + last_ip text NOT NULL DEFAULT ''       -- clientIP of the request that last wrote last_used_at
+```
+
+The same migration adds `push_subscriptions.session_id uuid NULL REFERENCES sessions (id) ON
+DELETE CASCADE`, set from the request's session when a subscription is made from now on (see "Push
+after a session ends"). Sessions that exist when the migration runs have empty values; they show as "Unknown device" with
+their sign-in time and can be ended like the rest.
+
+**What is stored and why** (privacy). Only what the person sees on their own page:
+- *Device*: the derived label, never the raw `User-Agent` (it is a fingerprint, and the label is
+  all the page shows). `pushLabel` becomes `deviceLabel`, one function for push subscriptions and
+  sessions with the same output and tests; an unknown agent is "Unknown browser".
+- *Addresses*: `created_ip` and `last_ip` as `clientIP` sees them, in full (IPv6 is not cut to /64:
+  the cut is for rate-limit keys; this is shown to its owner as a lead for "was that me?"). They
+  are right only while `TRUSTED_PROXIES` is right; behind a misconfigured proxy every session
+  shows the proxy's address, and the "Client address" text of configuration.md says so.
+- *Retention*: the personal data lives exactly as long as the row, which goes at sign-out, at
+  expiry (30 days; the list filters `expires_at > now()`) and with the account. Today expired rows
+  are deleted only in batches of 100 at a login, which on a quiet instance can leave them for a
+  long time, so an hourly sweep (`DELETE ... WHERE expires_at < now() - interval '1 day'`, bounded batches, `SKIP
+  LOCKED`, registered in the worker registry and the shutdown list beside the audit cleanup, or as
+  one more step of that cleanup loop) removes them too. The audit log
+  keeps its own address column under its own retention (365 days by default), unchanged.
+- *Never stored*: the raw user agent, a geolocation, a browser fingerprint.
+
+**`last_used_at` write rate.** The request path must not write per request. A second instance of
+the existing tracker (`lastActiveTracker` is keyed by a string; here by `sessions.id`, which
+`sessionAuth` returns with the user, so a rotation and the grace secret share one key) lets one
+write through per session, process and 5 minutes (`sessionTouchInterval`, a constant). The write is
+`UPDATE sessions SET last_used_at = $now, last_ip = $ip WHERE id IN (SELECT id FROM sessions WHERE
+id = $1 FOR NO KEY UPDATE SKIP LOCKED)` (no key update: the cascading `session_oidc` and
+`oidc_logins` rows reference `id` and must not be blocked): a row that a sudo rotation or a
+logout holds locked is skipped, so the touch never waits for a lock or joins a lock cycle (a
+skipped touch only delays the timestamp). It runs after authentication succeeded, for cookie
+sessions only (a token has `api_tokens.last_used_at`); a failure is logged and ignored like
+`touchLastActive`. The tracker has a hard capacity (10,000 entries): when it is full it drops the entries older
+than the interval and then, if still full, an arbitrary one (a lost entry only costs one extra
+write), so a flood of sessions cannot grow it. The cost is one single-row update per session in use
+every 5 minutes and nothing for idle ones; the page says "last used" is precise to about 5
+minutes.
+
+**Endpoints** (cookie session only: the `/api/me/sessions` prefix joins `isSessionOnly`; mutations
+need the `X-Requested-With: lanes` header like every cookie mutation, so a page on another site
+cannot send them):
+
+| Method & path | Body / notes |
+|---------------|--------------|
+| `GET /api/me/sessions` | the caller's live sessions, newest use first, `?limit=` (default 50, at most 100) and `?cursor=` (from `next_cursor`): `[{id, device, created_ip, last_ip, auth_method, created_at, last_used_at, expires_at, current}]`; `current` is the session of the request's cookie (`secretMatches`, so the grace secret counts). No sudo: the list has no secrets (a trade-off: a stolen session sees the owner's devices and addresses, which is little, and a password prompt on every visit of the page is not worth it) |
+| `DELETE /api/me/sessions/{id}` | ends one session of the caller and its push subscriptions (`session_id`); `?also_push=<subscription id>` (repeatable) also drops older subscriptions that have no session; needs sudo mode; `404` for a malformed id, an unknown id **and** another user's (the `user_id` is in the `WHERE`, so the answers are the same); `409` for the current session ("use Log out", which also clears the cookie and the push state); `204`; audit `auth.session_ended` |
+| `POST /api/me/sessions/sign-out-others` | calls `endOtherSessions` (every session but the current one and every push subscription, exactly as a password change does); needs sudo mode; `{ended: n}`; audit `auth.other_sessions_ended` |
+
+*Sudo and CSRF.* Ending sessions needs sudo for the reason "Sign out everywhere" does: a stolen
+session must not be able to lock its owner out (end the owner's sessions and keep its own) and
+so hide its traces. Listing needs no sudo. The dialog `api.ts` shows for `password_required`
+serves it; an account without a password confirms through its provider as for other sudo
+actions. A token gets 403 on all three.
+
+*Only your own.* Every statement is keyed by `user_id = me.ID` of the authenticated request,
+never by a user id in the path or body, and there is no admin route over sessions. The `id` in
+the list is `sessions.id`, which is not a credential (the secret is the hash of the cookie value
+and is never returned).
+
+*Transaction.* Like `endSession` and `signOutEverywhere`: `inTxPlanned` with the user row locked
+(`requireSudoTx` rechecks the actor and the sudo window), the session rows to delete `FOR UPDATE`
+in id order, the audit row, and the events after the commit. Lock order is the existing one,
+users then sessions; `tx_plan.go` gets no new order.
+
+*Live streams.* An ended session's open event streams must stop at once, not at the next ping
+(`stillAuthenticated` stays the backstop). Two user events next to `token.revoked`:
+`session.ended {session_id}` and `sessions.others_ended {keep_session_id}` for the bulk call.
+Changes: `authResult` gains `sessionID` (set by `sessionAuth`, empty for a token), `hub.subscribe`
+takes it (`subscriber.sessionID`, next to `tokenID`), `hub.revokeSession` and
+`hub.revokeOtherSessions` close the matching streams, and **both `listenOnce` branches** of
+`events_hub.go` (the local one and the one for events that arrive through Postgres notifications;
+`eventTokenRevoked` shows where) handle the two new types, in commit 3. `endOtherSessions` is the
+shared function, so a password change publishes `sessions.others_ended` as well. Streams opened
+with a token are not touched.
+
+*Push after a session ends.* A push subscription is a live delivery channel for notification text,
+so ending a device must end it. Subscriptions made from now on store the session that made them
+(`session_id`, cascade): ending that session deletes them in the same statement. Subscriptions that
+exist before the migration have no session. "Sign out all other devices" deletes all of them (as
+`endOtherSessions` always did; the current browser subscribes again with its next PUT), and the
+single "Sign out" dialog lists them ("Firefox on Linux, since ...") with a checkbox "Also remove
+notifications on this device" per row, which sends `also_push`. A logout of the current browser is
+unchanged (the web client leaves push itself first; the cascade is only the backstop). The PUT of
+a subscription is an upsert on `endpoint`: its `ON CONFLICT DO UPDATE` also sets `session_id` (and
+`user_id` when the browser moved to another account, as it does today), so a subscription that is
+re-registered from a new session follows the session that made it last, and a legacy row seen
+again gets a session. Tests: the move between accounts, an old row seen again, and the same
+endpoint from two sessions of one user (the last wins).
+
+*Push stops with the session, also at expiry.* The cascade runs when a row is deleted, but expired
+rows stay up to a day (the sweep). So push selection and every retry of a session-bound
+subscription require a matching **unexpired** session (`JOIN sessions ... AND expires_at >
+now()`); legacy subscriptions without a session are the explicit exception (they live until the
+owner removes them or "sign out others" drops them). Consequence, stated in the dialog text and in
+configuration.md: **push on a device now stops when its session ends or expires** (30 days, fixed),
+and starts again at the next visit, when the app subscribes again. Test: an expired, unswept
+session gets no push, also on a retry.
+
+*Live session cap.* A person has at most 100 live sessions. The cap counts **live** rows
+(`expires_at > now()`): `createSession` deletes the person's expired rows first, then, at the cap,
+the oldest live one by `last_used_at` (or `created_at`), with the cascades above, and an eviction
+publishes `session.ended` like any other end. It runs under the user row lock that the password
+login and the provider callback already hold (the callback takes it before `createSession`; the
+build checks it). **Sign-up creates its first session inside the registration transaction** (a change of
+`register`: today it commits the account and only then calls `startSession`, `auth.go`), under the
+row it just inserted, so the account never exists without its first session; that session is a
+password session of a brand-new account, so there is nothing to cap, and the guard test of the
+callers records the decision. Sessions are bounded, the list needs no unbounded scan, and a
+script that logs in in a loop only evicts its own sessions.
+
+**Audit.** `auth.session_ended` (`session_id`, `device`, `auth_method`; actor and target the
+user) and `auth.other_sessions_ended` (`sessions_ended`, `push_subscriptions_dropped`). The
+sentence in "Instance audit log" that "no action ends a single session" is replaced.
+
+**Interface** (`web/src/pages/settings/SecurityPage.tsx`; an entry in `settingsSections`; "Online
+only" like Applications). The block has a heading, one line of help ("These devices are signed in
+to your account."), a list with the device, the "This device" mark, "Signed in", "Last used"
+(relative, the full time in `title`), the address and the method, and a "Sign out" button per row
+(no confirm: signing in again undoes it). "Sign out all other devices" under the list has a
+confirm that says push notifications on the other devices stop. Sign out everywhere keeps its
+dialog and its optional "unlink providers" box.
+
+**Tests.**
+- Unit: the `deviceLabel` table (the existing push cases plus the unknown agent); the touch
+  tracker (one write per interval with an injected clock, bounded map).
+- API (`sessions_test.go`): login stores device, address and method (password, and each provider
+  through the fake IdP); the list shows only the caller's sessions and marks the current one,
+  also by the grace secret; another user's id gives the same 404 as an unknown id; ending needs
+  sudo (`password_required` without, 204 with); the current session is a 409; the ended session's
+  cookie is 401 at once and its event stream ends (also through the Postgres notification
+  branch); `sign-out-others` keeps the current session, drops the push subscriptions and closes the
+  other streams; a password change closes them too; the audit rows; a token gets 403 on all three; the header is
+  required; a touch writes once within the interval and again after; a touch of a locked row
+  does not block (a second connection holds `FOR UPDATE`); the 101st sign-in ends the oldest
+  session and its push subscriptions; the list pages by cursor; a malformed id is 404; ending a
+  session deletes its push subscriptions and `also_push` the named legacy ones only; the touch is
+  keyed by id (a rotation does not write twice); the sweep deletes expired rows and keeps live ones;
+  the migration round trip.
+- e2e: two browser contexts sign in, the first signs the second out, the second lands on the
+  login page; sign out others.
+
+**Docs.** `docs/design.md`: this section becomes the built description; the `sessions` line of
+the data model; the API table rows; "Settings pages" (the Security page); the audit kinds and the
+sentence about single sessions; "Sign out everywhere" (its section moved). `docs/configuration.md`:
+the addresses depend on `TRUSTED_PROXIES` (in "Client address") and expired sessions are swept
+hourly. `docs/development.md`: the API paragraph names `/api/me/sessions` among the session-only
+routes.
+
+**Commits** (each passes `make check` alone and reverts alone):
+1. Migration (the only one of this feature) and the stored origin: `sessionOrigin{device, ip, method}` passed to
+   `createSession` by sign-up, the password login and the provider callback; `pushLabel` becomes
+   `deviceLabel`. `register` creates the first session inside its transaction (the cookie is set
+   after the commit), which closes the sign-up race of two-step verification; a test that the
+   account and its session commit together. No route yet. The storing tests; the data model line
+   of design.md, and the changed sign-up order where design.md describes registration.
+2. `last_used_at` tracking (tracker, `SKIP LOCKED` write) and the hourly sweep; the
+   configuration.md sentences.
+3. The three endpoints, the audit kinds, the two stream events (hub, `authResult`, both
+   `listenOnce` branches), the session-bound push subscriptions (upsert and expiry rules) and the
+   session cap, OpenAPI descriptions. Docs: the API table rows, the audit kinds and the replaced
+   sentence of "Instance audit log", the `development.md` paragraph on session-only routes,
+   configuration.md (push stops with the session).
+4. The Security page with the block and the moved Sign out everywhere section,
+   `settingsSections`, the e2e step; "Settings pages" in design.md.
+
+**Open questions (default taken).**
+1. *Push subscriptions older than the migration* have no session. Default: "sign out others"
+   drops them all, and a single sign-out offers them as a checkbox list (see above). Alternative:
+   drop them all at the migration (every browser subscribes again at its next visit).
+2. *The cap of 100 live sessions per user* (default 100, oldest by last use ends first).
+3. *Full IPv6 address on the page.* Default: yes, see above.
+
+### Two-step verification (planned, LT-128)
+
+The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
+review of the build** on top of the Sonnet reviews (a critical path, authentication).
+
+**What the user gets.** Optional per account. Settings, Security, "Two-step verification": "Keep
+your account extra secure with a second login step." Turning it on: the password dialog (sudo),
+then a dialog with a QR code and the setup key and a field for the 6-digit code from the app; on
+success ten recovery codes, shown once, to copy or download. From then on a password login asks
+for the code after the password. A recovery code works in place of a code, once each. Turning it
+off and making new recovery codes ask for the password (sudo) **and a current code**.
+
+**Scope, stated plainly.**
+- It protects the **password login**. Sign-in with Google, GitHub or the OIDC provider relies on
+  the provider's own protection and never asks for a code: the person chose that provider for
+  it. An account may have both paths; the code applies to its password path only.
+- API tokens and the MCP are unaffected by the second step (a token is the credential). Minting
+  one (a person's or a bot's) needs a session that passed the second step: see "Sessions and the
+  factor" in section 6. Tokens are revoked one by one or by sign out everywhere.
+- A password reset by mail does **not** skip it: the reset only sets the password and logs nobody
+  in, so a mailbox thief who resets the password still needs the code. An admin's password reset
+  does not remove it either.
+- It can be turned on for an account without a password (SSO only). It then guards the day
+  someone puts a password on the account through the mailed reset link. The page says that it
+  only applies to password logins.
+- *Later, not in this plan:* passkeys (WebAuthn) as a second or first factor, and an instance
+  setting that requires it for admins.
+
+**Remember this device is not offered.** There is no cookie that skips the second step: it
+would need a durable trusted-device token, which is as theft-prone as the session it protects.
+Sessions last 30 days already, so in practice the code is asked once per device per month. SMS
+and mailed codes are out too.
+
+#### 1. Secret storage
+
+- **The TOTP secret** is 20 random bytes (160 bits, RFC 4226's recommendation), shown as base32
+  without padding (in groups of four for reading) and in the `otpauth://` URI.
+- **Encrypted at rest with AES-GCM, reusing the pattern of `tokenCipher`:** a 32-byte key
+  generated on first use and kept in `server_settings` under its own name `two_factor_key` (not in
+  `settingDefs`, no route returns it, `INSERT ... ON CONFLICT DO NOTHING` and read back, so two
+  servers racing end with one key), a random 12-byte nonce, the user id and the fixed label
+  `totp` as authenticated data (a ciphertext copied to another user's row does not open), and a
+  one-byte version in front so the format can change. The body of `tokenCipher` moves into
+  `keyedCipher(ctx, settingKey)` on top of a shared `storedKey(ctx, settingKey)` (read the key, or
+  create it with `ON CONFLICT DO NOTHING` and read it back; `mail_link_key` and the Trello key can
+  use it later) and `tokenCipher` calls it, a small refactor in the commit that first needs it,
+  with behaviour and the Trello tests unchanged. **The AEAD is loaded and cached before any
+  transaction opens** (the key is read once per process from the pool and the cipher is kept in
+  `Server`): `tokenCipher` reads the key through the pool, and calling it inside a login
+  transaction would hold one connection while asking for another, which a burst of verifications
+  waiting on user locks could turn into pool starvation. A test runs concurrent second-step
+  verifications against a pool of two connections. One key per purpose: a leaked Trello
+  key does not open second factors and the other way round. There is no existing key for the VAPID
+  or SMTP secrets to reuse: they are stored in plain text.
+- **What this protects, honestly** (the sentence of the Trello tokens): a dump or a backup of the
+  `user_two_factor` table alone, or an injection that reads one table. It does **not** protect
+  against someone who has the whole database (the key is in `server_settings`). A key outside the
+  database is open question 1.
+- **Why the secret cannot be hashed:** TOTP needs the secret to compute the code, so it is the
+  one secret Lanes must read back. Recovery codes are only compared, so they are hashed.
+- **Recovery codes:** ten per set, 80 random bits each as 16 base32 characters, shown as
+  `xxxx-xxxx-xxxx-xxxx`. Stored as the SHA-256 of the normalised code (80 random bits need no slow
+  hash, like API and invite tokens), single use (`used_at`). A new set deletes the old one in the
+  same transaction. The codes are in one response only, like an API token.
+- Secrets and codes are never logged, never in audit details or live events, and never in the
+  data export (it says only whether two-step is on and how many codes are left).
+
+#### 2. Data model
+
+One migration, with its down:
+
+```
+user_two_factor(user_id pk -> users cascade, secret bytea NOT NULL,       -- sealed, see above
+                last_used_step bigint NOT NULL DEFAULT 0,                 -- replay guard
+                created_at, enabled_at NULL)                              -- NULL while enrolling
+two_factor_recovery_codes(user_id -> users cascade, code_hash bytea, used_at NULL, created_at,
+                          pk (user_id, code_hash))                        -- 10 rows per set
+login_challenges(cookie_hash bytea pk, user_id -> users cascade, attempts int NOT NULL DEFAULT 0,
+                 created_at, expires_at)                                  -- the half-logged-in state
+sessions + second_factor_at timestamptz NULL     -- set when the session's login passed the code, or at enrolment
+oidc_logins + factor_checked_at timestamptz NULL -- a provider link that was authorised with a code
+-- no table for the address confirmation: the one of the mail copies is generalised, see "Squatting" in section 6
+```
+
+A `user_two_factor` row with `enabled_at IS NULL` is an enrolment in progress: it does nothing to
+the login, a new setup replaces it, and the hourly sweep deletes it after an hour. Two-step is
+**on** only when `enabled_at` is set. Every "turn off" deletes the rows of the user.
+
+#### 3. The login flow (the half-authenticated state)
+
+Today `POST /api/auth/login` checks the password and creates the session in one transaction
+(`checkPasswordLogin`). New: after a **matching** password for an account with two-step on, no
+session is created. A challenge is:
+
+1. A random 32-byte value (`newToken`), stored as its SHA-256 in `login_challenges` with the
+   user and `expires_at = now() + 5 minutes`. It goes to the browser in the cookie `lanes_2fa`:
+   `HttpOnly`, `SameSite=Strict`, `Secure` as the session cookie, `Path=/api/auth/two-factor`,
+   `Max-Age` 300, and **it is never in the response body**. This is the pattern of `lanes_oidc`
+   (hash in a table, cookie in the browser, single use). A signed token (an HMAC with a stored key, as the mail links use
+   `mail_link_key`) was rejected: it cannot be revoked or made single use without a table anyway,
+   and a row can be counted, limited and deleted (password change, reset, deactivation, admin
+   reset).
+2. It is **bound to the user** (the row) **and to the client** (only the browser that got the
+   cookie can present it; the address is not bound, mobile networks change it). It authenticates
+   nothing else: no route but `/api/auth/two-factor` reads it, it has its own cookie name and
+   table, and `sessionAuth` never looks at it. It is not a session.
+3. The answer is `202 {"two_factor_required": true}`, not a user, so a client that treats a 2xx as
+   "logged in" notices (the web client and the e2e `Client` are updated). This reveals that the
+   account has two-step only to someone who had the right password. A made-up email or a wrong
+   password gets the unchanged `401`, timing and limits, so there is no new enumeration.
+4. **Starting a challenge is limited on its own, and the limit is not refunded** (the right
+   password refunds the password attempt, so nothing else would count it): at most 10 challenge
+   starts per account and 30 per address in 15 minutes (`twoFactorStarts`, keyed like the
+   password limiters), counted after the password matched, refused with `429` and `Retry-After`.
+   A user has at most 5 live challenges. At 5 the oldest is deleted to make room **only if it is at
+   least 60 seconds old or has had a wrong code**; otherwise the new start is refused ("try again
+   shortly", `429`), so someone who knows the password cannot keep evicting the owner's pending
+   attempt. Expired rows are deleted by the same bounded batch that deletes expired sessions and by
+   the hourly sweep.
+5. A right password refunds its login attempt as today (`passwordMatched`), which is why the
+   second step has budgets of its own (section 4). No `auth.login` row is written here (no login
+   happened); the rows of the second step tell the story.
+
+`POST /api/auth/two-factor {code}` (an open route like login; the cookie `lanes_2fa` and the CSRF
+header are required; no cookie is `401 "sign in again"`):
+
+1. **Only the address limit runs before any work** (section 4). The rest follows
+   `resetPassword`, which has the same problem (the user is known only from a stored row):
+   hash the cookie value; read the challenge **without a lock** (`user_id`, not expired) to learn
+   whose it is; reserve the per-user attempt (section 4); then plan the transaction
+   (`inTxPlanned`, `Users{id}`) and re-read the challenge under the lock. If the row is not the
+   same any more (gone, or another user) the plan is stale and the request is a `401 "sign in
+   again"`.
+2. One transaction, lock order **users, challenge, `user_two_factor`, then the session insert**:
+   the user row `FOR NO KEY UPDATE` (as login does), `NOT deactivated` (else the same `403` as
+   login), the challenge `FOR UPDATE` by the cookie's hash with `expires_at > now()`, the
+   `user_two_factor` row `FOR UPDATE` with `enabled_at` set (and **`checkPasswordLogin` reads
+   `user_two_factor` under the user lock it already holds**, so the decision "challenge or
+   session" cannot race a turn-off or a turn-on). If one is missing the answer is `401
+   "sign in again"` and the challenge is deleted. That includes an admin having turned two-step off
+   meanwhile: it fails closed, and the person signs in again and passes without a code.
+3. The code is checked (section 5). **Wrong code:** `attempts` is raised and committed although the
+   request fails (the handler returns the error after the commit, as `login` does with its
+   outcome struct); at 5 the challenge is deleted. `401 "wrong code"` and an `auditRefusal`
+   row `auth.two_factor_failed` (`reason: wrong_code`). **No request that was refused by a limit
+   or that has no challenge writes an audit row**, since those need no live challenge and anyone
+   could repeat them: a throttled request is summarised like the throttled logins (one row per
+   limit key and window, `reason: throttled`; the dedupe is a new small `refusalDedupe`, a map from
+   key to window start in the manner of the throttle logger, which answers "first in this window?"), a
+   missing or expired challenge only moves the metric `lanes_two_factor_refusals_total{reason}`
+   and the log line of the throttle logger, and the rows of this family share a global budget of
+   20 per minute (`auditRefusalBudget`; beyond it the rows are dropped and one summary row per
+   minute says how many). The wrong-code rows are bounded by the live challenges, which the
+   start limits bound.
+4. **Right code:** the challenge is deleted, `last_used_step` is set (or the recovery code marked
+   used), `createSession` makes the session (device, address, method `password`), `auth.login` is
+   recorded with `method: password` and `second_factor: totp|recovery`, the cookie `lanes_2fa` is
+   cleared and the answer is the user, as login's. The session gets `second_factor_at = now()`.
+   A recovery code adds `recovery_codes_left` and sends the mail of section 7.
+5. `lanes_logins_total{method="password",outcome}` counts a login when it ends: `success` after the
+   code, `failure` for a wrong code; a challenge nobody finishes counts nothing.
+
+*Must-change-password and deactivation.* Accounts that must change their password pass the second
+step and get the existing restricted session. A deactivated account gets its `403` before any
+challenge (after a right password, as today).
+
+*Races.* A challenge used twice at once: the second request waits on the row lock, finds it gone
+and gets 401 (one challenge never makes two sessions). A password change, a mail reset, an admin
+reset, deactivation, reactivation, `endAllAccess` and turning two-step off delete the user's
+challenges in their own transaction under the user lock they already hold; a code for a deleted
+challenge is a 401. `tx_plan.go` gets the order users, challenge, `user_two_factor`, with a plan
+test like the others.
+
+#### 4. Attempt limits (in memory like the other limiters; a restart resets them)
+
+A 6-digit code has three valid values at a time, so guessing is bounded in four places, each
+refused with `429` and `Retry-After`. Only the address limit can run before any work (the user is
+known only after the challenge is read, see section 3); the others run as soon as that allows:
+- **Per challenge: 5 wrong codes**, then the challenge dies and the password is needed again.
+- **Per user: 10 wrong codes in 15 minutes** (`twoFactorByAccount`, keyed by user id; only real
+  accounts have one, so no key cap, as for `passwordChecks`). TOTP and recovery codes count
+  together; the attempt is **reserved after the unlocked challenge read and before the check, and
+  refunded on success**, like the login attempts, so parallel guesses cannot slip under it. This
+  is what stops someone who knows the password from cycling "password, 5 guesses, password, 5
+  guesses": the password step refunds a right password, so the password budget never sees those
+  tries.
+- **Per user and day: 50 wrong codes** (`twoFactorDaily`, a 24 hour window, same keying and
+  reservation). At the cap every code of the account, recovery codes included, is refused with
+  `429` until the window frees or an admin resets the second step (which clears the counter).
+  Why: the 15-minute budget alone allows 960 guesses a day, and at 3 valid values of a million
+  that is **about 8.3% in 30 days** for someone who holds the password and keeps trying; with 50 a
+  day it is 1,500 guesses, **about 0.45% in 30 days**, and every one of them is a failed login that
+  the owner is told about (section 7). The price is the stated trade-off: the password holder can
+  also keep the owner out for a day at a time.
+- **Per client address: 30 wrong codes in 15 minutes** (the login's keying: IPv6 by /64, and a full
+  limiter lets a new address through untracked while the account limit still holds).
+- Trade-off, stated like the login's: someone with the password can lock the second step out for
+  a window, or a day, by failing on purpose. The way back is waiting, or an admin. The password
+  limiters are unchanged; challenge starts have the non-refunded limits of section 3.
+
+#### 5. Verifying a code
+
+- **Normalisation:** spaces and hyphens removed, letters upper-cased (the codes are base32),
+  at most 32 characters (else `400`). Six digits is
+  a TOTP code, anything else is tried as a recovery code. Both use the same budget.
+- **TOTP (RFC 6238 on RFC 4226):** HMAC-SHA1 (authenticator apps ignore other algorithms), 30
+  second step, 6 digits. Accepted: the current step and one on either side (±1). A new package
+  `pkg/totp` (about 80 lines on `crypto/hmac`, `crypto/sha1` and `encoding/base32`, no
+  dependency) with `Code`, `Verify` and the `otpauth://` builder, tested with the RFC 6238
+  appendix B vectors (SHA-1, cut to 6 digits). The clock is `Options.Now`, as for other
+  time-dependent code.
+- **Constant time:** the three candidate codes are always all computed and compared with
+  `subtle.ConstantTimeCompare`; the matching step is chosen without a data-dependent branch or
+  early return, and a wrong code does the same work. Recovery codes are found by the hash (a
+  database equality on a hash of a random value reveals nothing, like a session token); then
+  `UPDATE ... SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL` under
+  the user lock decides, so one code cannot be used twice.
+- **Replay prevention:** `last_used_step` holds the step of the last accepted code. A code is
+  accepted only for a **greater** step, checked and updated under the `user_two_factor` row lock in
+  the transaction that creates the session, so two requests with one code cannot both pass and
+  a code seen over a shoulder cannot be used again within its window. The answer to a replay is
+  `401 "that code was already used"`. The confirming code of the enrolment, and a TOTP code used to turn off,
+  to link a provider, to make new recovery codes or for the admin routes of section 6, set
+  `last_used_step` too, so no code is
+  spent twice across actions.
+
+#### 6. Interactions
+
+- **Sudo mode does not ask for a code.** The session already passed the second step at login and
+  sudo means "the person is at the keyboard", answered by the password (or a fresh provider
+  sign-in); a code on every sensitive action would be a nuisance, not protection. The exceptions
+  are the actions that weaken or bypass the second step: turning it off, new recovery codes and
+  **adding a login method** (linking a provider, below) need sudo **and a current code** (a stolen
+  session plus a phished password must not be able to switch the protection off or plant a way
+  around it). Turning it on needs sudo and the first valid code. This is stricter than
+  the card's default ("needs sudo"); open question 3.
+- **Password change** (`PATCH /api/me`, current password given): unchanged, no code. It ends the
+  other sessions as today and now also the user's pending challenges.
+- **Password reset by mail:** unchanged and it does **not** turn two-step off. It deletes the
+  pending challenges; the person logs in with the new password and the code. Someone who lost
+  their device uses a recovery code, or an admin.
+- **Sessions and the factor.** Existing sessions have not passed a second step, so "this session
+  did" cannot be assumed. Enabling two-step therefore (a) ends every other session of the user and
+  drops their push subscriptions (`endOtherSessions`, the same as "sign out others"), (b) replaces
+  the secret of the current session (new cookie) **as a hard credential change**: unlike sudo's
+  rotation, `prev_secret_hash` is cleared in the same statement, so there is **no grace** and a
+  copy of the pre-enrolment cookie stops working at once, and the session's open event streams
+  are closed by an event `session.credential_replaced {session_id}` (a third event type, handled in
+  both `listenOnce` branches like the two others; the browser reconnects with
+  the new cookie), and (c) stamps it `second_factor_at`. Test: a copy of the cookie from before
+  enrolment is 401 on the next request, including a push `PUT`, and its event stream ends. A login that passes the code stamps its session; a provider login does not.
+  While two-step is on, three actions need a session with `second_factor_at`: **creating an API or
+  MCP token** (`POST /api/me/tokens`, `POST /api/bots/{id}/tokens`), **linking a provider** and
+  **turning two-step off or making new codes** (`requireFactorSessionTx`, beside `requireSudoTx`,
+  `403 two_factor_required`). The stated exception: a **session made by a provider login** is
+  trusted as the provider's decision and counts as satisfying the rule (it is the same exception
+  as for the login itself), so an SSO-only person is not locked out of tokens; the rule is "a
+  password session that has not passed the second step cannot do these three things". After
+  enrolment that only leaves sessions of tests that insert rows directly (sign-up makes its first
+  session inside the registration transaction, so no delayed sign-up can create one after another
+  browser enrolled); the check is a backstop for a code path that
+  one day creates a password session without the step (the `createSession` guard test names the
+  callers).
+- **Linking a provider** (a password account adding Google, GitHub or SSO) is adding a way in that
+  skips the second step, so with two-step on it needs **a current code as well as sudo**:
+  `POST /api/me/identities/{provider}/link` takes `{code}` (a TOTP or a recovery code, same
+  budgets), verifies it in the transaction that starts the link, and stores `factor_checked_at` in
+  the `oidc_logins` row, which already binds the operation to the session id, the provider and the
+  browser cookie and expires in 10 minutes. The callback (`oidc_linking.go`, the link purpose)
+  refuses to add the identity unless the session is the bound live one **and, when two-step is on
+  at callback time, the row has `factor_checked_at`**; with two-step on and no `factor_checked_at`
+  it fails closed (`unavailable`). A link started before the person turned two-step on is
+  therefore refused at the callback too. The existing flow after
+  `link_required` (log in with the password, then link in the profile) now includes the code at
+  the link button. Login through an already linked provider stays the provider's decision. The
+  pre-hijacking guard is unchanged (a reset unlinks external logins).
+  **The verified-email auto-link is the same hole by another door.** `userOfIdentity`
+  (`oidc_linking.go`) attaches a new provider identity to an account **without a password** when
+  the provider's verified email matches. With two-step on that path would add a login method
+  without any code. So **while two-step is on the auto-link is refused**: the login answers
+  `link_required` as it does for an account with a password (with its own message for a
+  passwordless account: "Sign in with your current login method, then link this provider in your
+  profile with a code"), and the identity can be added only through the coded link flow above. (Accounts without two-step behave as today; identities that
+  are already linked log in as before.)
+- **Squatting.** Someone who registers a victim's address with a password and turns two-step on
+  would keep that factor when the real owner resets the password by mail (an ordinary reset keeps
+  the factor, by design). To close it: **turning two-step on needs a confirmed address when mail is
+  set up.** There is already one address confirmation, the one of the mail copies
+  (`users.notification_mail_confirmed_email`, `notification_mail_confirmations`,
+  `POST /api/me/notification-mail/confirm`, `notification_mail.go`, migration 00059). Two
+  confirmations of one address would disagree, so it is **generalised, not copied**: the column
+  becomes `users.confirmed_email` ("confirmed" is `confirmed_email = email`, as `mail_confirmed`
+  is today), the table `email_confirmations` (one row per user, hash, address, expiry), the route
+  `POST /api/me/email/confirm {token}`, with **one mail**, **one cap** (3 confirmation mails per
+  user and day) and one `POST /api/me/email/confirmation {for}` that sends it. The token confirms an
+  address and nothing else and is the same for all uses. **`for` is the landing page and the switch
+  the page turns on afterwards**, defined once for all three uses: `mail-copies` (also when `for`
+  is absent, so every link already mailed keeps working: the preferences page, then the copies
+  switch), `summary` (the preferences page, then `daily_summary`, as "Daily summary mail"
+  describes) and `two-factor` (the Security page, which turns **no** switch on). The send route
+  takes the purpose in its body and builds the link `<public_url>/settings/preferences?confirm-mail=
+  <token>&for=...` (for `two-factor`, `/settings/security?confirm-mail=<token>&for=two-factor`);
+  **a link sent for two-step always carries `for=two-factor`, so confirming for two-step never turns
+  mail copies on**, and a forged `for` can at worst make the page turn on another of the person's
+  own switches, as the summary plan already says. **The mail** is one shared layout with a purpose
+  line chosen by `for` (copies: "a copy of your Lanes notifications"; summary: "a summary of your
+  Lanes cards"; two-step: "to turn on two-step verification for your Lanes account"), the same
+  subject pattern, button, 24 hours and outro; "Daily summary mail" says the same and its text is
+  updated in this plan's commit. **A used password-reset
+  link also sets `confirmed_email`** (it proves the mailbox). The decision is made **once for
+  both** features, with the mail copies' open question 3: an address an OIDC login verified is
+  **not** treated as confirmed (default), so the mail copies and two-step setup read the same state
+  and a provider login does not confirm it. Admin-created and existing accounts start unconfirmed.
+  `setup` answers `409 email_unconfirmed` with the button "Send confirmation mail" in the page; a
+  squatter who does not own the mailbox cannot confirm it, so cannot enrol. **Without mail
+  configured** nobody can be asked, so two-step is allowed and the corner stays; the plan and the
+  docs say so (an admin turns it off, audited). The commit that does the generalisation updates the
+  "Web Push and mail copies" text ("Verified addresses", the API table row, the commit list) and
+  the mail copies' tests in the same change.
+- **Every way to another local-admin identity needs a fresh factor.** The reset above is only as
+  safe as the ways to become a local admin. A stolen factor-verified admin session plus the
+  password could otherwise get a second local-admin identity and let it reset the first account's
+  factor (an indirect self-reset). Making someone admin is only one such way. When the acting
+  admin **has two-step on**, each route that can give the actor another local-admin identity needs
+  sudo **and** a session with `second_factor_at` **and a current code** in the body (`code`, the
+  same budgets; the TOTP step is spent), through one helper `requireFreshFactorTx`, defined as **`requireFactorSessionTx` (the same
+  session rule and the same provider-login exception, section 6 above) plus a current code**, so
+  an SSO-only admin whose session came from the provider keeps every admin route (they need only
+  the code), called after
+  `requireLocalAdminTx` and `requireSudoTx` in the same transaction and path:
+  - granting or converting `is_admin` (`PATCH /api/admin/users/{id}`);
+  - setting the password of a target that is a local admin (`checkUserPatch`, `newHash`), which
+    would otherwise give the attacker that account's login;
+  - reactivating an admin (`deactivated: false` on an account that is an admin), and setting its
+    password, which the same route allows;
+  - changing the sign-in settings of `PATCH /api/admin/settings` that
+    `isLocalAdminOnlyChange` names in `settings.go`: the OIDC fields
+    (issuer, client id and secret, name, scopes, `oidc_rp_logout`, `oidc_groups_claim`,
+    `oidc_groups_grant_admin`), the Google and GitHub client fields and the mail settings
+    (`public_url` too, it makes the redirect address), because a provider the attacker controls
+    would sign in as a passwordless local admin through the verified-email link; and the group
+    mappings `PUT /api/admin/oidc/group-mappings`.
+  Only a **local** admin may do any of these (`requireLocalAdminTx`; group-given admins are
+  refused). `claude/sso-groups-admin` is merged, so the helper and its calls land in commit 7. The first account's
+  sign-up and an admin **without** two-step are unaffected. **What is not claimed:** this stops a
+  stolen factor-verified session from creating another admin identity; it does not protect an
+  account whose admin never turned two-step on, and an admin acting alone with their own code can
+  do all of the above. Tests, one per route: actor A with two-step, from a session without the
+  factor, without a code and with a wrong code is refused, and with both is allowed; for
+  `is_admin`, a local admin's password, an admin's reactivation, an OIDC settings change, a Google
+  settings change, a mail settings change and the mapping `PUT`; plus the indirect self-reset (A's
+  stolen session cannot make B who then resets A's factor); a group-given admin is refused on all
+  of them.
+- `POST /api/admin/users/{id}/reset-link` was considered and **needs no fresh factor**: it mails
+  the target's own address, which gives the admin nothing, and changing where mail goes is already
+  covered (the mail settings are on the list above).
+- **Admin password reset and temporary passwords** (`PATCH /api/admin/users/{id}` `password`): do
+  not touch two-step; it is another factor.
+- **Admin reset of two-step** for a locked-out user, `DELETE /api/admin/users/{id}/two-factor`:
+  needs sudo and a **local** instance admin, meaning the request passes rule (a) of "Single logout
+  and group claims" *and* the actor has `NOT admin_from_groups` (a group-given admin is bound to
+  SSO sessions and can vanish at the provider's move; the break-glass must not rest on it). The
+  column and `requireLocalAdminTx` are on main (LT-113, commit 7); this route calls it, and the
+  group-admin refusal and its test are part of commit 7 of this feature.
+  `404` for an unknown user or a bot, `409` when it is not on or the target is the admin
+  themselves (they use the normal turn-off, which needs a code, or another admin), `204`. In one
+  transaction under the target's user lock: delete the rows and the challenges and write the audit
+  entry `user.two_factor_reset` (actor the admin, target the user). The user gets the mail "An
+  administrator turned off two-step verification" (best effort). It does not end their sessions or
+  tokens (nothing is known to be stolen; the breach buttons exist for that). The Users tab shows
+  `two_factor_enabled` per user (`GET /api/admin/users` gains the field) and a "Turn off two-step"
+  button with a confirm. The admin routes are session only already. The reset clears the
+  user's in-memory second-step counters (section 4).
+- **When the only admin is locked out** (no other local admin, no recovery code): a SQL statement
+  in `docs/operations.md`, `DELETE FROM user_two_factor WHERE user_id = (SELECT id FROM users
+  WHERE email = '...')`. A leftover recovery-code row is harmless (a new setup replaces the set).
+- **Deactivation and reactivation:** deactivation deletes the challenges (and the sessions, as
+  today); the factor stays, so a reactivated person still has it.
+- **Sign out everywhere** and the new "sign out others": the challenges are deleted (`endAllAccess`
+  gains one `DELETE`). Sign out everywhere does **not** turn two-step off or regenerate the
+  codes; the dialog text tells the person to make new recovery codes after a breach.
+- **API tokens and MCP:** unaffected and unable to touch the factor: every route of the feature is
+  session only (`/api/me/two-factor` joins `isSessionOnly`, the status too). The open route
+  `POST /api/auth/two-factor` **rejects any `Authorization` header explicitly** with `401` (the
+  existing authentication would accept a valid bearer token on an open route, so this is its own
+  check, before the challenge cookie is looked at): a valid read or write token, a malformed
+  header and a header together with a challenge cookie are all refused. A bot is refused (`409`)
+  at setup.
+- **The e2e login helper** (`web/e2e/lib.mjs`: `submitLoginForm` and `Client.request`, which keeps
+  only `lanes_session`): `Client` also keeps `lanes_2fa` and gets `login(email, password,
+  {secret})`, which answers a `202` by computing the code with a 20-line `web/e2e/totp.mjs`
+  (`node:crypto`, same algorithm, RFC vectors in its check) and posting it. `submitLoginForm` takes
+  an optional `secret` and fills the second page. Existing seeds and flows have no two-step and
+  are untouched.
+- **Go test helpers:** `env.enableTwoFactor(t, userID)` writes the sealed row and returns the
+  secret and the codes (so the login commit is testable before any route can turn it on) and
+  `totpAt(secret, time)`.
+
+#### 7. Enrolment, turning off, recovery codes
+
+| Method & path | Body / notes |
+|---------------|--------------|
+| `POST /api/auth/two-factor` | open route: `{code}` with the `lanes_2fa` cookie → the user, sets the session cookie; `401` (sign in again, wrong code, code used), `429`; section 3 |
+| `GET /api/me/two-factor` | `{enabled, enabled_at, recovery_codes_left, has_password}`; session only; no sudo |
+| `POST /api/me/email/confirmation` | session only; mails the one-time confirmation link of the address (the mail copies' mail, now shared; 3 per user and day); `409` while mail is off; `POST /api/me/email/confirm {token}` (renamed from `/api/me/notification-mail/confirm`) sets `users.confirmed_email` |
+| `POST /api/me/two-factor/setup` | needs sudo mode; makes (or replaces) the pending secret → `{secret, otpauth_uri}`; `409` while on, `409 email_unconfirmed` while mail is on and the address is not confirmed; `no-store` |
+| `POST /api/me/two-factor/enable` | `{code}`; needs sudo; the first valid code of the pending secret turns it on, ends the user's other sessions, rotates and stamps the current one (new cookie) → `{recovery_codes: [10 codes]}`, shown once; counts on the account budget |
+| `POST /api/me/two-factor/disable` | `{code}` (a TOTP or a recovery code); needs sudo and a session with `second_factor_at`; deletes the challenges **first** and then the factor rows (the lock order of section 3), `204` |
+| `POST /api/me/two-factor/recovery-codes` | `{code}`; needs sudo and a session with `second_factor_at`; replaces the set → `{recovery_codes: [10 codes]}` |
+| `POST /api/me/identities/{provider}/link` | gains `{code}` while two-step is on (section 6); an absent or wrong code is `403 two_factor_required` / `401 wrong code` |
+| `DELETE /api/admin/users/{id}/two-factor` | the admin reset above; instance admins only, sudo |
+
+The sudo check comes first inside the transaction (`requireSudoTx`) and the code check after it,
+under the user lock, so a window that ends or a deactivation racing the request wins. Wrong codes
+count on the account budget of section 4. `otpauth_uri` is
+`otpauth://totp/<issuer>:<email>?secret=...&issuer=<issuer>&algorithm=SHA1&digits=6&period=30`,
+the issuer being "Lanes" plus the host of `public_url` in brackets when it is set, so two
+instances are told apart in the app; both parts percent-encoded.
+
+*Audit.* `auth.two_factor_enabled`, `auth.two_factor_disabled`, `auth.two_factor_codes_regenerated`,
+`auth.two_factor_failed` (wrong codes and summarised throttles, section 3; never the code),
+`user.two_factor_reset` (admin), and `auth.login` with `second_factor`.
+None holds a secret, a code or a hash.
+
+**Recovery code use: counts and warnings.** `recovery_codes_left` is in the status and in the
+answer of a login that used a code. The app shows a banner after such a login and on the Security
+page while 3 or fewer are left ("You used a recovery code. 2 are left. Make new ones."); at 0 a
+stronger one ("You have no recovery codes left. If you lose your authenticator you cannot sign in
+without an admin."). **"Your password was used but the second step failed."** The first wrong code of a challenge
+(and no more than once per `signOutMails`-style budget, 3 per user and hour) mails the owner:
+the time, the device label and the address of the attempt, and "if this was not you, your password
+is known: change it and sign out everywhere". It is the early warning for someone who holds the
+password, and it also fires when the daily cap of section 4 is reached. Mails, best effort and only
+while mail is on: "A recovery code was used on
+your account" (device and time; says to sign out everywhere if it was not them), and "Two-step
+verification was turned on / off" and "New recovery codes were made" for those actions: one new
+template with variants in `mails.go` and `make mail-preview`, limited like `signOutMails` (3 per
+user and hour; the action is never limited).
+
+#### 8. QR code and the interface
+
+- **Rendered locally, in the browser,** from the `otpauth_uri` of the setup call: no image
+  endpoint, no external service, no secret in a URL or in a server-side image cache. The Go
+  standard library has no QR encoder and the server needs none. The web app has few dependencies
+  (React, router, dnd, `marked`, `dompurify`), so one small vetted library is added:
+  `qrcode-generator` (npm, MIT, no dependencies, by Kazuhiko Arase; 2.0.4, last published
+  2025-08, checked with `npm view` on 2026-12-18), pinned exactly, in the lockfile and loaded with
+  a dynamic `import()` only when the setup dialog opens (not in the main bundle or the offline
+  shell). The commit records the bundle size. **Our own code draws the `<svg>`** from the library's `getModuleCount()` and `isDark(row, col)`
+  (React elements, one `path` of squares), so the library's HTML string is never used and nothing
+  goes through `innerHTML`; a unit test renders a known URI and compares the matrix with the
+  library's. Fallback if review
+  rejects it: `uqr` (MIT, no dependencies, 0.1.3; second because it is pre-1.0).
+- **The dialog.** Step 1: the QR code, "Can't scan? Enter this key" with the grouped secret and a
+  copy button, and a field with `autocomplete="one-time-code" inputmode="numeric"`. Step 2: the
+  ten codes in a monospace grid with "Copy" and "Download .txt" (a `Blob`
+  `lanes-recovery-codes.txt` with the account email and the date) and a checkbox "I have saved
+  these codes" that enables Close; Escape does not close step 2. Secret and codes live in
+  component state only, never in the URL, `localStorage` or the saved offline data, and are
+  cleared on close. The responses are `no-store`.
+- **The login page.** After a `202` the form is replaced by "Enter the code from your
+  authenticator app": the one-time-code field (autofocus), "Use a recovery code" (a text field),
+  "Sign in" and "Back" (the next password login makes a new challenge). A `401 sign in again`
+  returns to the password form with the message. `?next` and the OIDC `link` flow work as before.
+- **The Security block:** the status line, "Turn on" (setup dialog) or "Turn off" and "Make new
+  recovery codes", the codes-left line with its warning; each action asks for the password through
+  the shared dialog, then for a code in a small prompt.
+
+#### 9. Security analysis (for the reviews)
+
+- *Brute force:* section 4: 3 in 100,000 per 15-minute window, about 8.3% in 30 days with that
+  limit alone, about 0.45% with the daily cap and the owner's mail warning; a lockout by someone
+  holding the password is the accepted trade-off.
+- *Bypass paths checked:* the challenge is not a session; a replayed challenge fails (deleted
+  under the lock); a token never reaches the password step; OIDC callbacks create sessions
+  without the factor **by design** (stated on the page and in the docs); sign-up makes its one session in
+  the registration transaction, before anyone else can enrol or reset, so it can never be an
+  unstamped password session created after an enrolment (the delayed-registration race, closed;
+  if that could not be done, issuing would have to be serialised under the user lock with the
+  factor state rechecked, and the test below would stay); a password reset creates no session; the admin's password
+  reset creates none; a sudo re-authentication by provider opens a window in an already complete
+  session. `createSession` has three callers today and **four** once the second step makes
+  sessions; a guard test names all four (sign-up, password login, provider callback, second step)
+  with the decision for each (the cap, the stamp) and fails when a fifth appears. Adding a login method needs the factor on every path: the coded link
+  flow, and the verified-email auto-link, which answers `link_required` while two-step is on.
+  Minting tokens needs a factor-stamped session, section 6.
+- *Downgrade:* turning off needs sudo and a code, and so does every route that gives an admin
+  another local-admin identity (the list in section 6), so a stolen factor-verified admin session
+  cannot create an identity that resets the factor; an admin without two-step is not protected by
+  this; the admin reset needs a local admin and sudo, is
+  audited and mailed; there is no recovery by mail alone.
+- *Secrets:* sealed at rest, never returned after setup, never in logs or audit, `no-store`
+  responses. A whole-database compromise is out of scope, stated.
+- *Timing:* constant-time compare and equal work for wrong codes; a missing challenge and a wrong
+  code are both `401` with different messages, after the same limiter work.
+- *Enumeration:* nothing new beyond "the account has two-step", visible only after a right
+  password.
+- *Clock:* the server's clock decides; NTP is assumed.
+
+#### 10. Tests
+
+- `pkg/totp`: the RFC 6238 vectors, step edges (±1 accepted, ±2 refused), base32 round trip, the
+  URI (an email with `+`, a host with a port).
+- Sealing: round trip; another user's id fails to open; a flipped byte fails; two servers racing
+  the key (like the Trello test); the key differs from the Trello key.
+- Login (`two_factor_login_test.go`): the per-address limit runs before any database work, and the
+  per-user reservation happens after the unlocked read (a challenge replaced between the read and
+  the lock is a 401); no second step without the factor; with it a right password
+  gives `202`, the cookie and **no session** (`GET /api/me` is 401); a wrong password and an
+  unknown email are unchanged; a right code makes a session and the audit `second_factor`; a wrong
+  code counts and the fifth kills the challenge; the user budget holds across challenges and the
+  address budget across users; two parallel requests with one code make one session; a code is
+  refused twice (replay), and the step before a newer accepted one too; an expired challenge; a
+  challenge presented by another browser (wrong cookie); deactivation, password change, mail
+  reset and sign out everywhere each kill a pending challenge; two-step turned off between
+  password and code makes the person start again; a recovery code is single use, normalised (case,
+  hyphens, spaces) and counted; must-change-password and deactivated accounts; an OIDC login of the
+  same account never asks; a valid read token, a valid write token and a malformed `Authorization` header are each 401 on
+  the route, also with a challenge cookie; the metric outcomes; challenge starts are limited per
+  account and address and not refunded by the right password; a start that would evict a
+  challenge younger than 60 seconds without a wrong code is refused; throttled and no-challenge
+  floods write no per-request audit rows (a flood of 1,000 requests writes at most the summary
+  rows and the budget holds); the daily cap refuses codes, recovery codes included, and an admin
+  reset clears it; the first wrong code mails the owner once within the mail budget; concurrent
+  verifications on a pool of two connections finish (the cipher is not loaded inside the
+  transaction).
+- Delayed registration (regression): a registration whose response is held after its commit while
+  another browser logs in to the new account and enrols two-step, and likewise while the account's
+  password is reset by mail, ends with **no** password session that survives the enrolment or the
+  reset without the factor stamp or beyond the cleanup (the registration's first session already
+  existed in its transaction, so enrolment's `endOtherSessions` ends it, and a reset deletes it).
+- Sessions and the factor: enabling ends the other sessions and drops their push subscriptions,
+  rotates the current cookie and stamps it; a pre-enrolment session cannot mint a token, link a
+  provider or turn two-step off (`403 two_factor_required`), the current one can; a provider-login
+  session can mint tokens (the stated exception); a login that passes the code stamps its session.
+- Provider link: while two-step is on a provider login whose verified email matches a
+  passwordless account is `link_required` and adds no identity (and still auto-links when two-step
+  is off); with two-step on the link start without a code is refused, a wrong code counts on
+  the budget, a right one lets the callback add the identity; a link started before enrolment is
+  refused at the callback; a callback with another session, provider or an expired row is refused;
+  the code spends its step (`last_used_step`).
+- Email confirmation (one for both features): `setup` is `409 email_unconfirmed` with mail on and
+  an unconfirmed address, allowed after the link, allowed while mail is off; the mail copies' switch
+  and two-step read the same state; a used reset link confirms; an OIDC login with a verified
+  email does not; the token is single use and expires; the old links and `&for=summary` still
+  work; the 3-a-day cap is shared; the existing mail copies tests pass on the renamed column.
+- Management (`two_factor_test.go`): a TOTP used by disable or new codes cannot be used again in its
+  window; sudo required on each route; wrong code on disable and
+  regenerate; setup replaces a pending secret and is a `409` while on; enable returns ten codes
+  once and they match the stored hashes; a bot; session only (token 403); the audit rows hold no
+  secret (a scan of their details for the secret and the codes); the mails and their limit.
+- Admin: a local admin resets; a group-given admin gets 403, a non-admin 403, themselves 409; the
+  mail, the audit row, no sessions ended; the field in the user list.
+- Guard tests: the `createSession` callers; the lock plan; the export of LT-127 reports the factor
+  without the secret.
+- Web unit: the code normaliser, the recovery file text, the QR svg allow-list. e2e: setup (the
+  secret read from the page, the code computed in the runner), log out, log in with the code, with
+  a recovery code (the banner), turn off.
+
+#### 11. Docs
+
+- `docs/design.md`: this section becomes the built description; the data model lines; the API
+  table rows; "Settings pages"; the audit kinds; "Abuse limits" (the three budgets); "Login with
+  OIDC" (a line: the second step is for password logins only); "Email" (the new mail); "Single
+  logout and group claims" (the admin reset's local-admin rule next to rule b).
+- `docs/configuration.md`: a "Two-step verification" paragraph: per user and optional; the key
+  `two_factor_key` is generated on first use and kept in `server_settings` (a database backup keeps
+  it; losing it makes every second factor unreadable and an admin must reset them); the limits
+  (5 wrong codes per challenge, 10 per account and 30 per address in 15 minutes), next to the
+  login throttling sentence.
+- `docs/development.md`: the routes are session only; `enableTwoFactor`, `totpAt` and
+  `web/e2e/totp.mjs` in the test notes.
+- `docs/operations.md`: the break-glass SQL, and that the key lives in the database (backups).
+- Each commit carries the docs of what it changes (see the list below); the "(planned)" marker
+  leaves the heading in the last commit.
+
+#### 12. Commits (each passes `make check` alone; the order keeps the login safe: the step is
+enforced before anything can turn it on)
+
+1. `pkg/totp` with its vectors. Docs: development.md (the package, the test vectors).
+2. The sealing key: `storedKey`, `keyedCipher` (cached outside transactions), `tokenCipher` on top
+   of it, `two_factor_key`, the sealing helpers and their tests (no route). Docs: configuration.md
+   (the key), design.md (section "Account import from Trello" mentions `tokenCipher`).
+3. Migration (the first of this feature: the three tables, `sessions.second_factor_at`,
+   `oidc_logins.factor_checked_at`), challenges, the hourly sweep of expired challenges, the second step of the login with its limits and refusal audit budget, the
+   deletion hooks (`endAllAccess`, password change, reset, deactivation), the audit kinds, the
+   test helpers, the `createSession` guard test, OpenAPI. It only enforces; nothing can turn
+   two-step on yet but the test helper or SQL. Docs: design.md (data model, "Abuse limits",
+   audit kinds), configuration.md (limits).
+4. Web: the login code step and the e2e `Client`, `submitLoginForm` and `totp.mjs`, so that the
+   client understands the `202` **before** anything can enrol. Docs: development.md (the e2e
+   helper).
+5a. The pure rename of the mail copies' confirmation: migration `ALTER TABLE ... RENAME`,
+   `RENAME COLUMN` (`notification_mail_confirmed_email` to `confirmed_email`) and the names of the
+   constraints and indexes, the code, the tests and the docs, **no behaviour change**; the route
+   becomes `POST /api/me/email/confirm` and the old `/api/me/notification-mail/confirm` stays as
+   an alias for one release (tabs that are open, links in flight). If "Daily summary mail" is built
+   first, this commit renames its uses too. Docs: design.md ("Web Push and mail copies": "Verified
+   addresses", the API table row, the commit list; "Daily summary mail"; "Email"), configuration.md.
+5b. The shared send route `POST /api/me/email/confirmation {for}` with the purpose line of the
+   mail, the confirmation by a used reset link, and the Security page's "Send confirmation mail"
+   button. If the summary email is built first, 5b also brings its built text, mail and tests to the
+   shared layout with the purpose line; if it is built after, its own commit 7 follows "Daily summary
+   mail" as already updated by this plan. Tests: the three `for` values, an
+   absent `for`, two-step never turning copies on. Docs: design.md (the same places).
+6. Setup (and the hourly sweep of pending enrolments older than an hour), enable (ending other
+   sessions, replacing the secret with no grace, closing the streams and stamping the current
+   one), disable, recovery codes and status, `requireFactorSessionTx` on token creation, the link
+   authorisation (`factor_checked_at`), the mails (including "password used but second step
+   failed"), the audit rows, the session-only prefix. Docs: design.md (API table, section 6 as
+   built), configuration.md.
+7. The admin reset, the `two_factor_enabled` field, `requireFreshFactorTx` on the routes of
+   section 6 (admin rights, the password of a local admin, reactivating an admin, the sign-in
+   settings, the group mappings), the group-admin refusals and their tests, `docs/operations.md`.
+   Docs: design.md, operations.md.
+8. Web: the Security block, the setup dialog with the QR code (the dependency, its bundle size),
+   the recovery-code banner, the admin button, the e2e step. Docs: design.md ("Settings pages").
+
+**Open questions (default taken).**
+1. *A key outside the database.* Default: the key in `server_settings` like every other server
+   secret. Alternative: an environment variable `TWO_FACTOR_KEY` that wins when set, so a database
+   dump alone reveals no second factor; it adds a key-loss story per deployment.
+2. *Squatting.* Default: turning two-step on needs the confirmed address that the mail copies
+   use too (one confirmation, an OIDC-verified address does not count) while mail is set up, and
+   an ordinary reset keeps the factor; without mail it is allowed and an admin is the way out.
+   Alternative: a reset removes the factor, which would let a mailbox thief skip it; rejected.
+3. *A code to turn off, to regenerate and to link a provider* (the card says sudo only).
+   Default: sudo **and** a code, on a session that passed the second step.
+4. *Recovery codes:* 80 bits, ten per set, SHA-256 (default) versus shorter codes with a slow hash.
+5. *`202` for "code needed"* (default) versus `200` with a flag.
+6. *Mail notices* (turned on or off, codes used or made): default on while mail is configured.
+7. *A break-glass CLI command* instead of SQL for a locked-out only admin. Default: the SQL.
+8. *`qrcode-generator`* (default) versus `uqr`.
+9. *The daily cap of 50 wrong codes* (default; 0.45% in 30 days for a password holder who keeps
+   trying) versus 100.
+10. *Enabling ends every other session* (default: yes, with their push subscriptions).
+
+### Personal data export (planned, LT-127)
+
+**What the user gets.** Settings, Security, "Personal data export": "Download a .json file
+containing your personal information." A button asks for the password (sudo) and downloads
+`lanes-export-<date>.json`: what Lanes stores **about the person**. It is not a board export
+(boards, cards, descriptions and files stay out; a board export is a separate, later feature) and
+never contains another person's private data.
+
+**The request.** `POST /api/me/export`: a POST so that no link, prefetch or image tag can start it,
+with the CSRF header required; session only (a leaked token must not read the whole profile; the
+exact pattern joins `isSessionOnly`); sudo mode (`password_required`). It answers `200` with
+`Content-Type: application/json`, `Content-Disposition: attachment; filename="lanes-export-<date>.json"`
+and `Cache-Control: no-store`. The page sends it with `fetch`, takes the body as a `Blob` and saves
+it through an object URL (at most tens of MB, see the limits; no server-side file and no link that
+could be shared).
+
+**Rate limit and gate.** A `userGate` like the Trello previews and imports: one export per user at
+a time (`429`), at most **3 starts per user and hour** (`429`; a start the server refused with a
+4xx before streaming is given back, as there), and **2 at a time on the whole server** with 4
+waiting up to 10 seconds, then `503 busy, try again`. Sudo and the gate are checked before the
+first query. The numbers are in `limits` (`ExportPerHour`, `ExportSlots`, `ExportQueue`,
+`ExportWait`, `ExportRowCap`, `ExportMaxBytes`, `ExportTimeout`, `ExportWriteTimeout`), kept in
+memory like the others.
+
+**A slow reader cannot hold a slot.** The request context stops the database calls but not a
+`Write` that is blocked on a client that reads slowly (the connection's stall guard allows steady
+progress for ever). So the whole response has an **absolute write deadline**
+(`ExportWriteTimeout`, 2 minutes from the start, set with `http.ResponseController.SetWriteDeadline`
+when the stream starts and never extended), with the reasoning and the way of
+`pkg/api/anonymous_board_gate.go`: when it passes, the write fails, the handler stops, the gate
+slot and the snapshot transaction are released, and the connection ends, so the client sees a
+broken file and not a complete-looking one. The 60 second query budget (`ExportTimeout`) lives
+inside it. Tests run a client that reads one byte a second over HTTP/1.1 and over HTTP/2 and check
+that the slot is free after the deadline.
+
+**Audit.** Bytes that were sent cannot be taken back, so the start is recorded first.
+`account.export_started` (actor and target the user) is written in its own transaction **before
+any byte**, and **if that write fails the export is refused** (fail closed). When the stream ends
+one more row follows: `account.exported` (`bytes`, `rows` per section, the names of `truncated`
+sections), `account.export_failed` (`reason`: `query`, `write_deadline`, `bytes_cap`) or
+`account.export_cancelled` (the client went away). The end row is written with a context that does
+not follow the request's cancellation and has its own 5 second limit (the way `auditRefusal`
+works); if it fails it is only logged, the start row stands. `bytes` and the row counts mean
+"written by the server", not "received". A refused export (gate or limit) records
+`account.export_refused` (`reason`: `limit`, `busy`) through `auditRefusal` under the dedupe of the
+other refusals (one row per user and window); the plain sudo-needed answer records nothing, as
+with other sudo actions, since the dialog retries it.
+
+**Streaming and size.** The body is written section by section with a `json.Encoder` per element
+into a `bufio.Writer` on the response; only one page of rows is in memory. The queries run in
+**one `REPEATABLE READ READ ONLY` transaction** (a consistent snapshot that holds no lock against
+writers), after the gate, read in keyset pages of 1,000 rows. Caps: 100,000 rows each for comments,
+chat messages and notifications (newest first), 5,000 audit rows, and `ExportMaxBytes` = 64 MiB for
+the file. The two kinds of cap differ on purpose. **A row cap truncates its section**: the section
+is closed properly, marked `"truncated": true` (also in `meta.truncated`), the later sections still
+write and the file completes with `"complete": true`. **The 64 MiB byte cap is a hard failure**:
+the loop counts bytes after each element, and the element that would take the total past it is not
+written: the export stops there, writes no `meta`, records `account.export_failed` (`reason: bytes_cap`) and ends the connection, so a file
+over the cap never looks complete (the row caps keep a normal account far below it). Sections of
+ids and settings are small. The last element of the file is `meta`, which ends with `"complete":
+true`: a file that stops earlier (the write deadline, the byte cap, a broken connection) does not
+parse or lacks the flag, and the page checks it.
+
+**The shape.** JSON with `format` and `version` first so a reader can branch before anything else;
+`snake_case` keys, RFC 3339 times, the ids of the API, `null` present for known empty fields.
+**Versioning rule:** adding a field or a section keeps `version` 1; renaming, removing or changing
+the meaning of a field raises it, and the docs list each version. Sections of features that do not
+exist yet (two-step) appear when they do; the sessions section is there from the first commit,
+because LT-129 comes first.
+
+```json
+{
+  "format": "lanes-personal-export",
+  "version": 1,
+  "exported_at": "2026-12-18T10:00:00Z",
+  "instance": "https://lanes.example.com",
+  "account": {
+    "id": "...", "email": "me@example.com", "name": "...", "created_at": "...",
+    "last_login_at": "...", "last_active_at": "...", "is_instance_admin": false,
+    "has_password": true, "avatar_color": "#...", "has_avatar": true, "storage_limit_mb": null
+  },
+  "settings": { "theme": "dark", "color_theme": "", "use_board_themes": true, "show_board_backgrounds": true,
+                "show_link_previews": true, "push_show_text": true, "notifications": { ... }, "mail_copies": { ... } },
+  "linked_logins": [ {"provider": "google", "email": "...", "created_at": "...", "last_login_at": "..."} ],
+  "push_devices": [ {"label": "Firefox on Linux", "created_at": "...", "last_success_at": "..."} ],
+  "teams": [ {"team_id": "...", "name": "...", "role": "admin", "from_sso_groups": false} ],
+  "board_memberships": [ {"board_id": "...", "title": "...", "role": "editor", "via": "direct|team|owner"} ],
+  "owned_boards": [ {"board_id": "...", "title": "...", "created_at": "...", "visibility": "members"} ],
+  "comments": [ {"id": "...", "board_id": "...", "card_id": "...", "body": "...", "created_at": "...", "edited_at": null} ],
+  "chat_messages": [ {"id": "...", "board_id": "...", "channel_id": "...", "thread_of": null, "body": "...", "created_at": "...", "edited_at": null, "deleted": false} ],
+  "notifications": [ {"id": 1, "kind": "card.comment_added", "board_id": "...", "card_id": "...", "created_at": "...", "read_at": null} ],
+  "audit": [ {"at": "...", "kind": "auth.login", "role": "actor|target", "address": "203.0.113.4", "details": { ... }} ],
+  "api_tokens": [ {"name": "ci", "scope": "write", "created_at": "...", "expires_at": null, "last_used_at": "...", "revoked_at": null} ],
+  "sessions": [ {"device": "...", "created_ip": "...", "last_ip": "...", "auth_method": "password", "created_at": "...", "last_used_at": "..."} ],
+  "two_factor": { "enabled": true, "enabled_at": "...", "recovery_codes_left": 8 },
+  "meta": { "rows": { "comments": 120 }, "truncated": [], "notes": [ "..." ], "complete": true }
+}
+```
+
+*What each section is built from and what it leaves out:*
+- **account, settings:** the user's own columns and per-user settings tables, listed in one Go
+  struct (`exportAccount`, `exportSettings`; the notification and mail-copy settings keep the shape
+  of their columns). A **guard test** reads the schema (`information_schema`) and fails when a column
+  of `users`, or a table keyed by a user id, is neither exported nor on an explicit "left out on
+  purpose" list (the password hash, mail link and unsubscribe keys, internal counters). A new personal
+  column cannot be forgotten, the same idea as the settings definitions test.
+- **push_devices:** label and times only; **never** the endpoint, the `p256dh` and `auth` keys (they
+  let someone push to the device) or the failure counter.
+- **teams:** the person's own role per team and whether SSO groups gave it. **No member list**: other
+  members' names and emails are theirs.
+- **board_memberships:** boards the person is a member of (directly, through a team, or as owner),
+  with the title and the person's own role. The titles are what their board list shows today; a
+  board they lost access to is absent because the membership is. **No member lists and no other
+  people's roles or emails.**
+- **owned_boards:** the personal boards the person owns: id, title, creation time, visibility. Their
+  personal inbox is not a board here (open question 1). Team-owned boards appear under
+  `board_memberships`.
+- **comments, chat_messages:** what the person **wrote**, as stored (Markdown), with the ids of the
+  place (board, card, channel). The card title is not copied (it is somebody's content, perhaps of
+  a board the person left). A deleted chat message is `deleted: true` without a body, as the API
+  treats it. Attachments, reactions and card descriptions are not included.
+- **notifications:** the person's own rows: kind, ids and times. **Not** the `activity.data` text,
+  which holds other people's words and card titles.
+- **audit:** the `audit_log` rows **about the account**, through an **export-specific allow-list**
+  (`exportAuditKinds`, a map from audit kind to the `details` keys to keep and the rule for each),
+  not the stored rows. The stored `details` of a row the person acted in can hold other people's
+  data (`user.created` has the new user's email and name, `board.member_added` and the like have
+  the other member's user id and role, `board.transferred` has the other owner), so:
+  - a kind that is not in the map is **omitted**, and a `details` key that is not listed for its
+    kind is **dropped** (a new kind or field is private until someone decides otherwise);
+  - per kind the entry says what stays: the person's own logins, sudo, password changes, token
+    names, their own sign-outs, their linked providers and the like keep their own fields; the
+    changes they made to boards and teams keep the object (board or team id and the title they
+    already see) and the role, but any user id, name or email that is **not the caller's** is
+    replaced by `"other_user": true` or dropped; `user.created`, `user.updated` and the other
+    admin actions on other accounts keep only the kind, the time and the target type;
+  - a `target_id` of type user that is not the caller is dropped;
+  - rows where the person is the *target* (an admin's change to the account, a failed login, a
+    reset) are included only for the kinds in the map, with the acting admin's id and name
+    replaced by `actor_kind`, and without the `address`;
+  - the `address` is kept only on rows where the person is the actor (it is theirs).
+  A guard test lists every audit kind constant and fails when one is in neither `exportAuditKinds`
+  nor the explicit "omitted" list. Newest first, at most 5,000. The export's own rows are written
+  around the stream and are not in it.
+- **api_tokens:** name, scope and dates; **never** the secret, the hash or the prefix. Bots the
+  person owns are other accounts and are not listed.
+- **linked_logins:** provider, the email the provider gave, dates; not the subject.
+- **sessions:** from the first commit (LT-129 comes first): the sessions as the person sees them
+  (device, addresses, method, times; no secrets, no ids). **two_factor:** added by the commits of
+  LT-128: whether two-step is on and how many recovery codes are left, never the secret or the
+  codes.
+- **No private data of others.** Every row is selected by the person's own id (`user_id`, `actor_id`
+  or `target_id` equals the caller), never by a board or a team, so no join can pull another
+  member's row in. A test seeds a second user with data on the same board and team and asserts that
+  none of their email, name, id, comments or addresses appears anywhere in the file (a string scan).
+
+**Interface.** A "Personal data export" block: the sentence, "Download my data", the password
+dialog on `password_required`, a spinner and a result line ("Downloaded 1.2 MB", "Some sections
+were cut, see the file", and the 429 and 503 messages). Before it saves, the page parses the body
+and checks `meta.complete`; a file that is cut or incomplete is **not saved** and the line says
+"The download was cut off, try again". Online only.
+
+**Tests.**
+- Shape: a golden file `testdata/personal_export.json` for a fully populated user (ids and times
+  normalised) that pins `format`, `version` and the keys; the guard test above.
+- Privacy: the second-user scan; another user's comments on the same card are absent; an
+  admin-caused audit row has no admin id and no address. Audit rows: an **admin who created the
+  second user and added them to a team and a board** exports a file with none of the new user's
+  email, name or id (`user.created`, `board.member_added`, `team.member_added` as actor rows);
+  actor-side member changes keep the role but not the other id; a nested `board.transferred`
+  (`from`, `to`) drops the other owner; an unknown kind and an unknown `details` key are omitted
+  (a test registers a fake kind); the guard test over the audit kind constants; the token's secret and hash, the push keys
+  and the password hash (a scan for the stored hash) are absent.
+- Rights: sudo required, token 403, no cookie 401, the header required, the response is an
+  `attachment`; a board the person lost is not listed.
+- Limits: the 4th export in an hour is 429, two at once for one user is 429, the server-wide slots
+  and the 503, a row cap sets `truncated` and the file still parses and is `complete`, the byte cap fails the
+  export (`export_failed`, `bytes_cap`, no `complete`), the timeout, a
+  cancelled request stops the queries; slow readers over HTTP/1.1 and HTTP/2 lose the slot at the
+  write deadline; the start row is written before the first byte and a failing audit write
+  refuses the export; the end rows (`exported`, `export_failed`, `export_cancelled`) exist and the
+  counts match the file; `meta.complete` is the last key and the page refuses a cut file.
+- e2e: a second user and a board, export, parse the downloaded file.
+
+**Docs.** `docs/design.md`: this section becomes the built description; the API table row;
+"Settings pages"; the audit kinds (`account.export_started`, `account.exported`, `account.export_failed`,
+`account.export_cancelled`, `account.export_refused`); "Abuse limits".
+`docs/configuration.md`: a "Personal data export" paragraph (what is in it, the limits and the write
+deadline, that the file is not encrypted and should be kept like a password). `docs/development.md`: the API paragraph
+(session only, sudo), the guard test and how to add a field.
+
+**Commits** (each passes `make check` alone and reverts alone):
+1. The export builder (`personal_export.go`) with the sessions section, the audit allow-list, the
+   route with sudo, gate, write deadline, start and end audit rows and OpenAPI, the golden file,
+   the guard and privacy tests, and the three docs.
+2. The Security page block (the page exists: LT-129 comes first), the download in `api.ts`, the e2e
+   step. Docs: design.md ("Settings pages", the Security block).
+Only the two-step section of the file comes with the two-step commits (it adds its field to the
+struct, the golden file and the privacy test).
+
+**Open questions (default taken).**
+1. *The personal inbox* (the person's private cards) is personal data but card content. Default:
+   left out, and `meta.notes` says so; a later board export covers it. Alternative: the titles of
+   the open inbox cards.
+2. *Details of audit rows where an admin acted on the account* are included as stored (`is_admin`,
+   `deactivated`, `storage_limit_mb` old and new). Default: included.
+3. *A mail "Your data was exported"* (best effort like the sign-out mail). Default: no, the audit
+   row only; a thief needs the password for the export. Say if wanted.
+4. *`POST` and a blob* (default) versus a one-time link for a streamed download (it needs a token
+   table). The 64 MiB cap makes the blob fine.
+5. *Reactions and the cards the person created* are out (the card belongs to the board). Default:
+   out; the board export would carry them.
+
 ## Metrics, audit log and board activity
 
 Asked by the user on 2026-12-15.
@@ -5607,7 +6699,9 @@ read-only fields and describe the same address. `PATCH` rules, written like `val
   nothing; here the hour, frequency, zone, boards and sections the person just chose would be lost, and
   storing them with the switch off is harmless). The link,
   `/settings/preferences?confirm-mail=<token>&for=summary`, carries the purpose in the **query string**
-  instead of a column: the confirmation row and its table stay as they are, the token's meaning is unchanged
+  instead of a column: the confirmation row and its table stay as they are (the account security plan renames them
+  `email_confirmations` and defines `for` for all uses: `mail-copies`, also when absent, `summary` and
+  `two-factor`, which turns no switch on), the token's meaning is unchanged
   (it confirms an address and nothing else), and `for` only tells the page which switch to turn on after the
   confirmation, which the page does with a plain `PATCH {daily_summary: true}` of the person's own session.
   A forged `for` can at worst make the page turn on the other of the user's own switches. Same budgets as
@@ -5618,7 +6712,8 @@ read-only fields and describe the same address. `PATCH` rules, written like `val
   day still counts, so toggling the switch cannot make a second one).
 - **The confirmation mail says what it is for.** `templates.NotificationMailConfirmation`
   (`pkg/mail/templates/mails.go`) talks about "a copy of your Lanes notifications" and mail copies. It gets
-  a purpose parameter choosing between two sets of strings: the summary's has the subject "Confirm your
+  a purpose parameter (the `for` of the link) choosing a purpose line in one shared layout (copies, summary,
+  and two-step verification in the account security plan): the summary's has the subject "Confirm your
   address for your Lanes summary", the intro "You asked for a summary of your Lanes cards by mail. Use this
   button within 24 hours to confirm that this address is yours", and the small print "You got this mail
   because someone turned on the summary email for the Lanes account with this address". The link, the
@@ -6095,7 +7190,8 @@ pinned by a parity test instead.
    mail-preview`; checks the query plan of "changed" on a large fixture. No job yet. Tests: content and
    escaping with `mailtest`. Docs: `development.md`.
 7. **Turning it on, the job and the admin switch:** the confirmation flow (the `409` that stores the other
-   fields, the link with `for=summary`, the purpose-specific mail text, and the existing confirm component
+   fields, the link with `for=summary`, the purpose-specific mail text (the shared layout with a purpose line, as
+   "Account security" defines it), and the existing confirm component
    of the page reading `for`, so the page change ships with the commit that starts sending that link),
    `dailySummarizer.run`, the worker, the delivery log, the metrics, the failure handling through the shared
    refusal function **extended here to switch off both `mail_notifications` and `daily_summary` on the
