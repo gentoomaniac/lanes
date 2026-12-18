@@ -563,7 +563,8 @@ it: **push on a device stops when its session ends or expires** (30 days, fixed)
 at the next visit, when the app subscribes again. Subscriptions from before this existed have no
 session; "sign out all other devices" removes them too.
 
-**Personal data export.** `POST /api/me/export` gives a person what Lanes stores
+**Personal data export.** Settings, Security has a "Personal data export" block with
+"Download my data" (`POST /api/me/export`), which gives a person what Lanes stores
 about them: one JSON file (`lanes-export-<date>.json`, format `lanes-personal-export`, version 1).
 It holds the account and settings, linked logins (provider and email, no subject), push devices
 (label and times, never the endpoint or keys), the person's teams and board memberships with their
@@ -577,7 +578,8 @@ and one at a time, the server runs 2 at once and lets 4 more wait 10 seconds, th
 seconds and the whole download 2 minutes (a client that stops reading loses its place then). A
 section stops at 100,000 rows (5,000 for the audit log) and says so (`<section>_truncated`,
 `meta.truncated`); a file over 64 MiB fails instead of being cut. The last member of a good file is
-`meta` with `"complete": true`; a download without it was cut and must be discarded. Every export is in the audit log (`account.export_started`, `account.exported` and the
+`meta` with `"complete": true`; a download without it was cut and must be discarded (the page
+checks it and does not save such a file). Every export is in the audit log (`account.export_started`, `account.exported` and the
 others), also the refused ones. The limits are constants, no settings; the state is in memory. The
 file is not encrypted and holds personal data and the text of the person's comments: keep it like a
 password.

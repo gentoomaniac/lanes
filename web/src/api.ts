@@ -30,15 +30,15 @@ export function setPasswordPrompt(prompt: (() => Promise<void>) | null) {
  * (see "Confirming the password" in docs/design.md). That is handled here for every request:
  * ask once, then retry.
  */
-async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: Method, path: string, body?: unknown, asText = false): Promise<T> {
   try {
-    return await send<T>(method, path, body);
+    return await send<T>(method, path, body, asText);
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== "password_required" || !askForPassword) throw error;
     await askForPassword().catch(() => {
       throw error;
     });
-    return send<T>(method, path, body);
+    return send<T>(method, path, body, asText);
   }
 }
 
@@ -73,7 +73,7 @@ async function recheckLogin<T>(result: HttpResult<T>, canTakeFreshAnswer: boolea
   return result;
 }
 
-async function send<T>(method: Method, path: string, body?: unknown): Promise<T> {
+async function send<T>(method: Method, path: string, body?: unknown, asText = false): Promise<T> {
   // The UI is read-only offline; this catches a write that raced the switch.
   if (method !== "GET" && isOffline()) throw new ApiError(0, OFFLINE_MESSAGE);
   // Nothing authenticated goes out between a logout that did not reach the server and its end.
@@ -91,6 +91,7 @@ async function send<T>(method: Method, path: string, body?: unknown): Promise<T>
       },
       body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
     }),
+    asText,
   );
   const isRead = method === "GET";
   return settle(await recheckLogin(result, isRead && path === "/me"), () => reportNetworkFailure({ isRead }));
@@ -115,6 +116,8 @@ export const api = {
   upload,
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
+  /** A POST whose answer is a file: its text as the server wrote it, not parsed and printed again. */
+  postForText: (path: string) => request<string>("POST", path, undefined, true),
   put: <T = void>(path: string, body?: unknown) => request<T>("PUT", path, body),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
   delete: <T = void>(path: string) => request<T>("DELETE", path),
