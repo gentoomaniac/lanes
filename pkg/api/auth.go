@@ -96,6 +96,7 @@ func (s *Server) registerAuthRoutes() {
 	s.routeOpen("GET /api/auth/registration", s.getRegistration)
 	s.routeOpen("POST /api/auth/register", s.register)
 	s.routeOpen("POST /api/auth/login", s.login)
+	s.registerTwoFactorLoginRoutes()
 	s.routeOpen("POST /api/auth/logout", s.logout)
 	s.routeAuthed("GET /api/me", s.getMe)
 	s.routeAuthed("PATCH /api/me", s.patchMe)
@@ -307,8 +308,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *user) error {
 			Details: map[string]any{"reason": outcome.failure},
 		})
 	}
+	if outcome.startRefusal != nil {
+		s.metrics.twoFactorRefused("throttled")
+		s.auditTwoFactorThrottled(r.Context(), *outcome.startRefusal, outcome.user.ID)
+	}
 	if err != nil {
 		return err
+	}
+	if outcome.challengeToken != "" {
+		// No login happened yet, so nothing is counted or audited as one; the second step does.
+		s.setTwoFactorCookie(w, outcome.challengeToken)
+		writeJSON(w, http.StatusAccepted, twoFactorRequired{TwoFactorRequired: true})
+		return nil
 	}
 	s.metrics.loginRan("password", "success")
 	s.setSessionCookie(w, outcome.session.token, outcome.session.expires)
@@ -327,6 +338,12 @@ type loginOutcome struct {
 	// failure is why the login was refused, for the audit log; failedUserID is whose account it
 	// was, empty for an unknown email.
 	failure, failedUserID string
+	// challengeToken is the secret of the second step that an account with two-step on gets
+	// instead of a session; startsReserved says its starts were counted already, and startRefusal
+	// which limit of the starts refused it.
+	challengeToken string
+	startsReserved bool
+	startRefusal   *limitRefusal
 }
 
 // checkPasswordLogin finds the user by their email, checks the password and the account state
@@ -362,6 +379,14 @@ func (s *Server) checkPasswordLogin(ctx context.Context, tx pgx.Tx, body loginRe
 	if isDeactivated {
 		outcome.failure, outcome.failedUserID = "deactivated", u.ID
 		return newError(http.StatusForbidden, "this account is deactivated")
+	}
+	// Read under the user lock: a turn-off or a turn-on cannot race the decision.
+	isTwoFactorOn, err := twoFactorIsOn(ctx, tx, u.ID)
+	if err != nil {
+		return err
+	}
+	if isTwoFactorOn {
+		return s.startLoginChallenge(ctx, tx, u.ID, origin.ip, outcome)
 	}
 	outcome.session, err = createSession(ctx, tx, u.ID, origin)
 	if err != nil {
@@ -566,6 +591,8 @@ type sessionOrigin struct {
 	ip string
 	// method is authMethodPassword or the id of the provider.
 	method string
+	// passedSecondFactor is set by the second login step: the session is stamped with second_factor_at.
+	passedSecondFactor bool
 }
 
 // sessionOriginOf describes the request that starts a session.
@@ -607,8 +634,9 @@ func createSession(ctx context.Context, db queryExecer, userID string, origin se
 		return newSession{}, err
 	}
 	if _, err := db.Exec(ctx,
-		`INSERT INTO sessions (token_hash, user_id, expires_at, device, created_ip, auth_method) VALUES ($1, $2, $3, $4, $5, $6)`,
-		hashToken(token), userID, expires, origin.device, origin.ip, origin.method); err != nil {
+		`INSERT INTO sessions (token_hash, user_id, expires_at, device, created_ip, auth_method, second_factor_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN now() END)`,
+		hashToken(token), userID, expires, origin.device, origin.ip, origin.method, origin.passedSecondFactor); err != nil {
 		return newSession{}, err
 	}
 	_, err = db.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, userID)

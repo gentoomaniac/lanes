@@ -368,10 +368,10 @@ type endedAccess struct {
 }
 
 // endAllAccess takes back every way into an account except its password: the sessions, the API
-// tokens, the tokens of the person's bots, the invite links they made and the reset links
-// issued before (a redemption rechecks its token under the user lock, so it fails once this
-// commits), and with unlinkIdentities the linked logins. The caller holds the user's lock and
-// records the audit entry, which differs by what else it did.
+// tokens, the tokens of the person's bots, the invite links they made, the reset links and the
+// pending second login steps issued before (a redemption rechecks its token under the user lock,
+// so it fails once this commits), and with unlinkIdentities the linked logins. The caller holds the
+// user's lock and records the audit entry, which differs by what else it did.
 func endAllAccess(ctx context.Context, tx pgx.Tx, userID string, unlinkIdentities bool) (endedAccess, error) {
 	var ended endedAccess
 	if unlinkIdentities {
@@ -403,6 +403,9 @@ func endAllAccess(ctx context.Context, tx pgx.Tx, userID string, unlinkIdentitie
 	}
 	ended.invites = invites.RowsAffected()
 	if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1`, userID); err != nil {
+		return ended, err
+	}
+	if err := deleteLoginChallenges(ctx, tx, userID); err != nil {
 		return ended, err
 	}
 	return ended, notifyUserRevoked(ctx, tx, userID)

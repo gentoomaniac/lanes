@@ -24,6 +24,40 @@ type Limits = limits
 // DefaultLimits are the limits of a real server.
 var DefaultLimits = defaultLimits
 
+// EnableTwoFactor turns two-step on for the user the way the enrolment will: the secret sealed,
+// enabled_at set, and the recovery codes stored as hashes. The codes are given in their normalised
+// form (upper case, no hyphens).
+func EnableTwoFactor(ctx context.Context, pool *pgxpool.Pool, userID string, secret []byte, recoveryCodes []string) error {
+	s := &Server{db: pool}
+	aead, err := s.twoFactorCipher(ctx)
+	if err != nil {
+		return err
+	}
+	sealed, err := sealTwoFactorSecret(aead, userID, secret)
+	if err != nil {
+		return err
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if _, err := tx.Exec(ctx, `INSERT INTO user_two_factor (user_id, secret, enabled_at) VALUES ($1, $2, now())`, userID, sealed); err != nil {
+		return err
+	}
+	for _, code := range recoveryCodes {
+		if _, err := tx.Exec(ctx, `INSERT INTO two_factor_recovery_codes (user_id, code_hash) VALUES ($1, $2)`, userID, hashToken(code)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// DeleteExpiredLoginChallenges is the sweep of the second login steps nobody finished.
+func DeleteExpiredLoginChallenges(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	return (&Server{db: pool}).deleteExpiredLoginChallenges(ctx)
+}
+
 // ExtractLinkURLs exposes the link address extraction of cards.
 var ExtractLinkURLs = extractLinkURLs
 

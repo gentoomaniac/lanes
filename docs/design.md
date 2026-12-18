@@ -130,7 +130,11 @@ session_oidc_epoch(is_only_row pk, epoch, is_rp_logout_on)  -- one row, see "Sin
         -- the OIDC login of a session, only while oidc_rp_logout is on; see "Single logout and group claims"
 oidc_group_mappings(id pk, group_name, team_id NULL -> teams cascade, role NULL)  -- group -> team role, see "Single logout and group claims"
 oidc_group_exclusions(user_id -> users cascade, team_id NULL -> teams cascade, created_at)  -- tombstones of a right taken away by hand
+user_two_factor(user_id pk, secret bytea sealed, last_used_step, created_at, enabled_at NULL)  -- two-step verification, see there
+two_factor_recovery_codes(user_id, code_hash, used_at NULL, created_at)  -- pk (user_id, code_hash)
+login_challenges(cookie_hash pk, user_id, attempts, created_at, expires_at)  -- the half-logged-in state of a password login
 ```
+`sessions.second_factor_at` and `oidc_logins.factor_checked_at` belong to the same feature.
 
 For notifications (see "Notifications"): `watches(user_id, object_kind: card|list|board,
 object_id)` (no foreign key on `object_id`; triggers delete the watches of deleted objects),
@@ -3502,8 +3506,9 @@ that decide the designs:
   prev_secret_hash, prev_valid_until)`. The user agent and the address are not stored. `id` is
   stable while the secret rotates (sudo), and rows that point at `sessions.id` cascade
   (`session_oidc`, `oidc_logins`).
-- Sessions are made by `createSession` in three places: sign-up (`startSession`), the password
-  login (`checkPasswordLogin`) and the provider callback (`oidc.go`). A password reset makes none.
+- Sessions are made by `createSession` in four places: sign-up (`register`), the password
+  login (`checkPasswordLogin`), the provider callback (`oidc.go`) and, since LT-128, the second
+  step (`checkSecondStep`). A password reset makes none.
 - `authenticate` (`api.go`) runs for every request and calls `touchLastActive` per user (an
   in-memory tracker, at most one write per 5 minutes per user and process). There is no
   per-session write.
@@ -3760,6 +3765,40 @@ differences: the cipher is cached in `Server.twoFactorAEAD` by `twoFactorCipher(
 caller runs **before** its transaction; the seal and open functions take the cipher as an argument
 and never read the database, so they are safe inside a transaction. The additional data is
 `totp`, a zero byte and the user id (the label first, so the two cannot be confused).
+Commit 3 is built: migration `00070_two_factor.sql`, `pkg/api/two_factor_login.go` (the
+challenge, the second step, the limits and the refusal audit budget), the hooks, the audit kind
+`auth.two_factor_failed`, OpenAPI, the test helpers (`api.EnableTwoFactor`, `env.enableTwoFactor`,
+`totpAt`) and `two_factor_login_test.go`. Nothing can turn two-step on but the helper or SQL. As
+built, differences from the text above:
+- **Limits** are fields of `limits` (`TwoFactorStartsPerAccount`, `TwoFactorStartsPerAddress`,
+  `TwoFactorWrongPerAccount`, `TwoFactorWrongPerAddress`, `TwoFactorWrongPerAccountDay`), so tests
+  shrink them; the 15-minute windows are `LoginWindow`. Starts and wrong codes are separate
+  limiters (`twoFactorStartsBy*`, `twoFactorWrongBy*`, `twoFactorWrongDaily`).
+- **`refusalDedupe`** is a keeping `rateLimiter` of one event per key and window (the pattern of
+  the throttle logger's `perKey`), inside `refusalAudit` with the budget and the summary.
+- **Hooks.** The challenges are deleted in `endAllAccess` (sign out everywhere, mail reset),
+  `endOtherSessions` (password change, sign out others, and later enrolment) and
+  `endUserSessions` (deactivation, reactivation, an admin's password).
+- **Read tokens** get `403` from the token scope before the handler runs (a read token cannot POST);
+  write tokens and malformed headers get the handler's `401`.
+- **Wrong-code answers** carry a machine-readable `code`: `sign_in_again`, `wrong_code`,
+  `code_used`. The fifth wrong code answers `sign_in_again` (the challenge is gone). A replay is
+  audited with `reason: code_used`.
+- **A request without a live challenge** keeps its client-address reservation (the same limiter
+  work as a wrong code, as section 9 says); only a right code, a `400` or a server failure refunds.
+- **Export.** The three new tables are in `exportLeftOutUserRefs` for now; the status (on or off,
+  codes left) joins the export with the status route (commit 6). `auth.login` keeps
+  `second_factor` and `recovery_codes_left` in the export, `auth.two_factor_failed` its `reason`
+  and `limit` for the account it is about.
+- **Tests not written yet:** the mail on the first wrong code, the admin reset clearing the
+  counters and the mail reset's confirmation belong to the commits that build them. The unlocked
+  read followed by a deleted or re-owned challenge needs no hook: the test holds the user's lock
+  while the request waits for it, changes the challenge and releases the lock (401 `sign_in_again`,
+  no session, no step or recovery code spent).
+- **A deliberate lockout, like the login's.** Someone who knows an account's email and password can
+  use up its wrong-code budget (10 per 15 minutes, 50 a day) and so keep the owner from passing the
+  second step for a window; someone who knows only the email cannot, since a code is tried only
+  with a live challenge, which needs the right password. The way back is waiting or an admin.
 
 The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).
@@ -4780,7 +4819,9 @@ log should also contain setting changes, not only board activity".
     of their other sessions), `auth.other_sessions_ended` (`sessions_ended`,
     `push_subscriptions_dropped`), `auth.signed_out_everywhere` (`sessions_ended`, `invites_revoked`,
     `identities_unlinked` when asked), `auth.sudo` (`method`), `auth.sudo_failed`, `auth.oidc_failed` (`purpose`,
-    `reason`);
+    `reason`), `auth.two_factor_failed` (`reason`: `wrong_code`, `code_used`, `throttled` with `limit`,
+    `budget_exceeded` with `dropped`; never the code), and `auth.login` also carries `second_factor`
+    (`totp` or `recovery`) and `recovery_codes_left` after the second step;
   - `account.registered` (`method`, `first_account`, `invite_id`);
   - `account.export_started` (the person asked for the personal data export; written before the first
     byte, and a failing write refuses the export), `account.exported` (`bytes`, `rows` per section,
@@ -11754,6 +11795,12 @@ counted by `Server.clientIP`, see "Client address" below.
   Trade-off: someone who knows an email can lock that account out for the window by failing on
   purpose. The way back is the password reset mail (it clears the account's count), or waiting.
   Without mail, an admin sets a password, which does not clear it, so waiting is the way.
+- **Two-step verification** (`limits.TwoFactor*`, see "Two-step verification"): starting the second
+  step is limited on its own and never refunded (10 per account and 30 per client address in 15
+  minutes, `429` after the right password); wrong codes are limited to 5 per challenge, 10 per account
+  and 30 per client address in 15 minutes and 50 per account and day, with the attempt reserved
+  before the check and refunded only by a right code (or a server failure). The audit rows of the
+  refusals have a budget of 20 a minute (`refusalAudit`).
 - **Address key:** IPv4 addresses count each by themselves, IPv6 addresses by their /64 (one
   subscriber usually holds a whole /64 and could otherwise pick a new address per try). Logs
   keep the full address.

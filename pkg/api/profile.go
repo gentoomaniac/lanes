@@ -193,6 +193,9 @@ func endOtherSessions(ctx context.Context, tx pgx.Tx, userID, cookieValue string
 	if err := dropPushSubscriptions(ctx, tx, userID); err != nil {
 		return ended, err
 	}
+	if err := deleteLoginChallenges(ctx, tx, userID); err != nil {
+		return ended, err
+	}
 	return ended, notifyUser(ctx, tx, userEvent{Type: eventOtherSessionsEnded, UserID: userID, KeepSessionID: keepSessionID})
 }
 

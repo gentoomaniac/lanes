@@ -39,6 +39,8 @@ type metrics struct {
 	deliveries *prometheus.CounterVec
 	// logins counts the sign-in attempts that reached a check, by method and outcome.
 	logins *prometheus.CounterVec
+	// twoFactorRefusals counts the second login steps that were refused, by reason.
+	twoFactorRefusals *prometheus.CounterVec
 	// overviewFrames counts the frames of the overview streams, overviewReloads the loads of what
 	// an overview stream knows (after a hint or an event that can take a board away), by topic.
 	overviewFrames, overviewReloads *prometheus.CounterVec
@@ -66,6 +68,9 @@ func newMetrics(cfg config.Config) *metrics {
 		logins: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lanes_logins_total", Help: "Sign-in attempts by method (password, oidc) and outcome (success, failure); attempts refused by a rate limit are not counted.",
 		}, []string{"method", "outcome"}),
+		twoFactorRefusals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "lanes_two_factor_refusals_total", Help: "Second login steps that were refused, by reason (throttled, no_challenge, wrong_code, code_used, factor_off).",
+		}, []string{"reason"}),
 		overviewFrames: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lanes_overview_frames_total", Help: "Frames sent by the overview live streams by topic (boards, cards).",
 		}, []string{"topic"}),
@@ -78,7 +83,7 @@ func newMetrics(cfg config.Config) *metrics {
 	}, []string{"version", "commit"})
 	buildInfo.WithLabelValues(cfg.BuildVersion, cfg.BuildCommit).Set(1)
 	m.registry.MustRegister(
-		m.requests, m.duration, m.inFlight, m.jobRuns, m.deliveries, m.logins, m.overviewFrames, m.overviewReloads, buildInfo,
+		m.requests, m.duration, m.inFlight, m.jobRuns, m.deliveries, m.logins, m.twoFactorRefusals, m.overviewFrames, m.overviewReloads, buildInfo,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
@@ -93,6 +98,11 @@ func (m *metrics) jobRan(job, result string) {
 // loginRan counts one sign-in attempt.
 func (m *metrics) loginRan(method, outcome string) {
 	m.logins.WithLabelValues(method, outcome).Inc()
+}
+
+// twoFactorRefused counts one refused second login step.
+func (m *metrics) twoFactorRefused(reason string) {
+	m.twoFactorRefusals.WithLabelValues(reason).Inc()
 }
 
 // resultOf is the result label of a job that either worked or failed.

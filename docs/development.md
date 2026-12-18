@@ -115,7 +115,10 @@ rewrites it, read its diff.
 **Two-step verification.** `pkg/totp` (RFC 6238 on RFC 4226, standard library only) computes and
 checks the codes and builds the `otpauth://` address; its tests run the RFC 6238 appendix B vectors
 (SHA-1, cut to 6 digits), so a change of the algorithm shows there first. See "Two-step
-verification" in [design.md](design.md).
+verification" in [design.md](design.md). The second login step is `pkg/api/two_factor_login.go`;
+until the enrolment routes exist, tests turn it on with `env.enableTwoFactor(t, userID)`, which
+returns the secret and the ten recovery codes, and compute codes with `totpAt(secret, time)` on a
+`testClock` (`withClock`), so that a test chooses the 30 second step of a code.
 
 ## Go tests
 

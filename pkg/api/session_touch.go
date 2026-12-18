@@ -44,15 +44,19 @@ const (
 	sessionSweepBatch = 1000
 )
 
-// sweepExpiredSessions deletes the expired sessions now and then, until the server stops. The
-// list filters on expires_at, and a login deletes a few at a time, but on a quiet instance rows
-// would stay for long, with their addresses: the personal data lives as long as the row.
+// sweepExpiredSessions deletes the expired sessions and the expired second login steps now and
+// then, until the server stops. The list filters on expires_at, and a login deletes a few at a
+// time, but on a quiet instance rows would stay for long, with their addresses: the personal data
+// lives as long as the row.
 func (s *Server) sweepExpiredSessions(ctx context.Context) {
 	ticker := time.NewTicker(sessionSweepInterval)
 	defer ticker.Stop()
 	for {
 		if _, err := s.deleteExpiredSessions(ctx); err != nil && ctx.Err() == nil {
 			log.Error().Err(err).Msg("delete expired sessions")
+		}
+		if _, err := s.deleteExpiredLoginChallenges(ctx); err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("delete expired login challenges")
 		}
 		select {
 		case <-ticker.C:
