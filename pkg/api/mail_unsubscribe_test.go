@@ -32,7 +32,13 @@ func (f digestFixture) sendDigest() string {
 // client has some, and no CSRF header.
 func (f digestFixture) linkRequest(c *http.Client, method, token, body string) *http.Response {
 	f.t.Helper()
-	req, err := http.NewRequest(method, f.url+"/api/notification-mail/unsubscribe?token="+token, strings.NewReader(body))
+	return f.linkRequestAt(c, method, "/api/notification-mail/unsubscribe", token, body)
+}
+
+// linkRequestAt is linkRequest for the route of another scope.
+func (f digestFixture) linkRequestAt(c *http.Client, method, path, token, body string) *http.Response {
+	f.t.Helper()
+	req, err := http.NewRequest(method, f.url+path+"?token="+token, strings.NewReader(body))
 	if err != nil {
 		f.t.Fatal(err)
 	}

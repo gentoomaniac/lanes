@@ -107,3 +107,14 @@ func NewMailDigestRunner(pool *pgxpool.Pool, cfg config.Config) *MailDigestRunne
 
 // Run is one run of the job.
 func (r *MailDigestRunner) Run(ctx context.Context) error { return r.digester.run(ctx) }
+
+// UnsubscribeToken is the token the mails of a scope ("copies" or "summary") carry for a user.
+func UnsubscribeToken(ctx context.Context, pool *pgxpool.Pool, scope, userID, address string) (string, error) {
+	s := &Server{db: pool}
+	key, err := s.mailLinkKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	scopes := map[string]unsubscribeScope{"copies": copiesUnsubscribe, "summary": summaryUnsubscribe}
+	return newUnsubscribeToken(scopes[scope], key, userID, address)
+}
