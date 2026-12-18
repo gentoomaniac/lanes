@@ -408,16 +408,29 @@ export interface BoardActivityPage {
   has_more: boolean;
 }
 
-/** A change the user made, on one of the boards they can read (GET /api/me/activity). */
+/** A change the user or one of their bots made, on one of the boards they can read (GET /api/me/activity). */
 export interface MyActivityItem {
   id: string;
   kind: string;
+  /** The actor; null once the account is gone. */
+  user_id: string | null;
+  user_name: string | null;
   created_at: string;
   board_id: string;
   board_title: string;
   card_id: string | null;
   card_title: string | null;
   data: Record<string, unknown> | null;
+}
+
+/** A bot the user manages (GET /api/me/bots); the team is null for a personal bot. */
+export interface MyBot {
+  id: string;
+  name: string;
+  avatar_color: string;
+  avatar_url: string | null;
+  team_id: string | null;
+  team_name: string | null;
 }
 
 export interface MyActivityPage {
