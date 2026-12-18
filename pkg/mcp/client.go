@@ -24,6 +24,8 @@ type Client struct {
 	http  *http.Client
 	base  string
 	token string
+	// api is the handler of an in-process client, nil for one that uses the network.
+	api http.Handler
 	// getOnly makes call refuse every method but GET, for code that must not write.
 	getOnly bool
 }
@@ -56,6 +58,7 @@ func NewInProcessClient(api http.Handler, token string) *Client {
 		http:  &http.Client{Transport: handlerTransport{api}},
 		base:  inProcessBase,
 		token: token,
+		api:   api,
 	}
 }
 
@@ -77,10 +80,7 @@ type clientAddressKey struct{}
 type handlerTransport struct{ handler http.Handler }
 
 func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if address, ok := r.Context().Value(clientAddressKey{}).(string); ok {
-		r = r.Clone(r.Context())
-		r.RemoteAddr = address
-	}
+	r = withClientAddress(r)
 	recorder := &boundedRecorder{header: http.Header{}, status: http.StatusOK}
 	t.handler.ServeHTTP(recorder, r)
 	if recorder.tooBig {
@@ -90,6 +90,18 @@ func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		StatusCode: recorder.status, Status: http.StatusText(recorder.status), Header: recorder.header,
 		Body: io.NopCloser(&recorder.body), Request: r, ContentLength: int64(recorder.body.Len()),
 	}, nil
+}
+
+// withClientAddress gives an in-process request the address of the caller of /mcp, if the context
+// has one, so that the API's logs and limits see the caller.
+func withClientAddress(r *http.Request) *http.Request {
+	address, ok := r.Context().Value(clientAddressKey{}).(string)
+	if !ok {
+		return r
+	}
+	r = r.Clone(r.Context())
+	r.RemoteAddr = address
+	return r
 }
 
 // boundedRecorder collects a handler's answer, refusing to hold more than maxResponseBytes.
@@ -126,15 +138,10 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		}
 		payload = bytes.NewReader(encoded)
 	}
-	target := c.base + path
-	if len(query) > 0 {
-		target += "?" + query.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, payload)
+	req, err := c.newRequest(ctx, method, path, query, payload)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -157,6 +164,20 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+// newRequest builds a request to the API that carries the token.
+func (c *Client) newRequest(ctx context.Context, method, path string, query url.Values, payload io.Reader) (*http.Request, error) {
+	target := c.base + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, payload)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	return req, nil
 }
 
 func apiError(status int, data []byte) *APIError {
