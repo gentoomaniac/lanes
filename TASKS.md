@@ -12,11 +12,10 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 2. **Live board overview and cards page** (LT-123; user 2026-12-17: "The board overview doesn't
    update automatically. And I'd guess the cards overview not either?!"): plan approved (Opus, two
    rounds), build in its 6 commits with Sonnet and Sol reviews (live events must not reveal boards).
-3. **SSO group claims and back-channel logout** (LT-113; user 2026-12-17: build the design doc's
-   "not built" items, except syncs to other services): RP-initiated logout and the group sync
-   for teams are built (commits 1 to 3, 5 and 6 of the plan). Next admin from groups (commit 7)
-   and the suggestions with a "via SSO" label (commit 8), with Sol reviews. The back-channel commit waits for the provider's logout-token shape
-   (LT-121, question 8).
+3. **SSO back-channel logout** (LT-113; user 2026-12-17: build the design doc's "not built" items,
+   except syncs to other services): RP-initiated logout, the group sync for teams, admin from groups
+   and the suggestions are built (plan commits 1 to 3 and 5 to 8). Only the back-channel commit is
+   left; it waits for the provider's logout-token shape (LT-121, question 8).
 4. **Summary email** (LT-126; user 2026-12-18: "Add an option for a daily summary email", then
    "configurable if so boards or only specific ones etc"): plan approved (Opus, three rounds),
    build in its 9 commits with Sonnet reviews; access at send time gets a Sol review.
