@@ -77,6 +77,8 @@ type Server struct {
 	mailLimit *rateLimiter
 	// signOutMails caps the "signed out everywhere" mails per user, see sign_out_everywhere.go.
 	signOutMails *rateLimiter
+	// twoFactorMails caps the mails about the second step per user, see two_factor.go.
+	twoFactorMails *rateLimiter
 	// mailConfirmations caps the address confirmation mails per user and day, see notification_mail.go.
 	mailConfirmations *rateLimiter
 	// unsubscribeByIP caps the requests to the unsubscribe link of mail copies per client address.
@@ -293,6 +295,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		db: pool, cfg: cfg, budgets: opts.Budgets, store: store, mux: http.NewServeMux(), ctx: ctx, hub: newHub(), workers: newWorkers(), metrics: newMetrics(cfg), startedAt: time.Now(),
 		mailLimit:                 newRateLimiter(mailsPerUserPerHour, rateWindow),
 		signOutMails:              newRateLimiter(signOutMailsPerUserPerHour, rateWindow),
+		twoFactorMails:            newRateLimiter(twoFactorMailsPerUserPerHour, rateWindow),
 		mailConfirmations:         newAccountRateLimiter(mailConfirmationsPerUserPerDay, mailConfirmationWindow),
 		unsubscribeByIP:           newRateLimiter(unsubscribesPerAddressPerHour, rateWindow),
 		tokenLimit:                newRateLimiter(tokenRequestsPerWindow, tokenRateWindow),
@@ -400,6 +403,7 @@ func (s *Server) registerRoutes() {
 	s.registerBotRoutes()
 	s.registerSudoRoutes()
 	s.registerSignOutEverywhereRoutes()
+	s.registerTwoFactorRoutes()
 	s.registerSessionRoutes()
 	s.registerPersonalExportRoutes()
 	s.registerPasswordResetRoutes()

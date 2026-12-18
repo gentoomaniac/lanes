@@ -57,14 +57,16 @@ type oidcFailure string
 func (f oidcFailure) Error() string { return string(f) }
 
 const (
-	oidcFailed        oidcFailure = "failed"
-	oidcUnavailable   oidcFailure = "unavailable"
-	oidcLimited       oidcFailure = "limited"
-	oidcClosed        oidcFailure = "closed"
-	oidcDeactivated   oidcFailure = "deactivated"
-	oidcUnverified    oidcFailure = "unverified"
-	oidcFirstLocal    oidcFailure = "first_account"
-	oidcLinkRequired  oidcFailure = "link_required"
+	oidcFailed       oidcFailure = "failed"
+	oidcUnavailable  oidcFailure = "unavailable"
+	oidcLimited      oidcFailure = "limited"
+	oidcClosed       oidcFailure = "closed"
+	oidcDeactivated  oidcFailure = "deactivated"
+	oidcUnverified   oidcFailure = "unverified"
+	oidcFirstLocal   oidcFailure = "first_account"
+	oidcLinkRequired oidcFailure = "link_required"
+	// oidcLinkNeedsCode is link_required for an account without a password that has two-step on.
+	oidcLinkNeedsCode oidcFailure = "link_needs_code"
 	oidcAlreadyLinked oidcFailure = "already_linked"
 )
 
@@ -228,7 +230,7 @@ func (s *Server) startOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user)
 		s.failOIDCLogin(w, r, "", purposeLogin, "", oidcUnavailable)
 		return nil
 	}
-	authURL, err := s.beginOIDC(w, r, providerID, purposeLogin, "", query.Get("next"), inviteHash(query.Get("invite")))
+	authURL, err := s.beginOIDC(w, r, providerID, purposeLogin, "", query.Get("next"), inviteHash(query.Get("invite")), false)
 	var failure oidcFailure
 	if errors.As(err, &failure) {
 		s.failOIDCLogin(w, r, providerID, purposeLogin, "", failure)
@@ -245,6 +247,8 @@ type oidcStartRequest struct {
 	Next string `json:"next" doc:"The path of this site to come back to."`
 	// Provider only matters for a re-authentication, which has no provider in its path; empty is the generic OIDC one.
 	Provider string `json:"provider,omitempty" doc:"The provider to confirm with (oidc or google); GitHub cannot confirm an identity."`
+	// Code is only read when linking a provider to an account that has two-step verification on.
+	Code string `json:"code,omitempty" doc:"A current code of the authenticator app or a recovery code. Linking a provider needs one while two-step verification is on."`
 }
 
 type oidcStartResponse struct {
@@ -258,35 +262,96 @@ func (s *Server) startLinkIdentity(w http.ResponseWriter, r *http.Request, me *u
 	if !isLoginProvider(providerID) {
 		return errNotFound
 	}
-	if err := s.inTx(r.Context(), func(tx pgx.Tx) error { return requireSudoTx(r, tx, me) }); err != nil {
+	var body oidcStartRequest
+	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	return s.startBoundOIDC(w, r, me, providerID, purposeLink)
+	// Before the code is checked, so that a provider that is not available or a client over its
+	// limit does not spend a right code.
+	if !s.takeOIDCRequest(r) {
+		return errTooManyRequests
+	}
+	settings, err := s.providerSettings(r.Context(), s.db, providerID)
+	if err != nil {
+		return err
+	}
+	if !settings.isEnabled() {
+		return newError(http.StatusConflict, "single sign-on is not available")
+	}
+	isFactorChecked, err := s.checkCodeToLink(r, me, body.Code)
+	if err != nil {
+		return err
+	}
+	return s.startBoundOIDC(w, r, me, providerID, purposeLink, body, isFactorChecked)
+}
+
+// checkCodeToLink requires sudo and, while the account has two-step on, a session that passed the
+// second step and a current code: a linked provider is a way in that skips the second step. It
+// says whether a code was checked, which the link row records for the callback.
+func (s *Server) checkCodeToLink(r *http.Request, me *user, typedCode string) (isFactorChecked bool, err error) {
+	aead, err := s.twoFactorCipher(r.Context())
+	if err != nil {
+		return false, err
+	}
+	check := func() error {
+		return s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+			isFactorChecked = false
+			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+			isOn, err := twoFactorIsOn(r.Context(), tx, me.ID)
+			if err != nil || !isOn {
+				return err
+			}
+			if err := requireFactorSessionTx(r, tx, me); err != nil {
+				return err
+			}
+			if typedCode == "" {
+				return errCurrentCodeRequired
+			}
+			code, err := normalizeCode(typedCode)
+			if err != nil {
+				return err
+			}
+			if _, err := s.checkFactorCode(r.Context(), tx, me.ID, code, aead); err != nil {
+				return err
+			}
+			isFactorChecked = true
+			return nil
+		})
+	}
+	// Without a code nothing is guessed; a code of an account without two-step is ignored.
+	if typedCode == "" {
+		err = check()
+		return isFactorChecked, err
+	}
+	err = s.countingWrongCodes(r, me.ID, "link", check)
+	return isFactorChecked, err
 }
 
 // startOIDCReauth starts signing in again at the provider, which opens the sudo window for an
 // account that has no password to confirm.
 func (s *Server) startOIDCReauth(w http.ResponseWriter, r *http.Request, me *user) error {
-	return s.startBoundOIDC(w, r, me, "", purposeReauth)
-}
-
-// startBoundOIDC starts a link or a re-authentication; providerID is empty for the latter, which
-// takes it from the body.
-func (s *Server) startBoundOIDC(w http.ResponseWriter, r *http.Request, me *user, providerID, purpose string) error {
 	var body oidcStartRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
+	if !s.takeOIDCRequest(r) {
+		return errTooManyRequests
+	}
+	return s.startBoundOIDC(w, r, me, "", purposeReauth, body, false)
+}
+
+// startBoundOIDC starts a link or a re-authentication; providerID is empty for the latter, which
+// takes it from the body. isFactorChecked says a code of the second step authorised the link.
+func (s *Server) startBoundOIDC(w http.ResponseWriter, r *http.Request, me *user, providerID, purpose string, body oidcStartRequest, isFactorChecked bool) error {
 	if providerID == "" {
 		providerID = cmp.Or(body.Provider, oidcProviderID)
 	}
 	if !isLoginProvider(providerID) {
 		return badRequest("unknown provider")
 	}
-	if !s.takeOIDCRequest(r) {
-		return errTooManyRequests
-	}
-	authURL, err := s.beginOIDC(w, r, providerID, purpose, me.ID, body.Next, nil)
+	authURL, err := s.beginOIDC(w, r, providerID, purpose, me.ID, body.Next, nil, isFactorChecked)
 	var failure oidcFailure
 	if errors.As(err, &failure) {
 		return newError(http.StatusConflict, "single sign-on is not available")
@@ -301,7 +366,7 @@ func (s *Server) startBoundOIDC(w http.ResponseWriter, r *http.Request, me *user
 // beginOIDC stores the state of a login, sets the cookie that binds it to this browser and returns
 // the provider's address to send the browser to. userID is the session's user for a link or a
 // re-authentication.
-func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, providerID, purpose, userID, next string, invite []byte) (string, error) {
+func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, providerID, purpose, userID, next string, invite []byte, isFactorChecked bool) (string, error) {
 	settings, err := s.providerSettings(r.Context(), s.db, providerID)
 	if err != nil {
 		return "", err
@@ -339,9 +404,9 @@ func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, providerID, p
 		boundSession = &sessionID
 	}
 	_, err = s.db.Exec(r.Context(),
-		`INSERT INTO oidc_logins (cookie_hash, provider, issuer, client_id, purpose, user_id, session_id, state, nonce, verifier, next_path, invite_hash, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(secs => $13))`,
-		hashToken(cookieValue), providerID, settings.Issuer, settings.ClientID, purpose, boundUser, boundSession, state, nonce, verifier, safeNextPath(next), invite, oidcLoginTTL.Seconds())
+		`INSERT INTO oidc_logins (cookie_hash, provider, issuer, client_id, purpose, user_id, session_id, state, nonce, verifier, next_path, invite_hash, expires_at, factor_checked_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(secs => $13), CASE WHEN $14 THEN now() END)`,
+		hashToken(cookieValue), providerID, settings.Issuer, settings.ClientID, purpose, boundUser, boundSession, state, nonce, verifier, safeNextPath(next), invite, oidcLoginTTL.Seconds(), isFactorChecked)
 	if err != nil {
 		return "", err
 	}
@@ -380,6 +445,8 @@ type pendingOIDCLogin struct {
 	sessionID  *string
 	inviteHash []byte
 	expiresAt  time.Time
+	// isFactorChecked says a code of the second step authorised the link when it was started.
+	isFactorChecked bool
 }
 
 // takePendingOIDCLogin returns the login the browser's cookie belongs to and deletes it: a state
@@ -392,8 +459,8 @@ func (s *Server) takePendingOIDCLogin(r *http.Request) (pendingOIDCLogin, bool, 
 	var p pendingOIDCLogin
 	err = s.db.QueryRow(r.Context(),
 		`DELETE FROM oidc_logins WHERE cookie_hash = $1
-		 RETURNING provider, issuer, client_id, purpose, user_id, session_id, state, nonce, verifier, next_path, invite_hash, expires_at`, hashToken(cookie.Value)).
-		Scan(&p.provider, &p.issuer, &p.clientID, &p.purpose, &p.userID, &p.sessionID, &p.state, &p.nonce, &p.verifier, &p.nextPath, &p.inviteHash, &p.expiresAt)
+		 RETURNING provider, issuer, client_id, purpose, user_id, session_id, state, nonce, verifier, next_path, invite_hash, expires_at, factor_checked_at IS NOT NULL`, hashToken(cookie.Value)).
+		Scan(&p.provider, &p.issuer, &p.clientID, &p.purpose, &p.userID, &p.sessionID, &p.state, &p.nonce, &p.verifier, &p.nextPath, &p.inviteHash, &p.expiresAt, &p.isFactorChecked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pendingOIDCLogin{}, false, nil
 	}
@@ -564,7 +631,7 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, _ *user
 	err = s.inTxReplanned(withoutAuthentication(r.Context()), plan, func(tx pgx.Tx) error {
 		switch pending.purpose {
 		case purposeLink:
-			if err := s.linkIdentity(r, tx, settings, claims, *pending.userID, *pending.sessionID); err != nil {
+			if err := s.linkIdentity(r, tx, settings, claims, *pending.userID, *pending.sessionID, pending.isFactorChecked); err != nil {
 				return err
 			}
 			return s.requireSettingsInForce(r.Context(), tx, settings)

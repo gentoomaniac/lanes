@@ -100,15 +100,22 @@ password reset lets a locked-out owner back in at once. Sign-up allows 10 attemp
 address and hour. These limits are fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
 below.
 
-Two-step verification (built in steps, no way to turn it on yet) will be optional per user. The
-login already enforces it for an account that has it: after the right password the browser gets a
-5 minute challenge, and the session starts with a code. The authenticator secrets are sealed with
+Two-step verification is optional per user (Settings, Security; the admin reset and the account's
+own controls are in "Two-step verification" in [design.md](design.md)). For an account that has it,
+the password login gives the browser a 5 minute challenge after the right password, and the session
+starts with a code from the authenticator app or a recovery code. Signing in with Google, GitHub or
+the OIDC provider never asks for one. Turning it on needs a confirmed email address while mail is
+set up (the page offers "Send confirmation mail"); without mail it is allowed and an admin is the
+way out. The authenticator secrets are sealed with
 the key `two_factor_key`, which is generated on first use and kept in the `server_settings` table,
 like the Trello key but separate from it. A database backup keeps it; losing it makes every second
 factor unreadable and an admin has to reset them. The second step allows 5 wrong codes per
 challenge, 10 per account and 30 per client address in 15 minutes and 50 per account and day, and
 starting it 10 times per account and 30 per address in 15 minutes; the counts are kept in memory
-like the login limits.
+like the login limits. Turning it off, making new recovery codes and linking a login provider ask for
+a current code and count on the same limits. With mail set up, the owner gets a mail when two-step
+is turned on or off, new recovery codes are made, a recovery code is used and when the password was
+used but the second step failed (at most 3 such mails per user and hour).
 
 ## Push notifications
 

@@ -58,6 +58,11 @@ func DeleteExpiredLoginChallenges(ctx context.Context, pool *pgxpool.Pool) (int6
 	return (&Server{db: pool}).deleteExpiredLoginChallenges(ctx)
 }
 
+// DeleteStaleEnrolments is the sweep of two-step setups nobody confirmed.
+func DeleteStaleEnrolments(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	return (&Server{db: pool}).deleteStaleEnrolments(ctx)
+}
+
 // ExtractLinkURLs exposes the link address extraction of cards.
 var ExtractLinkURLs = extractLinkURLs
 

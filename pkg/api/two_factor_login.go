@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/gentoomaniac/lanes/pkg/mail/templates"
 	"github.com/gentoomaniac/lanes/pkg/totp"
 )
 
@@ -256,12 +257,14 @@ type secondStepResult struct {
 	answer  twoFactorLoginAnswer
 	session newSession
 	// refusal is the answer when the code did not log the person in. reason is its label in the
-	// metrics, isGuess says a code was tried (a wrong one, or one used before), and endsChallenge
-	// that the challenge is gone.
+	// metrics, isGuess says a code was tried (a wrong one, or one used before), endsChallenge
+	// that the challenge is gone and isFirstGuess that it was the first guess at the challenge,
+	// which the owner of the account is told about.
 	refusal       *apiError
 	reason        string
 	isGuess       bool
 	endsChallenge bool
+	isFirstGuess  bool
 }
 
 // verifyTwoFactorLogin is POST /api/auth/two-factor: the code of the second login step.
@@ -273,6 +276,7 @@ func (s *Server) verifyTwoFactorLogin(w http.ResponseWriter, r *http.Request, _ 
 		return errSignInAgain
 	}
 	ip := s.clientIP(r)
+	origin := s.sessionOriginOf(r, authMethodPassword)
 	attempt, err := s.reserveCodeAddress(ip)
 	if err != nil {
 		s.metrics.twoFactorRefused("throttled")
@@ -321,6 +325,9 @@ func (s *Server) verifyTwoFactorLogin(w http.ResponseWriter, r *http.Request, _ 
 	if limit, err := s.reserveCodeAccount(&attempt, userID); err != nil {
 		s.metrics.twoFactorRefused("throttled")
 		s.auditTwoFactorThrottled(r.Context(), limitRefusal{limit: limit, key: userID}, userID)
+		if limit == "daily" {
+			s.mailTwoFactorNotice(userID, templates.TwoFactorNotice{Event: templates.TwoFactorSecondStepFailed, Device: origin.device, Address: origin.ip})
+		}
 		return err
 	}
 
@@ -332,7 +339,6 @@ func (s *Server) verifyTwoFactorLogin(w http.ResponseWriter, r *http.Request, _ 
 		return err
 	}
 	var result secondStepResult
-	origin := s.sessionOriginOf(r, authMethodPassword)
 	origin.passedSecondFactor = true
 	err = s.inTxPlanned(withoutAuthentication(r.Context()), txPlan{Users: rowLocks{userID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		result = secondStepResult{}
@@ -354,12 +360,20 @@ func (s *Server) verifyTwoFactorLogin(w http.ResponseWriter, r *http.Request, _ 
 				Details: map[string]any{"reason": result.reason},
 			}, "")
 		}
+		if result.isFirstGuess {
+			s.mailTwoFactorNotice(userID, templates.TwoFactorNotice{Event: templates.TwoFactorSecondStepFailed, Device: origin.device, Address: origin.ip})
+		}
 		if result.endsChallenge {
 			s.setTwoFactorCookie(w, "")
 		}
 		return result.refusal
 	}
 	countsAsGuess = false
+	if left := result.answer.RecoveryCodesLeft; left != nil {
+		s.mailTwoFactorNotice(userID, templates.TwoFactorNotice{
+			Event: templates.TwoFactorRecoveryCodeUsed, Device: origin.device, Address: origin.ip, RecoveryCodesLeft: *left,
+		})
+	}
 	s.metrics.loginRan("password", "success")
 	s.setTwoFactorCookie(w, "")
 	s.setSessionCookie(w, result.session.token, result.session.expires)
@@ -527,7 +541,7 @@ func (s *Server) countWrongCode(ctx context.Context, tx pgx.Tx, challengeHash []
 	if err != nil {
 		return err
 	}
-	result.refusal, result.isGuess = refusal, true
+	result.refusal, result.isGuess, result.isFirstGuess = refusal, true, attempts == 1
 	result.reason = "wrong_code"
 	if refusal == errCodeUsed {
 		result.reason = "code_used"

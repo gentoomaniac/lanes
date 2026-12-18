@@ -611,6 +611,9 @@ func (s *Server) createBotToken(w http.ResponseWriter, r *http.Request, me *user
 		if err := requireSudoTx(r, tx, me); err != nil {
 			return err
 		}
+		if err := requireFactorSessionTx(r, tx, me); err != nil {
+			return err
+		}
 		if b.Disabled {
 			return newError(http.StatusConflict, "the bot is disabled, enable it first")
 		}

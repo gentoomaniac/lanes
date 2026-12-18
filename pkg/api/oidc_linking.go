@@ -53,7 +53,9 @@ func (s *Server) oidcUserToLock(ctx context.Context, pending pendingOIDCLogin, p
 
 // linkIdentity adds the provider's account to the user whose session started the link. The email
 // plays no part: the person proved the account by being logged in and signing in at the provider.
-func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID, sessionID string) error {
+// While the account has two-step on the link must have been started with a code
+// (isFactorChecked), which also refuses a link started before two-step was turned on.
+func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSettings, claims oidcClaims, userID, sessionID string, isFactorChecked bool) error {
 	isDeactivated, err := userIsDeactivated(r.Context(), tx, userID)
 	if err != nil {
 		return err
@@ -66,6 +68,13 @@ func (s *Server) linkIdentity(r *http.Request, tx pgx.Tx, provider providerSetti
 	}
 	if isDeactivated || !hasLiveSession {
 		return oidcFailed
+	}
+	isOn, err := twoFactorIsOn(r.Context(), tx, userID)
+	if err != nil {
+		return err
+	}
+	if isOn && !isFactorChecked {
+		return oidcUnavailable
 	}
 	err = insertIdentity(r.Context(), tx, provider, claims, userID)
 	if isUniqueViolation(err) {
@@ -239,6 +248,15 @@ func (s *Server) userOfIdentity(ctx context.Context, tx pgx.Tx, provider provide
 		return "", oidcDeactivated
 	case hasPassword:
 		return "", oidcLinkRequired
+	}
+	// The verified email would add a way in without any code, so with two-step on the identity can
+	// only be added through the link of the profile, which asks for one.
+	isTwoFactorOn, err := twoFactorIsOn(ctx, tx, userID)
+	if err != nil {
+		return "", err
+	}
+	if isTwoFactorOn {
+		return "", oidcLinkNeedsCode
 	}
 	// A person has one identity per provider and issuer: another subject for an account that has
 	// one is not the same person, whatever its email says.

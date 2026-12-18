@@ -17,6 +17,7 @@ const logoFile = "mail-logo.png"
 // resolve the cid: link of the logo, so the pages load the PNG written next to them instead.
 func WritePreviews(dir string, site Site) error {
 	expiresAt := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
+	occurredAt := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	samples := []struct {
 		name  string
 		build func() (mail.Message, error)
@@ -49,6 +50,23 @@ func WritePreviews(dir string, site Site) error {
 		}},
 		{"email-confirmation-two-factor", func() (mail.Message, error) {
 			return EmailConfirmation(site, "Ada Lovelace", site.URL+"/settings/security?confirm-mail=sample&for=two-factor", ConfirmForTwoFactor)
+		}},
+		{"two-factor-turned-on", func() (mail.Message, error) {
+			return TwoFactor(site, "Ada Lovelace", TwoFactorNotice{Event: TwoFactorTurnedOn, When: occurredAt}, site.URL+"/settings/security")
+		}},
+		{"two-factor-turned-off", func() (mail.Message, error) {
+			return TwoFactor(site, "Ada Lovelace", TwoFactorNotice{Event: TwoFactorTurnedOff, When: occurredAt}, site.URL+"/settings/security")
+		}},
+		{"two-factor-new-recovery-codes", func() (mail.Message, error) {
+			return TwoFactor(site, "Ada Lovelace", TwoFactorNotice{Event: TwoFactorNewRecoveryCodes, When: occurredAt}, site.URL+"/settings/security")
+		}},
+		{"two-factor-recovery-code-used", func() (mail.Message, error) {
+			notice := TwoFactorNotice{Event: TwoFactorRecoveryCodeUsed, When: occurredAt, Device: "Firefox on Linux", Address: "203.0.113.7", RecoveryCodesLeft: 2}
+			return TwoFactor(site, "Ada Lovelace", notice, site.URL+"/settings/security")
+		}},
+		{"two-factor-second-step-failed", func() (mail.Message, error) {
+			notice := TwoFactorNotice{Event: TwoFactorSecondStepFailed, When: occurredAt, Device: "Firefox on Linux", Address: "203.0.113.7"}
+			return TwoFactor(site, "Ada Lovelace", notice, site.URL+"/settings/security")
 		}},
 		{"daily-summary", func() (mail.Message, error) { return DailySummary(site, sampleSummary(site, false, true)) }},
 		{"weekly-summary", func() (mail.Message, error) { return DailySummary(site, sampleSummary(site, true, true)) }},
