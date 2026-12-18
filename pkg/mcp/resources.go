@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -99,14 +98,8 @@ func resourceHandler(clients ClientSource, read func(ctx context.Context, c *Cli
 			return nil, err
 		}
 		document, err := read(ctx, c.readOnly(), uri)
-		// An id the token cannot see is a 404 like one that does not exist, and it is the same
-		// answer as for a URI that names nothing: a resource must not tell the two apart.
-		var apiErr *APIError
-		if errors.Is(err, errNoSuchResource) || (errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound) {
-			return nil, mcp.ResourceNotFoundError(uri)
-		}
 		if err != nil {
-			return nil, err
+			return nil, resourceError(uri, err)
 		}
 		return &mcp.ReadResourceResult{
 			// The document is the reader's own view, which a shared cache must not keep.
@@ -209,21 +202,30 @@ func (n *notificationsResource) dropNotifications(int) bool {
 	return true
 }
 
-func readBoard(ctx context.Context, c *Client, uri string) ([]byte, error) {
+// resolveBoardURI returns the id of the board a board resource names.
+func resolveBoardURI(ctx context.Context, c *Client, uri string) (string, error) {
 	ref, err := resourceVariable(uri, boardURIPrefix)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	// A slug goes through the slug lookup only, never resolveBoard, which would also take a
 	// title and answer with different errors.
 	boardID := ref
 	if !isID(ref) {
 		if boardID, err = c.resolveBoardSlug(ctx, ref); err != nil {
-			return nil, err
+			return "", err
 		}
 	}
 	if boardID == "" {
-		return nil, errNoSuchResource
+		return "", errNoSuchResource
+	}
+	return boardID, nil
+}
+
+func readBoard(ctx context.Context, c *Client, uri string) ([]byte, error) {
+	boardID, err := resolveBoardURI(ctx, c, uri)
+	if err != nil {
+		return nil, err
 	}
 	out, err := getBoard(ctx, c, getBoardIn{Board: boardID})
 	if err != nil {
@@ -313,23 +315,32 @@ func (b *boardResource) markCardsDropped() {
 	b.Truncated, b.Note = true, "cards were left out of the lists to fit the size limit; get_board with a list reads one list in full"
 }
 
-func readCard(ctx context.Context, c *Client, uri string) ([]byte, error) {
+// resolveCardURI returns the id of the card a card resource names.
+func resolveCardURI(ctx context.Context, c *Client, uri string) (string, error) {
 	ref, err := resourceVariable(uri, cardURIPrefix)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	cardID := ref
-	if !isID(ref) {
-		if !cardRefPattern.MatchString(ref) {
-			return nil, errNoSuchResource
-		}
-		var isFound bool
-		if cardID, isFound, err = c.findCardByRef(ctx, ref); err != nil {
-			return nil, err
-		}
-		if !isFound {
-			return nil, errNoSuchResource
-		}
+	if isID(ref) {
+		return ref, nil
+	}
+	if !cardRefPattern.MatchString(ref) {
+		return "", errNoSuchResource
+	}
+	cardID, isFound, err := c.findCardByRef(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	if !isFound {
+		return "", errNoSuchResource
+	}
+	return cardID, nil
+}
+
+func readCard(ctx context.Context, c *Client, uri string) ([]byte, error) {
+	cardID, err := resolveCardURI(ctx, c, uri)
+	if err != nil {
+		return nil, err
 	}
 	out, err := getCard(ctx, c, getCardIn{CardID: cardID})
 	if err != nil {

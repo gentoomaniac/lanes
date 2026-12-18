@@ -119,7 +119,74 @@ A resource is cut at 256 KiB, because a client cannot page it: a card loses its 
 first, then the end of its description; a board loses cards from the end of each list
 (`card_count` still counts them). A cut resource has `"truncated": true` and a `note` naming the
 tool that gives the rest. `lanes://boards` holds at most 200 boards, `lanes://inbox` 100 cards and `lanes://notifications` 50 notifications, with `truncated` when there are more. Resources are not listed
-per board or card and cannot be subscribed to: read them again to see changes.
+per board or card and cannot be subscribed to over `/mcp`: read them again to see changes, or use `lanes mcp` for [live updates](#live-updates-optional).
+
+## Live updates (optional)
+
+An agent that runs between turns can be told when something changes instead of reading again on
+a timer. **Polling stays as it is**: nothing happens for a client that does not subscribe, and
+`/mcp` does not offer subscriptions at all. Today the live server is `lanes mcp` (stdio, any
+protocol version); nothing has to be changed to use it.
+
+A client subscribes to a resource and gets `notifications/resources/updated` with its URI and
+nothing else. An update means "read this again". Subscribe first, then read when the update
+arrives: one arrives right after subscribing (so a change between your read and your subscription
+is not lost) and again after the connection to Lanes was lost and came back. After that there is
+at most one update a second per resource, however many changes.
+
+| Subscribe to | Updates when |
+|--------------|--------------|
+| `lanes://board/{board}` | anything on the board changes: the board, its members, lists, cards, their details and links |
+| `lanes://card/{card}` | that card changes (also a checklist or comment edit, which does not say which card) |
+| `lanes://inbox` | your inbox changes |
+| `lanes://boards` | you gained or lost a board, or one changed (once a minute when you are on more boards than Lanes follows live) |
+| `lanes://notifications` | a new notification arrived (reading them does not make an update) |
+
+Subscribing is a read: it has the rights of your token (a `read` token may subscribe, and still
+cannot write) and answers what the resource read answers, so a board you cannot see is "not found".
+The URI is fixed to the board or card it names when you subscribe: a board whose slug is
+renamed is still the same subscription, and a card moved out of your inbox is followed to its
+board. When you lose access to a board, or it or the card is deleted, you get one last update and
+the subscription is gone; reading the resource then says not found. At most 20 resources can
+be subscribed at once, on at most 5 boards; a token can have 8 live streams open in all, counted
+over every process that uses it.
+
+**Recovery over stdio.** `lanes mcp` ends, with a message on stderr and a non-zero exit, when
+its live updates cannot go on: the token is no longer valid (revoked, expired, its account
+deactivated), Lanes could not say whether it is valid twice in a row (the check runs every minute,
+10 s at most each), or the client stopped reading the output for 10 s. The client sees the server
+end and starts it again; nothing is half-subscribed, and an API that comes back is only used by
+the new process. A restart subscribes again, so the first update of each resource is the catch-up.
+Lanes being unreachable for a moment does not end it: a stream that broke is opened again with
+backoff (1 s, doubling to 30 s), and every subscription gets an update when it is back.
+
+Losing a single board is not the end of the server: you get one last update for each resource of
+that board (and for a card that was deleted), and the subscription is gone. Read the resource
+then: it says not found. A client of a protocol before 2026-07-28 subscribes again with a plain
+`resources/subscribe`. The Go SDK client of 2026-07-28 keeps its subscription for a URI until it
+unsubscribes, so it calls `Unsubscribe` and then `Subscribe` again if the resource still exists.
+
+**Subscriptions that end without the server ending** (a listen that the server or the network
+closed, a refused subscription) are seen only by a sending middleware around `subscriptions/listen`,
+because the Go client's `Subscribe` returns at once and never reports an error or an end:
+
+```go
+client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		result, err := next(ctx, method, req) // blocks while the subscription lives
+		if method == "subscriptions/listen" && ctx.Err() == nil {
+			// It ended and was not you: err says why (a 401 means stop, not found
+			// means the resource is gone, anything else: try again later).
+			resubscribe <- req.GetParams()
+		}
+		return result, err
+	}
+})
+```
+
+The loop that receives from `resubscribe` waits (1 s, doubling to 30 s, back to 1 s after a
+subscription that lasted a minute), calls `Unsubscribe` and `Subscribe` for the URI, and reads
+again when the update arrives. Stop on a 401.
 
 ## Default behaviour on boards
 

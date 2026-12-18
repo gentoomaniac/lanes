@@ -108,6 +108,18 @@ func TestAResourceDoesNotTellAnUnseenBoardFromAnUnknownOne(t *testing.T) {
 	}
 }
 
+// urisThatNameNothing are the URIs of resources that no id, slug or reference leads to.
+func urisThatNameNothing(boardID, cardID string) []string {
+	// "Roadmap" looks like a slug but is a title, which must not resolve.
+	return []string{
+		"lanes://board/", "lanes://card/", "lanes://board/Roadmap", "lanes://board/road map",
+		"lanes://board/" + boardID + "/lists", "lanes://board/" + boardID + "?x=1", "lanes://board/" + boardID + "#top",
+		"lanes://board/%2e%2e", "lanes://board/..%2Fcards", "lanes://board/%zz", "lanes://board/" + boardID + "%2F",
+		"lanes://card/" + cardID + "/comments", "lanes://card/LT", "lanes://card/42", "lanes://card/LT-42/x",
+		"lanes://nothing", "lanes://inbox/1", "lanes:/board/" + boardID, "http://board/" + boardID, "board/" + boardID, "",
+	}
+}
+
 // TestResourceURIsThatNameNothingAreNotFound: a variable takes an id, a slug or a reference and
 // nothing else; titles, paths, queries and encodings are not read as anything.
 func TestResourceURIsThatNameNothingAreNotFound(t *testing.T) {
@@ -115,14 +127,7 @@ func TestResourceURIsThatNameNothingAreNotFound(t *testing.T) {
 	ada := s.register("ada")
 	tools := ada.connect()
 	boardID, cardID := sampleBoard(tools)
-	// "Roadmap" looks like a slug but is a title, which must not resolve.
-	for _, uri := range []string{
-		"lanes://board/", "lanes://card/", "lanes://board/Roadmap", "lanes://board/road map",
-		"lanes://board/" + boardID + "/lists", "lanes://board/" + boardID + "?x=1", "lanes://board/" + boardID + "#top",
-		"lanes://board/%2e%2e", "lanes://board/..%2Fcards", "lanes://board/%zz", "lanes://board/" + boardID + "%2F",
-		"lanes://card/" + cardID + "/comments", "lanes://card/LT", "lanes://card/42", "lanes://card/LT-42/x",
-		"lanes://nothing", "lanes://inbox/1", "lanes:/board/" + boardID, "http://board/" + boardID, "board/" + boardID, "",
-	} {
+	for _, uri := range urisThatNameNothing(boardID, cardID) {
 		if err := tools.missing(uri); !isNotFound(err) {
 			t.Errorf("%q: %v, want the not-found answer", uri, err)
 		}

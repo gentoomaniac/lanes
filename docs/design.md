@@ -1596,9 +1596,10 @@ the API calls of that tool, counts against the token's rate limit, and runs unde
   A client finds boards by reading `lanes://boards`, which holds only readable boards, and
   cards through the board resource, whose cards carry their reference. One resource per board
   is not possible on a shared server (see above) and not wanted either.
-- **Subscriptions: not built in LT-111, planned as LT-133.** No `SubscribeHandler`, so the server
-  does not advertise `subscribe`. On stateless `/mcp` there is nothing to notify, and `/mcp` stays
-  that way: live updates are an opt-in second URL (2026-07-28 and later) and the stdio process, see "MCP live updates
+- **Subscriptions: not built on `/mcp`, built for stdio (LT-133), planned for `/mcp/live`.** No
+  `SubscribeHandler` on `/mcp`, so that server does not advertise `subscribe`. On stateless `/mcp`
+  there is nothing to notify, and `/mcp` stays that way: live updates are the stdio process
+  (built) and an opt-in second URL (2026-07-28 and later), see "MCP live updates
   (planned, LT-133)" below. Agents that do not take part re-read, as before.
   No `CompletionHandler` is set either: argument completion would be a way to enumerate
   boards and cards.
@@ -1744,7 +1745,7 @@ Each passes `make check` on its own and carries its tests and doc lines.
 
 #### Open questions (defaults taken)
 
-- Subscriptions: planned in "MCP live updates (planned, LT-133)" below.
+- Subscriptions: built for stdio, planned for `/mcp/live` in "MCP live updates (planned, LT-133)" below.
 - Prompts: the three above, in `snake_case` like the tools; more are cheap to add later.
 - Resource cap: 256 KiB, a guess that is easy to change.
 - An inbox card through `lanes://card/{id}`: works as `get_card` does (board "Inbox").
@@ -2211,6 +2212,72 @@ resources section point here, "(planned)" leaves this heading when built, and th
 decisions stay as built. `docs/development.md` needs nothing (no commands). The `instructions`
 text gets one sentence, **only on `/mcp/live` and in `lanes mcp`** (a second constant, so `/mcp`'s
 stays as it is): updates exist, subscribe then read.
+
+#### As built (commits 1 to 4: the resource, the hub cap, `openEvents`, the core and stdio)
+
+`lanes mcp` serves live updates (`pkg/mcp/live.go`, `live_pin.go`, `client_events.go`); `/mcp/live`
+is commits 5 and 6. The decisions above stand; what the code does differently or adds:
+
+- **One `liveToken` per process, no registry yet.** stdio owns one token with one subscriber, so
+  the registry, its fingerprint map and the caps for listens (per token, per user, per process,
+  feeds per process) come with `/mcp/live`. The caps that exist now: 20 URIs per subscriber, 5 boards per token (set in
+  `setPinLocked`), and the hub's 8 token streams (a feed has at most 5 board streams and one user
+  stream).
+- **Subscribing reads the first call of the resource read, not its whole document** (`pinResource`):
+  the slug or reference is resolved by the read's own function (`resolveBoardURI`,
+  `resolveCardURI`), then the board view or the card is fetched, which is what answers for the rights, and
+  the same mapping to `ResourceNotFoundError` applies (`resourceError`). A test pins that the answers
+  are byte for byte the read's. It saves a board of 256 KiB being built for an id.
+- **The catch-up is marked after the streams are open**, not before: the window of the timer
+  started at the beginning of `subscribe` could pass while a stream was still opening, and a
+  notification sent before the SDK registered the subscription reaches nobody.
+- **A refused reopen is classified.** 401 closes everything of the token at once (it is the same
+  answer as an invalid check). 404 or 403 on a board stream means the board was lost while the stream was down, which no
+  frame told, so it ends what follows that board with the last update. Anything else is retried
+  with the backoff.
+- **A card read again after `card.deleted` that fails is tried again** in the next window instead
+  of ending the subscription (a 5xx says nothing about the card); a card that is found is
+  re-pinned and gets one more update, for what happened on the way.
+- **The user's own stream** is opened as an overview stream when `lanes://boards` is subscribed
+  and as a plain one only when `lanes://notifications` is subscribed and no board stream exists
+  to carry the notification frames; a change of kind replaces the stream.
+- **What ends everything of the token ends the stdio process.** The SDK has no way for a server
+  to end a listen from outside, and the Go client's `Subscribe` does nothing for a URI it still
+  holds, so a token that was closed (`closeAll`: a 401 on a check or on a reopened stream, two
+  checks that could not tell) would leave a modern client with live-looking subscriptions that
+  never fire again, and a URI-only last update looks like any other. Instead `closeAll` calls
+  `onFatal`, which cancels `RunStdio`: it returns the reason (`errTokenInvalid`,
+  `errTokenUnchecked`) and `lanes mcp` exits non-zero, which every client sees as the end of its
+  server and restarts. Nothing has to be recovered in a half-dead state, and a recovered API is
+  used by the new process. A single lost board or deleted card is not fatal: one last update, the
+  pin is gone, a read says not found, and the client subscribes again (a modern Go client calls
+  `Unsubscribe` first, an older protocol just subscribes). `docs/mcp.md` says all of it.
+- **stdio writes are bounded.** `ResourceUpdated` ignores its context, swallows errors and the
+  stdout write has no deadline. `serveStdio` wraps the output in a `boundedWriter` (one write,
+  `liveWriteTimeout` 10 s; a write that does not finish, fails or is short leaves a half message,
+  so it fails every later one and fails the token), so a client that stops reading ends the
+  process. The SDK's graceful close does not see a listen that starts meanwhile, so after a
+  failure `subscribe` refuses, `serveStdio` closes the input and returns the reason after at most
+  `liveShutdownGrace` (5 s) even if the SDK is still stuck. `liveSendTimeout`
+  is gone; a stalled-reader test runs the server on pipes.
+- **Long frame lines** no longer end the stream: the line is cut at 8 KiB and a frame whose data
+  was cut arrives without data (only its name matters for notifications), because a notification
+  names everybody a comment mentions and is unbounded.
+- **A board named with capitals in the URI** is pinned to the id the API returns (`view.Board.ID`),
+  which the events carry; the update still names the URI the client used.
+- **To do in commit 5:** `markAllDirty` after a reopen should be scoped to what the reopened
+  stream carries, not every subscription; `reconcileLocked` holds `streamMu` across the opening
+  of streams, which serializes every listen of a token (and each wait for the open) and needs
+  another look for many listens; the final-update-then-drop of one listen does not have the
+  stdio "end the process" answer, an HTTP listen can simply end.
+- **stdio's instructions are a second constant** (`liveInstructions`), and its capabilities say
+  `listChanged: false` explicitly (the SDK keeps it; a test pins it).
+- **Tests run on short clocks** (`export_test.go` sets the windows, backoffs and check
+  intervals once for the whole test binary), and the checks of the token are covered with a
+  fake API (`live_internal_test.go`): a single 503 does not close anything, two do, a 401 does
+  at once, a hung check is cut at the deadline over the network, too. The sending-middleware pin covers
+  the refused listen and the listen the server closed; the listen that ended with a result is
+  commit 5's, where a listen can end that way.
 
 #### Commits
 
