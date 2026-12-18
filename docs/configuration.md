@@ -457,7 +457,8 @@ mails start with it, and when it begins with `https://` the session cookie is ma
 else. The cookie flag follows the `PUBLIC_URL` of the environment, not the value an admin stores
 in the server settings. The proxy must pass `X-Forwarded-For` and be listed in
 `TRUSTED_PROXIES` (see below), and must not buffer or time out `GET /api/me/events`, the live
-update stream. Minimal examples for a proxy on the same host in front of `127.0.0.1:8000`, with
+update stream, nor `/mcp/live`, whose answers stay open as well (see [mcp.md](mcp.md#live-updates-optional)).
+Minimal examples for a proxy on the same host in front of `127.0.0.1:8000`, with
 `PUBLIC_URL=https://lanes.example.com` and `TRUSTED_PROXIES=127.0.0.1/32,::1/128` set for Lanes
 (a proxy on another host or in a container: list its address as the server sees it instead):
 
@@ -478,6 +479,26 @@ server {
         proxy_read_timeout 1h;
     }
 }
+```
+
+The `location /` above already carries the event stream and `/mcp/live`. A proxy that routes
+`/mcp` on its own needs the same for `/mcp/live`, an exact match of its own (the shipped
+`deploy/nginx.conf` has it): no buffering of the response or the request, a long read timeout
+(a listen is idle between updates), and the `Authorization`, `Mcp-Protocol-Version` and
+`Mcp-Method` headers passed on, which nginx does by default.
+
+```nginx
+    location = /mcp/live {
+        client_max_body_size 4m;
+        proxy_request_buffering off;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
 ```
 
 ```

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -55,11 +54,17 @@ var (
 	liveRevalidateRetry = 5 * time.Second
 	// liveValidateTimeout bounds one check; the API has no deadline of its own.
 	liveValidateTimeout = 10 * time.Second
+	// liveAckTimeout is how long the updates of a listen are held back for its acknowledgement
+	// at most, counted from the subscription of its last URI, after which the SDK writes the
+	// acknowledgement at once. A listen whose acknowledgement is not seen by then (the SDK
+	// changed the way it writes it) is not held for ever.
+	liveAckTimeout = 10 * time.Second
 )
 
 var (
 	errTokenInvalid      = errors.New("the Lanes token is no longer valid (revoked, expired or its account was deactivated)")
 	errTokenUnchecked    = errors.New("Lanes could not tell whether the token is still valid, twice in a row")
+	errStreamEnded       = errors.New("the event stream of the token ended")
 	errTooManyLiveURIs   = &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "too many subscriptions: at most 20 resources can be subscribed at once"}
 	errTooManyLiveBoards = &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "too many boards: updates can follow at most 5 boards at once"}
 )
@@ -72,8 +77,8 @@ type liveToken struct {
 	ctx    context.Context
 	client *Client
 
-	// streamMu serializes changes to the set of open streams. It is taken before mu.
-	streamMu sync.Mutex
+	// streamGate serializes changes to the set of open streams. It is taken before mu.
+	streamGate streamLock
 
 	// mu guards everything below and the state of the subscribers.
 	mu          sync.Mutex
@@ -86,9 +91,19 @@ type liveToken struct {
 	// cannot go on and the owner of the server has to end it: the token is gone, Lanes cannot say,
 	// or the client does not read. failure is the first reason.
 	onFatal func()
-	failure error
+	// endsWithStreams makes a stream that ended end the token's live updates instead of being
+	// opened again: the owner has clients that subscribe again by themselves (the listens of
+	// /mcp/live), and a token whose stream the hub closed (revoked, dropped as too slow) must not
+	// go on without it.
+	endsWithStreams bool
+	failure         error
 	// hasFailed is closed when failure is set.
 	hasFailed chan struct{}
+
+	// isGatingListens makes the stdio server hold the updates of a listen back until its
+	// acknowledgement was written (see live_hold.go); unacknowledged are those holds, by listen.
+	isGatingListens bool
+	unacknowledged  map[listenKey]*liveHold
 
 	// beforeFlush, when set, runs at the start of every flush, which a
 	// test uses to hold the updates back while a burst of changes happens.
@@ -100,11 +115,35 @@ type liveToken struct {
 
 func newLiveToken(ctx context.Context, client *Client) *liveToken {
 	return &liveToken{
-		ctx: ctx, client: client.readOnly(),
+		ctx: ctx, client: client.readOnly(), streamGate: make(streamLock, 1),
 		subscribers: map[*liveSubscriber]struct{}{}, streams: map[string]*liveStream{},
-		hasFailed: make(chan struct{}),
+		hasFailed: make(chan struct{}), unacknowledged: map[listenKey]*liveHold{},
 	}
 }
+
+// streamLock is a mutex whose waiters can give up, so that a request that ended does not queue
+// behind the streams that other requests are opening.
+type streamLock chan struct{}
+
+func (l streamLock) lock(ctx context.Context) error {
+	select {
+	case l <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l streamLock) tryLock() bool {
+	select {
+	case l <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (l streamLock) unlock() { <-l }
 
 // liveSubscriber is whoever hears of the changes: the stdio process, or one listen. It keeps the
 // URIs it subscribed to and the set of those that changed since it was last told.
@@ -112,6 +151,9 @@ type liveSubscriber struct {
 	token *liveToken
 	// notify tells the subscriber that a resource changed.
 	notify func(ctx context.Context, uri string) error
+	// onEmpty, when set, is called after a flush that left the subscriber with no subscription,
+	// which ends a listen: it has nothing left to tell.
+	onEmpty func()
 
 	// The fields below are guarded by token.mu.
 	pins map[string]livePin
@@ -126,10 +168,23 @@ type liveSubscriber struct {
 	// that a client that stopped reading stalls only itself.
 	isSending bool
 	isClosed  bool
+	// owners are the listens that subscribed each URI. A subscriber that serves several listens
+	// (the stdio process) keeps the subscription until the last of them is gone; a subscriber of
+	// one listen has the one owner that is the zero listenKey.
+	owners map[string]map[listenKey]struct{}
+	// held counts, for each URI, the listens that subscribed it and were not acknowledged yet:
+	// the protocol wants the acknowledgement of a listen first, so the updates of its URIs wait.
+	held map[string]int
+	// deliverMu makes the check of held and the delivery of an update one step, which a new hold
+	// waits for, so that no update that was decided before a hold reaches its listen.
+	deliverMu sync.Mutex
 }
 
 func (t *liveToken) newSubscriber() *liveSubscriber {
-	sub := &liveSubscriber{token: t, pins: map[string]livePin{}, dirty: map[string]struct{}{}, recheck: map[string]struct{}{}}
+	sub := &liveSubscriber{
+		token: t, pins: map[string]livePin{}, dirty: map[string]struct{}{}, recheck: map[string]struct{}{}, held: map[string]int{},
+		owners: map[string]map[listenKey]struct{}{},
+	}
 	t.mu.Lock()
 	t.subscribers[sub] = struct{}{}
 	t.mu.Unlock()
@@ -149,6 +204,37 @@ func (s *liveSubscriber) arm() {
 	}
 }
 
+// hasSendableLocked says whether a flush has anything to do: the changes of URIs that are not
+// held back, and cards to read again. Callers hold token.mu.
+func (s *liveSubscriber) hasSendableLocked() bool {
+	if len(s.recheck) > 0 {
+		return true
+	}
+	for uri := range s.dirty {
+		if s.held[uri] == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// deliver tells the client that the resource changed, unless a listen that subscribed it was not
+// acknowledged by now: then the change waits for its release. Looking at the holds and sending
+// are one step, and a new hold waits for it, so an update never overtakes an acknowledgement.
+func (s *liveSubscriber) deliver(uri string) error {
+	t := s.token
+	s.deliverMu.Lock()
+	defer s.deliverMu.Unlock()
+	t.mu.Lock()
+	if s.held[uri] > 0 {
+		s.dirty[uri] = struct{}{}
+		t.mu.Unlock()
+		return nil
+	}
+	t.mu.Unlock()
+	return s.notify(t.ctx, uri)
+}
+
 // flush sends one update for each changed URI, then reads again the cards that were reported
 // deleted, and re-arms the timer if something changed meanwhile.
 func (s *liveSubscriber) flush() {
@@ -162,8 +248,14 @@ func (s *liveSubscriber) flush() {
 		t.mu.Unlock()
 		return
 	}
-	uris := slices.Sorted(maps.Keys(s.dirty))
-	clear(s.dirty)
+	var uris []string
+	for uri := range s.dirty {
+		if s.held[uri] == 0 {
+			uris = append(uris, uri)
+			delete(s.dirty, uri)
+		}
+	}
+	slices.Sort(uris)
 	rechecks := s.recheck
 	s.recheck = map[string]struct{}{}
 	s.isSending = true
@@ -172,7 +264,7 @@ func (s *liveSubscriber) flush() {
 	for _, uri := range uris {
 		// A subscriber that cannot be told is dropped: nothing is left to repair. (stdio cannot
 		// fail here, the SDK swallows the error; its writes are bounded and fail the token.)
-		if err := s.notify(t.ctx, uri); err != nil {
+		if err := s.deliver(uri); err != nil {
 			t.drop(s)
 			return
 		}
@@ -183,10 +275,17 @@ func (s *liveSubscriber) flush() {
 
 	t.mu.Lock()
 	s.isSending = false
-	if len(s.dirty) > 0 || len(s.recheck) > 0 {
+	if s.hasSendableLocked() {
 		s.arm()
 	}
+	// A subscriber with nothing left to follow is done only when it has told everything: the final
+	// updates of what was just lost may have been queued while this flush was sending, and the
+	// timer armed above sends them.
+	hasEnded := len(s.pins) == 0 && len(s.dirty) == 0 && len(s.recheck) == 0 && s.onEmpty != nil
 	t.mu.Unlock()
+	if hasEnded {
+		s.onEmpty()
+	}
 }
 
 // subscribe makes the subscriber follow the resource, which it must be allowed to read, and
@@ -200,8 +299,12 @@ func (t *liveToken) subscribe(ctx context.Context, sub *liveSubscriber, uri stri
 		return err
 	}
 
-	t.streamMu.Lock()
-	defer t.streamMu.Unlock()
+	// Waiting for the streams of other subscriptions ends with the request.
+	if err := t.streamGate.lock(ctx); err != nil {
+		return err
+	}
+	defer t.streamGate.unlock()
+	owner := ownerOf(ctx)
 	t.mu.Lock()
 	// Nothing new is accepted once the token's updates ended: a late subscription would park in
 	// a server that is shutting down.
@@ -213,15 +316,24 @@ func (t *liveToken) subscribe(ctx context.Context, sub *liveSubscriber, uri stri
 		t.mu.Unlock()
 		return err
 	}
+	_, wasOwner := sub.owners[uri][owner]
+	if sub.owners[uri] == nil {
+		sub.owners[uri] = map[listenKey]struct{}{}
+	}
+	sub.owners[uri][owner] = struct{}{}
 	t.syncWatchLocked()
 	t.mu.Unlock()
 
-	if err := t.reconcileLocked(true); err != nil {
-		t.mu.Lock()
-		t.removePinLocked(sub, uri)
-		t.syncWatchLocked()
-		t.mu.Unlock()
-		_ = t.reconcileLocked(false)
+	if err := t.reconcileLocked(ctx, true); err != nil {
+		if !wasOwner {
+			t.mu.Lock()
+			t.disownLocked(sub, uri, owner)
+			t.syncWatchLocked()
+			t.mu.Unlock()
+		}
+		// The streams that were retired for the subscription that failed may be needed again, and
+		// a request that is giving up opens none itself.
+		t.reconcileSoon()
 		return err
 	}
 	// Only now, with the streams open: the window starts when the SDK is about to register the
@@ -234,13 +346,23 @@ func (t *liveToken) subscribe(ctx context.Context, sub *liveSubscriber, uri stri
 	return nil
 }
 
-// unsubscribe ends the subscription; one that does not exist is ended as well.
-func (t *liveToken) unsubscribe(sub *liveSubscriber, uri string) {
+// unsubscribe ends the subscription of the listen that ctx belongs to; one that does not exist is
+// ended as well. The subscription goes with its last listen.
+func (t *liveToken) unsubscribe(ctx context.Context, sub *liveSubscriber, uri string) {
 	t.mu.Lock()
-	t.removePinLocked(sub, uri)
+	t.disownLocked(sub, uri, ownerOf(ctx))
 	t.syncWatchLocked()
 	t.mu.Unlock()
-	t.reconcile()
+	t.reconcileSoon()
+}
+
+// disownLocked takes the listen off the URI and forgets the subscription, without a last
+// update, when no listen is left. Callers hold token.mu.
+func (t *liveToken) disownLocked(sub *liveSubscriber, uri string, owner listenKey) {
+	delete(sub.owners[uri], owner)
+	if len(sub.owners[uri]) == 0 {
+		t.removePinLocked(sub, uri)
+	}
 }
 
 // setPinLocked stores the pin of a URI unless that is over a cap. Callers hold token.mu.
@@ -264,6 +386,7 @@ func (t *liveToken) setPinLocked(sub *liveSubscriber, uri string, pin livePin) e
 // removePinLocked forgets the subscription without a last update. Callers hold token.mu.
 func (t *liveToken) removePinLocked(sub *liveSubscriber, uri string) {
 	delete(sub.pins, uri)
+	delete(sub.owners, uri)
 	delete(sub.dirty, uri)
 	delete(sub.recheck, uri)
 }
@@ -276,6 +399,7 @@ func (t *liveToken) endPins(matches func(livePin) bool) {
 		for uri, pin := range sub.pins {
 			if matches(pin) {
 				delete(sub.pins, uri)
+				delete(sub.owners, uri)
 				delete(sub.recheck, uri)
 				sub.markDirty(uri)
 			}
@@ -283,7 +407,7 @@ func (t *liveToken) endPins(matches func(livePin) bool) {
 	}
 	t.syncWatchLocked()
 	t.mu.Unlock()
-	t.reconcile()
+	t.reconcileSoon()
 }
 
 // closeAll ends everything of the token because of reason: every subscription gets its last
@@ -329,7 +453,7 @@ func (t *liveToken) drop(sub *liveSubscriber) {
 	delete(t.subscribers, sub)
 	t.syncWatchLocked()
 	t.mu.Unlock()
-	t.reconcile()
+	t.reconcileSoon()
 }
 
 // recheckCard reads a card again after it was reported deleted. Moving a card out of the inbox
@@ -349,8 +473,10 @@ func (t *liveToken) recheckCard(sub *liveSubscriber, uri string) {
 	cancel()
 
 	var apiErr *APIError
-	t.streamMu.Lock()
-	defer t.streamMu.Unlock()
+	if t.streamGate.lock(t.ctx) != nil {
+		return
+	}
+	defer t.streamGate.unlock()
 	t.mu.Lock()
 	switch {
 	case t.ctx.Err() != nil || sub.pins[uri] != pin:
@@ -369,7 +495,7 @@ func (t *liveToken) recheckCard(sub *liveSubscriber, uri string) {
 	}
 	t.syncWatchLocked()
 	t.mu.Unlock()
-	_ = t.reconcileLocked(false)
+	_ = t.reconcileLocked(t.ctx, false)
 }
 
 // liveStream is one event stream of the token and the loop that keeps it open.
@@ -418,18 +544,37 @@ const userStreamKey = "user"
 
 func boardStreamKey(boardID string) string { return "board:" + boardID }
 
-// reconcile opens the streams the subscriptions need and closes those they do not. A stream that
-// cannot be opened is tried again by its own loop.
-func (t *liveToken) reconcile() {
-	t.streamMu.Lock()
-	defer t.streamMu.Unlock()
-	_ = t.reconcileLocked(false)
+// reconcileSoon closes the streams the subscriptions do not need any more, at once, and opens
+// those they need in the background: the caller is a request that is ending, and neither the
+// gate nor the opening of a stream may keep it. A stream that cannot be opened is tried again by
+// its own loop.
+func (t *liveToken) reconcileSoon() {
+	isWanted := t.retireStreams()
+	t.mu.Lock()
+	hasMissing := false
+	for key := range isWanted {
+		_, isOpen := t.streams[key]
+		hasMissing = hasMissing || !isOpen
+	}
+	t.mu.Unlock()
+	if !hasMissing {
+		return
+	}
+	go func() {
+		if t.streamGate.lock(t.ctx) != nil {
+			return
+		}
+		defer t.streamGate.unlock()
+		_ = t.reconcileLocked(t.ctx, false)
+	}()
 }
 
-// reconcileLocked is reconcile for callers that hold streamMu. When isStrict, the first stream
-// that cannot be opened is the error, and its loop is not started.
-func (t *liveToken) reconcileLocked(isStrict bool) error {
+// retireStreams closes the streams that the subscriptions do not need any more, or need
+// otherwise, and returns the ones they need. Closing is deliberate: the stream's context ends
+// first, so that its follower knows the end of the stream is not the hub's. It needs no gate.
+func (t *liveToken) retireStreams() map[string]url.Values {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	wanted := t.wantedStreamsLocked()
 	isWanted := map[string]url.Values{}
 	if wanted.user != nil {
@@ -445,43 +590,84 @@ func (t *liveToken) reconcileLocked(isStrict bool) error {
 			delete(t.streams, key)
 		}
 	}
-	t.mu.Unlock()
+	return isWanted
+}
+
+// isStreamWantedLocked says whether the subscriptions need the stream now. Callers hold token.mu.
+func (t *liveToken) isStreamWantedLocked(key string, query url.Values) bool {
+	wanted := t.wantedStreamsLocked()
+	if key == userStreamKey {
+		return wanted.user != nil && wanted.user.Encode() == query.Encode()
+	}
+	_, isBoardWanted := wanted.boards[key[len("board:"):]]
+	return isBoardWanted
+}
+
+// reconcileLocked is retireStreams and then the opening of the streams that are missing, for
+// callers that hold streamGate. A stream is opened only while abort lasts. When isStrict, the
+// first stream that cannot be opened is the error, and its loop is not started.
+func (t *liveToken) reconcileLocked(abort context.Context, isStrict bool) error {
+	isWanted := t.retireStreams()
 	if t.ctx.Err() != nil {
 		return nil
 	}
 
 	for key, query := range isWanted {
-		t.mu.Lock()
-		_, isOpen := t.streams[key]
-		t.mu.Unlock()
-		if isOpen {
-			continue
-		}
 		stream := &liveStream{query: query}
 		if key != userStreamKey {
 			stream.boardID = key[len("board:"):]
 			stream.query = url.Values{"board": {stream.boardID}}
 		}
 		stream.ctx, stream.cancel = context.WithCancel(t.ctx)
-		first, err := t.open(stream)
-		if err != nil && isStrict {
-			stream.cancel()
-			return err
-		}
+		// It is entered before it is opened, so that retiring sees a stream that is still
+		// opening and cancels it, and one that was retired meanwhile is not kept. What is wanted
+		// is looked at again as it is entered: isWanted is from before the streams opened so far,
+		// during which a subscription may have gone.
 		t.mu.Lock()
+		_, isOpen := t.streams[key]
+		if isOpen || !t.isStreamWantedLocked(key, query) {
+			t.mu.Unlock()
+			stream.cancel()
+			continue
+		}
 		t.streams[key] = stream
+		t.mu.Unlock()
+		first, err := t.open(stream, abort)
+		t.mu.Lock()
+		isRetired := t.streams[key] != stream || stream.ctx.Err() != nil
+		if isRetired || (err != nil && isStrict) {
+			if t.streams[key] == stream {
+				delete(t.streams, key)
+			}
+			t.mu.Unlock()
+			stream.cancel()
+			if first != nil {
+				first.Close()
+			}
+			if err != nil && isStrict {
+				return err
+			}
+			continue
+		}
 		t.mu.Unlock()
 		go t.follow(stream, first)
 	}
 	return nil
 }
 
-// open opens the stream, within liveOpenTimeout.
-func (t *liveToken) open(stream *liveStream) (*eventStream, error) {
+// open opens the stream, within liveOpenTimeout and only while abort lasts: the stream itself
+// lives as long as the stream's context.
+func (t *liveToken) open(stream *liveStream, abort context.Context) (*eventStream, error) {
 	ctx, cancel := context.WithCancel(stream.ctx)
 	watchdog := time.AfterFunc(liveOpenTimeout, cancel)
+	stopAbort := context.AfterFunc(abort, cancel)
 	events, err := t.client.openEvents(ctx, stream.query)
 	watchdog.Stop()
+	if !stopAbort() && err == nil {
+		// Aborted just as it opened: the stream is already ending.
+		events.Close()
+		err = abort.Err()
+	}
 	if err != nil {
 		cancel()
 		return nil, err
@@ -496,8 +682,9 @@ func (t *liveToken) open(stream *liveStream) (*eventStream, error) {
 }
 
 // follow reads the frames of the stream and, when it ends while it is still wanted, opens it
-// again with backoff. A reopened stream missed what happened meanwhile, so every subscription
-// gets an update. first is nil when the first opening failed.
+// again with backoff (or, with endsWithStreams, ends the token's live updates). A reopened
+// stream missed what happened meanwhile, so what it carried gets an update. first is nil when the
+// first opening failed.
 func (t *liveToken) follow(stream *liveStream, first *eventStream) {
 	events := first
 	for {
@@ -508,10 +695,14 @@ func (t *liveToken) follow(stream *liveStream, first *eventStream) {
 		if stream.ctx.Err() != nil {
 			return
 		}
+		if t.endsWithStreams {
+			t.fail(errStreamEnded)
+			return
+		}
 		if events = t.reopen(stream); events == nil {
 			return
 		}
-		t.markAllDirty()
+		t.markCarriedDirty(stream)
 	}
 }
 
@@ -526,7 +717,7 @@ func (t *liveToken) reopen(stream *liveStream) *eventStream {
 			return nil
 		case <-time.After(backoff):
 		}
-		events, err := t.open(stream)
+		events, err := t.open(stream, stream.ctx)
 		var apiErr *APIError
 		switch {
 		case err == nil:
@@ -543,12 +734,18 @@ func (t *liveToken) reopen(stream *liveStream) *eventStream {
 	}
 }
 
-func (t *liveToken) markAllDirty() {
+// markCarriedDirty marks the subscriptions that the stream carried, which may have missed
+// something while it was down: those of its board, or for the user's own stream those that have
+// no board. The notifications come on every stream, so another stream may not have seen them
+// either.
+func (t *liveToken) markCarriedDirty(stream *liveStream) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for sub := range t.subscribers {
-		for uri := range sub.pins {
-			sub.markDirty(uri)
+		for uri, pin := range sub.pins {
+			if pin.kind == liveNotifications || pin.boardID == stream.boardID {
+				sub.markDirty(uri)
+			}
 		}
 	}
 }
@@ -721,14 +918,21 @@ func newStdioServer(ctx context.Context, client *Client, supportedVersions []str
 	sub := live.newSubscriber()
 	options := liveOptions(
 		func(ctx context.Context, req *mcp.SubscribeRequest) error {
-			return live.subscribe(ctx, sub, req.Params.URI)
+			if err := live.subscribe(ctx, sub, req.Params.URI); err != nil {
+				return err
+			}
+			if hold := holdOf(ctx); hold != nil {
+				hold.subscribed(req.Params.URI)
+			}
+			return nil
 		},
-		func(_ context.Context, req *mcp.UnsubscribeRequest) error {
-			live.unsubscribe(sub, req.Params.URI)
+		func(ctx context.Context, req *mcp.UnsubscribeRequest) error {
+			live.unsubscribe(ctx, sub, req.Params.URI)
 			return nil
 		})
 	options.SupportedProtocolVersions = supportedVersions
 	server := newServer(FixedClient(client), options)
+	server.AddReceivingMiddleware(live.tagListens(sub))
 	sub.notify = func(ctx context.Context, uri string) error {
 		return server.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: uri})
 	}
