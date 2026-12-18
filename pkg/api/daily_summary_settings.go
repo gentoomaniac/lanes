@@ -38,9 +38,26 @@ const dailySummaryZoneSQL = `SELECT daily_summary_zone_ok($1) AND length($1) <= 
 	AND EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1
 	            AND name NOT IN ('Factory', 'posixrules') AND name !~ '^(posix/|right/|Etc/GMT[+-][0-9])')`
 
-// dailySummaryIsAvailable tells whether the server can send summaries. Nothing sends them yet.
-func (s *Server) dailySummaryIsAvailable(context.Context) (bool, error) {
-	return false, nil
+// dailySummaryIsAvailable tells whether the server can send summaries: mail is set up and the
+// admin has not turned the summary off.
+func (s *Server) dailySummaryIsAvailable(ctx context.Context) (bool, error) {
+	return s.mailFeatureIsAvailable(ctx, settingDailySummary)
+}
+
+// requireSummaryZone fails with a 400 unless the user will have a zone the database knows once the
+// patch is applied: the one in the patch (checked already), else the stored one.
+func requireSummaryZone(ctx context.Context, tx pgx.Tx, userID string, patched *string) error {
+	var isZone bool
+	err := tx.QueryRow(ctx,
+		`SELECT coalesce($2::text, daily_summary_time_zone) IS NOT NULL AND daily_summary_zone_ok(coalesce($2::text, daily_summary_time_zone))
+		 FROM users WHERE id = $1`, userID, patched).Scan(&isZone)
+	if err != nil {
+		return err
+	}
+	if !isZone {
+		return badRequest("daily_summary_time_zone is needed to turn the summary on")
+	}
+	return nil
 }
 
 // validateDailySummary checks the summary fields of a notification settings patch. Like the mail

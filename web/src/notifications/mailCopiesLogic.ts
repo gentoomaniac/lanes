@@ -6,6 +6,28 @@ import type { NotificationSettings } from "./types";
 /** The query parameter of the link in the confirmation mail. */
 export const CONFIRM_PARAM = "confirm-mail";
 
+/** The query parameter that says which switch the confirmation was asked for; the link of the summary has it. */
+export const FOR_PARAM = "for";
+
+/** The mail feature an address is confirmed for. */
+export type ConfirmPurpose = "copies" | "summary";
+
+/** A confirmation link without `for` is the mail copies' (the links mailed before the summary existed). */
+export function confirmPurpose(forParam: string | null): ConfirmPurpose {
+  return forParam === "summary" ? "summary" : "copies";
+}
+
+/** The change that turns on what the confirmation was for. */
+export function turnOnPatch(purpose: ConfirmPurpose): Partial<NotificationSettings> {
+  return purpose === "summary" ? { daily_summary: true } : { mail_notifications: true };
+}
+
+/** What the page says once the address is confirmed and the feature is on, or still off. */
+export function confirmationNotice(purpose: ConfirmPurpose, isOn: boolean): string {
+  if (purpose === "summary") return isOn ? "Your address is confirmed and the summary email is on." : "Your address is confirmed. Turn the summary email on below.";
+  return isOn ? "Your address is confirmed and mail copies are on." : "Your address is confirmed. Turn mail copies on below.";
+}
+
 /** The delays between a notification and its mail the server accepts, in minutes. */
 export const DIGEST_MINUTES = [5, 10, 30, 60];
 

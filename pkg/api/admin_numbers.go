@@ -23,6 +23,7 @@ type adminNumbers struct {
 	NotificationsCreated windowCounts   `json:"notifications_created"`
 	Push                 deliveryCounts `json:"push"`
 	Mail                 deliveryCounts `json:"mail"`
+	Summary              deliveryCounts `json:"summary"`
 }
 
 // loadAdminNumbers reads the numbers from durable data: the audit log for logins (a failed
@@ -87,6 +88,8 @@ func (s *Server) loadAdminNumbers(ctx context.Context) (adminNumbers, error) {
 			channelCounts = &n.Push
 		case channelMail:
 			channelCounts = &n.Mail
+		case channelSummary:
+			channelCounts = &n.Summary
 		default:
 			continue
 		}

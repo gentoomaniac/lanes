@@ -70,6 +70,8 @@ export interface NotificationSettings {
   mail_refused: boolean;
   /** Mail is set up and the admin has not turned the digests off. */
   mail_available: boolean;
+  /** The summary email is on. */
+  daily_summary: boolean;
 }
 
 /** The names of the on/off switches among the notification settings. */

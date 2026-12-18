@@ -46,7 +46,8 @@ func TestAdminOverviewCountsLoginsNotificationsAndDeliveriesByWindow(t *testing.
 
 	exec(`INSERT INTO notification_deliveries (user_id, channel, outcome, created_at) VALUES
 		($1, 'push', 'sent', now()), ($1, 'push', 'sent', now() - interval '3 days'), ($1, 'push', 'sent', now() - interval '10 days'),
-		($1, 'push', 'failed', now()), ($1, 'mail', 'sent', now() - interval '3 days'), ($1, 'mail', 'dropped', now())`, bob.id)
+		($1, 'push', 'failed', now()), ($1, 'mail', 'sent', now() - interval '3 days'), ($1, 'mail', 'dropped', now()),
+		($1, 'summary', 'sent', now()), ($1, 'summary', 'sent', now() - interval '3 days'), ($1, 'summary', 'failed', now())`, bob.id)
 
 	overview := ada.expect(http.StatusOK, "GET", "/api/admin/overview", nil)
 	window := func(day, week float64) map[string]any { return map[string]any{"last_24h": day, "last_7d": week} }
@@ -56,6 +57,7 @@ func TestAdminOverviewCountsLoginsNotificationsAndDeliveriesByWindow(t *testing.
 		"notifications_created": window(1, 2),
 		"push":                  map[string]any{"sent": window(1, 2), "failed": window(1, 1), "dropped": window(0, 0)},
 		"mail":                  map[string]any{"sent": window(0, 1), "failed": window(0, 0), "dropped": window(1, 1)},
+		"summary":               map[string]any{"sent": window(1, 2), "failed": window(1, 1), "dropped": window(0, 0)},
 	}
 	for key, value := range want {
 		if !reflect.DeepEqual(overview[key], value) {

@@ -19,6 +19,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 | `SMTP_FROM_ADDRESS`, `SMTP_FROM_NAME` | empty, `Lanes` | Sender of outgoing mail |
 | `SMTP_REPLY_TO` | empty | Reply-To address of outgoing mail; none is set while empty. An initial value, the stored setting wins |
 | `NOTIFICATION_MAIL_ENABLED` | empty (on) | Mail copies of notifications (the digests) on (`true` or empty) or off (`false`) until an instance admin stores a choice in the server settings. They are sent only while mail is set up. See [Mail copies of notifications](#mail-copies-of-notifications) |
+| `DAILY_SUMMARY_ENABLED` | empty (on) | The summary email on (`true` or empty) or off (`false`) until an instance admin stores a choice in the server settings. It is sent only while mail is set up. See [Summary email](#summary-email) |
 | `TRELLO_API_KEY` | empty | Initial Trello API key (of a Trello Power-Up) for importing whole Trello accounts. Instance admins change it under "Integrations" on the General tab of the server settings, and the stored value wins. Without a key, people paste their own key and token |
 | `TLS_SELF_SIGNED` (`--tls-self-signed`) | `false` | Lanes serves HTTPS itself with a self-signed certificate; see [Serving HTTPS yourself](#serving-https-yourself) |
 | `TLS_CERT`, `TLS_KEY` | empty | Serve HTTPS with this certificate chain and private key (PEM files) instead |
@@ -162,9 +163,49 @@ one digest, after a delay of 5, 10, 30 or 60 minutes (the default is 10). It nee
 - **Refused addresses.** When the mail server answers with a permanent error for the address (a 5xx
   reply to `RCPT TO`) in 3 digests in a row, the first at least 24 hours before the third (a full
   mailbox answers like that too), the copies of that person are turned off and their profile says why. Timeouts and temporary errors are retried and count for nothing. Bounces that
-  arrive later at the sender address are not read.
+  arrive later at the sender address are not read. The summary email (below) uses the same address and
+  the same count: refusals of either count together, and the third switches off both the copies and the summary.
 - **The link key.** The links in the mails are signed with a key that the server makes the first
   time and keeps in the database (`mail_link_key`); it is in your backups and no route returns it.
+
+## Summary email
+
+A second mail, apart from the copies: once a day, on weekdays or once a week, at an hour the person
+picks and in their time zone, one mail lists what needs their attention: overdue cards, cards due
+today (this week for the weekly one), cards due in the next 1 to 14 days, cards assigned to them that
+changed since the last summary, and the unread notifications. They choose all their boards or only some
+(up to 100), cards assigned to them or all cards of those boards, and which of the five sections they
+want. It needs mail set up and the summary switched on ("Summary email" under "Notifications outside
+the app" on the General tab, initially `DAILY_SUMMARY_ENABLED`); its own switch, so that an operator can
+stop the summaries without stopping the mentions.
+
+- **Only to a confirmed address.** One confirmed address serves the copies and the summary: turning the
+  summary on first mails a link (the same 3 a day and 50 an hour), and what the person chose is kept
+  while they wait. A changed address is not confirmed, which ends the summary.
+- **One per local day.** The server sends at most one summary per local date of the person, in the
+  hour they chose or up to 6 hours after it if the server was down, but never past local midnight: for
+  hours 22 and 23 the catch-up is 2 and 1 hours, and a summary missed past it is not replayed. A weekly
+  summary is sent on the chosen weekday only (Sunday by default), so a missed one comes a week later. A
+  skipped hour of a DST change is sent at the next hour, a repeated one once. At least 12 hours lie
+  between two summaries, which stops a second one when someone moves their time zone east; the price is
+  that moving the hour from 23:00 to 00:00 right after a summary skips that day. Changing the weekday of
+  a weekly summary in the middle of a week can give two in that week, as the guard is one per day.
+- **Nothing to say, nothing sent.** An empty summary is not mailed and not logged, and the day is used.
+- **What it holds.** Titles of cards, the names of their boards and lists, due dates, and one line per
+  unread notification in a stripped wording (who did what to which card): never descriptions, comments,
+  checklist text, label or member names, attachment names or chat text. Only cards of boards the person is
+  a member of (reading an instance or public board is no membership), none that are done or archived. The
+  mail is built right before it is sent, so access lost since is respected. The subject has counts and
+  never a title.
+- **Unsubscribing.** The link in the mail and the `List-Unsubscribe` header only turn the summary off;
+  the copies have their own link, and neither switches off the other.
+- **Failures.** A temporary error is retried every 5 minutes while the hour's window is open; a permanent
+  refusal of the address waits an hour and counts as above. A crash between the server marking the
+  summary as sent and the mail server accepting it loses that summary and never doubles it; a timeout after
+  the mail was handed over can, rarely, double one.
+- **Time zones.** Each person's zone is stored with the summary (the page offers the browser's). The zone
+  must be a real region name the database knows; a stored name a later Postgres upgrade drops pauses that
+  person's summaries and the page asks them to pick another.
 
 ## Single sign-on (OIDC)
 

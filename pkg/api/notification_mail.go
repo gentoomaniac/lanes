@@ -36,7 +36,10 @@ const mailRefusedSQL = `(notification_mail_refused_at IS NOT NULL AND NOT mail_n
 // mail. The refusal counters are shared by the features, as they describe the address.
 type mailRetryColumn string
 
-const digestRetryColumn mailRetryColumn = "notification_mail_retry_at"
+const (
+	digestRetryColumn  mailRetryColumn = "notification_mail_retry_at"
+	summaryRetryColumn mailRetryColumn = "daily_summary_retry_at"
+)
 
 // mailDigestMinuteChoices are the delays a user may pick between a notification and its mail.
 var mailDigestMinuteChoices = []int{5, 10, 30, 60}
@@ -69,23 +72,33 @@ func (p patchNotificationSettingsRequest) validateMail(auth authResult) error {
 	return nil
 }
 
-// mailTurnedOnAssignments are the assignments that go with a patch turning copies on: the time
-// is noted, so that what happened while they were off is never mailed, and the refusals of the
-// mail server are forgotten. param is the placeholder of mail_notifications.
-func mailTurnedOnAssignments(param int) []string {
-	isTurnedOn := fmt.Sprintf(`coalesce($%d, mail_notifications) AND NOT mail_notifications`, param)
+// mailTurnedOnAssignments are the assignments that go with a patch turning copies or the summary
+// on. For the copies the time is noted, so that what happened while they were off is never
+// mailed; for both, the refusals of the mail server are forgotten (they describe the address),
+// and the summary starts without a wait. copiesParam and summaryParam are the placeholders of
+// mail_notifications and daily_summary.
+func mailTurnedOnAssignments(copiesParam, summaryParam int) []string {
+	copiesTurnedOn := fmt.Sprintf(`(coalesce($%d, mail_notifications) AND NOT mail_notifications)`, copiesParam)
+	summaryTurnedOn := fmt.Sprintf(`(coalesce($%d, daily_summary) AND NOT daily_summary)`, summaryParam)
+	either := copiesTurnedOn + ` OR ` + summaryTurnedOn
 	return []string{
-		`notification_mail_since = CASE WHEN ` + isTurnedOn + ` THEN now() ELSE notification_mail_since END`,
-		`notification_mail_refused_at = CASE WHEN ` + isTurnedOn + ` THEN NULL ELSE notification_mail_refused_at END`,
-		`notification_mail_refusals = CASE WHEN ` + isTurnedOn + ` THEN 0 ELSE notification_mail_refusals END`,
-		`notification_mail_first_refusal_at = CASE WHEN ` + isTurnedOn + ` THEN NULL ELSE notification_mail_first_refusal_at END`,
+		`notification_mail_since = CASE WHEN ` + copiesTurnedOn + ` THEN now() ELSE notification_mail_since END`,
+		`notification_mail_refused_at = CASE WHEN ` + either + ` THEN NULL ELSE notification_mail_refused_at END`,
+		`notification_mail_refusals = CASE WHEN ` + either + ` THEN 0 ELSE notification_mail_refusals END`,
+		`notification_mail_first_refusal_at = CASE WHEN ` + either + ` THEN NULL ELSE notification_mail_first_refusal_at END`,
+		`daily_summary_retry_at = CASE WHEN ` + summaryTurnedOn + ` THEN NULL ELSE daily_summary_retry_at END`,
 	}
 }
 
 // mailCopiesAreAvailable tells whether the server can send mail copies: mail is set up and the
 // admin has not turned the digests off.
 func (s *Server) mailCopiesAreAvailable(ctx context.Context) (bool, error) {
-	isOn, err := readSetting[bool](ctx, s, s.db, settingNotificationMail)
+	return s.mailFeatureIsAvailable(ctx, settingNotificationMail)
+}
+
+// mailFeatureIsAvailable tells whether mail is set up and the admin switch of a mail feature is on.
+func (s *Server) mailFeatureIsAvailable(ctx context.Context, adminSwitch string) (bool, error) {
+	isOn, err := readSetting[bool](ctx, s, s.db, adminSwitch)
 	if err != nil || !isOn {
 		return false, err
 	}
@@ -107,10 +120,10 @@ func requireConfirmedMailAddress(ctx context.Context, tx pgx.Tx, userID string) 
 	return nil
 }
 
-// answerWithMailConfirmation mails the confirmation link and answers the PATCH that asked for
-// copies with 409 and confirmation_sent, as nothing was changed.
-func (s *Server) answerWithMailConfirmation(w http.ResponseWriter, r *http.Request, m *mailer, userID string) error {
-	if err := s.sendMailConfirmation(r.Context(), m, userID); err != nil {
+// answerWithMailConfirmation mails the confirmation link and answers the PATCH that asked for a
+// mail feature with 409 and confirmation_sent, as the feature was not turned on.
+func (s *Server) answerWithMailConfirmation(w http.ResponseWriter, r *http.Request, m *mailer, userID string, feature templates.MailFeature) error {
+	if err := s.sendMailConfirmation(r.Context(), m, userID, feature); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusConflict, map[string]any{
@@ -121,8 +134,10 @@ func (s *Server) answerWithMailConfirmation(w http.ResponseWriter, r *http.Reque
 }
 
 // sendMailConfirmation stores a new token for the address of the account, replacing the old one,
-// and mails the link to that address, never to one from the request.
-func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID string) error {
+// and mails the link to that address, never to one from the request. The link of the summary
+// says so in "for": the token confirms an address and nothing else, and the page only needs to
+// know which switch to turn on afterwards.
+func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID string, feature templates.MailFeature) error {
 	if !s.mailConfirmations.allow(userID, 1) {
 		return errTooManyMailConfirmations
 	}
@@ -148,7 +163,11 @@ func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID str
 	if err != nil {
 		return err
 	}
-	msg, err := templates.NotificationMailConfirmation(m.site(), name, m.link("/settings/preferences?confirm-mail="+url.QueryEscape(token)))
+	link := "/settings/preferences?confirm-mail=" + url.QueryEscape(token)
+	if feature == templates.MailSummary {
+		link += "&for=summary"
+	}
+	msg, err := templates.NotificationMailConfirmation(m.site(), name, m.link(link), feature)
 	if err != nil {
 		return err
 	}
@@ -205,21 +224,23 @@ func (s *Server) confirmNotificationMail(w http.ResponseWriter, r *http.Request,
 	return nil
 }
 
-// countMailRefusal counts a mail the server refused for good and makes the feature wait an hour
-// in retryColumn. After mailRefusalsBeforeDropping in a row, the first at least mailRefusalSpan
-// ago, the address is given up on: what is pending is handled and the mail features are turned
-// off, which the settings page tells the user. It returns whether the address was given up on.
-func (s *Server) countMailRefusal(ctx context.Context, userID string, retryColumn mailRetryColumn) (bool, error) {
+// countMailRefusal counts a mail the server refused for good and makes the feature wait in
+// retryColumn until retryAt, an hour from now (by the database's clock) when that is nil.
+// After mailRefusalsBeforeDropping in a row, the first at least mailRefusalSpan ago, the address
+// is given up on: what is pending is handled and both mail features are turned off, which the
+// settings page tells the user. One address serves both, so a refusal of one counts against the
+// other too. It returns whether the address was given up on.
+func (s *Server) countMailRefusal(ctx context.Context, userID string, retryColumn mailRetryColumn, retryAt *time.Time) (bool, error) {
 	isGivenUp := false
 	err := s.inTxPlanned(ctx, txPlan{Users: rowLocks{userID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		var isEnough bool
 		err := tx.QueryRow(ctx,
 			`UPDATE users SET notification_mail_refusals = notification_mail_refusals + 1,
 			        notification_mail_first_refusal_at = coalesce(notification_mail_first_refusal_at, now()),
-			        `+string(retryColumn)+` = now() + make_interval(secs => $2)
+			        `+string(retryColumn)+` = coalesce($5::timestamptz, now() + make_interval(secs => $2))
 			 WHERE id = $1
 			 RETURNING notification_mail_refusals >= $3 AND notification_mail_first_refusal_at <= now() - make_interval(secs => $4)`,
-			userID, mailRefusalRetryDelay.Seconds(), mailRefusalsBeforeDropping, mailRefusalSpan.Seconds()).Scan(&isEnough)
+			userID, mailRefusalRetryDelay.Seconds(), mailRefusalsBeforeDropping, mailRefusalSpan.Seconds(), retryAt).Scan(&isEnough)
 		if err != nil || !isEnough {
 			return err
 		}
@@ -228,8 +249,9 @@ func (s *Server) countMailRefusal(ctx context.Context, userID string, retryColum
 			return err
 		}
 		_, err = tx.Exec(ctx,
-			`UPDATE users SET mail_notifications = false, notification_mail_refusals = 0, notification_mail_first_refusal_at = NULL,
-			 notification_mail_retry_at = NULL, notification_mail_refused_at = now() WHERE id = $1`, userID)
+			`UPDATE users SET mail_notifications = false, daily_summary = false, notification_mail_refusals = 0,
+			 notification_mail_first_refusal_at = NULL, notification_mail_retry_at = NULL, daily_summary_retry_at = NULL,
+			 notification_mail_refused_at = now() WHERE id = $1`, userID)
 		return err
 	})
 	return isGivenUp, err

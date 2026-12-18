@@ -334,6 +334,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	if !opts.NoWorkers {
 		s.workers.start("notification jobs", func() { runNotificationJobs(ctx, pool, s.metrics) })
 		s.workers.start("mail digests", func() { s.runMailDigests(ctx) })
+		s.workers.start("daily summaries", func() { s.runDailySummaries(ctx) })
 		s.startTrelloImportWorkers(ctx)
 		s.startLinkPreviewWorkers(ctx)
 		s.workers.start("Trello cleanup", func() { s.cleanUpTrello(ctx) })

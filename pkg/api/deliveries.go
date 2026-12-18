@@ -12,6 +12,9 @@ type deliveryChannel string
 const (
 	channelPush deliveryChannel = "push"
 	channelMail deliveryChannel = "mail"
+	// channelSummary is the summary email, kept apart from the digests so that it does not use up
+	// their cap a day.
+	channelSummary deliveryChannel = "summary"
 )
 
 // deliveryOutcome is what became of one delivery. The strings are the values of the table and

@@ -33,6 +33,8 @@ export function OverviewTab() {
     ["Push, 7 days", deliveriesText(overview.push, "last_7d")],
     ["Mail, 24 h", deliveriesText(overview.mail, "last_24h")],
     ["Mail, 7 days", deliveriesText(overview.mail, "last_7d")],
+    ["Summary email, 24 h", deliveriesText(overview.summary, "last_24h")],
+    ["Summary email, 7 days", deliveriesText(overview.summary, "last_7d")],
     ["Uptime", formatUptime(overview.uptime_seconds)],
     ["Server", buildLabel(overview)],
     ["Web app", buildLabel(webBuild)],

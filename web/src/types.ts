@@ -585,6 +585,7 @@ export interface AdminOverview {
   notifications_created: WindowCounts;
   push: DeliveryCounts;
   mail: DeliveryCounts;
+  summary: DeliveryCounts;
   boards: number;
   cards: number;
   /** Attachments, background photos and the link preview cache. */
@@ -622,6 +623,8 @@ export interface ServerSettings {
   push_extra_hosts: string;
   /** Whether people may get mail copies of their notifications (the digests); they need mail set up too. */
   notification_mail_enabled: boolean;
+  /** Whether people may get the summary email; they need mail set up too. */
+  daily_summary_enabled: boolean;
   /** Names the key of the push subscriptions; empty until the first browser asked for it. */
   vapid_key_id: string;
   /** The most actions a list automation may have when it is saved. */
