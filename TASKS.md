@@ -19,6 +19,9 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
 4. **Summary email** (LT-126; user 2026-12-18: "Add an option for a daily summary email", then
    "configurable if so boards or only specific ones etc"): plan approved (Opus, three rounds),
    build in its 9 commits with Sonnet reviews; access at send time gets a Sol review.
+5. **Account security** (LT-129 sessions, LT-127 data export, LT-128 two-step verification; user
+   2026-12-17): plan "Account security (planned)" in docs/design.md approved (Opus five rounds, Sol
+   four). Build in that order, each in its plan's commits, with Sonnet and Sol reviews.
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
