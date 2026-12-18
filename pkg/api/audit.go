@@ -44,6 +44,7 @@ const (
 	auditInviteRevoked             = "invite.revoked"
 	auditInviteClaimed             = "invite.claimed"
 	auditUserCreated               = "user.created"
+	auditTwoFactorReset            = "user.two_factor_reset"
 	auditUserUpdated               = "user.updated"
 	auditUserAvatarRemoved         = "user.avatar_removed"
 	auditSettingChanged            = "setting.changed"

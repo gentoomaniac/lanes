@@ -68,6 +68,8 @@ const (
 	TwoFactorRecoveryCodeUsed
 	// TwoFactorSecondStepFailed is a login that knew the password but not the code.
 	TwoFactorSecondStepFailed
+	// TwoFactorResetByAdmin is an administrator turning it off for someone who lost their device.
+	TwoFactorResetByAdmin
 )
 
 // TwoFactorNotice is what the mail about the second login step says. Device and Address describe
@@ -107,6 +109,13 @@ func TwoFactor(site Site, name string, notice TwoFactorNotice, securityLink stri
 			"Recovery codes work once each. Make new ones in the security settings when you are running low.",
 		}
 		outro = "If this was not you, someone has your password and a recovery code: sign out everywhere and make new recovery codes."
+	case TwoFactorResetByAdmin:
+		subject, heading = "An administrator turned off two-step verification for your Lanes account", "Two-step verification is off"
+		intro = []string{
+			"An administrator of this Lanes server turned off two-step verification for your account at " + when + ". Logging in with your password no longer asks for a code, and your recovery codes stopped working.",
+			"Your sessions and API tokens were not touched. You can turn two-step verification on again in the security settings.",
+		}
+		outro = "If you did not ask for this, tell your administrators, and change your password and sign out everywhere."
 	case TwoFactorSecondStepFailed:
 		subject, heading = "Your Lanes password was used, but the second step failed", "The second step failed"
 		intro = []string{

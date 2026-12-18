@@ -146,6 +146,29 @@ The General tab of the server settings and the admin Overview show the version a
 both the server and the web app, and warn when they differ (a partial upgrade).
 The server applies the database migrations when it starts.
 
+## Two-step verification: a locked-out person, and the key
+
+A person who lost their authenticator and their recovery codes asks an admin: in the Users tab,
+"Turn off two-step" (a local admin with the password confirmed; the person is mailed, nothing else
+of theirs is touched). They can turn it on again afterwards.
+
+When the **only** admin is locked out, with no other local admin to do that, remove the factor in
+the database (stop nothing; the next login of the person then asks for no code):
+
+```sh
+# podman pod; in compose use "docker compose exec -T postgres psql -U lanes -d lanes"
+podman exec -i lanes-postgres psql -U lanes -d lanes -c \
+  "DELETE FROM user_two_factor WHERE user_id = (SELECT id FROM users WHERE email = 'admin@example.com')"
+```
+
+A recovery-code row that is left behind is harmless: turning two-step on again replaces the set.
+
+The secrets of the authenticators are sealed with the key `two_factor_key` in `server_settings`,
+so a database backup holds both and a restore of the database restores both. A restore that
+loses that row makes every second factor unreadable: the logins of those accounts fail until an
+admin turns two-step off for each of them. Without a backup of the database there is no key to
+recover (see [configuration.md](configuration.md)).
+
 ## Disk space
 
 Uploads, avatars, link preview pictures and Trello imports leave `MIN_FREE_DISK_MB` (512 by

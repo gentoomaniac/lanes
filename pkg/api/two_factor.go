@@ -358,6 +358,32 @@ func (s *Server) checkFactorCode(ctx context.Context, tx pgx.Tx, userID, code st
 	return kind, nil
 }
 
+// requireFreshFactorTx is what the routes ask on top of sudo that could give the acting admin
+// another local-admin identity (see "Every way to another local-admin identity needs a fresh
+// factor" in docs/design.md). While the admin has two-step on it is requireFactorSessionTx plus a
+// current code, which is spent; an admin without two-step is not asked. It says whether a code
+// was checked. The caller counts the code with a codeGuess around the transaction.
+func (s *Server) requireFreshFactorTx(r *http.Request, tx pgx.Tx, me *user, typedCode string, aead cipher.AEAD) (isChecked bool, err error) {
+	isOn, err := twoFactorIsOn(r.Context(), tx, me.ID)
+	if err != nil || !isOn {
+		return false, err
+	}
+	if err := requireFactorSessionTx(r, tx, me); err != nil {
+		return false, err
+	}
+	if typedCode == "" {
+		return false, errCurrentCodeRequired
+	}
+	code, err := normalizeCode(typedCode)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.checkFactorCode(r.Context(), tx, me.ID, code, aead); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // requireFactorSessionTx fails with two_factor_required when the account has two-step on and the
 // session of the request is a password session that did not pass the second step: a session from
 // before the enrolment, which a stolen cookie could be. A session made by a provider login counts
@@ -435,30 +461,60 @@ func replaceSessionSecretAndStamp(ctx context.Context, tx pgx.Tx, userID, cookie
 	return newSecret, expires, notifyUser(ctx, tx, userEvent{Type: eventSessionEnded, UserID: userID, SessionID: sessionID})
 }
 
-// countingWrongCodes runs an action that checks a code of the account in a session. A wrong or
-// used code stays counted against the same limits as the second login step (the client address,
-// the account for the window and the day); a right code, a request refused for another reason and
-// a server failure give the attempt back.
-func (s *Server) countingWrongCodes(r *http.Request, userID, action string, check func() error) error {
-	attempt, err := s.reserveCodeAttempt(r, userID)
-	if err != nil {
+// codeGuess is the claim of a request on the limits of wrong codes while its transaction may check
+// a code of the account in a session. Started before the transaction, finished with its result: a
+// wrong or used code stays counted against the same limits as the second login step (the client
+// address, the account for the window and the day); a right code, a request refused for another
+// reason and a server failure give the attempt back.
+type codeGuess struct {
+	s              *Server
+	r              *http.Request
+	userID, action string
+	attempt        codeAttempt
+	isReserved     bool
+}
+
+// startCodeGuess reserves the limits. A request that has no code (isCodeGiven false) guesses
+// nothing, and reserves nothing.
+func (s *Server) startCodeGuess(r *http.Request, userID, action string, isCodeGiven bool) (codeGuess, error) {
+	guess := codeGuess{s: s, r: r, userID: userID, action: action}
+	if !isCodeGiven {
+		return guess, nil
+	}
+	var err error
+	guess.attempt, err = s.reserveCodeAttempt(r, userID)
+	guess.isReserved = err == nil
+	return guess, err
+}
+
+// finish settles the reservation with the result of the request and returns it.
+func (g codeGuess) finish(err error) error {
+	if !g.isReserved {
 		return err
 	}
-	err = check()
 	if errors.Is(err, errWrongCode) || errors.Is(err, errCodeUsed) {
 		reason := "wrong_code"
 		if errors.Is(err, errCodeUsed) {
 			reason = "code_used"
 		}
-		s.metrics.twoFactorRefused(reason)
-		s.auditTwoFactorRefusal(r.Context(), auditEntry{
-			Kind: auditTwoFactorFailed, TargetType: auditTargetUser, TargetID: userID,
-			Details: map[string]any{"reason": reason, "action": action},
+		g.s.metrics.twoFactorRefused(reason)
+		g.s.auditTwoFactorRefusal(g.r.Context(), auditEntry{
+			Kind: auditTwoFactorFailed, TargetType: auditTargetUser, TargetID: g.userID,
+			Details: map[string]any{"reason": reason, "action": g.action},
 		}, "")
 		return err
 	}
-	s.refundCodeAttempt(attempt)
+	g.s.refundCodeAttempt(g.attempt)
 	return err
+}
+
+// countingWrongCodes runs a check of a code that is always given, within its codeGuess.
+func (s *Server) countingWrongCodes(r *http.Request, userID, action string, check func() error) error {
+	guess, err := s.startCodeGuess(r, userID, action, true)
+	if err != nil {
+		return err
+	}
+	return guess.finish(check())
 }
 
 // reserveCodeAttempt counts the request against the limits of wrong codes before the check, so
@@ -516,6 +572,66 @@ func (s *Server) mailTwoFactorNotice(userID string, notice templates.TwoFactorNo
 			log.Warn().Err(err).Str("user", userID).Msg("two-step mail failed")
 		}
 	})
+}
+
+// resetTwoFactor is the break-glass of a person who lost their authenticator and recovery codes:
+// an admin turns two-step off for them. It needs a local admin (a group-given right can vanish at
+// the provider's move, and the break-glass must not rest on it) and sudo, is audited and mailed,
+// and leaves sessions and tokens alone: nothing is known to be stolen, the breach buttons exist
+// for that. An admin turns off their own with the normal route, which asks for a code.
+func (s *Server) resetTwoFactor(w http.ResponseWriter, r *http.Request, me *user) error {
+	if err := requireInstanceAdmin(me); err != nil {
+		return err
+	}
+	targetID, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	err = s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate, targetID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+		if err := s.requireLocalAdminTx(r, tx, me, "turn off the two-step verification of another person"); err != nil {
+			return err
+		}
+		if err := requireSudoTx(r, tx, me); err != nil {
+			return err
+		}
+		var isBot bool
+		if err := tx.QueryRow(r.Context(), `SELECT is_bot FROM users WHERE id = $1 AND NOT bot_deleted`, targetID).Scan(&isBot); err != nil {
+			return err // no row is a 404
+		}
+		if isBot {
+			return errNotFound
+		}
+		if targetID == me.ID {
+			return newError(http.StatusConflict, "turn off your own two-step verification in your security settings, or ask another admin")
+		}
+		isOn, err := twoFactorIsOn(r.Context(), tx, targetID)
+		if err != nil {
+			return err
+		}
+		if !isOn {
+			return errTwoFactorIsOff
+		}
+		if err := deleteLoginChallenges(r.Context(), tx, targetID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `DELETE FROM two_factor_recovery_codes WHERE user_id = $1`, targetID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `DELETE FROM user_two_factor WHERE user_id = $1`, targetID); err != nil {
+			return err
+		}
+		return recordAudit(r.Context(), tx, auditEntry{Kind: auditTwoFactorReset, TargetType: auditTargetUser, TargetID: targetID})
+	})
+	if err != nil {
+		return err
+	}
+	// The wrong codes that locked the person out no longer count.
+	s.twoFactorWrongByAccount.clear(targetID)
+	s.twoFactorWrongDaily.clear(targetID)
+	s.twoFactorStartsByAccount.clear(targetID)
+	s.mailTwoFactorNotice(targetID, templates.TwoFactorNotice{Event: templates.TwoFactorResetByAdmin})
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // deleteStaleEnrolments is the hourly sweep of setups that were never confirmed with a code: the

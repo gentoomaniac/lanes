@@ -30,6 +30,8 @@ func hasAdminTarget(mappings []groupMapping) bool {
 
 type groupMappingsBody struct {
 	Mappings []groupMapping `json:"mappings"`
+	// Code is a current code of the admin's own second step, asked while they have two-step on (see requireFreshFactorTx).
+	Code string `json:"code"`
 }
 
 type groupMappingsResponse struct {
@@ -213,6 +215,14 @@ func (s *Server) putGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 		}
 		return planned, err
 	}
+	aead, err := s.twoFactorCipher(r.Context())
+	if err != nil {
+		return err
+	}
+	guess, err := s.startCodeGuess(r, me.ID, "admin", body.Code != "")
+	if err != nil {
+		return err
+	}
 	var saved groupMappingsResponse
 	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
 		// The mappings decide who gets in, so only a local admin changes them.
@@ -220,6 +230,10 @@ func (s *Server) putGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 			return err
 		}
 		if err := requireSudoTx(r, tx, me); err != nil {
+			return err
+		}
+		// A mapping to instance admin or a team makes admins by the provider: the same reason as for the sign-in settings.
+		if _, err := s.requireFreshFactorTx(r, tx, me, body.Code, aead); err != nil {
 			return err
 		}
 		if err := requireSameIDs(r.Context(), tx, oldTeamIDs, mappedTeamsQuery); err != nil {
@@ -287,7 +301,7 @@ func (s *Server) putGroupMappings(w http.ResponseWriter, r *http.Request, me *us
 			Details: map[string]any{"before": before.Mappings, "after": saved.Mappings},
 		})
 	})
-	if err != nil {
+	if err := guess.finish(err); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, saved)

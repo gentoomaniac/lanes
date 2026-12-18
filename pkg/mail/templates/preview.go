@@ -64,6 +64,9 @@ func WritePreviews(dir string, site Site) error {
 			notice := TwoFactorNotice{Event: TwoFactorRecoveryCodeUsed, When: occurredAt, Device: "Firefox on Linux", Address: "203.0.113.7", RecoveryCodesLeft: 2}
 			return TwoFactor(site, "Ada Lovelace", notice, site.URL+"/settings/security")
 		}},
+		{"two-factor-reset-by-admin", func() (mail.Message, error) {
+			return TwoFactor(site, "Ada Lovelace", TwoFactorNotice{Event: TwoFactorResetByAdmin, When: occurredAt}, site.URL+"/settings/security")
+		}},
 		{"two-factor-second-step-failed", func() (mail.Message, error) {
 			notice := TwoFactorNotice{Event: TwoFactorSecondStepFailed, When: occurredAt, Device: "Firefox on Linux", Address: "203.0.113.7"}
 			return TwoFactor(site, "Ada Lovelace", notice, site.URL+"/settings/security")

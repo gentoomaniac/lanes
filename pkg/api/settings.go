@@ -182,6 +182,9 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, me *user) e
 
 // settingsPatch is the body of PATCH /api/admin/settings; nil fields stay as they are.
 type settingsPatch struct {
+	// Code is a current code of the admin's own second step, asked while they have two-step on for
+	// the sign-in and mail settings (see requireFreshFactorTx).
+	Code                  string  `json:"code"`
 	RegistrationMode      *string `json:"registration_mode"`
 	MaxUploadMB           *int    `json:"max_upload_mb"`
 	StorageLimitMB        *int    `json:"storage_limit_mb"`
@@ -255,8 +258,16 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		return txPlan{Users: locks}, err
 	}
 
+	aead, err := s.twoFactorCipher(r.Context())
+	if err != nil {
+		return err
+	}
+	guess, err := s.startCodeGuess(r, me.ID, "admin", body.Code != "")
+	if err != nil {
+		return err
+	}
 	var updated serverSettings
-	err := s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
 		// The sign-in settings, and the mail settings that decide where the reset mails of a
 		// local admin go, are what a group-given admin could use to keep control without the
 		// group, so only a local admin changes them. Nor may they shorten the audit log.
@@ -278,6 +289,13 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		}
 		if isSudoChange {
 			if err := requireSudoTx(r, tx, me); err != nil {
+				return err
+			}
+		}
+		// A provider or a mail address that the attacker controls would sign in as a passwordless
+		// local admin through the verified-email link.
+		if isLocalAdminOnlyChange {
+			if _, err := s.requireFreshFactorTx(r, tx, me, body.Code, aead); err != nil {
 				return err
 			}
 		}
@@ -398,7 +416,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, me *user)
 		updated, err = s.loadSettings(r.Context(), tx)
 		return err
 	})
-	if err != nil {
+	if err := guess.finish(err); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, updated)
