@@ -66,6 +66,18 @@ func (s *Server) registerNotificationMailLinkRoutes() {
 	}
 }
 
+// unsubscribeHeaders are the headers of a mail that carries the unsubscribe link at unsubscribeURL:
+// the one-click unsubscribe of RFC 8058 that mailbox providers show as a button, and the marks of
+// a mail no person wrote.
+func unsubscribeHeaders(unsubscribeURL string) map[string]string {
+	return map[string]string{
+		"List-Unsubscribe":      "<" + unsubscribeURL + ">",
+		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+		"Auto-Submitted":        "auto-generated",
+		"Precedence":            "bulk",
+	}
+}
+
 // pageURL is the app page with the button for the token, as a path.
 func (scope unsubscribeScope) pageURL(token string) string {
 	pageURL := unsubscribePagePath + "?token=" + url.QueryEscape(token)

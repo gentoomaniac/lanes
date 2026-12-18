@@ -206,3 +206,75 @@ func pathOfNotification(n notification) string {
 		return "/"
 	}
 }
+
+// summaryLineOfNotification is a notification as a line of the summary email: the actor, the
+// action, and the card or place by reference and title, and nothing the notification quotes.
+// describeNotification repeats the text of a completed checklist item, the filename of an
+// attachment and the excerpt of a chat message; a summary can list many boards at once and is a
+// standing mail, so it leaves all of that out. A test pins every activity kind to a line without
+// data.
+func summaryLineOfNotification(n notification) string {
+	card := "a deleted card"
+	if n.Card != nil {
+		card = strings.Join(nonEmptyParts(n.Card.Ref, n.Card.Title), " ")
+	}
+	board, team, place := "a board", "a team", "a channel"
+	if n.Board != nil {
+		board, place = n.Board.Title, n.Board.Title
+	} else if n.Team != nil {
+		place = n.Team.Title
+	}
+	if n.Team != nil {
+		team = n.Team.Title
+	}
+	var line string
+	switch n.Kind {
+	case activityCommentAdded:
+		line = "commented on " + card
+		if n.Reason == reasonMention {
+			line = "mentioned you in a comment on " + card
+		}
+	case activityCardCreated:
+		line = "added the card " + card
+	case activityCardAddedFromInbox:
+		line = "added from their inbox " + card
+	case activityListCreated:
+		line = "added a list to " + board
+	case activityCardMoved:
+		toList := "another list"
+		if n.ToList != nil {
+			toList = n.ToList.Title
+		}
+		line = "moved " + card + " to " + toList
+	case activityCardDueChanged:
+		line = "changed the due date of " + card
+	case activityCardDescriptionChanged:
+		line = "edited the description of " + card
+	case activityChecklistItemDone:
+		line = "completed an item on " + card
+	case activityAttachmentAdded:
+		line = "attached a file to " + card
+	case activityCardArchived:
+		line = "archived " + card
+	case activityCardRestored:
+		line = "restored " + card
+	case activityCardMemberAdded:
+		line = "added you to " + card
+	case activityBoardMemberAdded:
+		line = "added you to the board " + board
+	case activityTeamMemberAdded:
+		line = "added you to the team " + team
+	case activityChatMentioned:
+		line = "mentioned you in the chat of " + place
+	case activityChatMessage:
+		line = "wrote in the chat of " + place
+	case activityCardDueSoon:
+		return card + " is due soon"
+	default:
+		line = "changed " + card
+	}
+	if n.Actor != nil {
+		line = n.Actor.Name + " " + line
+	}
+	return line
+}
