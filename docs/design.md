@@ -1475,6 +1475,11 @@ contract. Plan, in three steps:
      is never taken from the arguments, and it can be mixed with other names. It is what lets an
      agent add itself to a card without knowing its own name. `list_due_cards` already took
      `assigned_to: "me"`.
+   - **Done lists over MCP** (user, 2026-12-18, LT-134): the default behaviour wants a Done list
+     whose cards count as done, so `create_list` takes `done` (the API's create route has no
+     `is_done`, so the tool creates the list and then PATCHes it; a failed PATCH is an error that
+     names the list it made) and `rename_list` takes `done` next to an optional `title`, instead
+     of a tool of its own for one flag.
    - Limits of the API show through: moving a card to another board is not possible, the board
      view carries `has_description` instead of a description excerpt, and boards have no
      description to set. MCP resources and prompts are built (below). Scopes stay read
