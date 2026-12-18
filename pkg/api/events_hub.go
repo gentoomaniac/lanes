@@ -18,6 +18,8 @@ type subscriber struct {
 	userID string
 	// tokenID is the API token the stream was opened with, empty for a session.
 	tokenID string
+	// sessionID is sessions.id of the cookie session the stream was opened with, empty for a token.
+	sessionID string
 	// boardID is the one board whose events the stream carries, empty for none.
 	boardID string
 	// events carries event, chatEvent and notificationEvent values.
@@ -48,6 +50,10 @@ type userEvent struct {
 	Type    eventType `json:"type"`
 	UserID  string    `json:"user_id"`
 	TokenID string    `json:"token_id,omitempty"`
+	// SessionID is the session that ended (eventSessionEnded); KeepSessionID the one that stays
+	// when all others end (eventOtherSessionsEnded).
+	SessionID     string `json:"session_id,omitempty"`
+	KeepSessionID string `json:"keep_session_id,omitempty"`
 }
 
 // subscriberSets groups streams by a key, such as a board id.
@@ -106,11 +112,11 @@ func newHub() *hub {
 	return &hub{byOwner: make(subscriberSets), byBoard: make(subscriberSets), byKnown: make(subscriberSets), overviewCount: make(map[string]int), listening: make(chan struct{})}
 }
 
-// subscribe registers a stream for the user (opened with the token, if any), the board (empty
+// subscribe registers a stream for the user (opened with the token or the session, whichever there is), the board (empty
 // for none) and the overview topic (overviewNone for none), unless that is over one of the caps.
-func (h *hub) subscribe(userID, tokenID, boardID string, topic overviewTopic) (*subscriber, error) {
+func (h *hub) subscribe(userID, tokenID, sessionID, boardID string, topic overviewTopic) (*subscriber, error) {
 	sub := &subscriber{
-		userID: userID, tokenID: tokenID, boardID: boardID,
+		userID: userID, tokenID: tokenID, sessionID: sessionID, boardID: boardID,
 		events: make(chan any, subscriberBuffer), done: make(chan struct{}),
 	}
 	if topic != overviewNone {
@@ -242,6 +248,29 @@ func (h *hub) revokeToken(userID, tokenID string) {
 	}
 }
 
+// revokeSession ends the streams of the user that were opened with the session.
+func (h *hub) revokeSession(userID, sessionID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.byOwner[userID] {
+		if sub.sessionID == sessionID {
+			h.remove(sub)
+		}
+	}
+}
+
+// revokeOtherSessions ends the streams of the user's sessions but the one that stays. A stream
+// opened with a token has no session and stays too.
+func (h *hub) revokeOtherSessions(userID, keepSessionID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.byOwner[userID] {
+		if sub.sessionID != "" && sub.sessionID != keepSessionID {
+			h.remove(sub)
+		}
+	}
+}
+
 // dropAll ends every stream, so that clients reconnect and refetch what they may have missed.
 func (h *hub) dropAll() {
 	h.mu.Lock()
@@ -309,9 +338,14 @@ func (h *hub) listenOnce(ctx context.Context, pool *pgxpool.Pool) (connected boo
 				log.Error().Err(err).Msg("decode user event")
 				continue
 			}
-			if e.Type == eventTokenRevoked {
+			switch e.Type {
+			case eventTokenRevoked:
 				h.revokeToken(e.UserID, e.TokenID)
-			} else {
+			case eventSessionEnded:
+				h.revokeSession(e.UserID, e.SessionID)
+			case eventOtherSessionsEnded:
+				h.revokeOtherSessions(e.UserID, e.KeepSessionID)
+			default:
 				h.revokeUser(e.UserID)
 			}
 			continue

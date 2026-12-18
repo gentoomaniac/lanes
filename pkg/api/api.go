@@ -103,6 +103,8 @@ type Server struct {
 	isRPLogoutReconciled atomic.Bool
 	// afterLogoutCommit is a hook for tests, see Options.
 	afterLogoutCommit func()
+	// afterStreamAuthenticated is a hook for tests, see Options.
+	afterStreamAuthenticated func()
 	// googleIssuer is Google's OIDC issuer, replaced in tests.
 	googleIssuer string
 	// github holds GitHub's addresses, replaced in tests.
@@ -230,6 +232,9 @@ type Options struct {
 	// the channel whose values trigger it), OverviewResolved is called for each query it runs.
 	OverviewHintTicks func() <-chan time.Time
 	OverviewResolved  func()
+	// AfterStreamAuthenticated runs in an event stream request after it authenticated and before
+	// it subscribes, so that a test can end the session in between.
+	AfterStreamAuthenticated func()
 }
 
 // NewWithOptions is New with the settings that only tests change.
@@ -327,6 +332,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	s.maxOverviewKnown = cmp.Or(opts.OverviewKnownCap, defaultMaxOverviewKnown)
 	s.overviewLoads = make(chan struct{}, cmp.Or(opts.OverviewLoadSlots, maxConcurrentOverviewLoads))
 	s.now = opts.Now
+	s.afterStreamAuthenticated = opts.AfterStreamAuthenticated
 	s.previews = newLinkPreviewJobs(opts.Fetcher, opts.PreviewFetchesPerBoardHour)
 	s.push = newPushDeliverer(s, opts.PushForTests)
 	if !opts.NoWorkers || opts.PushForTests != nil {
@@ -369,6 +375,7 @@ func (s *Server) registerRoutes() {
 	s.registerBotRoutes()
 	s.registerSudoRoutes()
 	s.registerSignOutEverywhereRoutes()
+	s.registerSessionRoutes()
 	s.registerPasswordResetRoutes()
 	s.registerAdminRoutes()
 	s.registerAdminOverviewRoutes()

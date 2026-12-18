@@ -87,8 +87,8 @@ curl -H "Authorization: Bearer lanes_..." -H "Content-Type: application/json" \
      -d '{"title": "Ideas"}' http://localhost:8080/api/boards
 ```
 
-A token acts as its user. It cannot manage tokens, change the profile or password, log out or use
-the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `Retry-After`).
+A token acts as its user. It cannot manage tokens, change the profile or password, log out, list or
+end login sessions (`/api/me/sessions`) or use the `/api/admin/` routes, and is limited to 600 requests per minute (429 with `Retry-After`).
 A token created with the scope `read` can only make GET and HEAD requests; a write request gets
 403.
 

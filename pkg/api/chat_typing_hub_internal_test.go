@@ -5,12 +5,12 @@ import "testing"
 func TestTypingEventsAreQueuedOnlyForReadersAndNeverCostAStream(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	reader, err := h.subscribe("reader", "", "", overviewNone)
+	reader, err := h.subscribe("reader", "", "", "", overviewNone)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reader.setReadableChannels(map[string]bool{"mine": true})
-	typer, err := h.subscribe("typer", "", "", overviewNone)
+	typer, err := h.subscribe("typer", "", "", "", overviewNone)
 	if err != nil {
 		t.Fatal(err)
 	}

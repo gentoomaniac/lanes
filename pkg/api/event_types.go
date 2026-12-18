@@ -39,4 +39,8 @@ const (
 const (
 	eventUserRevoked  eventType = "user.revoked"  // all streams of the user end
 	eventTokenRevoked eventType = "token.revoked" // the streams opened with the token end
+	// eventSessionEnded ends the streams of one session, eventOtherSessionsEnded those of every
+	// session but one. Streams opened with a token are not touched.
+	eventSessionEnded       eventType = "session.ended"
+	eventOtherSessionsEnded eventType = "sessions.others_ended"
 )

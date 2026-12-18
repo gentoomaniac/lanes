@@ -167,7 +167,7 @@ func notifyUserRevoked(ctx context.Context, tx pgx.Tx, userID string) error {
 	return notifyUser(ctx, tx, userEvent{Type: eventUserRevoked, UserID: userID})
 }
 
-func notifyUser(ctx context.Context, tx pgx.Tx, e userEvent) error {
+func notifyUser(ctx context.Context, tx execer, e userEvent) error {
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return err

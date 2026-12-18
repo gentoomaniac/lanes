@@ -36,6 +36,9 @@ type pushSubscription struct {
 	Label         string     `json:"label"`
 	CreatedAt     time.Time  `json:"created_at"`
 	LastSuccessAt *time.Time `json:"last_success_at"`
+	// HasSession is false for a subscription from before sessions were recorded, which only the
+	// owner or "sign out all other devices" removes.
+	HasSession bool `json:"has_session"`
 }
 
 type putPushSubscriptionRequest struct {
@@ -64,7 +67,7 @@ func (s *Server) registerPushSubscriptionRoutes() {
 
 func (s *Server) listPushSubscriptions(w http.ResponseWriter, r *http.Request, me *user) error {
 	rows, err := s.db.Query(r.Context(),
-		`SELECT id, label, created_at, last_success_at FROM push_subscriptions WHERE user_id = $1 ORDER BY created_at, id`, me.ID)
+		`SELECT id, label, created_at, last_success_at, session_id IS NOT NULL FROM push_subscriptions WHERE user_id = $1 ORDER BY created_at, id`, me.ID)
 	if err != nil {
 		return err
 	}
@@ -147,6 +150,8 @@ type pushDevice struct {
 	endpoint, oldEndpoint string
 	p256dh, auth          []byte
 	label                 string
+	// sessionID is the session that made the subscription; it ends with it.
+	sessionID string
 	// canMove lets the endpoint of another account move to this one.
 	canMove bool
 }
@@ -155,9 +160,11 @@ type pushDevice struct {
 // returns its id. The session is checked first and stays locked until the commit: the code that
 // ends access deletes the sessions first and the subscriptions after, see dropPushSubscriptions.
 func savePushSubscription(ctx context.Context, tx pgx.Tx, userID, cookieValue string, device pushDevice) (string, error) {
-	if err := lockLiveSession(ctx, tx, userID, cookieValue); err != nil {
+	sessionID, err := lockLiveSession(ctx, tx, userID, cookieValue)
+	if err != nil {
 		return "", err
 	}
+	device.sessionID = sessionID
 	if err := lockPushSubscriptions(ctx, tx, userID); err != nil {
 		return "", err
 	}
@@ -208,8 +215,8 @@ func renewPushSubscription(ctx context.Context, tx pgx.Tx, userID string, device
 		}
 	}
 	_, err = tx.Exec(ctx,
-		`UPDATE push_subscriptions SET endpoint = $2, p256dh = $3, auth = $4, label = $5, failures = 0, generation = generation + 1 WHERE id = $1`,
-		id, device.endpoint, device.p256dh, device.auth, device.label)
+		`UPDATE push_subscriptions SET endpoint = $2, p256dh = $3, auth = $4, label = $5, session_id = NULLIF($6, '')::uuid, failures = 0, generation = generation + 1 WHERE id = $1`,
+		id, device.endpoint, device.p256dh, device.auth, device.label, device.sessionID)
 	if isUniqueViolation(err) {
 		// Another account saved the endpoint since it was looked up; the caller's transaction ends
 		// with this error, so nothing of the renewal stays.
@@ -232,20 +239,22 @@ func mergePushSubscription(ctx context.Context, tx pgx.Tx, userID, duplicateID, 
 }
 
 // upsertPushSubscription saves the device by its endpoint. The row of another account moves only
-// when the person asked for it by name.
+// when the person asked for it by name. The session that saves it last owns it, so a device that
+// subscribes again from a new session follows that session, and a row from before sessions were
+// recorded gets one.
 func upsertPushSubscription(ctx context.Context, tx pgx.Tx, userID string, device pushDevice) (string, error) {
 	var id string
 	err := tx.QueryRow(ctx,
-		`INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, label)
-		 VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (endpoint) DO UPDATE SET user_id = $1, p256dh = $3, auth = $4, label = $5, failures = 0,
+		`INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, label, session_id)
+		 VALUES ($1, $2, $3, $4, $5, NULLIF($7, '')::uuid)
+		 ON CONFLICT (endpoint) DO UPDATE SET user_id = $1, p256dh = $3, auth = $4, label = $5, session_id = NULLIF($7, '')::uuid, failures = 0,
 		   generation = push_subscriptions.generation + CASE
 		     WHEN push_subscriptions.user_id <> $1 OR push_subscriptions.p256dh <> $3 OR push_subscriptions.auth <> $4 THEN 1 ELSE 0 END,
 		   created_at = CASE WHEN push_subscriptions.user_id = $1 THEN push_subscriptions.created_at ELSE now() END,
 		   last_success_at = CASE WHEN push_subscriptions.user_id = $1 THEN push_subscriptions.last_success_at END
 		 WHERE push_subscriptions.user_id = $1 OR $6
 		 RETURNING id`,
-		userID, device.endpoint, device.p256dh, device.auth, device.label, device.canMove).Scan(&id)
+		userID, device.endpoint, device.p256dh, device.auth, device.label, device.canMove, device.sessionID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", errPushEndpointTaken
 	}
@@ -272,16 +281,15 @@ func lockPushSubscriptions(ctx context.Context, tx pgx.Tx, userID string) error 
 
 // lockLiveSession fails with errUnauthorized unless the cookie value is a live session of the
 // user, and locks the session row FOR SHARE, which makes the deletion of the session (a logout, or
-// ending all access) wait for the end of the transaction.
-func lockLiveSession(ctx context.Context, tx pgx.Tx, userID, cookieValue string) error {
-	var found int
-	err := tx.QueryRow(ctx,
-		`SELECT 1 FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now() FOR SHARE`,
-		hashToken(cookieValue), userID).Scan(&found)
+// ending all access) wait for the end of the transaction. It returns the session's id.
+func lockLiveSession(ctx context.Context, tx pgx.Tx, userID, cookieValue string) (sessionID string, err error) {
+	err = tx.QueryRow(ctx,
+		`SELECT id FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now() FOR SHARE`,
+		hashToken(cookieValue), userID).Scan(&sessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errUnauthorized
+		return "", errUnauthorized
 	}
-	return err
+	return sessionID, err
 }
 
 // endpointHashes are the tombstone keys of the endpoints given; an empty one is left out.

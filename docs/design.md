@@ -185,6 +185,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `POST /api/auth/login` | `{email, password}` → user, sets cookie |
 | `POST /api/auth/logout` | clears session; `204`, or `200 {end_session_url}` when the session came from the OIDC provider and `oidc_rp_logout` is on (see "Single logout and group claims") |
 | `POST /api/me/sign-out-everywhere` | `{unlink_providers?}`: the breach button, see "Sign out everywhere"; needs sudo mode (not with a token) |
+| `GET /api/me/sessions`, `DELETE /api/me/sessions/{id}`, `POST /api/me/sessions/sign-out-others` | the person's own sessions, see "Sessions: manage your devices": list `{sessions: [{id, device, created_ip, last_ip, auth_method, created_at, last_used_at, expires_at, current}], next_cursor}` (`?limit=`, `?cursor=`; no sudo) / end another one (`?also_push=<subscription id>` repeatable; sudo; 404 for an unknown, malformed or foreign id, 409 for the current one) / end all others and drop the push subscriptions (`{ended}`; sudo); login session only, with the CSRF header |
 | `GET /api/me/files`, `DELETE /api/me/files/{source}/{id}`, `GET`/`POST /api/me/files/cleanup` | the caller's own uploads that count against the quota, and deleting one (it leaves a placeholder), see "Storage page and my files" |
 | `GET /api/me` / `PATCH /api/me` | profile (the GET also has `storage_used_bytes` and `storage_limit_mb`, see "Storage quota", and `inbox_count`, the open cards of the personal inbox, see "Personal inbox"); patch `{name, theme, color_theme, use_board_themes, show_board_backgrounds, show_link_previews, cards_table, avatar_color, password?, current_password?}` (`theme` is the light/dark/system mode, `color_theme` the colour theme, the two flags are the board options of "Board themes"; see "Colour themes"; `cards_table` is `standard` (default) or `compact`, the layout of the cards page table, see "Workspace page") |
 | `POST /api/me/sudo` | `{password}`: opens the session's 10 minute window for sensitive actions, see "Confirming the password" (not with a token) |
@@ -1323,7 +1324,7 @@ contract. Plan, in three steps:
      mail) also revokes all the user's tokens, so reactivation does not bring old tokens back.
      A password change by the user does not touch tokens (they are revoked one by one).
    - **Not available with a token** (403): `/api/me/tokens*` (a stolen token must not mint
-     more, and a session mints only in sudo mode), `POST /api/me/sudo`, `POST /api/me/sign-out-everywhere`, `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
+     more, and a session mints only in sudo mode), `POST /api/me/sudo`, `POST /api/me/sign-out-everywhere`, `/api/me/sessions*`, `PATCH /api/me` (password and profile), `POST /api/auth/logout` and everything
      under `/api/admin/` (decision: admins' tokens may not use admin routes; use a session).
      Everything else works with the token's user rights, including `GET /api/me/events`; revoking
      a token sends `token.revoked` on `user_events`, which ends the streams opened with it (each
@@ -3000,9 +3001,10 @@ that decide the designs:
 - The audit log writes an entry in the action's transaction (`recordAudit`); refusals go through
   `auditRefusal`. Its address column is the client address (`clientIP`).
 
-### Sessions: manage your devices (planned, LT-129)
+### Sessions: manage your devices (built, LT-129)
 
-**Build status.** Commit 1 is built: the migration (`00069_session_origin.sql`; the numbers 67 and
+**Build status.** Commits 1 to 3 are built (4, the page, is not):
+commit 1: the migration (`00069_session_origin.sql`; the numbers 67 and
 68 belong to the summary email branch, and goose runs without allow-missing), `sessionOrigin`
 for the three callers of `createSession` (guarded by `TestOnlyTheKnownCallersCreateSessions`),
 `deviceLabel`, and the sign-up that creates its first session inside the registration
@@ -3014,6 +3016,19 @@ entries) has a second instance for `sessions.last_used_at`, written by `touchSes
 `serve` for cookie sessions only (`authResult.sessionID`, set by `sessionAuth`), and the hourly
 `sweepExpiredSessions` runs in the worker registry beside the audit log cleanup (batches of 1000,
 `SKIP LOCKED`).
+Commit 3 is built: the three routes in `pkg/api/sessions.go`, `auth.session_ended` and
+`auth.other_sessions_ended`, the events `session.ended` and `sessions.others_ended` (`userEvent`
+gained `session_id` and `keep_session_id`; `hub.subscribe` takes the session id, `revokeSession`
+and `revokeOtherSessions` close the streams), `endOtherSessions` (now also publishing the event, so
+a password change closes the other streams), `push_subscriptions.session_id` set by the upsert and
+the renewal, `pushSessionIsLive` in the sender (fan-out and every attempt), and the cap of 100 live
+sessions in `createSession` (`endSessionsAtTheCap`). As built, differences from the text below:
+the list answers `{sessions, next_cursor}` (an array has no place for the cursor); the push
+subscription list has `has_session` so that the sign-out dialog can offer the legacy ones; there is
+one `listenOnce` branch for the user events, not two (the events reach it through
+`user_events`, also for a single server process), and it handles both new types there; the cap does
+not delete the person's expired rows first (see "Live session cap"); logout publishes
+`session.ended` and an event stream rechecks its credential after subscribing (review findings).
 
 **What the user gets.** On Settings, Security, a "Sessions" block lists the account's live
 sessions, most recently used first: the device ("Firefox on Linux"), the address, when it signed
@@ -3103,9 +3118,12 @@ users then sessions; `tx_plan.go` gets no new order.
 `session.ended {session_id}` and `sessions.others_ended {keep_session_id}` for the bulk call.
 Changes: `authResult` gains `sessionID` (set by `sessionAuth`, empty for a token), `hub.subscribe`
 takes it (`subscriber.sessionID`, next to `tokenID`), `hub.revokeSession` and
-`hub.revokeOtherSessions` close the matching streams, and **both `listenOnce` branches** of
-`events_hub.go` (the local one and the one for events that arrive through Postgres notifications;
-`eventTokenRevoked` shows where) handle the two new types, in commit 3. `endOtherSessions` is the
+`hub.revokeOtherSessions` close the matching streams, and the `user_events` branch of `listenOnce`
+in `events_hub.go` (the one place where user events arrive, `eventTokenRevoked` shows where)
+handles the two new types, in commit 3. `endSession` (logout) publishes `session.ended` too, so a
+copy of the cookie on another connection loses its streams at once. A stream that authenticated
+just before its session ended finds no subscriber to close, so `streamEvents` checks the
+credential again right after it subscribed and answers 401. `endOtherSessions` is the
 shared function, so a password change publishes `sessions.others_ended` as well. Streams opened
 with a token are not touched.
 
@@ -3133,8 +3151,10 @@ and starts again at the next visit, when the app subscribes again. Test: an expi
 session gets no push, also on a retry.
 
 *Live session cap.* A person has at most 100 live sessions. The cap counts **live** rows
-(`expires_at > now()`): `createSession` deletes the person's expired rows first, then, at the cap,
-the oldest live one by `last_used_at` (or `created_at`), with the cascades above, and an eviction
+(`expires_at > now()`): `createSession` ends, at the cap, the oldest live one by `last_used_at`
+(or `created_at`), with the cascades above (as built, it leaves the person's expired rows to its
+bounded batch and the sweep: deleting them there waits for rows a request holds locked, which
+`TestLoginDoesNotWaitForExpiredSessionsInUse` forbids), and an eviction
 publishes `session.ended` like any other end. It runs under the user row lock that the password
 login and the provider callback already hold (the callback takes it before `createSession`; the
 build checks it). **Sign-up creates its first session inside the registration transaction** (a change of
@@ -3191,20 +3211,20 @@ routes.
    of design.md, and the changed sign-up order where design.md describes registration.
 2. `last_used_at` tracking (tracker, `SKIP LOCKED` write) and the hourly sweep; the
    configuration.md sentences.
-3. The three endpoints, the audit kinds, the two stream events (hub, `authResult`, both
-   `listenOnce` branches), the session-bound push subscriptions (upsert and expiry rules) and the
+3. The three endpoints, the audit kinds, the two stream events (hub, `authResult`, the
+   `listenOnce` branch for user events), the session-bound push subscriptions (upsert and expiry rules) and the
    session cap, OpenAPI descriptions. Docs: the API table rows, the audit kinds and the replaced
    sentence of "Instance audit log", the `development.md` paragraph on session-only routes,
    configuration.md (push stops with the session).
 4. The Security page with the block and the moved Sign out everywhere section,
    `settingsSections`, the e2e step; "Settings pages" in design.md.
 
-**Open questions (default taken).**
-1. *Push subscriptions older than the migration* have no session. Default: "sign out others"
-   drops them all, and a single sign-out offers them as a checkbox list (see above). Alternative:
+**Decisions** (the defaults of the open questions, taken).
+1. *Push subscriptions older than the migration* have no session. "Sign out others" drops them
+   all, and a single sign-out offers them as a checkbox list (see above). Alternative not taken:
    drop them all at the migration (every browser subscribes again at its next visit).
-2. *The cap of 100 live sessions per user* (default 100, oldest by last use ends first).
-3. *Full IPv6 address on the page.* Default: yes, see above.
+2. *The cap of 100 live sessions per user*, the oldest by last use ends first.
+3. *Full IPv6 address on the page*, see above.
 
 ### Two-step verification (planned, LT-128)
 
@@ -4177,7 +4197,9 @@ log should also contain setting changes, not only board activity".
   `{"changed": true}`. Details of a change are `{"old": ..., "new": ...}`.
 - **Kinds** (the prefix before the dot is the family the tab filters by):
   - `auth.login` (`method` password or oidc), `auth.login_failed`, `auth.login_throttled`,
-    `auth.logout`, `auth.signed_out_everywhere` (`sessions_ended`, `invites_revoked`,
+    `auth.logout`, `auth.session_ended` (`session_id`, `device`, `auth_method`; the person ended one
+    of their other sessions), `auth.other_sessions_ended` (`sessions_ended`,
+    `push_subscriptions_dropped`), `auth.signed_out_everywhere` (`sessions_ended`, `invites_revoked`,
     `identities_unlinked` when asked), `auth.sudo` (`method`), `auth.sudo_failed`, `auth.oidc_failed` (`purpose`,
     `reason`);
   - `account.registered` (`method`, `first_account`, `invite_id`);
@@ -4242,8 +4264,10 @@ log should also contain setting changes, not only board activity".
     `team.member_removed` (the person's bots that went with them are counted).
   A user's own name, theme and avatar are not audited, and no endpoint changes an email address,
   so there is no row for it.
-  Sessions revoked are not a row of their own: no action ends a single session, so the
-  rows that end all of them (`password.changed`, `password.reset`, the admin's user changes) say so.
+  Ending one session or all others by hand is `auth.session_ended` and
+  `auth.other_sessions_ended`; a session that ends by logout, by the cap of 100 or by expiry is not
+  a row of its own, and the rows that end all of them (`password.changed`, `password.reset`, the
+  admin's user changes) say so.
 - **Personal data.** Nothing derived from what somebody types into the login form is stored,
   not even a hash: people type passwords into the email field, and anything that looks like an
   address may be one, while a keyed fingerprint could be guessed offline by whoever has the
