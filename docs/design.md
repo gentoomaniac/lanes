@@ -1973,7 +1973,13 @@ older protocol over HTTP does not get live updates in this plan; see "Legacy HTT
   Nothing of this is rebuilt in `pkg/mcp`, so it cannot drift from the web app. The in-process
   writer implements `Flush` and a no-op `SetWriteDeadline` (the stream's `ResponseController`
   needs it) over an `io.Pipe`; a reader goroutine parses the frames (`event:` and `data:` lines,
-  a line over 8 KiB ends the stream, frames carry ids only) and never blocks.
+  a line over 8 KiB is cut and its frame is delivered without data, because a notification names everybody a comment mentions) and never blocks.
+  Built as `Client.openEvents` in `pkg/mcp/client_events.go`: it returns once the API accepted the
+  stream, so a refusal (401, a board the token cannot read, the 429 caps) is its error with the
+  API's status, message and Retry-After. The handler runs on a goroutine of its own, which
+  recovers a panic into an ended stream, because nothing else would in a process that is not
+  serving a request. Frames reach the consumer through a 32-frame channel, closed when the
+  stream ends for any reason.
 - **Access lost.** The stream ends with an `access` frame (also for a deleted board, as in the
   web). The feed then sends one final update for every URI pinned to that board and removes
   those subscriptions. The client re-reads and gets what any read gets: not-found. That says
