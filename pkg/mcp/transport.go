@@ -3,7 +3,12 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,11 +22,97 @@ const (
 )
 
 // RunStdio serves the tools on stdin and stdout until the client hangs up or ctx ends. The tools
-// call the Lanes instance at baseURL with the token.
+// call the Lanes instance at baseURL with the token. A client that subscribes to a resource is
+// told when it changes (see live.go). It returns an error, so that the client sees the server end
+// and can start it again, when the token is no longer valid, Lanes cannot say whether it is, or
+// the client stopped reading its output.
 func RunStdio(ctx context.Context, baseURL, token string) error {
-	server := NewServer(FixedClient(NewClient(baseURL, token)))
-	return server.Run(ctx, &mcp.StdioTransport{})
+	return serveStdio(ctx, NewClient(baseURL, token), os.Stdin, os.Stdout, nil)
 }
+
+// serveStdio is RunStdio on any input and output; supportedVersions narrows the protocol
+// versions, which only the tests do.
+func serveStdio(ctx context.Context, client *Client, in io.ReadCloser, out io.Writer, supportedVersions []string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	server, live := newStdioServer(ctx, client, supportedVersions, cancel)
+	bounded := &boundedWriter{out: out, onFailure: live.fail}
+	ran := make(chan error, 1)
+	go func() { ran <- server.Run(ctx, &mcp.IOTransport{Reader: in, Writer: nopCloserWriter{bounded}}) }()
+
+	select {
+	case err := <-ran:
+		if failure := live.failed(); failure != nil {
+			return failure
+		}
+		return err
+	case <-live.hasFailed:
+		// The SDK ends its session gracefully, which waits for every request in flight and does
+		// not see a listen that starts meanwhile. Closing the input ends the session for good;
+		// what is still stuck after the grace time ends with the process.
+		in.Close()
+		select {
+		case <-ran:
+		case <-time.After(liveShutdownGrace):
+		}
+		return live.failed()
+	}
+}
+
+var errClientStalled = errors.New("the client stopped reading the output of lanes mcp")
+
+// boundedWriter gives each write liveWriteTimeout. The SDK's writes have no deadline and a pipe
+// whose reader stopped blocks them for ever. A write that takes longer, fails or is short is the
+// end of the output: it leaves a message unfinished, so every later write fails and onFailure
+// ends the server. The stuck write itself ends with the process.
+type boundedWriter struct {
+	out       io.Writer
+	onFailure func(reason error)
+
+	mu       sync.Mutex
+	isBroken bool
+}
+
+type written struct {
+	n   int
+	err error
+}
+
+func (b *boundedWriter) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.isBroken {
+		return 0, errClientStalled
+	}
+	data = slices.Clone(data) // the caller may reuse its buffer while a stuck write still holds it
+	done := make(chan written, 1)
+	go func() {
+		n, err := b.out.Write(data)
+		done <- written{n, err}
+	}()
+	timer := time.NewTimer(liveWriteTimeout)
+	defer timer.Stop()
+	var result written
+	select {
+	case result = <-done:
+		if result.err == nil && result.n < len(data) {
+			result.err = io.ErrShortWrite
+		}
+		if result.err == nil {
+			return result.n, nil
+		}
+		result.err = fmt.Errorf("writing to the client: %w", result.err)
+	case <-timer.C:
+		result.err = errClientStalled
+	}
+	b.isBroken = true
+	go b.onFailure(result.err)
+	return result.n, result.err
+}
+
+type nopCloserWriter struct{ io.Writer }
+
+func (nopCloserWriter) Close() error { return nil }
 
 // NewHTTPHandler serves the tools over streamable HTTP, for /mcp. Every request carries its own
 // bearer token, and the tools call api with it, so they have the rights of the token's user and

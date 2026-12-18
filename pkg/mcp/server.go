@@ -97,7 +97,11 @@ own setup second, these defaults last.
 
 // NewServer returns the MCP server with all Lanes tools, resources and prompts.
 func NewServer(clients ClientSource) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "lanes"}, &mcp.ServerOptions{Instructions: instructions})
+	return newServer(clients, &mcp.ServerOptions{Instructions: instructions})
+}
+
+func newServer(clients ClientSource, options *mcp.ServerOptions) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: "lanes"}, options)
 	registerBoardTools(server, clients)
 	registerCardTools(server, clients)
 	registerInboxTools(server, clients)
