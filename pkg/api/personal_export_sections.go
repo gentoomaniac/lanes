@@ -115,6 +115,9 @@ var exportLeftOutUserRefs = map[string]string{
 	"trello_connect_states.user_id":           "secrets of the Trello link",
 	"trello_connections.user_id":              "the Trello token",
 	"trello_imports.user_id":                  "import jobs",
+	"user_two_factor.user_id":                 "the sealed secret is never exported; the status follows with the status route (LT-128)",
+	"two_factor_recovery_codes.user_id":       "hashes of the recovery codes",
+	"login_challenges.user_id":                "login flow secrets",
 	"users.bot_owner_user_id":                 "bots are other accounts",
 	"watches.user_id":                         "subscriptions to objects of boards",
 }

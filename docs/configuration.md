@@ -100,10 +100,15 @@ password reset lets a locked-out owner back in at once. Sign-up allows 10 attemp
 address and hour. These limits are fixed, not settings; see "Abuse limits" in [design.md](design.md). The client address is explained
 below.
 
-Two-step verification (planned, not yet switchable) will seal each user's authenticator secret
-with the key `two_factor_key`, which is generated on first use and kept in the `server_settings`
-table, like the Trello key but separate from it. A database backup keeps it; losing it makes
-every second factor unreadable and an admin has to reset them.
+Two-step verification (built in steps, no way to turn it on yet) will be optional per user. The
+login already enforces it for an account that has it: after the right password the browser gets a
+5 minute challenge, and the session starts with a code. The authenticator secrets are sealed with
+the key `two_factor_key`, which is generated on first use and kept in the `server_settings` table,
+like the Trello key but separate from it. A database backup keeps it; losing it makes every second
+factor unreadable and an admin has to reset them. The second step allows 5 wrong codes per
+challenge, 10 per account and 30 per client address in 15 minutes and 50 per account and day, and
+starting it 10 times per account and 30 per address in 15 minutes; the counts are kept in memory
+like the login limits.
 
 ## Push notifications
 

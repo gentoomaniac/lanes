@@ -50,8 +50,9 @@ func objectChanges(keys ...string) *auditExportRule {
 
 // exportAuditKinds maps an audit kind to what the export keeps of it.
 var exportAuditKinds = map[string]*auditExportRule{
-	auditLogin:               ownDetails("method", "provider"),
+	auditLogin:               ownDetails("method", "provider", "second_factor", "recovery_codes_left"),
 	auditLoginFailed:         {asTarget: &auditExportSide{keep: []string{"reason"}}},
+	auditTwoFactorFailed:     {asTarget: &auditExportSide{keep: []string{"reason", "limit"}}},
 	auditLogout:              ownDetails(),
 	auditSudo:                ownDetails("method", "provider"),
 	auditSudoFailed:          ownRow,

@@ -14,6 +14,13 @@ type limits struct {
 	// LoginUnknownEmailKeys is how many emails without an account the login limit tracks at once;
 	// beyond that, new ones go uncounted. Accounts have no such bound.
 	LoginUnknownEmailKeys int
+	// TwoFactorStartsPerAccount and TwoFactorStartsPerAddress are the second login steps one
+	// account and one client address may start within LoginWindow, whatever becomes of them.
+	TwoFactorStartsPerAccount, TwoFactorStartsPerAddress int
+	// TwoFactorWrongPerAccount and TwoFactorWrongPerAddress are the wrong second-step codes
+	// allowed within LoginWindow, and TwoFactorWrongPerAccountDay the wrong codes of an account in
+	// 24 hours. Recovery codes count with the others.
+	TwoFactorWrongPerAccount, TwoFactorWrongPerAddress, TwoFactorWrongPerAccountDay int
 	// RegistrationsPerAddress is how many sign-ups one client address may try per hour.
 	RegistrationsPerAddress int
 	// HashSlots bounds the bcrypt hashes and compares that run at once, so that a burst of
@@ -82,6 +89,11 @@ func defaultLimits() limits {
 		LoginFailuresPerAddress:           30,
 		LoginWindow:                       15 * time.Minute,
 		LoginUnknownEmailKeys:             rateLimiterMaxKeys,
+		TwoFactorStartsPerAccount:         10,
+		TwoFactorStartsPerAddress:         30,
+		TwoFactorWrongPerAccount:          10,
+		TwoFactorWrongPerAddress:          30,
+		TwoFactorWrongPerAccountDay:       50,
 		RegistrationsPerAddress:           10,
 		HashSlots:                         4,
 		HashSlotWait:                      2 * time.Second,

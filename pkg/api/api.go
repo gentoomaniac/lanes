@@ -93,6 +93,12 @@ type Server struct {
 	// login_throttle.go.
 	loginByAddress, loginByAccount, loginByUnknownEmail *rateLimiter
 	throttleLog                                         *throttleLogger
+	// twoFactorStartsByAccount and twoFactorStartsByAddress count the second login steps that were
+	// started, twoFactorWrongByAccount, twoFactorWrongByAddress and twoFactorWrongDaily the codes
+	// that were tried, and twoFactorAudit the audit rows of refusals; see two_factor_login.go.
+	twoFactorStartsByAccount, twoFactorStartsByAddress                    *rateLimiter
+	twoFactorWrongByAccount, twoFactorWrongByAddress, twoFactorWrongDaily *rateLimiter
+	twoFactorAudit                                                        *refusalAudit
 	// registrationsByAddress caps the sign-ups, see register.
 	registrationsByAddress *rateLimiter
 	// oidcByAddress caps the starts and callbacks of single sign-on, oidcDiscovery caches the
@@ -299,6 +305,12 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 		loginByAccount:            newAccountRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
 		loginByUnknownEmail:       newKeepingRateLimiter(lim.LoginFailuresPerAccount, lim.LoginWindow),
 		throttleLog:               newThrottleLogger(log.Logger, lim.LoginWindow),
+		twoFactorStartsByAccount:  newAccountRateLimiter(lim.TwoFactorStartsPerAccount, lim.LoginWindow),
+		twoFactorStartsByAddress:  newKeepingRateLimiter(lim.TwoFactorStartsPerAddress, lim.LoginWindow),
+		twoFactorWrongByAccount:   newAccountRateLimiter(lim.TwoFactorWrongPerAccount, lim.LoginWindow),
+		twoFactorWrongByAddress:   newKeepingRateLimiter(lim.TwoFactorWrongPerAddress, lim.LoginWindow),
+		twoFactorWrongDaily:       newAccountRateLimiter(lim.TwoFactorWrongPerAccountDay, twoFactorDay),
+		twoFactorAudit:            newRefusalAudit(lim.LoginWindow),
 		oidcByAddress:             newRateLimiter(oidcRequestsPerAddressPerHour, rateWindow),
 		googleIssuer:              opts.GoogleIssuer,
 		github:                    opts.GitHubEndpoints,

@@ -16,6 +16,7 @@ const (
 	auditLoginFailed         = "auth.login_failed"
 	auditLoginThrottled      = "auth.login_throttled"
 	auditOIDCFailed          = "auth.oidc_failed"
+	auditTwoFactorFailed     = "auth.two_factor_failed"
 	auditLogout              = "auth.logout"
 	auditSudo                = "auth.sudo"
 	auditSudoFailed          = "auth.sudo_failed"

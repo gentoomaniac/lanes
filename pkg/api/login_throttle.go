@@ -125,6 +125,11 @@ func (s *Server) refundLoginAttempt(attempt loginAttempt) {
 func (s *Server) throttleLogin(attempt *loginAttempt, limit, limitKey, account, ip string, retryAfter time.Duration) error {
 	attempt.throttledBy = limit
 	attempt.isNewThrottle = s.throttleLog.log(limit, limitKey, account, ip)
+	return tooManyAttempts(retryAfter)
+}
+
+// tooManyAttempts is the 429 of a login limit, which says when to try again.
+func tooManyAttempts(retryAfter time.Duration) *apiError {
 	minutes := max(int(math.Ceil(retryAfter.Minutes())), 1)
 	unit := "minutes"
 	if minutes == 1 {
