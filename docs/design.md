@@ -3009,6 +3009,11 @@ for the three callers of `createSession` (guarded by `TestOnlyTheKnownCallersCre
 transaction. As built: `createSession` returns a `newSession{token, expires}`; a migration also
 indexes `push_subscriptions.session_id`, which the cascade needs; an agent with no browser and no
 system is "Unknown browser" (a known system alone stays "Browser on Linux").
+Commit 2 is built: `touchTracker` (the old `lastActiveTracker`, now with a capacity of 10,000
+entries) has a second instance for `sessions.last_used_at`, written by `touchSession` in
+`serve` for cookie sessions only (`authResult.sessionID`, set by `sessionAuth`), and the hourly
+`sweepExpiredSessions` runs in the worker registry beside the audit log cleanup (batches of 1000,
+`SKIP LOCKED`).
 
 **What the user gets.** On Settings, Security, a "Sessions" block lists the account's live
 sessions, most recently used first: the device ("Firefox on Linux"), the address, when it signed

@@ -3,7 +3,9 @@ package api_test
 import (
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/gentoomaniac/lanes/pkg/api"
 	"github.com/gentoomaniac/lanes/pkg/config"
 )
 
@@ -121,5 +123,85 @@ func TestProviderLoginsStoreTheProviderAsMethod(t *testing.T) {
 				t.Fatalf("sessions: %+v", got)
 			}
 		})
+	}
+}
+
+// lastUsed is when the user's one session was last written as used.
+func (e *env) lastUsed(userID string) (usedAt *time.Time, ip string) {
+	e.t.Helper()
+	err := e.pool.QueryRow(e.t.Context(), `SELECT last_used_at, last_ip FROM sessions WHERE user_id = $1`, userID).Scan(&usedAt, &ip)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return usedAt, ip
+}
+
+func TestSessionLastUsedIsWrittenOncePerIntervalAndSession(t *testing.T) {
+	t.Parallel()
+	clock := &fakeClock{now: time.Now().Truncate(time.Second)}
+	e := newEnv(t, withOptions(func(o *api.Options) { o.Now = clock.Now }))
+	ada := e.register("ada") // its sudo request is the first touch
+	start := clock.Now()
+
+	assertLastUsed := func(want time.Time, why string) {
+		t.Helper()
+		got, ip := e.lastUsed(ada.id)
+		if got == nil || !got.Equal(want) || ip == "" {
+			t.Fatalf("%s: last_used_at = %v, last_ip = %q, want %v", why, got, ip, want)
+		}
+	}
+	assertLastUsed(start, "first request")
+
+	clock.advance(time.Minute)
+	ada.expect(http.StatusOK, "GET", "/api/me", nil)
+	assertLastUsed(start, "a request within the interval")
+
+	// A sudo rotation changes the secret, not the session: the key is the session id.
+	ada.expect(http.StatusOK, "POST", "/api/me/sudo", obj{"password": ada.password})
+	ada.expect(http.StatusOK, "GET", "/api/me", nil)
+	assertLastUsed(start, "a rotation of the secret")
+
+	clock.advance(5 * time.Minute)
+	ada.expect(http.StatusOK, "GET", "/api/me", nil)
+	assertLastUsed(clock.Now(), "a request after the interval")
+}
+
+func TestSessionTouchDoesNotWaitForALockedSession(t *testing.T) {
+	t.Parallel()
+	clock := &fakeClock{now: time.Now().Truncate(time.Second)}
+	e := newEnv(t, withOptions(func(o *api.Options) { o.Now = clock.Now }))
+	ada := e.register("ada")
+	start := clock.Now()
+
+	holder, err := e.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(t.Context()) //nolint:errcheck // no-op after commit
+	if _, err := holder.Exec(t.Context(), `SELECT 1 FROM sessions WHERE user_id = $1 FOR UPDATE`, ada.id); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(10 * time.Minute)
+	ada.http.Timeout = 10 * time.Second
+	ada.expect(http.StatusOK, "GET", "/api/me", nil)
+	if got, _ := e.lastUsed(ada.id); got == nil || !got.Equal(start) {
+		t.Fatalf("the touch of a locked session wrote last_used_at = %v, want it skipped (%v)", got, start)
+	}
+}
+
+func TestAnAPITokenDoesNotTouchASession(t *testing.T) {
+	t.Parallel()
+	clock := &fakeClock{now: time.Now().Truncate(time.Second)}
+	e := newEnv(t, withOptions(func(o *api.Options) { o.Now = clock.Now }))
+	ada := e.register("ada")
+	token := createToken(t, ada, "ci", nil)
+	start := clock.Now()
+	clock.advance(time.Hour)
+
+	if status, _ := e.withToken(token, "GET", "/api/me", nil); status != http.StatusOK {
+		t.Fatalf("token request: status %d", status)
+	}
+	if got, _ := e.lastUsed(ada.id); got == nil || !got.Equal(start) {
+		t.Fatalf("a token request wrote the session's last_used_at: %v, want %v", got, start)
 	}
 }

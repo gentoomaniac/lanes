@@ -548,6 +548,14 @@ For the pod, edit `value` of `TRUSTED_PROXIES` in `deploy/pod.yaml`:
 Never list a range that clients themselves can connect from. `docker network inspect` shows the
 address of the proxy container.
 
+Each session also keeps the client address of its sign-in and of its last use, which the
+person sees on their own list of sessions (a lead for "was that me?"). They are right only while
+`TRUSTED_PROXIES` is right: behind a proxy that is not listed, every session shows the proxy's
+address. The address, like the rest of a session row, is deleted when the session ends; an
+hourly job also deletes the sessions that expired more than a day ago, which a quiet instance
+would otherwise keep until the next login. "Last used" is written at most once per 5 minutes per
+session, so it is precise to about that.
+
 **Trello account import.** With `TRELLO_API_KEY` (or the key in the server settings) people connect
 their Trello account on "Import from Trello" and choose boards; without a key they paste their
 own key and token; the page walks them through it ("Get a token" opens Trello's authorize page
