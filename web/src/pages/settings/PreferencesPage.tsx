@@ -68,6 +68,20 @@ export function PreferencesPage() {
       </fieldset>
 
       <fieldset>
+        <legend>Cards table</legend>
+        <label className="picker-row">
+          <input type="radio" name="cards-table" checked={user.cards_table === "standard"} onChange={() => void patchProfile({ cards_table: "standard" })} />
+          Standard
+        </label>
+        <p className="hint">Roomy rows: the title with its reference and checklist below, the board with its owner. On phones two short lines per card.</p>
+        <label className="picker-row">
+          <input type="radio" name="cards-table" checked={user.cards_table === "compact"} onChange={() => void patchProfile({ cards_table: "compact" })} />
+          Compact
+        </label>
+        <p className="hint">One dense line per card with every column, to see as many cards as possible. On phones the title and the due date.</p>
+      </fieldset>
+
+      <fieldset>
         <legend>Offline reading</legend>
         <label className="picker-row">
           <input type="checkbox" checked={isSavingOffline} onChange={(e) => chooseOfflineSaving(e.target.checked)} />

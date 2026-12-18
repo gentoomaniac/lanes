@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { CardCalendar } from "../cardviews/CardCalendar";
+import { CompactTable } from "../cardviews/CompactTable";
 import { WorkspaceTable } from "../cardviews/WorkspaceTable";
 import { ViewSwitch } from "../cardviews/ViewSwitch";
 import { fromWorkspaceCard, type ViewCard, type WorkspaceCardPage, type WorkspaceLabel } from "../cardviews/viewCard";
 import { newestRequestGuard } from "../newestRequest";
 import { useOnline } from "../online";
+import { useSession } from "../session";
 import type { Team } from "../types";
 import { useLoad } from "../useLoad";
 import { CardsFilterMenu } from "./CardsFilterMenu";
@@ -27,6 +29,7 @@ const MAX_SHOWN_NOTE = "Only the first 500 cards are shown; narrow them down wit
 export function CardsPage() {
   const { isOffline } = useOnline();
   const navigate = useNavigate();
+  const { user } = useSession();
   const [params, setParams] = useSearchParams();
   const view: WorkspaceView = params.get("view") === "calendar" ? "calendar" : "table";
   const { filters, sort, query: filterString } = useCardsFilters(params);
@@ -208,6 +211,14 @@ export function CardsPage() {
         {view === "table" ? (
           isEmptyByFilters ? null : shownCards === null ? (
             <p className="cardviews-empty">{isOffline ? "" : "Loading…"}</p>
+          ) : user?.cards_table === "compact" ? (
+            <CompactTable
+              cards={shownCards}
+              sort={sort}
+              onSort={(key) => setParam("sort", key === "due" ? null : key)}
+              onOpen={openCard}
+              onToggleDone={(card, isDone) => void toggleDone(card, isDone)}
+            />
           ) : (
             <WorkspaceTable cards={shownCards} onOpen={openCard} onToggleDone={(card, isDone) => void toggleDone(card, isDone)} />
           )

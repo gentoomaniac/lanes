@@ -72,3 +72,25 @@ func TestBoardThemePreferencesOfAUser(t *testing.T) {
 		t.Fatalf("other changes keep the flags: %v", got)
 	}
 }
+
+func TestCardsTableLayoutIsAPersonalPreference(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada, bob := e.register("ada"), e.register("bob")
+
+	if me := ada.expect(http.StatusOK, "GET", "/api/me", nil); me["cards_table"] != "standard" {
+		t.Errorf("the default layout is standard: %v", me["cards_table"])
+	}
+	if got := ada.expect(http.StatusOK, "PATCH", "/api/me", obj{"cards_table": "compact"}); got["cards_table"] != "compact" {
+		t.Errorf("patched layout %v, want compact", got["cards_table"])
+	}
+	// It is kept, survives other changes and belongs to the one person.
+	ada.expect(http.StatusOK, "PATCH", "/api/me", obj{"name": "Ada L."})
+	if me := ada.expect(http.StatusOK, "GET", "/api/me", nil); me["cards_table"] != "compact" {
+		t.Errorf("the layout was lost: %v", me["cards_table"])
+	}
+	if me := bob.expect(http.StatusOK, "GET", "/api/me", nil); me["cards_table"] != "standard" {
+		t.Errorf("another person's layout changed: %v", me["cards_table"])
+	}
+	ada.expect(http.StatusBadRequest, "PATCH", "/api/me", obj{"cards_table": "wide"})
+}

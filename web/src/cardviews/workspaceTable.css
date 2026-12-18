@@ -5,7 +5,8 @@
   border-collapse: collapse;
 }
 
-.workspace-table th {
+.workspace-table th,
+.compact-table th {
   position: sticky;
   top: 0;
   padding: 10px 12px;
@@ -26,6 +27,77 @@
 
 .workspace-row {
   cursor: pointer;
+}
+
+/* Compact layout: one dense line per card, the same colours, dividers and hover. */
+.compact-table {
+  width: 100%;
+  min-width: 960px;
+  border-collapse: collapse;
+}
+
+.compact-table td {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.compact-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.compact-sort:hover {
+  color: var(--text);
+}
+
+.compact-card {
+  max-width: 460px;
+  width: 40%;
+}
+
+.compact-card-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.compact-card-cell .done-toggle {
+  margin-top: 0;
+}
+
+.compact-ref,
+.compact-muted {
+  color: var(--text-muted);
+}
+
+.compact-ref {
+  flex: none;
+  font-size: 12px;
+}
+
+.compact-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-row-done .compact-title {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.compact-table .card-table-labels {
+  flex-wrap: nowrap;
+  max-width: 220px;
+  overflow: hidden;
 }
 
 .workspace-row:hover {
@@ -257,5 +329,46 @@
     height: 8px;
     border-radius: 50%;
     box-shadow: 0 0 0 1px var(--border);
+  }
+
+  /* A block, not a table, so that the long title shrinks to an ellipsis instead of widening the page. */
+  .compact-table {
+    display: block;
+    min-width: 0;
+  }
+
+  .compact-table thead,
+  .compact-table .compact-extra,
+  .compact-table .compact-ref {
+    display: none;
+  }
+
+  .compact-table tbody {
+    display: block;
+  }
+
+  .compact-table .workspace-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .compact-table td {
+    padding: 0;
+    border: 0;
+  }
+
+  .compact-table td.compact-card {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    max-width: none;
+  }
+
+  .compact-table td.compact-due {
+    flex: none;
+    font-size: 13px;
   }
 }
