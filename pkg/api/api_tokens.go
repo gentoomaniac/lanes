@@ -176,7 +176,7 @@ func isSessionOnly(pattern string) bool {
 	case "PATCH /api/me", "POST /api/auth/logout", "POST /api/me/sign-out-everywhere":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, "/api/me/identities") || strings.HasPrefix(path, "/api/me/sudo") || strings.HasPrefix(path, "/api/me/sessions") || strings.HasPrefix(path, "/api/me/export") || strings.HasPrefix(path, "/api/me/push") || strings.HasPrefix(path, "/api/me/notification-mail") || strings.HasPrefix(path, "/api/bots") || strings.HasPrefix(path, adminPrefix)
+	return strings.HasPrefix(path, "/api/me/tokens") || strings.HasPrefix(path, "/api/me/identities") || strings.HasPrefix(path, "/api/me/sudo") || strings.HasPrefix(path, "/api/me/sessions") || strings.HasPrefix(path, "/api/me/export") || strings.HasPrefix(path, "/api/me/push") || strings.HasPrefix(path, emailPrefix) || strings.HasPrefix(path, notificationMailPrefix) || strings.HasPrefix(path, "/api/bots") || strings.HasPrefix(path, adminPrefix)
 }
 
 func (s *Server) listAPITokens(w http.ResponseWriter, r *http.Request, me *user) error {

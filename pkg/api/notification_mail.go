@@ -27,7 +27,7 @@ const (
 )
 
 // mailConfirmedSQL is true while the address that a link confirmed is still the account's.
-const mailConfirmedSQL = `coalesce(notification_mail_confirmed_email = email, false) AS mail_confirmed`
+const mailConfirmedSQL = `coalesce(confirmed_email = email, false) AS mail_confirmed`
 
 // mailRefusedSQL is true while the copies are off because the mail server refused the address.
 const mailRefusedSQL = `(notification_mail_refused_at IS NOT NULL AND NOT mail_notifications) AS mail_refused`
@@ -52,7 +52,9 @@ var (
 )
 
 func (s *Server) registerNotificationMailRoutes() {
-	s.routeAuthed("POST /api/me/notification-mail/confirm", s.confirmNotificationMail)
+	s.routeAuthed("POST /api/me/email/confirm", s.confirmEmail)
+	// The old path stays for one release: open tabs and links in flight still use it.
+	s.routeAuthed("POST /api/me/notification-mail/confirm", s.confirmEmail)
 }
 
 // validateMail checks the mail fields of a notification settings patch. Copies can be turned off
@@ -154,7 +156,7 @@ func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID str
 			return err
 		}
 		_, err = tx.Exec(ctx,
-			`INSERT INTO notification_mail_confirmations (user_id, token_hash, email, expires_at)
+			`INSERT INTO email_confirmations (user_id, token_hash, email, expires_at)
 			 VALUES ($1, $2, $3, now() + make_interval(secs => $4))
 			 ON CONFLICT (user_id) DO UPDATE SET token_hash = $2, email = $3, expires_at = excluded.expires_at`,
 			userID, hashToken(token), email, mailConfirmationTTL.Seconds())
@@ -179,15 +181,15 @@ func (s *Server) sendMailConfirmation(ctx context.Context, m *mailer, userID str
 	return nil
 }
 
-type confirmNotificationMailRequest struct {
+type confirmEmailRequest struct {
 	Token string `json:"token"`
 }
 
-// confirmNotificationMail uses the token of the mail. It works once, only for the user it was
+// confirmEmail uses the token of the mail. It works once, only for the user it was
 // made for and only while the account still has the address it was sent to. It confirms the
 // address and does not turn copies on: the page does that next, as the person asked.
-func (s *Server) confirmNotificationMail(w http.ResponseWriter, r *http.Request, me *user) error {
-	var body confirmNotificationMailRequest
+func (s *Server) confirmEmail(w http.ResponseWriter, r *http.Request, me *user) error {
+	var body confirmEmailRequest
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
@@ -197,7 +199,7 @@ func (s *Server) confirmNotificationMail(w http.ResponseWriter, r *http.Request,
 	err := s.inTxPlanned(r.Context(), txPlan{Users: rowLocks{me.ID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
 		var email string
 		err := tx.QueryRow(r.Context(),
-			`DELETE FROM notification_mail_confirmations
+			`DELETE FROM email_confirmations
 			 WHERE user_id = $1 AND token_hash = $2 AND expires_at > now() RETURNING email`,
 			me.ID, hashToken(body.Token)).Scan(&email)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -207,7 +209,7 @@ func (s *Server) confirmNotificationMail(w http.ResponseWriter, r *http.Request,
 			return err
 		}
 		done, err := tx.Exec(r.Context(),
-			`UPDATE users SET notification_mail_confirmed_email = $2 WHERE id = $1 AND email = $2 AND NOT deactivated`,
+			`UPDATE users SET confirmed_email = $2 WHERE id = $1 AND email = $2 AND NOT deactivated`,
 			me.ID, email)
 		if err != nil {
 			return err

@@ -124,7 +124,7 @@ func TestUnsubscribeRefusesForgedTokens(t *testing.T) {
 		t.Fatalf("token %q: version byte, 16 bytes of user and 32 of signature expected", token)
 	}
 	cleo := f.register("cleo")
-	f.exec(`UPDATE users SET mail_notifications = true, notification_mail_confirmed_email = email WHERE id = $1`, cleo.id)
+	f.exec(`UPDATE users SET mail_notifications = true, confirmed_email = email WHERE id = $1`, cleo.id)
 
 	edit := func(change func(raw []byte)) string {
 		forged := append([]byte(nil), raw...)
@@ -149,7 +149,7 @@ func TestUnsubscribeRefusesForgedTokens(t *testing.T) {
 	}
 
 	// A token is for the address the copies went to.
-	f.exec(`UPDATE users SET notification_mail_confirmed_email = 'bob@elsewhere.example' WHERE id = $1`, f.bob.id)
+	f.exec(`UPDATE users SET confirmed_email = 'bob@elsewhere.example' WHERE id = $1`, f.bob.id)
 	if got := f.linkRequest(&http.Client{}, "POST", token, "List-Unsubscribe=One-Click").StatusCode; got != http.StatusBadRequest {
 		t.Errorf("a token of another address: %d, want 400", got)
 	}

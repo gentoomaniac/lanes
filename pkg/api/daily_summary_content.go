@@ -133,7 +133,7 @@ func loadSummaryRecipient(ctx context.Context, tx pgx.Tx, userID string) (*summa
 		        CASE WHEN daily_summary_all_boards THEN '{}'::text[]
 		             ELSE coalesce((SELECT array_agg(board_id::text ORDER BY board_id) FROM daily_summary_boards WHERE user_id = users.id), '{}') END
 		 FROM users
-		 WHERE id = $1 AND daily_summary AND notification_mail_confirmed_email = email AND NOT deactivated AND NOT is_bot
+		 WHERE id = $1 AND daily_summary AND confirmed_email = email AND NOT deactivated AND NOT is_bot
 		   AND daily_summary_time_zone IS NOT NULL AND daily_summary_zone_ok(daily_summary_time_zone)`, userID).
 		Scan(&user.name, &user.email, &user.timeZone, &user.frequency, &user.soonDays, &user.isAllBoards, &user.isAssignedOnly,
 			&user.hasOverdue, &user.hasDue, &user.hasSoon, &user.hasChanged, &user.hasNotifications, &user.pickedBoards)

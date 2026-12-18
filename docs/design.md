@@ -258,7 +258,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/me/push-subscriptions`, `PUT /api/me/push-subscriptions`, `DELETE /api/me/push-subscriptions/{id}` | session only: the caller's devices `[{id, label, created_at, last_success_at}]` (never endpoint or keys) / save or confirm this browser's subscription `{endpoint, keys: {p256dh, auth}, move?, old_endpoint?}` → `{id}` (idempotent; `400` for an endpoint that is not a push service, `409` `push_endpoint_taken` for another account's endpoint unless `move`, `409` `push_device_limit` at 10 devices, `410` `push_device_removed` for an endpoint removed from another device, `409` while push is off) / remove a device (`404` for another's; `?self=1` writes no tombstone), see "Web Push and mail copies" |
 | `GET /api/me/push/config` | session only (not in the OpenAPI document, like all `/api/me/push*` routes): `{enabled, vapid_public_key, key_id}`, the key a browser subscribes with; creates the key pair on first use; `{enabled: false}` while push is off, see "Web Push and mail copies" |
 | `GET/PATCH /api/me/notification-settings` | `{watch_created_boards, watch_created_cards, watch_cards_added_to}` plus the desktop notification switches `{browser_notifications (off by default), browser_chat_messages, browser_mentions, browser_card_updates, browser_added, browser_due_soon, browser_only_hidden, push_show_text}`, and the mail copy fields `{mail_notifications (off by default), mail_mentions, mail_added, mail_due_soon, mail_card_updates, mail_digest_minutes (5, 10, 30 or 60), mail_confirmed, mail_refused (copies were switched off by refusals of the mail server) and mail_available (mail is set up and the digests are on), all three read only}`, and the summary email fields `{daily_summary (off by default), daily_summary_hour (0 to 23), daily_summary_frequency (daily, weekdays or weekly), daily_summary_weekday (1 to 7, Sunday is 7), daily_summary_time_zone (a region name the database knows, `400` otherwise), daily_summary_boards (the picked boards, at most 100, each one the user is a member of, replaced as a whole; `GET` lists only those the user still is a member of), daily_summary_all_boards, daily_summary_assigned_only, the five section switches daily_summary_overdue, _due, _soon, _changed and _notifications (at least one stays on), daily_summary_soon_days (1 to 14), daily_summary_available and daily_summary_zone_valid (read only)}` (a token may turn `daily_summary` off and nothing else of it; turning it on is refused with `400` while `daily_summary_available` (mail is set up and `daily_summary_enabled` is on) is false or without a zone the database knows, and with an unconfirmed address it stores the rest of the patch with the switch off, mails the confirmation and answers `409 {confirmation_sent: true}`); a token may change the watch and desktop fields and turn copies off, but turning them on or changing another `mail_*` field is session only (`403`), and turning them on with an unconfirmed address changes nothing, mails the confirmation and answers `409 {confirmation_sent: true}`, see "Browser notifications" and "Web Push and mail copies" |
-| `POST /api/me/notification-mail/confirm` | session only (not in the OpenAPI document): `{token}` from the confirmation mail confirms the address for mail copies → `204`; `400` for a token that is wrong, used, expired, another user's or for an address the account no longer has; the page then turns copies on, or, when the link has `&for=summary`, the summary email, see "Web Push and mail copies" and "Daily summary mail" |
+| `POST /api/me/email/confirm` | session only (not in the OpenAPI document; the old path `/api/me/notification-mail/confirm` is an alias for one release): `{token}` from the confirmation mail confirms the address → `204`; `400` for a token that is wrong, used, expired, another user's or for an address the account no longer has; the page then turns copies on, or, when the link has `&for=summary`, the summary email, see "Web Push and mail copies" and "Daily summary mail" |
 | `GET /api/notification-mail/unsubscribe?token=`, `POST /api/notification-mail/unsubscribe?token=` (and the same two at `/api/notification-mail/unsubscribe-summary`, which turn `daily_summary` off and take only a token of version `0x02`, as the others take only `0x01`; the `GET` redirects to `/unsubscribe?token=..&scope=summary`) | no login, cookie or CSRF header (the token in the link of a mail is the only authority; not in the OpenAPI document): `GET` answers `303` to the app page `/unsubscribe?token=` and changes nothing; `POST` (the one-click `List-Unsubscribe=One-Click` of RFC 8058, or the page's button) turns that user's mail copies off → `200`, `400` for a token that is forged, of another version or for another address, `429` per client address (120 an hour), see "Web Push and mail copies" |
 | `PUT/DELETE /api/cards/{id}/watch`, `/api/lists/{id}/watch`, `/api/boards/{id}/watch` | watch / unwatch; watching needs real board membership (else `403`); `204` |
 | `GET /api/me/board-access?boards=` | comma-separated board ids (at most 200) → `{boards: [...]}`, those the user can still open at `reader` or above (archived and read-only boards included; unknown, malformed and unreadable ids are left out alike); the app uses it to drop saved copies, see "Offline reading" |
@@ -3807,6 +3807,9 @@ with its test), and the e2e `Client.login`, `submitLoginForm({secret})` and `web
 to the password form with a fixed message. The browser path has no e2e step yet: nothing in the
 app can turn two-step on until the setup routes (commit 6) and the dialog (commit 8) exist, so the
 e2e step "set up, log out, log in with the code" comes with commit 8.
+Commit 5a is built: migration `00071_email_confirmation.sql` renames the column, table and constraints, and the
+route is `POST /api/me/email/confirm` (the old path stays one release as an alias); no behaviour changed. The names
+in the text below are the new ones.
 
 The plan with the most care: it changes the login. **Opus review of this plan and a GPT 6.1 Sol
 review of the build** on top of the Sonnet reviews (a critical path, authentication).
@@ -6947,9 +6950,9 @@ registers my email first it is not my email"), and no route changes `users.email
 sent to an unconfirmed address would send card titles of an instance to a stranger who was registered under
 the victim's name. Decision: **copies go only to a confirmed address.** Turning the switch on mails a link
 `<public_url>/settings/preferences?confirm-mail=<token>`; the page posts the token
-(`POST /api/me/notification-mail/confirm`) and the server stores `users.notification_mail_confirmed_email`.
+(`POST /api/me/email/confirm`, first `/api/me/notification-mail/confirm`) and the server stores `users.confirmed_email` (first `notification_mail_confirmed_email`).
 Copies are sent only while it equals `users.email`, so a future email change ends them by itself. The
-token is 32 random bytes, only its hash stored with user and address in `notification_mail_confirmations`
+token is 32 random bytes, only its hash stored with user and address in `email_confirmations` (first `notification_mail_confirmations`)
 (one row per user, a new one replaces the old, valid 24 hours, the shape of `password_resets`). **Their own
 cap: 3 confirmation mails per user and day** (in memory, beside `mailLimit`, `ratelimit.go`), on top of the
 50 per hour, so the switch cannot be used to mail an address repeatedly. An address that an OIDC login
@@ -6967,10 +6970,11 @@ watch settings), but the handler refuses with `errTokenNotAllowed` (checking
 `mail_*` fields; **a token may still turn copies off**. The master cannot be turned on while the address
 is unconfirmed: the request sends the confirmation and answers `409 {confirmation_sent: true}`.
 
-As built (commit 8; `pkg/api/notification_mail.go`, migration 00059): the migration holds all the `users`
-columns of the mail switches (`mail_*`, `notification_mail_confirmed_email`, `notification_mail_since`) and
-`notification_mail_confirmations (user_id primary key, token_hash, email, expires_at)`; the columns for the digest
-come with commit 9. `mail_confirmed` is `notification_mail_confirmed_email = email`, computed in the query, so
+As built (commit 8; `pkg/api/notification_mail.go`, migration 00059; migration 00071 renamed `notification_mail_confirmed_email`
+to `confirmed_email` and `notification_mail_confirmations` to `email_confirmations`, for two-step verification): the
+migration holds all the `users` columns of the mail switches (`mail_*`, `confirmed_email`, `notification_mail_since`) and
+`email_confirmations (user_id primary key, token_hash, email, expires_at)`; the columns for the digest
+come with commit 9. `mail_confirmed` is `confirmed_email = email`, computed in the query, so
 it is false the moment the address differs. The `PATCH` that turns copies on needs mail to be set up (`400`
 otherwise, also when the address is confirmed), locks the user row and finds the address unconfirmed in the
 same transaction that would have written, so nothing of that request is stored (the other fields in it too).
@@ -7242,7 +7246,7 @@ audit log as `setting.changed`.
    unsubscribing at logout. Unit tests, e2e, docs.
 7. **`mail.Message` headers**: `Headers` with the allowlist and the CR/LF refusal, the typed recipient
    error, `smtp_reply_to`. Tests in `pkg/mail` against `mailtest`.
-8. **Address confirmation**: columns, `notification_mail_confirmations`, the mail, its 3-a-day cap, the
+8. **Address confirmation**: columns, `email_confirmations`, the mail, its 3-a-day cap, the
    routes (session only), the `409` flow. Tests.
 9. **The digest**: migration (`mailed_at`, `notification_mail_last_at`, `notification_mail_since`, the
    `mail_*` columns), the job, the template, `mail_link_key`, `routeLinkToken` and the unsubscribe routes and
@@ -7440,7 +7444,7 @@ is due when all of these hold. **Point 1 and the 12-hour rule of point 3 are pla
 local-date rule of point 3 and point 4 sit inside `CASE WHEN daily_summary_zone_ok(...) THEN ... ELSE false
 END`** (section 1 says why the split):
 
-1. `daily_summary`, `mail_confirmed` (`notification_mail_confirmed_email = email`), `NOT deactivated`,
+1. `daily_summary`, `mail_confirmed` (`confirmed_email = email`), `NOT deactivated`,
    `NOT is_bot`, and `daily_summary_retry_at` is null or past.
 2. **The hour has come and has not run out:** minutes since local midnight are `>= hour * 60` and
    `< hour * 60 + 360`. Comparing **wall-clock fields** instead of building an instant for "today at 07:00"
@@ -7706,7 +7710,7 @@ text and HTML come from the one layout.
   strikes against the mail server. A sent mail of either resets the counters. Open question 3.
 - **Deactivated user.** Not due (point 1) and re-read before sending: a user deactivated between the claim
   and the send gets nothing and no log row; the claim stands. Bots never get one.
-- **The address changes.** `notification_mail_confirmed_email = email` is false at once: not due, the page
+- **The address changes.** `confirmed_email = email` is false at once: not due, the page
   shows the address as unconfirmed, and the old unsubscribe links stop working (the HMAC covers the
   address). Turning the summary on again confirms the new address.
 - **Mail turned off by the admin.** Mail not set up (`loadMailer` nil, which includes an unset `public_url`):

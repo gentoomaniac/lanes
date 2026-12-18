@@ -50,7 +50,7 @@ const dailySummaryLocalSQL = `(` + dailySummaryNowSQL + ` AT TIME ZONE daily_sum
 // installed tzdata does not know, and a guard written as one more AND is not safe, the planner may
 // evaluate the other conditions first. What does not depend on it stays outside, so that the
 // partial index of users who have the summary on narrows the scan before the helper runs.
-var dailySummaryDueSQL = `daily_summary AND coalesce(notification_mail_confirmed_email = email, false)
+var dailySummaryDueSQL = `daily_summary AND coalesce(confirmed_email = email, false)
 	  AND NOT deactivated AND NOT is_bot
 	  AND (daily_summary_retry_at IS NULL OR daily_summary_retry_at <= ` + dailySummaryNowSQL + `)
 	  AND (daily_summary_last_at IS NULL OR daily_summary_last_at <= ` + dailySummaryNowSQL + ` - interval '12 hours')

@@ -169,7 +169,7 @@ func (s *Server) userOfUnsubscribeToken(ctx context.Context, scope unsubscribeSc
 	id := pgtype.UUID{Bytes: [uuidBytes]byte(decoded[1 : 1+uuidBytes]), Valid: true}
 	userID := id.String()
 	var address *string
-	err = s.db.QueryRow(ctx, `SELECT notification_mail_confirmed_email FROM users WHERE id = $1`, userID).Scan(&address)
+	err = s.db.QueryRow(ctx, `SELECT confirmed_email FROM users WHERE id = $1`, userID).Scan(&address)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && address == nil) {
 		return "", false, nil
 	}

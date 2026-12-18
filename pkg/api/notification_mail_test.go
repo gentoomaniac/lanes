@@ -29,6 +29,19 @@ func askForCopies(user *client) {
 	}
 }
 
+func TestTheOldConfirmationPathStillWorks(t *testing.T) {
+	t.Parallel()
+	m := newMailEnv(t)
+	bob := m.register("bob")
+	askForCopies(bob)
+	m.smtp.WaitForMessages(t, 1)
+
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/notification-mail/confirm", obj{"token": m.confirmationTokenIn(1)})
+	if got := bob.expect(http.StatusOK, "GET", mailSettingsPath, nil); got["mail_confirmed"] != true {
+		t.Fatalf("after confirming on the old path: %v", got)
+	}
+}
+
 func TestMailCopiesStayOffUntilTheAddressIsConfirmed(t *testing.T) {
 	t.Parallel()
 	m := newMailEnv(t)
@@ -51,12 +64,12 @@ func TestMailCopiesStayOffUntilTheAddressIsConfirmed(t *testing.T) {
 	token := m.confirmationTokenIn(1)
 
 	// Confirming proves the address and nothing more: the person turns copies on next.
-	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/notification-mail/confirm", obj{"token": token})
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/email/confirm", obj{"token": token})
 	confirmed := bob.expect(http.StatusOK, "GET", mailSettingsPath, nil)
 	if confirmed["mail_confirmed"] != true || confirmed["mail_notifications"] != false {
 		t.Fatalf("after confirming: %v", confirmed)
 	}
-	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/notification-mail/confirm", obj{"token": token})
+	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/email/confirm", obj{"token": token})
 
 	on := bob.expect(http.StatusOK, "PATCH", mailSettingsPath, obj{"mail_notifications": true, "mail_digest_minutes": 30})
 	if on["mail_notifications"] != true || on["mail_digest_minutes"] != float64(30) {
@@ -79,12 +92,12 @@ func TestConfirmationIsForTheUserAndTheAddressItWasSentTo(t *testing.T) {
 	token := m.confirmationTokenIn(1)
 
 	// Someone else's session cannot use it, and trying does not burn it.
-	cleo.expectStatus(http.StatusBadRequest, "POST", "/api/me/notification-mail/confirm", obj{"token": token})
-	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/notification-mail/confirm", obj{"token": "short"})
+	cleo.expectStatus(http.StatusBadRequest, "POST", "/api/me/email/confirm", obj{"token": token})
+	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/email/confirm", obj{"token": "short"})
 
 	// An address that changed since the mail is not confirmed by it.
 	m.exec(`UPDATE users SET email = 'bob@elsewhere.example' WHERE id = $1`, bob.id)
-	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/notification-mail/confirm", obj{"token": token})
+	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/email/confirm", obj{"token": token})
 	if got := bob.expect(http.StatusOK, "GET", mailSettingsPath, nil); got["mail_confirmed"] != false {
 		t.Fatalf("a link for the old address confirmed the new one: %v", got)
 	}
@@ -99,9 +112,9 @@ func TestConfirmationExpiresAndTheNewestLinkWins(t *testing.T) {
 	askForCopies(bob)
 	second := m.confirmationTokenIn(2)
 
-	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/notification-mail/confirm", obj{"token": first})
-	m.exec(`UPDATE notification_mail_confirmations SET expires_at = now() - interval '1 second'`)
-	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/notification-mail/confirm", obj{"token": second})
+	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/email/confirm", obj{"token": first})
+	m.exec(`UPDATE email_confirmations SET expires_at = now() - interval '1 second'`)
+	bob.expectStatus(http.StatusBadRequest, "POST", "/api/me/email/confirm", obj{"token": second})
 }
 
 func TestConfirmationMailsAreCappedAtThreeADay(t *testing.T) {
@@ -148,7 +161,7 @@ func TestTokensMayTurnMailCopiesOffAndNothingElse(t *testing.T) {
 	m := newMailEnv(t)
 	bob := m.register("bob")
 	askForCopies(bob)
-	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/notification-mail/confirm", obj{"token": m.confirmationTokenIn(1)})
+	bob.expectStatus(http.StatusNoContent, "POST", "/api/me/email/confirm", obj{"token": m.confirmationTokenIn(1)})
 	bob.expect(http.StatusOK, "PATCH", mailSettingsPath, obj{"mail_notifications": true})
 	token := createToken(t, bob, "script", nil)
 	bot := strOf(t, bob.expect(http.StatusCreated, "POST", "/api/bots", obj{"name": "Triage"}), "id")
@@ -165,7 +178,7 @@ func TestTokensMayTurnMailCopiesOffAndNothingElse(t *testing.T) {
 				t.Errorf("%s: PATCH %v: %d, want 403", name, body, status)
 			}
 		}
-		if status, _ := m.withToken(token, "POST", "/api/me/notification-mail/confirm", obj{"token": "x"}); status != http.StatusForbidden {
+		if status, _ := m.withToken(token, "POST", "/api/me/email/confirm", obj{"token": "x"}); status != http.StatusForbidden {
 			t.Errorf("%s: confirm: %d, want 403", name, status)
 		}
 	}
@@ -180,5 +193,5 @@ func TestTokensMayTurnMailCopiesOffAndNothingElse(t *testing.T) {
 	if status, got := m.withToken(token, "PATCH", mailSettingsPath, obj{"mail_notifications": false}); status != http.StatusOK || got["mail_notifications"] != false {
 		t.Errorf("a token turns copies off: %d %v", status, got)
 	}
-	m.newClient().expectStatus(http.StatusUnauthorized, "POST", "/api/me/notification-mail/confirm", obj{"token": "x"})
+	m.newClient().expectStatus(http.StatusUnauthorized, "POST", "/api/me/email/confirm", obj{"token": "x"})
 }
