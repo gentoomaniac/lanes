@@ -341,28 +341,7 @@ func (d *mailDigester) markSent(ctx context.Context, userID string, ids []int64)
 func (d *mailDigester) countRefusal(ctx context.Context, userID string, refusal *mail.RecipientRefusedError) error {
 	d.s.recordDelivery(ctx, userID, channelMail, outcomeFailed)
 	log.Warn().Int("code", refusal.Err.Code).Str("user", userID).Msg("the mail server refused the address of a mail digest")
-	isGivenUp := false
-	err := d.s.inTxPlanned(ctx, txPlan{Users: rowLocks{userID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
-		var isEnough bool
-		err := tx.QueryRow(ctx,
-			`UPDATE users SET notification_mail_refusals = notification_mail_refusals + 1,
-			        notification_mail_first_refusal_at = coalesce(notification_mail_first_refusal_at, now()),
-			        notification_mail_retry_at = now() + make_interval(secs => $2)
-			 WHERE id = $1
-			 RETURNING notification_mail_refusals >= $3 AND notification_mail_first_refusal_at <= now() - make_interval(secs => $4)`,
-			userID, mailRefusalRetryDelay.Seconds(), mailRefusalsBeforeDropping, mailRefusalSpan.Seconds()).Scan(&isEnough)
-		if err != nil || !isEnough {
-			return err
-		}
-		isGivenUp = true
-		if _, err := tx.Exec(ctx, `UPDATE notifications SET mailed_at = now() WHERE user_id = $1 AND mailed_at IS NULL AND read_at IS NULL`, userID); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx,
-			`UPDATE users SET mail_notifications = false, notification_mail_refusals = 0, notification_mail_first_refusal_at = NULL,
-			 notification_mail_retry_at = NULL, notification_mail_refused_at = now() WHERE id = $1`, userID)
-		return err
-	})
+	isGivenUp, err := d.s.countMailRefusal(ctx, userID, digestRetryColumn)
 	if isGivenUp && err == nil {
 		d.s.recordDelivery(ctx, userID, channelMail, outcomeDropped)
 	}

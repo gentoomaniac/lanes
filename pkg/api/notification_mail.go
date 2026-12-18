@@ -32,6 +32,12 @@ const mailConfirmedSQL = `coalesce(notification_mail_confirmed_email = email, fa
 // mailRefusedSQL is true while the copies are off because the mail server refused the address.
 const mailRefusedSQL = `(notification_mail_refused_at IS NOT NULL AND NOT mail_notifications) AS mail_refused`
 
+// mailRetryColumn is the column of users in which a mail feature keeps its wait after a failed
+// mail. The refusal counters are shared by the features, as they describe the address.
+type mailRetryColumn string
+
+const digestRetryColumn mailRetryColumn = "notification_mail_retry_at"
+
 // mailDigestMinuteChoices are the delays a user may pick between a notification and its mail.
 var mailDigestMinuteChoices = []int{5, 10, 30, 60}
 
@@ -197,4 +203,34 @@ func (s *Server) confirmNotificationMail(w http.ResponseWriter, r *http.Request,
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// countMailRefusal counts a mail the server refused for good and makes the feature wait an hour
+// in retryColumn. After mailRefusalsBeforeDropping in a row, the first at least mailRefusalSpan
+// ago, the address is given up on: what is pending is handled and the mail features are turned
+// off, which the settings page tells the user. It returns whether the address was given up on.
+func (s *Server) countMailRefusal(ctx context.Context, userID string, retryColumn mailRetryColumn) (bool, error) {
+	isGivenUp := false
+	err := s.inTxPlanned(ctx, txPlan{Users: rowLocks{userID: lockNoKeyUpdate}}, func(tx pgx.Tx) error {
+		var isEnough bool
+		err := tx.QueryRow(ctx,
+			`UPDATE users SET notification_mail_refusals = notification_mail_refusals + 1,
+			        notification_mail_first_refusal_at = coalesce(notification_mail_first_refusal_at, now()),
+			        `+string(retryColumn)+` = now() + make_interval(secs => $2)
+			 WHERE id = $1
+			 RETURNING notification_mail_refusals >= $3 AND notification_mail_first_refusal_at <= now() - make_interval(secs => $4)`,
+			userID, mailRefusalRetryDelay.Seconds(), mailRefusalsBeforeDropping, mailRefusalSpan.Seconds()).Scan(&isEnough)
+		if err != nil || !isEnough {
+			return err
+		}
+		isGivenUp = true
+		if _, err := tx.Exec(ctx, `UPDATE notifications SET mailed_at = now() WHERE user_id = $1 AND mailed_at IS NULL AND read_at IS NULL`, userID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`UPDATE users SET mail_notifications = false, notification_mail_refusals = 0, notification_mail_first_refusal_at = NULL,
+			 notification_mail_retry_at = NULL, notification_mail_refused_at = now() WHERE id = $1`, userID)
+		return err
+	})
+	return isGivenUp, err
 }
