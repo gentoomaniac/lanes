@@ -1587,15 +1587,15 @@ the API calls of that tool, counts against the token's rate limit, and runs unde
   A client finds boards by reading `lanes://boards`, which holds only readable boards, and
   cards through the board resource, whose cards carry their reference. One resource per board
   is not possible on a shared server (see above) and not wanted either.
-- **Subscriptions: not built, on purpose.** No `SubscribeHandler`, so the server does not
-  advertise `subscribe`. On stateless `/mcp` there is no connection to notify. For `lanes mcp`
-  (stdio) a notification would need the process to follow `GET /api/me/events` and map events
-  to URIs, which repeats the web app's job for a client that can simply read again. Agents
-  re-read. Revisit when a client needs it; the plan would then be stdio only.
+- **Subscriptions: not built in LT-111, planned as LT-133.** No `SubscribeHandler`, so the server
+  does not advertise `subscribe`. On stateless `/mcp` there is nothing to notify, and `/mcp` stays
+  that way: live updates are an opt-in second URL (2026-07-28 and later) and the stdio process, see "MCP live updates
+  (planned, LT-133)" below. Agents that do not take part re-read, as before.
   No `CompletionHandler` is set either: argument completion would be a way to enumerate
   boards and cards.
-- **Tools only.** Search, due cards, notifications and everything that writes are not
-  resources: they take arguments or have effects.
+- **Tools only.** Search, due cards and everything that writes are not resources: they take
+  arguments or have effects. (Notifications become a resource, `lanes://notifications`, in
+  LT-133, because an agent can only be woken by one.)
 - **Built as planned, with these differences found in the code** (`pkg/mcp/resources.go`):
   the SDK matches a template but hands the handler only the URI, so the handler cuts the
   variable out itself (`resourceVariable`: one segment, no query or fragment, percent-decoded,
@@ -1735,11 +1735,511 @@ Each passes `make check` on its own and carries its tests and doc lines.
 
 #### Open questions (defaults taken)
 
-- Subscriptions: none (above). Ask only if an agent needs live updates.
+- Subscriptions: planned in "MCP live updates (planned, LT-133)" below.
 - Prompts: the three above, in `snake_case` like the tools; more are cheap to add later.
 - Resource cap: 256 KiB, a guess that is easy to change.
 - An inbox card through `lanes://card/{id}`: works as `get_card` does (board "Inbox").
 - Per-board restriction of a person's token: no; add a bot to the board.
+
+### MCP live updates (planned, LT-133)
+
+Card LT-133. The user asked on 2026-12-18: today agents poll; add live updates "as a second
+option for an agent. Then capable agents can use a more efficient way to get new updates."
+This replaces the "Subscriptions: not built" decision above. Planned against `main` at
+`3fcc2a77` and the go-sdk v1.9.1 in the module cache (`file:line` below are in that module's
+`mcp/` directory unless a path says otherwise).
+
+**Goal and rule.** An agent that takes part gets `notifications/resources/updated` for the
+resources it subscribed to, instead of re-reading on a timer. **Polling stays exactly as it is:**
+`/mcp` is not touched (not one byte of its `initialize` answer changes, its `instructions` text
+included: the sentence about live updates is only on `/mcp/live` and in `lanes mcp`), the tools
+and resources return what they return, and nothing happens for a client that does not subscribe.
+An update carries the URI and nothing else; it means "read this again".
+
+**Scope of the first build.** Two ways in: `lanes mcp` (stdio, any protocol version) and
+`/mcp/live` for clients that speak MCP **2026-07-28 or later**. A client that speaks only an
+older protocol over HTTP does not get live updates in this plan; see "Legacy HTTP sessions" for why.
+
+**What the SDK gives (checked in the source).**
+
+- `ServerOptions.SubscribeHandler` and `UnsubscribeHandler` (`server.go:129-131`; one without the
+  other panics, `:246`) and the `subscribe` capability, which exists only when the handler is set
+  (`:717`). The handler gets the request's context. `resources/subscribe` hands it a request
+  with `Extra` (the HTTP headers), but a subscription made by `subscriptions/listen` is built
+  without it (`server.go:1416`), so **the token must come from a context value our own wrapper
+  sets** (as `clientAddressKey` already does), not from `req.GetExtra().Header`. A test pins that
+  the value reaches the handler.
+- **2026-07-28 and later** (SEP-2575, `shared.go:51`): the client sends `subscriptions/listen`, a
+  POST whose response is an SSE stream that stays open (`streamable.go:1848` forces SSE although
+  `JSONResponse` is set), begins with an acknowledgement and ends when the client cancels or the
+  connection drops (`server.go:1376`). It works on a **stateless** handler: each listen is its own
+  temporary session (`streamable.go:417`), with no session id and no GET stream. The notification
+  goes out with `ServerSession.NotifyResourceUpdated` (`server.go:1714`), which reaches that
+  session's own listens only, so it is safe on one server shared by all users. The Go client
+  turns each `Subscribe(uri)` into a listen of its own (`client.go:1398`): one subscribed URI is
+  one held request. From this version on the method is also in the `Mcp-Method` header, which the
+  SDK checks against the body (`streamable_headers.go:475`; for these versions a call without the
+  header is refused), and JSON-RPC batches are refused (`streamable.go:1615`), so **one POST is one
+  message and its method is in the header**.
+- **Older protocols** (2025-03-26 to 2025-11-25) use `resources/subscribe` on a stateful session
+  with a GET stream. `ServerSession.NotifyResourceUpdated` does nothing for such a session
+  (`server.go:1721`); only `Server.ResourceUpdated` (`:1247`) sends, to **every session of that
+  `*mcp.Server` that subscribed to the URI string**, which on a shared server would wake other
+  users for `lanes://inbox`. Besides that, the legacy handling of a session does **not refuse
+  `subscriptions/listen`** (`server.go:2246-2289`: only `initialize`, `ping`, `subscribe` and a few
+  others are removed for the new protocol, the reverse is not checked), the SDK stores a session
+  **before it reads the POST body** (`streamable.go:685-774`, `:1583-1593`) and sends nothing to
+  `getServer` that says when it is gone, and `SessionTimeout` counts since the last POST only
+  (`streamable.go:98`, `:189`). Each of these is a hole for admission, caps or revocation, which
+  is why the plan does not serve that path (decision 1).
+- **SDK writes have no deadline, and a delivery failure is not returned.** The SDK writes and
+  flushes on the response writer with no write deadline (`streamable.go:1134-1174`), so a client
+  that stops reading blocks that write until TCP gives up, and a blocked handler blocks
+  `ServerSession.Close`, which waits for in-flight requests (`server.go:2462`). `ResourceUpdated`
+  ignores its context and returns `nil` on failure (`server.go:1247-1275`, `shared.go:537-557`).
+  The one place a failed write is visible to us is the `http.ResponseWriter`, which we can wrap.
+- **Retained state exists before any resource is subscribed.** A listen that asks only for list
+  changes is held open without calling `SubscribeHandler` (`server.go:1386-1445`), and the server
+  advertises list changes by default (`server.go:698-718`). When `ServerOptions.Capabilities` is
+  set the SDK starts from a copy of it (`server.go:686-693`) and adds the list-change default only
+  where the capability is nil, so an explicit `ListChanged: false` for tools, prompts and
+  resources is kept, and a listen for list changes is then answered at once (`server.go:1443`).
+- **A client cannot see a listen end through `Subscribe`.** `ClientSession.Subscribe` starts the
+  listen on a goroutine and returns `nil` at once; the goroutine drops the listen's error and only
+  clears the client's record of the subscription, so that a later `Subscribe` works again
+  (`client.go:1417-1462`: "the SDK does not auto-resubscribe"). Subscribe-time errors (not-found,
+  a cap) are lost the same way. But the listen is an ordinary client request: `handleSend` runs it
+  through the client's sending middleware (`shared.go:186-189`; `Client.AddSendingMiddleware`,
+  `client.go:1031`; `type Middleware func(MethodHandler) MethodHandler`, `shared.go:127`), and the
+  middleware's call to the next handler **blocks until the listen ends and returns its error**.
+  That is the public observer: a middleware that, for `method == "subscriptions/listen"`, calls
+  `next`, then looks at the error and `ctx.Err()` (a client's own cancel is not an end). A test
+  pins that it fires for a server-closed listen, a refused listen (the error of a 401 or a
+  not-found) and a listen that ended with a result.
+- The stateless handler's auth binding: a session is bound to a user only if
+  `auth.TokenInfoFromContext` carries a `UserID` (`streamable.go:588`), and the context key is
+  private to the `auth` package. We need none of it for stateless requests, so **no
+  `RequireBearerToken`, no `TokenInfo` and no invented expiry**: the check of the token is the
+  per-request `GET /api/me`, as on `/mcp`.
+
+#### Decisions
+
+**1. Opting in: `/mcp` stays, `/mcp/live` is the opt-in, for 2026-07-28 and later only.**
+
+- `/mcp` is untouched: `Stateless: true, JSONResponse: true`, no `SubscribeHandler`. A client
+  that never heard of this cannot be affected, and its `initialize` answer has no `subscribe`.
+- `/mcp/live` is a new route with the same authentication, body cap and `GET /api/me` check per
+  request as `/mcp` (one wrapper; `NewHTTPHandler` builds both). It is **one stateless handler**
+  on one shared server: same tools, resources and prompts, plus the `subscribe` capability. A
+  person opts in by putting that URL into their client.
+- **The dispatcher refuses everything that is not 2026-07-28 or later.** A request with no
+  `Mcp-Protocol-Version` header, or with an older one (the dates sort as strings), gets 400 "this
+  endpoint needs MCP 2026-07-28 or later; use /mcp, or `lanes mcp` for live updates", before the
+  SDK sees it. GET and DELETE are 405 (the stateless handler's own answer). So the SDK never
+  creates a session here, no `getServer` reservation, no session timer, no per-session server.
+  Every request that reaches the SDK carries a modern header, and then the SDK requires
+  `Mcp-Method` and checks it against the body; a modern request carrying `initialize`,
+  `ping`, `subscribe` or `unsubscribe` is refused as "removed in the new protocol"
+  (`server.go:2246`). So **every `subscriptions/listen` that can reach the SDK here has the
+  header `Mcp-Method: subscriptions/listen`, and admission by that header is complete.** Tests:
+  a listen with an old version header, with none, and with a modern header but no `Mcp-Method`
+  is refused, repeated in a loop of 50 on one connection without any slot leaking; a batch of
+  two listens is refused.
+- Why a second URL and not "`/mcp` turns stateful or grows `subscribe`": the SDK's stateful
+  handler creates a retained session for every `initialize`, and one path cannot be both; making
+  `subscribe` appear on `/mcp` for modern clients only would still change what polling clients
+  see. One extra URL is the cheapest honest opt-in, and an operator can route or limit it
+  separately.
+- **Legacy HTTP sessions: not in this plan.** Serving older protocols over HTTP needs a stateful
+  handler, one server per session (because of `ResourceUpdated`), admission before the SDK stores
+  the session, a reservation that outlives the body read, cleanup that closes SDK state, and
+  `SessionTimeout` and `KeepAlive` tuning, each a place to leak capacity or to miss a revocation
+  (the reviews of this plan found several). That is a plan of its own, to write only if step 0 (6)
+  finds a client that speaks only the older protocol over HTTP and subscribes. Until then those
+  clients get live updates through `lanes mcp` (stdio serves any version; one session, so
+  `Server.ResourceUpdated` is safe there) and poll over `/mcp`.
+- **Proxy.** `deploy/nginx.conf` matches `location = /mcp` exactly (line 38), so `/mcp/live`
+  would fall through to the single-page app. The change adds `location = /mcp/live` as a copy of
+  that block: `proxy_http_version 1.1`, `Connection ""`, `proxy_request_buffering off` (the body is
+  checked before it is spooled), `proxy_buffering off`, `proxy_read_timeout 1h` (as for
+  `/api/me/events`; the 30 s listen comments keep the connection busy), the `Host`,
+  `X-Forwarded-*` and `X-Real-IP` headers the rate limit and logs need, no header stripped
+  (`Authorization` and `Mcp-*` pass by default), `client_max_body_size 4m` as for `/mcp`. The
+  nginx example in `docs/configuration.md` gets the same block. It is verified through the real
+  web container's nginx against the real server: the SSE data arrives within a second of the
+  edit, and a revoked token ends the stream. For other proxies `docs/mcp.md` names the three
+  needs (no buffering, a long read timeout, headers kept). An HTTP/1.1 client holds one
+  connection per subscribed URI; the caps below bound that.
+- **The 60 s request timeout and read deadline of `/mcp`** must not apply to a listen:
+  `http.TimeoutHandler` buffers and has no `Flush`, and an absolute connection read deadline
+  would cut a long request. For a listen the wrapper reads the body under the deadline (small,
+  capped at 1 MiB), then clears the deadline and skips `TimeoutHandler`. Every other POST keeps
+  both.
+- **Restart and every other end.** The process holds the listens and streams, so a restart, a
+  hub reconnect (`dropAll`), a revoked token or a dropped slow stream ends them. **Recovery is the
+  application's** (the Go client does not resubscribe, above), and nothing in the protocol tells
+  a client that went quiet that it is no longer subscribed. `docs/mcp.md` therefore tells agent
+  authors to observe the end of the listen with a sending middleware (above) and run a loop:
+  subscribe again with backoff (1 s doubling to 30 s, reset after a listen that lasted a minute),
+  read when the catch-up update arrives, stop on a 401. A subscribe-time refusal (not-found, a
+  cap) is also visible only there. The server helps in one way: **a listen ends when its last
+  subscribed URI is gone** (access lost, card deleted), after the final update is flushed, so the
+  middleware fires and the loop runs, instead of an open listen with nothing in it. A listen that
+  still has URIs keeps going. Listen needs no sticky routing, so more than one server process
+  would be fine. Lanes runs one process today.
+
+**2. What can be subscribed and what an update means.**
+
+| URI | Updated when | Followed through |
+|-----|--------------|------------------|
+| `lanes://board/{board}` | any event of the board: `board.updated`, `members.changed`, `list.*`, `card.*`, `card.detail`, `card.links` | the board's stream (`?board=<id>`) |
+| `lanes://card/{card}` | `card.*`, `card.detail` and `card.links` with this card's id, and `card.detail` without an id ("any card": checklist items, comment edits) | the card's board stream |
+| `lanes://inbox` | any event of the inbox board | the inbox board's stream; its id is `board_id` of `GET /api/inbox` |
+| `lanes://boards` | an `overview` frame of topic `boards`: a board was gained or lost, or changed. A `suspended` frame (more boards than the hub follows) turns it into one update a minute, as the web page reloads every 60 s | `?overview=boards` on the feed's user stream |
+| `lanes://notifications` (new) | a `notification` frame: a new notification (mention, added to a card, due date, watched change) for the token's user | every stream of the feed gets the frame (the hub sends it to all of a user's streams) and the dirty set absorbs the repeats; a feed with only this subscription opens one plain user stream |
+
+- **`lanes://notifications` is new** (none exists; `list_notifications` is only a tool). It is
+  the read-only view of that tool (unread, newest first, capped like the inbox), built by the
+  same function with the same API call and rights, as the resource principle above says. Marking
+  as read sends no frame, so "updated" means "something new arrived"; marking notifications read
+  shrinks the list without an update, and the next update comes with the next new one. Without
+  it an agent could hear of a mention only by polling, which is the point of the feature.
+- **Not subscribable:** `resources/list` stays the same two fixed URIs for everybody, so listing
+  leaks nothing. Chat has no resource; its frames on the stream are ignored. `list_changed` is
+  not used: no list of resources depends on data.
+- **URI string and ids.** A subscription is registered under the exact string the client sent
+  (`lanes://card/LT-42` and `lanes://card/<uuid>` are two subscriptions) and notified with that
+  string, because that is what the client matches on. At subscribe time the URI is resolved
+  **once** by the existing read path and **pinned to the id** (board, card or inbox board). A slug
+  that later points elsewhere (a renamed board) keeps following the old id; the client's
+  re-read answers what a read answers, and it subscribes again. **A `card.deleted` is not always
+  a deletion:** moving a card out of the inbox emits it on the inbox board
+  (`pkg/api/inbox_move.go:141`) although the card lives on. So on `card.deleted` the feed sends
+  the update and then **reads the card again by its id** with the token (the subscribe-time read,
+  under `toolTimeout`): if it still reads, it is **re-pinned** to the board it is on now (that
+  board needs a stream within the caps; if none is free the subscription ends with its final
+  update), and if the read is not-found the subscription ends. The read is the timer's work, at
+  most one per card per window. All cards of a board share the board's stream.
+- **An update is a hint, not a diff.** No payload, version or reason: the events are coarse (a
+  `card.detail` without id wakes every subscribed card of the board) and a stream is lossy by
+  design (the hub drops a slow one). A spurious update costs one read. A missed one is a bug,
+  which is why an ended stream is never silent (3 below).
+- **Coalescing and throttling.** Each subscriber (a listen or the stdio process) keeps a set of
+  dirty URIs and **one timer**, armed by the first event after a flush and not before: nothing
+  runs when idle, and no loop polls the database. After `liveFlushWindow` (1 s, like the
+  overview window) the timer sends one update per dirty URI under `liveSendTimeout` (10 s) and
+  re-arms only after the send returned, so a client that stopped reading stalls only itself, and
+  a failed send ends that subscriber. At most one update per URI per second, however many events.
+- **Catch-up.** A new subscription gets one update right after it starts, and so does a stdio
+  reconnect (5). It is **not sent inline**: it marks the URI dirty and the subscriber's timer
+  sends it after the window, so it cannot run before the SDK has registered the subscription (a
+  notification sent earlier reaches no listen) or race the acknowledgement. Changes between the
+  client's own read and its subscribe, or while a stream was down, are otherwise lost and the
+  client cannot know. The cost is one extra read per subscription. The agent's order is:
+  subscribe, then read when the update arrives. No event replay (`EventStore`): the SDK would
+  hold events in memory for a client that re-reads anyway.
+- **No echo suppression.** The web app skips events of its own `X-Client-Id`. Here two processes
+  may share a token and must see each other's writes, and a stateless tool call cannot know which
+  listen is its own. An agent that writes gets an update for its own change within a second and
+  ignores it or re-reads.
+
+**3. Access.**
+
+- **Subscribe is a read.** `SubscribeHandler` reads the URI with the caller's `Client` through
+  the same function as `resources/read`, under `toolTimeout`, so every answer is the read's:
+  unreadable, unknown and malformed URIs are the same `ResourceNotFoundError(uri)`; 429 and 5xx
+  are the API's. Nothing in the answer is more than a read says. The result is discarded except
+  for the ids it carries. `lanes://inbox` for a bot gives the API's answer; for a person whose
+  inbox does not exist yet it is an invalid-params error ("add a card to the inbox first"), which
+  says nothing about anybody else. Under `subscriptions/listen` the first failing URI fails the
+  whole listen with that error.
+- **Followed by the hub's streams, with no second mechanism.** The subscriber opens
+  `GET /api/me/events` with the token **in process** (a `Client` method `openEvents`: the same
+  handler, the same `Authorization`, rate limit and logs), so the stream has the hub's own
+  rules: the board check before it opens, the role check before **each** event, an `access`
+  frame and the end when the role is gone, the caps, the drop of a slow stream, revocation by
+  token, session and user, `stillAuthenticated` every 25 s, and `requireAuthenticated` at
+  admission, which fails closed. The feed sees a frame only after the hub decided the user may.
+  Nothing of this is rebuilt in `pkg/mcp`, so it cannot drift from the web app. The in-process
+  writer implements `Flush` and a no-op `SetWriteDeadline` (the stream's `ResponseController`
+  needs it) over an `io.Pipe`; a reader goroutine parses the frames (`event:` and `data:` lines,
+  a line over 8 KiB ends the stream, frames carry ids only) and never blocks.
+- **Access lost.** The stream ends with an `access` frame (also for a deleted board, as in the
+  web). The feed then sends one final update for every URI pinned to that board and removes
+  those subscriptions. The client re-reads and gets what any read gets: not-found. That says
+  nothing a read does not, and only to someone who held the URI. A card subscription ends the
+  same way after a `card.deleted` whose re-read is not-found (2 above). A loss with no later
+  event is not noticed until the next one, and nothing is sent meanwhile, as in the web app.
+  Unsubscribing a URI that is not subscribed (also one removed this way) succeeds.
+- **Every held request is admitted, owned and revalidated, not only a subscription.** A
+  `liveToken` record (per token fingerprint, under the registry's mutex) owns everything held for
+  that token: its listens, the feed and its streams. A listen is **admitted in the dispatcher,
+  from the `Mcp-Method: subscriptions/listen` header, before the request reaches the SDK**
+  (complete, by decision 1), counted against the caps, and released when the handler returns. That
+  holds for a listen with no resource and for one with list changes only (the capabilities above
+  make it return at once), so nothing is retained uncounted. A flood of listens is refused at
+  the cap.
+- **Revocation is immediate where there is a stream and bounded where there is not.** The hub
+  ends the token's streams at once (`token.revoked` on `user_events`), and the feed then closes
+  **everything of the token** (cancels the held listens' contexts, releases the slots). A listen
+  that has no stream yet (the read of its first URI is still running, or it holds nothing) has no
+  event to hear, so each `liveToken` that owns anything runs **one revalidation timer**: every
+  `liveRevalidateInterval` (60 s) one `GET /api/me` with the token. That is the same strict check
+  as the per-request one, so it sees the real expiry, a revocation, a deactivation and a forced
+  password change. It costs one request a minute per token with retained state and no database
+  access of ours. **Each attempt has its own deadline, `liveValidateTimeout` (10 s)**, on the
+  context of the call (the in-process client and the network client have no timeout of their own,
+  and the API has no general deadline, so a hung check would otherwise block the retry and the
+  shutdown for ever). The result is one of three: valid, **invalid** (401), or **uncertain** (429,
+  5xx, a timeout, a transport error). Invalid closes everything of the token now. Uncertain is
+  repeated once after 5 s with a new deadline, and **two uncertain results in a row close
+  everything of the token**, so an unreachable or failing API or database ends the feeds
+  instead of leaving them open. The hub's own 25 s check is lenient on database errors
+  (`stillAuthenticated`, `pkg/api/auth.go:528`) and is only the backstop. **Worst case** after a
+  revocation whose event was missed: 60 + 10 + 5 + 10 = 85 s; a hung check adds nothing beyond its
+  10 s deadline; with the event it is immediate. The rule is the same on both transports: stdio
+  runs the same timer with the network client, and "close everything" there means the final
+  update for every subscription, dropping them and stopping the feed (the client's loop may
+  subscribe again, and is admitted or refused by the API).
+- **Scope.** A `read` token may subscribe: opening the stream is a `GET`. Writes stay refused
+  for it. The `Client` of the feed is the read-only mode.
+- **Bots** work like people: what a bot can subscribe is what it can read (its memberships), and
+  `lanes://inbox` gives the API's answer. A disabled bot's tokens are revoked, which ends its feed.
+- **Nothing is shared between users or tokens.** A feed belongs to one token (the `sha256` of
+  the secret, in memory only). Two tokens of one user have two feeds, so revoking one ends only
+  its own streams, as the hub does. The notification goes to a listen through its own
+  `ServerSession`, never by URI string.
+
+**4. Bounds and writes.** Constants next to `toolTimeout`; nothing is configurable until someone
+asks.
+
+| Bound | Value | Why |
+|-------|-------|-----|
+| subscribed URIs per subscriber (a listen, the stdio process) | 20 | the size of the dirty set |
+| distinct boards per feed (a stream each) | 5 | a feed opens at most 5 board streams and one user stream |
+| held listens per token | 30 | counted at admission, zero-resource ones too; the Go client holds one listen per URI |
+| held listens per user, over all tokens | 60 | a user with many tokens cannot multiply the token cap |
+| held listens per process | 400 | memory and file descriptors, whoever asks |
+| live feeds per process | 200 | at most 1,200 of the hub's 5,000 streams |
+| token streams per user, **enforced in the hub** | 8 | see below |
+| write or flush of one frame | 10 s (`liveWriteTimeout`) | see below |
+| one revalidation attempt | 10 s (`liveValidateTimeout`) | see 3 |
+| a held listen | none | ends with the client, a revoked or expired token, the process, or its last URI |
+
+- **The per-user allowance is the hub's, so it covers stdio.** The hub today limits all streams of
+  a user to 20 (`maxStreamsPerUser`, `events_hub.go:130`); tabs and tokens share it. A cap kept in
+  one MCP registry would not see a second `lanes mcp` process or a script, which open ordinary
+  network streams. So `hub.subscribe` also refuses (429, "too many open live streams for tokens")
+  a stream opened **with a token** (`tokenID != ""`) when the user already has 8 of those. Browser
+  tabs open with a session and are not counted there, so tokens can never take more than 8 of the
+  20. It applies to every token stream, MCP or not, which is the point: agents are the
+  automatable ones. The in-process feed and the stdio process both meet this refusal as an error
+  on subscribe. Its own commit and test in `pkg/api` come first (commit 2). The per-process
+  caps above stay in `pkg/mcp` for the listens that hold no stream.
+- **Writes are bounded by wrapping the response writer.** For every `/mcp/live` listen the
+  dispatcher wraps the `http.ResponseWriter` in a `deadlineWriter`: before each `Write` and
+  `Flush` it sets `SetWriteDeadline(now + liveWriteTimeout)` through `http.NewResponseController`
+  on the real writer and clears it after. The SDK writes everything of the stream through that
+  writer, so **the acknowledgement, the keep-alive comments and the notifications are all
+  bounded**, and one frame cannot block longer than 10 s. The wrapper implements `Flush` and
+  `Unwrap`.
+- **A failed write is observable and ends the subscriber.** When a write or flush returns an
+  error (or times out), the `deadlineWriter` reports it to the subscriber, which cancels the
+  listen's context, releases its slot and drops its URIs. The SDK's own return value is not
+  needed. A blocked handler is released by the deadline, so teardown is bounded: 10 s plus the
+  cancel.
+- **Revocation does not wait for a stalled reader.** The token-wide close cancels the listens'
+  contexts first (the SDK's stream returns on the request context); a write already stuck on a
+  dead peer is cut by its deadline. A stalled-reader test covers it (tests).
+- Memory is the dirty set, the URI map and the feed's streams (a goroutine and a 32-event hub
+  queue each): about 100 KiB per feed at the caps, so about 20 MB at 200 feeds. Timers are per
+  subscriber and one per token with retained state, all idle at rest; **the things that run on a
+  clock are the revalidation `GET /api/me` per token a minute** (no database work of ours) and
+  the 60 s update for a suspended `lanes://boards`. Events come from the hub's one LISTEN
+  connection. Each stream open is one API request for the rate limit (600 per minute per token),
+  so a reconnect storm gets 429 before it hurts. The counts live under one mutex in a
+  `liveRegistry` that `NewHTTPHandler` and `RunStdio` each own.
+
+**5. stdio (`lanes mcp`): yes, in the same feature.** The process has exactly one client and one
+token, so its own caps and sharing do not arise, and the core (mapping, dirty set, timer) is the
+same. It serves every protocol version, one session, so `Server.ResourceUpdated` reaches only
+that client. The user's token-stream allowance is the hub's (4 above), so several processes
+cannot starve tabs. Only the stream differs: `Client.openEvents` uses the network (`base` plus
+`/api/me/events`, an HTTP client without the request timeout). Because the process lives as long
+as the agent, **its feed reconnects** when a stream ends for any reason: backoff 1 s doubling to
+30 s (a blocked connection, not a poll), and each reconnect gives every subscription the catch-up
+update through the timer. A failed reconnect is retried with the backoff and does not by itself
+close anything; **what closes the feed is the revalidation of 3** (401 at once; two uncertain
+results in a row, with a 10 s deadline each), the same rule as on HTTP. A refusal for the hub's
+allowance (429) is retried like any other failed reconnect. This reverses the old plan ("stdio
+only; it repeats the web app's job"): the repeating is the thin part now, and a local agent is the
+likeliest user. It comes first in the commit order after the hub cap: it needs no HTTP logic and
+proves the core. An ended in-process feed on `/mcp/live` does not reconnect: it ends its listens
+and the client's loop resubscribes (1).
+
+**6. Client reality, honestly.** I have not tested any chat client against this, and what they
+support changes monthly, so the plan depends on none. What holds:
+
+- An update helps only a client that **runs between turns**: a long-lived agent loop, a daemon
+  built on an MCP SDK (the Go SDK has a resource-updated handler, and I expect the others do),
+  a harness that wakes a session on a push. A chat-style client that acts only when a person
+  types gets the notification when nobody reads it and will mostly ignore it. For those nothing
+  changes and polling stays the way.
+- Many clients speak the older protocol only and many never subscribe to resources, although
+  the server offers it. Over HTTP those get nothing from this plan (decision 1); `lanes mcp`
+  reaches them.
+- Step 0 is a client check **between commits 5 and 6** (it needs `/mcp/live` and the stdio
+  server, both built by then): connect the Go SDK client over stdio and `/mcp/live`, and one
+  third-party client, and record in `docs/mcp.md` which acted. If a client that matters speaks
+  only the older protocol over HTTP and subscribes, that is the trigger to write the plan for
+  legacy HTTP sessions; otherwise the doc says "2026-07-28 clients over HTTP, any client over
+  stdio" and nothing more is built.
+- `docs/mcp.md` gets a "Live updates (optional)" section: use `https://<host>/mcp/live` instead
+  of `/mcp` (nothing to change for `lanes mcp`); that it needs protocol 2026-07-28 and answers
+  400 otherwise; what can be subscribed (the table); an update means "read again", at most once a
+  second, plus one right after subscribing and after a reconnect; subscribe first, then read; a
+  lost board gives one last update and then not-found; read tokens work; the limits; **the
+  recovery loop with its observer** (a sending middleware around `subscriptions/listen`, with a
+  short Go example: it calls `next`, and when the call returns an error or a result while the
+  context is alive it resubscribes with backoff, reads on the catch-up update and stops on 401,
+  because `Subscribe` itself returns at once and never reports the end); the proxy needs; most
+  chat clients will not act on it; polling needs nothing.
+
+#### Tests
+
+All in `pkg/mcp` with the existing `newStack` (real API and Postgres) unless noted; the hub
+cap in `pkg/api`.
+
+- **Core, no network:** URI parsing (id, slug, card reference, malformed, extra segments, query,
+  as the resource rules); the event-to-URI table, one case per row, including a card event
+  without id and an unrelated card on the same board; coalescing (100 events, one update per
+  URI, nothing while idle, no re-arm during a slow send); catch-up arrives through the timer,
+  never inline; each cap at the edge and one past, and that releasing frees it; a listen ends
+  when its last URI is removed and not before; a `card.deleted` from moving a card out of the
+  inbox re-pins the subscription and sends no final not-found, while a real deletion ends it.
+- **Only modern requests reach the SDK:** `/mcp/live` answers 400 to `initialize` with no
+  version header and to any request with an older `Mcp-Protocol-Version`; a
+  `subscriptions/listen` with an old version, with none, and with a modern version but no
+  `Mcp-Method` is refused, 50 times on one connection with the slot count back at zero; a
+  JSON-RPC batch of two listens is refused; GET and DELETE are 405; a modern `initialize` or
+  `resources/subscribe` is refused as removed. These also pin the SDK behaviours admission relies
+  on, in the commit that relies on them (commit 5).
+- **Admission:** a listen with no resources and a listen for list changes only (the
+  capabilities say `listChanged: false`, so it returns at once) hold no slot afterwards; a
+  flood of listens is refused at the per-token, per-user and per-process caps and every refusal
+  frees nothing it did not take; the revoked token's slot is released.
+- **Access, over stdio with the in-memory transport:** bob subscribes to ada's members-only
+  board, a card on it, and an id that exists nowhere: the same `ResourceNotFoundError`, byte for
+  byte. A member removed from a subscribed board: one final update, the subscription is gone, a
+  read is not-found, a second unsubscribe succeeds. A deleted board and a deleted card: the
+  same. A read token subscribes and a write tool still fails. A bot sees only its boards and its
+  inbox subscription gives the API's answer. An event of a board bob cannot read never reaches
+  his feed (assert on the feed's counters). A suspended overview gives one update a minute
+  (the test shortens the interval).
+- **Two users, same URIs, over `/mcp/live`:** ada and bob both subscribe to `lanes://inbox`,
+  `lanes://boards` and `lanes://notifications` with their own tokens, through
+  `subscriptions/listen`. A change to ada's inbox, to a board only ada belongs to, and a
+  notification for ada wake **only ada's** listens; a change of bob's wakes only bob's; the same
+  with both on one board. Run end to end through an `httptest.Server` on the whole mux
+  (`/mcp/live` and the API), so the dispatcher, the feeds and the hub are real; the assertion is
+  on the frames each SSE body received. Two tokens of one user are two feeds and revoking one
+  leaves the other's updates flowing. The same two-user test runs over stdio with two processes.
+- **Revocation and fail-closed:** revoke the token with listens open (one with resources, one
+  with none): all end within the test's deadline and the next request is 401; deactivate the
+  user; a **token with an expiry** passing during a held listen ends it at the next revalidation
+  (the interval shortened by a test option); **a database failure after admission** (the test
+  pool made to fail once the feed is open) ends everything of the token after two uncertain
+  validations, while a single failed check does not; a 429/5xx from the API counts the same way;
+  **a validation that hangs** (the API handler blocks) is cut at `liveValidateTimeout` and counts
+  as uncertain, so two hung checks close everything within the bound of 3, on `/mcp/live` and
+  on stdio (network client against a handler that blocks). A database error at admission fails
+  closed.
+- **Stalled reader:** a client that opens a listen and then stops reading (a raw TCP connection
+  that never reads, so the write buffer fills): the write hits `liveWriteTimeout` (shortened), the
+  subscriber is closed, its slot is freed and the other users' feeds are unaffected; the same
+  with a token revocation while the write is stuck, which ends everything within the timeout and
+  leaves no goroutine; the acknowledgement and the keep-alive comment are covered the same way
+  (a client that never reads from the start).
+- **Recovery with the real client, using the documented observer:** the Go SDK client with the
+  sending middleware of `docs/mcp.md` subscribes over `/mcp/live`. (a) The server closes the
+  connection unexpectedly (a test hook that closes the feed): the middleware fires with an error,
+  the loop resubscribes with backoff, receives the catch-up update and reads the new state. (b)
+  The `httptest.Server` is restarted: same. (c) The last URI is lost: the call returns a result,
+  the middleware fires and the loop runs. (d) The token is revoked: the resubscribe is refused
+  with the 401 the middleware sees, and the loop stops. (e) A subscribe-time refusal (not-found,
+  a cap) is visible through the middleware although `Subscribe` returned `nil`. The stdio feed
+  reconnects after its stream is cut, and closes only through revalidation.
+- **Hub cap (`pkg/api`):** the 9th stream opened with a token by one user is refused with 429
+  while the 12 session streams of tabs are still admitted; streams of other users are unaffected;
+  closing one frees the slot.
+- **HTTP with real SSE:** the Go client's `Subscribe` over `/mcp/live` (a listen) and an update
+  after a card edit made through a second client, carrying the subscribed URI string. Closing the
+  server with listens open leaves no goroutine (the registry counts reach zero).
+- **Polling unchanged:** `/mcp` `initialize` is byte-identical to today's, `instructions`
+  included, and has no `subscribe`; `resources/subscribe` there is method-not-found; every
+  existing test passes untouched; a one-shot POST without `initialize` still works; after 100
+  requests `/mcp` holds no state.
+- **SDK pins**, each in the commit that relies on it: commit 4 pins that `Capabilities` with
+  `ListChanged: false` is kept and that `ResourceUpdated` on a one-session server (stdio)
+  reaches that session; commit 5 pins that a listen on a stateless handler delivers
+  `NotifyResourceUpdated`, that the token reaches `SubscribeHandler` through our context value,
+  and that the client's sending middleware sees the end of a listen. An SDK upgrade that changes
+  one fails there and not in production.
+
+#### Docs
+
+`docs/mcp.md`: the section above, and the notifications resource in "Resources" (replacing "no
+subscriptions"). `deploy/nginx.conf` and the nginx example in `docs/configuration.md` get the
+`/mcp/live` block. This document: the "Subscriptions" bullet and the first open question of the
+resources section point here, "(planned)" leaves this heading when built, and the plan's
+decisions stay as built. `docs/development.md` needs nothing (no commands). The `instructions`
+text gets one sentence, **only on `/mcp/live` and in `lanes mcp`** (a second constant, so `/mcp`'s
+stays as it is): updates exist, subscribe then read.
+
+#### Commits
+
+Each passes `make check` alone and carries its tests and doc lines.
+
+1. `lanes://notifications` over the code of `list_notifications`, its tests and the mcp.md line.
+   Useful on its own (a read); no live code.
+2. Hub: at most 8 streams opened with a token per user (429), with its test and the line in
+   "Live updates". Useful on its own (it limits `GET /api/me/events` with a token today).
+3. `Client.openEvents` (in process and over the network) with the frame reader and the in-process
+   writer; tests against the real stream: board frames, `overview`, a notification, an `access`
+   end, a revoked token.
+4. The live core (`pkg/mcp/live.go`): URI pinning with the card re-pin, event-to-URI mapping,
+   the `liveToken` and feed, dirty set and timer, caps, the revalidation timer with its deadline,
+   the final update on access loss, the end of a listen on its last URI; wired into `RunStdio`
+   with the reconnect; the stdio, access, revalidation (including the hanging check) and
+   two-process tests; the capabilities and stdio pins; the mcp.md section for stdio; the
+   Subscriptions bullet here says "built for stdio".
+5. `/mcp/live` for 2026-07-28 and later: the nginx block, the dispatcher (version gate, admission
+   at the header), the `deadlineWriter`, the stream deadline handling, `subscriptions/listen`,
+   revocation closing listens, the second `instructions` constant; the modern-only, admission,
+   two-user, stalled-reader, revocation, recovery (with the documented observer, which goes into
+   mcp.md with its example) and polling-unchanged tests, the listen pins, the nginx check and the
+   client check (step 0) written up in mcp.md.
+6. The design document's "(planned)" removed and the decisions kept as built.
+
+#### Open questions (defaults taken)
+
+- Legacy HTTP sessions: **not built, and no plan until step 0 finds a client that needs them**;
+  over HTTP, older protocols get a 400 pointing to `/mcp` and `lanes mcp`. The user decides if
+  the check is ambiguous.
+- Catch-up update on every subscribe and reconnect: **yes**, through the timer; without it a
+  change in the gap is lost, with it one extra read.
+- A slug keeps following the id it had at subscribe time after a rename: **yes**; resolving
+  again on every `board.updated` costs a read each. (A card that moved is re-pinned, because
+  its id is what the URI names.)
+- Content in the update (what changed, a version): **none**; it would be a second place for
+  access rules. An agent that wants the diff re-reads.
+- Constants (20 URIs, 5 boards, 30 listens per token, 60 per user, 400 per process, 8 token
+  streams per user, 200 feeds, 1 s, 10 s write, 10 s per validation, 60 s revalidation): guesses,
+  easy to change; no setting.
+- Echoes of an agent's own writes: **delivered**, not suppressed.
+- A metric for open feeds and listens: **not now**; the hub's stream gauge already counts the
+  streams they hold.
+- The token-stream cap applies to every token user of `/api/me/events`, not only MCP: **yes**.
 
 ## Registration modes
 
