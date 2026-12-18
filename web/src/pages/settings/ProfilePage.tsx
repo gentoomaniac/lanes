@@ -5,7 +5,6 @@ import { Avatar } from "../../components/Avatar";
 import { AVATAR_TYPES, avatarFileProblem } from "../../components/avatarFile";
 import { FormError } from "../../components/FormError";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { SignOutEverywhereSection } from "../../components/SignOutEverywhereSection";
 import { useSession } from "../../session";
 import type { Identities, RegistrationInfo, User } from "../../types";
 import { useProfilePatch } from "./useProfilePatch";
@@ -199,8 +198,6 @@ export function ProfilePage() {
         <input type="password" aria-label="New password" placeholder="New password (8+ characters)" autoComplete="new-password" minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
         <button className="button">{hasPassword ? "Change password" : "Choose password"}</button>
       </form>
-
-      <SignOutEverywhereSection canUnlinkProviders={hasPassword && (identities?.identities.length ?? 0) > 0} />
 
       <FormError message={error} />
       {message && <p className="form-ok">{message}</p>}

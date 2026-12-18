@@ -45,6 +45,7 @@ export const steps = [
   profile.avatar,
   auth.linkedAccounts,
   auth.signOutEverywhere,
+  auth.sessions,
   profile.themes,
   profile.boardThemes,
   cards.search,
