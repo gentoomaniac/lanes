@@ -194,6 +194,20 @@ func TestDescriptionsListAttachmentsAndRewriteCardLinks(t *testing.T) {
 	}
 }
 
+func TestCardCoversPreferenceIsMapped(t *testing.T) {
+	off, on := false, true
+	for name, tc := range map[string]struct {
+		pref *bool
+		want bool
+	}{"absent": {nil, true}, "on": {&on, true}, "off": {&off, false}} {
+		export := &Export{Name: "x"}
+		export.Prefs.CardCovers = tc.pref
+		if got := BuildPlanWithFiles(export, nil, "importer", nil).ShowCovers; got != tc.want {
+			t.Errorf("%s: show covers %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestBackgroundAndVisibilityInputs(t *testing.T) {
 	plan := boardPlan(t)
 	if plan.Background != "color:#2b6a99" {

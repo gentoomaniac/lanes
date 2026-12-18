@@ -42,6 +42,7 @@ function inboxAsBoardView(inbox: InboxView): BoardView {
     archived: false,
     is_template: false,
     show_archive_lane: false,
+    show_covers: true,
     link_previews_enabled: false,
     activity_visibility: { editors: true, viewers: false, readers: false },
     created_at: "",

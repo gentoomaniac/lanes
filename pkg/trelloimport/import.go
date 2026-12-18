@@ -26,9 +26,9 @@ func Import(ctx context.Context, tx pgx.Tx, plan *Plan, target Target) error {
 		ownerUserID = &target.CreatedBy
 	}
 	err := exec(ctx, tx,
-		`INSERT INTO boards (id, title, owner_user_id, owner_team_id, created_by, visibility, background)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		plan.BoardID, plan.Title, ownerUserID, target.OwnerTeamID, target.CreatedBy, target.Visibility, plan.Background)
+		`INSERT INTO boards (id, title, owner_user_id, owner_team_id, created_by, visibility, background, show_covers)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		plan.BoardID, plan.Title, ownerUserID, target.OwnerTeamID, target.CreatedBy, target.Visibility, plan.Background, plan.ShowCovers)
 	if err != nil {
 		return err
 	}

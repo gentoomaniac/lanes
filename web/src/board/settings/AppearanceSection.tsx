@@ -3,8 +3,9 @@ import { parseTheme } from "../../theme/engine";
 import { ThemeSection, themeName } from "../../theme/ThemeSection";
 import { useAttempt, useBoard } from "../BoardContext";
 import { BackgroundSection } from "./BackgroundSection";
+import { CoversSection } from "./CoversSection";
 
-/** The background and the colour theme of the board, for editors. */
+/** The background, the covers switch and the colour theme of the board, for editors. */
 export function AppearanceSection() {
   const { view, patchBoard } = useBoard();
   const { user } = useSession();
@@ -21,6 +22,7 @@ export function AppearanceSection() {
   return (
     <>
       <BackgroundSection />
+      <CoversSection />
       <ThemeSection
         user={user}
         legend="Colour theme of this board"

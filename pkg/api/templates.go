@@ -122,13 +122,14 @@ func copyCardTo(ctx context.Context, tx pgx.Tx, boardID, listID, placement, sour
 // templateBoard is what a board made from a template takes over besides its parts.
 type templateBoard struct {
 	title, background string
+	showCovers        bool
 	isTemplate        bool
 }
 
 func readTemplateBoard(ctx context.Context, tx pgx.Tx, boardID string) (templateBoard, error) {
 	var template templateBoard
-	err := tx.QueryRow(ctx, `SELECT title, background, is_template FROM boards WHERE id = $1`, boardID).
-		Scan(&template.title, &template.background, &template.isTemplate)
+	err := tx.QueryRow(ctx, `SELECT title, background, show_covers, is_template FROM boards WHERE id = $1`, boardID).
+		Scan(&template.title, &template.background, &template.showCovers, &template.isTemplate)
 	return template, err
 }
 

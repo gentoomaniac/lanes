@@ -112,6 +112,8 @@ export interface Board {
   is_template: boolean;
   /** The board shows its archived cards and lists as a last lane. */
   show_archive_lane: boolean;
+  /** The board's cards show their cover image and colour. */
+  show_covers: boolean;
   /** The board's cards get link previews. */
   link_previews_enabled: boolean;
   /** Who sees the board's recorded changes besides the owner, who always does. */

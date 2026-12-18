@@ -58,11 +58,12 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
           onClick={openCard}
           onKeyDown={(event) => event.key === "Enter" && openCard()}
         >
-          {card.cover_attachment_id ? (
-            <img className="card-cover-image" src={`/api/attachments/${card.cover_attachment_id}`} alt="" loading="lazy" draggable={false} />
-          ) : (
-            card.cover_color && <div className="card-cover" style={{ background: colorValue(card.cover_color) }} />
-          )}
+          {view.board.show_covers &&
+            (card.cover_attachment_id ? (
+              <img className="card-cover-image" src={`/api/attachments/${card.cover_attachment_id}`} alt="" loading="lazy" draggable={false} />
+            ) : (
+              card.cover_color && <div className="card-cover" style={{ background: colorValue(card.cover_color) }} />
+            ))}
           {linkPreview && <LinkPreview cardId={card.id} preview={linkPreview} variant="compact" />}
           <div className="card-front-body">
             {labels.length > 0 && (

@@ -40,6 +40,8 @@ type Plan struct {
 	TrelloID   string
 	Title      string
 	Background string
+	// ShowCovers is Trello's "card covers" board preference.
+	ShowCovers bool
 	// BackgroundPhoto is the stored photo that becomes the board's background, replacing
 	// Background (the fallback).
 	BackgroundPhoto *StoredFile
@@ -181,6 +183,7 @@ func BuildPlanWithFiles(export *Export, memberMapping map[string]string, importe
 	warn := func(format string, args ...any) { plan.Warnings = append(plan.Warnings, fmt.Sprintf(format, args...)) }
 
 	plan.Background = mapBackground(export)
+	plan.ShowCovers = export.Prefs.CardCovers == nil || *export.Prefs.CardCovers
 	if photo, isStored := files[BackgroundFileKey]; isStored {
 		plan.BackgroundPhoto = &photo
 	}

@@ -33,6 +33,8 @@ type board struct {
 	IsTemplate bool `json:"is_template"`
 	// ShowArchiveLane makes the board show its archived cards and lists as a last lane, for everybody.
 	ShowArchiveLane bool `json:"show_archive_lane"`
+	// ShowCovers is whether the board's cards show their cover image and colour, see "Hiding covers" under "Attachments" in docs/design.md.
+	ShowCovers bool `json:"show_covers"`
 	// LinkPreviewsEnabled is whether the board's cards get link previews, see "Link previews" in docs/design.md.
 	LinkPreviewsEnabled bool `json:"link_previews_enabled"`
 	// ActivityVisibility is who sees the board's recorded changes besides the owner, who always does.
@@ -132,13 +134,13 @@ type teamBoards struct {
 }
 
 const boardColumns = `b.id, b.title, ` + currentSlugSQL + `, b.owner_user_id, b.owner_team_id, b.created_by, b.visibility, b.background, b.color_theme,
-	b.archived, b.is_template, b.show_archive_lane, b.link_previews_enabled, b.activity_editors, b.activity_viewers, b.activity_readers, b.created_at,
+	b.archived, b.is_template, b.show_archive_lane, b.show_covers, b.link_previews_enabled, b.activity_editors, b.activity_viewers, b.activity_readers, b.created_at,
 	EXISTS (SELECT 1 FROM board_stars bs WHERE bs.board_id = b.id AND bs.user_id = $1::uuid)`
 
 func scanBoard(row pgx.Row) (board, error) {
 	var b board
 	err := row.Scan(&b.ID, &b.Title, &b.Slug, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background, &b.ColorTheme,
-		&b.Archived, &b.IsTemplate, &b.ShowArchiveLane, &b.LinkPreviewsEnabled,
+		&b.Archived, &b.IsTemplate, &b.ShowArchiveLane, &b.ShowCovers, &b.LinkPreviewsEnabled,
 		&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred)
 	return b, err
 }
@@ -250,7 +252,7 @@ func (s *Server) listArchivedBoards(w http.ResponseWriter, r *http.Request, me *
 		var b archivedBoard
 		var role boardRole
 		err := rows.Scan(&b.ID, &b.Title, &b.Slug, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedBy, &b.Visibility, &b.Background, &b.ColorTheme,
-			&b.Archived, &b.IsTemplate, &b.ShowArchiveLane, &b.LinkPreviewsEnabled,
+			&b.Archived, &b.IsTemplate, &b.ShowArchiveLane, &b.ShowCovers, &b.LinkPreviewsEnabled,
 			&b.ActivityVisibility.Editors, &b.ActivityVisibility.Viewers, &b.ActivityVisibility.Readers, &b.CreatedAt, &b.Starred, &role)
 		if err != nil {
 			return err
@@ -389,6 +391,7 @@ func (s *Server) checkCreateBoard(ctx context.Context, me *user, body *createBoa
 // the default labels otherwise.
 func (s *Server) insertBoard(ctx context.Context, tx pgx.Tx, me *user, body createBoardRequest, title string, ownerUserID *string, templateID string, isSlugSuggested bool) (boardID string, err error) {
 	background := body.Background
+	showCovers := true
 	if templateID != "" {
 		template, err := readTemplateBoard(ctx, tx, templateID)
 		if err != nil {
@@ -400,6 +403,7 @@ func (s *Server) insertBoard(ctx context.Context, tx pgx.Tx, me *user, body crea
 		if title == "" {
 			title = template.title
 		}
+		showCovers = template.showCovers
 		if background == "" {
 			background, err = ownedPhotoOrDefault(ctx, tx, template.background, ownerUserID, body.OwnerTeamID)
 			if err != nil {
@@ -411,9 +415,9 @@ func (s *Server) insertBoard(ctx context.Context, tx pgx.Tx, me *user, body crea
 		background = defaultBackground
 	}
 	err = tx.QueryRow(ctx,
-		`INSERT INTO boards (title, owner_user_id, owner_team_id, created_by, visibility, background)
-		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		title, ownerUserID, body.OwnerTeamID, me.ID, body.Visibility, background).Scan(&boardID)
+		`INSERT INTO boards (title, owner_user_id, owner_team_id, created_by, visibility, background, show_covers)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+		title, ownerUserID, body.OwnerTeamID, me.ID, body.Visibility, background, showCovers).Scan(&boardID)
 	if err != nil {
 		return "", err
 	}
@@ -576,6 +580,8 @@ type patchBoardRequest struct {
 	IsTemplate *bool `json:"is_template"`
 	// ShowArchiveLane shows or hides the board's archive lane.
 	ShowArchiveLane *bool `json:"show_archive_lane"`
+	// ShowCovers shows or hides the covers of the board's cards; the covers are kept.
+	ShowCovers *bool `json:"show_covers"`
 	// LinkPreviewsEnabled turns the link previews of the board's cards on or off; off hides them at once and deletes the cached ones in the background.
 	LinkPreviewsEnabled *bool `json:"link_previews_enabled"`
 	// ActivityVisibility switches who sees the recorded changes; the owner's to change, like the visibility.
@@ -687,10 +693,11 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 			        show_archive_lane = coalesce($6, show_archive_lane),
 			        activity_editors = coalesce($7, activity_editors), activity_viewers = coalesce($8, activity_viewers),
 			        activity_readers = coalesce($9, activity_readers), is_template = coalesce($10, is_template),
-			        color_theme = coalesce($11, color_theme), link_previews_enabled = coalesce($12, link_previews_enabled)
+			        color_theme = coalesce($11, color_theme), link_previews_enabled = coalesce($12, link_previews_enabled),
+			        show_covers = coalesce($13, show_covers)
 			 WHERE id = $1`,
 			boardID, body.Title, body.Visibility, background, body.Archived, body.ShowArchiveLane,
-			activity.Editors, activity.Viewers, activity.Readers, body.IsTemplate, body.ColorTheme, body.LinkPreviewsEnabled)
+			activity.Editors, activity.Viewers, activity.Readers, body.IsTemplate, body.ColorTheme, body.LinkPreviewsEnabled, body.ShowCovers)
 		if err != nil {
 			return err
 		}
