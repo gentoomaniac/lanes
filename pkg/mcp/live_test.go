@@ -45,6 +45,19 @@ func (s *stack) connectLiveToken(token string, versions []string) *liveSession {
 	if ls.server, err = server.Connect(s.t.Context(), serverSide, nil); err != nil {
 		s.t.Fatal(err)
 	}
+	client := ls.newClient()
+	session, err := client.Connect(s.t.Context(), clientSide, nil)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { session.Close() })
+	ls.toolSession = &toolSession{t: s.t, session: session}
+	return ls
+}
+
+// newClient is a client that records the updates it is told and how its listens end, the way
+// the documented observer does.
+func (ls *liveSession) newClient() *mcp.Client {
 	client := mcp.NewClient(&mcp.Implementation{Name: "test"}, &mcp.ClientOptions{
 		ResourceUpdatedHandler: func(_ context.Context, req *mcp.ResourceUpdatedNotificationRequest) {
 			ls.mu.Lock()
@@ -68,13 +81,7 @@ func (s *stack) connectLiveToken(token string, versions []string) *liveSession {
 			return result, err
 		}
 	})
-	session, err := client.Connect(s.t.Context(), clientSide, nil)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	s.t.Cleanup(func() { session.Close() })
-	ls.toolSession = &toolSession{t: s.t, session: session}
-	return ls
+	return client
 }
 
 func (p *person) connectLive() *liveSession { return p.stack.connectLiveToken(p.token, nil) }
@@ -561,9 +568,19 @@ func TestADatabaseThatFailsEndsTheFeedAfterTwoChecks(t *testing.T) {
 // Two processes of two people, one API: nothing of one reaches the other.
 func TestTwoPeopleSubscribedToTheSameURIsOnlyHearOfTheirOwn(t *testing.T) {
 	s := newStack(t)
+	twoPeopleHearOfTheirOwn(t, s, func(token string) *liveSession { return s.connectLiveToken(token, nil) })
+}
+
+// The same two people on one /mcp/live of one server.
+func TestTwoPeopleOnTheLiveEndpointOnlyHearOfTheirOwn(t *testing.T) {
+	s := newStack(t)
+	twoPeopleHearOfTheirOwn(t, s, s.connectLiveHTTP)
+}
+
+func twoPeopleHearOfTheirOwn(t *testing.T, s *stack, connect func(token string) *liveSession) {
 	ada, bob := s.register("ada"), s.register("bob")
 	adaTools, bobTools := ada.connect(), bob.connect()
-	adaLive, bobLive := s.connectLiveToken(ada.token, nil), s.connectLiveToken(bob.token, nil)
+	adaLive, bobLive := connect(ada.token), connect(bob.token)
 	adaTools.call("add_to_inbox", obj{"title": "ada's first"})
 	bobTools.call("add_to_inbox", obj{"title": "bob's first"})
 	for _, live := range []*liveSession{adaLive, bobLive} {

@@ -3,7 +3,10 @@ package mcp
 import (
 	"context"
 	"io"
+	"maps"
+	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -12,9 +15,10 @@ import (
 // What the external tests need of the live code.
 
 type (
-	EventStream = eventStream
-	EventFrame  = eventFrame
-	LiveToken   = liveToken
+	EventStream  = eventStream
+	EventFrame   = eventFrame
+	LiveToken    = liveToken
+	LiveRegistry = liveRegistry
 )
 
 func OpenEvents(ctx context.Context, c *Client, query url.Values) (*EventStream, error) {
@@ -35,6 +39,25 @@ var (
 	ErrTokenUnchecked = errTokenUnchecked
 	ErrClientStalled  = errClientStalled
 )
+
+// NewLiveHandlerWithRegistry is NewLiveHTTPHandler that also gives what the handler holds.
+func NewLiveHandlerWithRegistry(api http.Handler, timeout time.Duration, clientAddress func(*http.Request) string) (http.Handler, *LiveRegistry) {
+	handler := newLiveHandler(api, timeout, clientAddress)
+	return handler, handler.registry
+}
+
+// Held is how many listens the registry counts and how many tokens have a feed.
+func (reg *liveRegistry) Held() (listens, feeds int) { return reg.counts() }
+
+// FailFeeds ends every feed as the end of its token does: the listens end and the feeds go.
+func (reg *liveRegistry) FailFeeds() {
+	reg.mu.Lock()
+	feeds := slices.Collect(maps.Values(reg.feeds))
+	reg.mu.Unlock()
+	for _, feed := range feeds {
+		reg.fail(feed)
+	}
+}
 
 // HoldFlushes makes every flush of the token wait for release, which is returned.
 func (t *liveToken) HoldFlushes() (release func()) {

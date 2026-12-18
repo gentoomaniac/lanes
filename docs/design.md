@@ -1597,11 +1597,11 @@ the API calls of that tool, counts against the token's rate limit, and runs unde
   A client finds boards by reading `lanes://boards`, which holds only readable boards, and
   cards through the board resource, whose cards carry their reference. One resource per board
   is not possible on a shared server (see above) and not wanted either.
-- **Subscriptions: not built on `/mcp`, built for stdio (LT-133), planned for `/mcp/live`.** No
+- **Subscriptions: not built on `/mcp`, built for stdio and for `/mcp/live` (LT-133).** No
   `SubscribeHandler` on `/mcp`, so that server does not advertise `subscribe`. On stateless `/mcp`
   there is nothing to notify, and `/mcp` stays that way: live updates are the stdio process
-  (built) and an opt-in second URL (2026-07-28 and later), see "MCP live updates
-  (planned, LT-133)" below. Agents that do not take part re-read, as before.
+  and an opt-in second URL (2026-07-28 and later), both built, see "MCP live updates
+  (LT-133)" below. Agents that do not take part re-read, as before.
   No `CompletionHandler` is set either: argument completion would be a way to enumerate
   boards and cards.
 - **Tools only.** Search, due cards and everything that writes are not resources: they take
@@ -1746,19 +1746,20 @@ Each passes `make check` on its own and carries its tests and doc lines.
 
 #### Open questions (defaults taken)
 
-- Subscriptions: built for stdio, planned for `/mcp/live` in "MCP live updates (planned, LT-133)" below.
+- Subscriptions: built for stdio and `/mcp/live` in "MCP live updates (LT-133)" below.
 - Prompts: the three above, in `snake_case` like the tools; more are cheap to add later.
 - Resource cap: 256 KiB, a guess that is easy to change.
 - An inbox card through `lanes://card/{id}`: works as `get_card` does (board "Inbox").
 - Per-board restriction of a person's token: no; add a bot to the board.
 
-### MCP live updates (planned, LT-133)
+### MCP live updates (LT-133)
 
 Card LT-133. The user asked on 2026-12-18: today agents poll; add live updates "as a second
 option for an agent. Then capable agents can use a more efficient way to get new updates."
-This replaces the "Subscriptions: not built" decision above. Planned against `main` at
-`3fcc2a77` and the go-sdk v1.9.1 in the module cache (`file:line` below are in that module's
-`mcp/` directory unless a path says otherwise).
+This replaces the "Subscriptions: not built" decision above. Built from a plan written against
+`main` at `3fcc2a77` and the go-sdk v1.9.1 in the module cache (`file:line` below are in that
+module's `mcp/` directory unless a path says otherwise); the decisions below are the plan's, and
+"As built" at the end lists where the code differs.
 
 **Goal and rule.** An agent that takes part gets `notifications/resources/updated` for the
 resources it subscribed to, instead of re-reading on a timer. **Polling stays exactly as it is:**
@@ -1769,7 +1770,7 @@ An update carries the URI and nothing else; it means "read this again".
 
 **Scope of the first build.** Two ways in: `lanes mcp` (stdio, any protocol version) and
 `/mcp/live` for clients that speak MCP **2026-07-28 or later**. A client that speaks only an
-older protocol over HTTP does not get live updates in this plan; see "Legacy HTTP sessions" for why.
+older protocol over HTTP does not get live updates; see "Legacy HTTP sessions" for why.
 
 **What the SDK gives (checked in the source).**
 
@@ -1840,7 +1841,8 @@ older protocol over HTTP does not get live updates in this plan; see "Legacy HTT
 - `/mcp` is untouched: `Stateless: true, JSONResponse: true`, no `SubscribeHandler`. A client
   that never heard of this cannot be affected, and its `initialize` answer has no `subscribe`.
 - `/mcp/live` is a new route with the same authentication, body cap and `GET /api/me` check per
-  request as `/mcp` (one wrapper; `NewHTTPHandler` builds both). It is **one stateless handler**
+  request as `/mcp` (`NewLiveHTTPHandler` shares `newRequestHandler` and `authenticate` with
+  `NewHTTPHandler`). It is **one stateless handler**
   on one shared server: same tools, resources and prompts, plus the `subscribe` capability. A
   person opts in by putting that URL into their client.
 - **The dispatcher refuses everything that is not 2026-07-28 or later.** A request with no
@@ -2001,7 +2003,8 @@ older protocol over HTTP does not get live updates in this plan; see "Legacy HTT
   ends the token's streams at once (`token.revoked` on `user_events`), and the feed then closes
   **everything of the token** (cancels the held listens' contexts, releases the slots). A listen
   that has no stream yet (the read of its first URI is still running, or it holds nothing) has no
-  event to hear, so each `liveToken` that owns anything runs **one revalidation timer**: every
+  event to hear, so each `liveToken` that owns anything (as built: that holds a subscription, see
+  "As built") runs **one revalidation timer**: every
   `liveRevalidateInterval` (60 s) one `GET /api/me` with the token. That is the same strict check
   as the per-request one, so it sees the real expiry, a revocation, a deactivation and a forced
   password change. It costs one request a minute per token with retained state and no database
@@ -2107,7 +2110,8 @@ support changes monthly, so the plan depends on none. What holds:
   the server offers it. Over HTTP those get nothing from this plan (decision 1); `lanes mcp`
   reaches them.
 - Step 0 is a client check **between commits 5 and 6** (it needs `/mcp/live` and the stdio
-  server, both built by then): connect the Go SDK client over stdio and `/mcp/live`, and one
+  server, both built by then). **Not done yet**; `docs/mcp.md` says only that the Go SDK client has
+  been tried: connect the Go SDK client over stdio and `/mcp/live`, and one
   third-party client, and record in `docs/mcp.md` which acted. If a client that matters speaks
   only the older protocol over HTTP and subscribes, that is the trigger to write the plan for
   legacy HTTP sessions; otherwise the doc says "2026-07-28 clients over HTTP, any client over
@@ -2214,16 +2218,123 @@ decisions stay as built. `docs/development.md` needs nothing (no commands). The 
 text gets one sentence, **only on `/mcp/live` and in `lanes mcp`** (a second constant, so `/mcp`'s
 stays as it is): updates exist, subscribe then read.
 
-#### As built (commits 1 to 4: the resource, the hub cap, `openEvents`, the core and stdio)
+#### As built (commits 1 to 5: the resource, the hub cap, `openEvents`, the core, stdio and `/mcp/live`)
 
-`lanes mcp` serves live updates (`pkg/mcp/live.go`, `live_pin.go`, `client_events.go`); `/mcp/live`
-is commits 5 and 6. The decisions above stand; what the code does differently or adds:
+`lanes mcp` serves live updates (`pkg/mcp/live.go`, `live_pin.go`, `client_events.go`), and
+`/mcp/live` serves them over HTTP (`pkg/mcp/live_http.go`). The decisions above stand; what the
+code does differently or adds:
 
-- **One `liveToken` per process, no registry yet.** stdio owns one token with one subscriber, so
-  the registry, its fingerprint map and the caps for listens (per token, per user, per process,
-  feeds per process) come with `/mcp/live`. The caps that exist now: 20 URIs per subscriber, 5 boards per token (set in
-  `setPinLocked`), and the hub's 8 token streams (a feed has at most 5 board streams and one user
-  stream).
+- **One `liveToken` per process on stdio, one per token on `/mcp/live`.** stdio owns one token
+  with one subscriber. On HTTP a `liveRegistry` (`live_http.go`, owned by the handler) maps the
+  `sha256` of a token to its `liveFeed`: the `liveToken`, its listens and the context that ends
+  its streams and its check. A feed lasts as long as the token has a listen. The caps are
+  constants next to it (30 listens per token, 60 per user over tokens, 400 per process, 200
+  feeds), counted in `admit` under one mutex, so a refusal changes nothing, and answered with 429.
+  The user comes from the `GET /api/me` of the dispatcher's token check, which now decodes the
+  answer for a listen (`/mcp` still discards it, and so stays byte for byte as it was, which
+  `TestPollingStaysAsItWas` pins against a golden file recorded before the change). The caps
+  that hold for both: 20 URIs per subscriber, 5 boards per token (set in `setPinLocked`), and the
+  hub's 8 token streams (a feed has at most 5 board streams and one user stream).
+- **`NewLiveHTTPHandler`, not a second return value of `NewHTTPHandler`.** The plan had one
+  constructor build both handlers; two constructors keep the signature of the first, and with it
+  every caller and test of `/mcp`. They share `newRequestHandler` (body cap, timeout, read
+  deadline) and `authenticate` (the token check and its refusals).
+- **The dispatcher** (`liveHandler.ServeHTTP`): anything but POST is 405; a request whose
+  `Mcp-Protocol-Version` is missing or before 2026-07-28 is 400 with a text that names `/mcp` and
+  `lanes mcp`; a request with `Mcp-Method: subscriptions/listen` is a listen; everything else goes
+  through the pipeline of `/mcp`, whose SDK handler is the live server's. A listen is
+  authenticated, its body (capped at 1 MiB) is read under the 60 s read deadline, the deadline is
+  cleared, it is admitted, and it gets no `TimeoutHandler`. The test pins that a listen with an
+  old version, with none, without `Mcp-Method`, with another one, a batch, the modern
+  `initialize`, `ping`, `resources/subscribe` and `resources/unsubscribe` are all refused (the
+  SDK does it), 50 times each on one connection, with the registry at zero afterwards. The
+  listen's context carries the admitted `liveListen`, which the SDK hands to the
+  `SubscribeHandler` (a test pins that it arrives); the handler finds the subscriber and the
+  session to notify through it.
+- **A listen ends by cancelling its request, and the client sees an error.** When a listen's
+  last subscription is gone (`liveSubscriber.onEmpty`, called after the flush that sent the last
+  update, and only when nothing is queued: a flush that was already sending when access was lost
+  has the final updates sent by the next one first), when a write fails (`deadlineWriter`, which also fails every later write) or when the
+  feed fails (`liveRegistry.fail`: a 401 or two uncertain checks, which also remove the feed so
+  the next listen starts a fresh one), the request's context is cancelled. The SDK then ends the
+  stream without a result, which the Go client reports as "request terminated without response".
+  The plan's test "the call returns a result" cannot be had: a listen that returns a result is
+  one that holds nothing, and closing the session to get one cut the stream too. The observer in
+  `docs/mcp.md` treats an error and a result alike, so nothing depends on it.
+- **A subscription lives as long as any listen that asked for it.** A subscriber of `/mcp/live`
+  is one listen. The stdio process is one subscriber for all its listens (the SDK's
+  `ResourceUpdated` reaches every listen that names the URI, so there is no way to tell one
+  listen alone), so two listens for the same URI used to share one pin, and the end of either
+  removed it. A receiving middleware (`tagListens`) puts the listen's request id into the
+  context of its requests; `liveSubscriber.owners` keeps, for each URI, the listens that
+  subscribed it, and the pin and its stream go with the last one (`disownLocked`). Request ids
+  are typed (`listenKey`: number 7 and string "7" are two listens). A subscription that was lost
+  (access, deletion) goes with all its owners, after its last update.
+- **A listen is told nothing before its acknowledgement, on both transports** (`live_hold.go`).
+  The SDK subscribes the URIs of a listen one after the other and sends the acknowledgement
+  after the last, so an update that is ready sooner has to wait. `liveToken.hold` keeps the
+  updates of a listen's URIs back (`liveSubscriber.held` counts the unacknowledged listens per
+  URI; a held URI stays dirty, and the release arms the timer, so what changed meanwhile goes
+  out one window later). Whether a URI is held is decided where the update is delivered
+  (`liveSubscriber.deliver`), under the lock that a new hold takes too, so an update that was
+  being sent when a listen started cannot overtake its acknowledgement. On `/mcp/live` the
+  dispatcher holds the URIs it reads from the body, and `deadlineWriter` releases them when the
+  acknowledgement goes through the response. On stdio the middleware holds the URIs of each
+  `subscriptions/listen` once `gateListens` was called (`serveStdio` does; the in-memory test
+  servers do not watch an output), and `boundedWriter` releases the listen whose id the
+  acknowledgement names; the shared subscriber is never paused as a whole. Both look for the
+  marker in a single write, which is how the SDK writes a message (a test pins that for the SSE
+  response, and the stdio test would fail loudly for its output). The hold ends with the
+  acknowledgement, with the listen, and at the latest `liveAckTimeout` (10 s) after the last entry
+  of its list was subscribed (the SDK subscribes every entry, a repeated URI twice), which is
+  when the acknowledgement is written: a net for the case that the SDK
+  changes how it writes it, so that updates are let through rather than held for ever. The
+  time limit does not run during setup, which takes as long as the reads of the URIs, each
+  bounded by `toolTimeout`. Installing a hold waits for the update that is being delivered, if
+  any. A listen's own subscriber has none yet, so that wait is nil on `/mcp/live`. On stdio a
+  delivery can fan out to several listens and the SDK can queue before the bounded write, so
+  there is no strict bound of `liveWriteTimeout`; the wait still ends, because the SDK's
+  notification deadline and the bounded output end every delivery, and a broken output ends
+  the process.
+- **Streams are opened in turn, retired at once, and a request that ended does not wait for
+  either.** `reconcileLocked` still holds the stream gate (`streamLock`, a one-slot channel)
+  across the opening of a stream, so the listens of a token queue behind each other, and after
+  the first listen of a board the others find its stream open and pass at once. A stream is
+  entered into the token's map before it is opened, so that retiring sees a stream that is
+  still opening and cancels it, and an opening that ends after its stream was retired is
+  discarded, not kept. What is wanted is checked again, under the lock, as each stream is
+  entered, because the reconcile that opens it works from a list made before the streams ahead
+  of it were opened, and a subscription may have gone meanwhile. The wait for the gate and the opening itself end with the request of the
+  listen that makes them (`subscribe` takes its context; the stream itself lives as long as the
+  feed). A subscription that fails is rolled back and its streams are made good again in the
+  background (`reconcileSoon`), because opening its stream may have retired the one that
+  carried an older subscription. The cleanup after a listen (`unsubscribe`, `drop`, `endPins`)
+  is `reconcileSoon` too: it closes the streams nobody needs any more at once (`retireStreams`,
+  which needs no gate, so the stream's context ends before its end of file reaches `follow` and
+  the end is taken for a retirement, not for the hub's) and opens the missing ones in the
+  background, so a cancelled listen gives its slot back promptly whatever a hung opening of
+  another listen, or its own replacement stream, is doing. A hung opening is cut at
+  `liveOpenTimeout` (30 s) at the latest.
+- **A feed of `/mcp/live` does not reconnect** (`endsWithStreams`, as decided in 5): a stream that
+  ended while it was wanted fails the token's live updates (`errStreamEnded`), which cancels
+  every listen of the token and removes the feed, and the clients subscribe again. That is also
+  the revocation guarantee: the hub ends the stream of a revoked token, so its listens end at the
+  next moment, and a token that is no longer valid cannot get a listen back (401 at the
+  dispatcher). stdio keeps reconnecting.
+- **A listen that holds no subscription has no revalidation timer.** `syncWatchLocked` starts the
+  check of the token with the first pin, not with the listen, whereas the plan has every held
+  request revalidated. It applies to a listen that has not subscribed its first URI yet, which is
+  bounded by `toolTimeout` (30 s) and by its request, and to one that holds nothing (no URI, or
+  list changes only), which the SDK answers at once. Both end with the request, which the stream
+  gate no longer lets anything outlast (above), so no listen is held without a pin for long, and
+  one that has a pin is checked every minute.
+- **A reopened stream marks only what it carried** (`markCarriedDirty`): the subscriptions of its
+  board, or for the user's own stream those that have no board, and always the notifications,
+  which every stream carries and another stream may not have seen.
+- **In-process calls end with their context.** `handlerTransport` returned the empty 200 of a
+  handler that gave up when its context ended, so a check of the token that hung was a valid
+  one on `/mcp/live` (the stdio client over the network got the timeout). It returns the
+  context's error now.
 - **Subscribing reads the first call of the resource read, not its whole document** (`pinResource`):
   the slug or reference is resolved by the read's own function (`resolveBoardURI`,
   `resolveCardURI`), then the board view or the card is fetched, which is what answers for the rights, and
@@ -2266,19 +2377,25 @@ is commits 5 and 6. The decisions above stand; what the code does differently or
   names everybody a comment mentions and is unbounded.
 - **A board named with capitals in the URI** is pinned to the id the API returns (`view.Board.ID`),
   which the events carry; the update still names the URI the client used.
-- **To do in commit 5:** `markAllDirty` after a reopen should be scoped to what the reopened
-  stream carries, not every subscription; `reconcileLocked` holds `streamMu` across the opening
-  of streams, which serializes every listen of a token (and each wait for the open) and needs
-  another look for many listens; the final-update-then-drop of one listen does not have the
-  stdio "end the process" answer, an HTTP listen can simply end.
 - **stdio's instructions are a second constant** (`liveInstructions`), and its capabilities say
   `listChanged: false` explicitly (the SDK keeps it; a test pins it).
 - **Tests run on short clocks** (`export_test.go` sets the windows, backoffs and check
   intervals once for the whole test binary), and the checks of the token are covered with a
   fake API (`live_internal_test.go`): a single 503 does not close anything, two do, a 401 does
   at once, a hung check is cut at the deadline over the network, too. The sending-middleware pin covers
-  the refused listen and the listen the server closed; the listen that ended with a result is
-  commit 5's, where a listen can end that way.
+  the refused listen and the listen the server closed. A listen that ends with a result cannot
+  happen here (see above).
+- **Tests of `/mcp/live`** (`live_http_test.go`, `live_http_recovery_test.go`,
+  `live_http_internal_test.go`): the two-user test now runs over stdio and over `/mcp/live` from
+  one body; revocation (the other token of the person goes on), expiry, a deactivated user, a
+  closed database and a hanging check end the listens and leave the registry at zero; a lost board
+  gives the last update and an end that the observer sees; the recovery loop of `docs/mcp.md`
+  resubscribes after a closed feed and a restarted server and stops on a 401; the caps hold at the
+  edge, 429 comes out of the dispatcher, and the feed ends with its last listen; a write to a
+  client that does not read is cut at its deadline. What no test does: a stalled reader through the
+  whole handler, because the updates are too small to fill the buffers of a connection without a
+  load test, so the deadline writer is tested alone; and the nginx route is checked by hand, not
+  by a test.
 
 #### Commits
 
@@ -2297,13 +2414,13 @@ Each passes `make check` alone and carries its tests and doc lines.
    with the reconnect; the stdio, access, revalidation (including the hanging check) and
    two-process tests; the capabilities and stdio pins; the mcp.md section for stdio; the
    Subscriptions bullet here says "built for stdio".
-5. `/mcp/live` for 2026-07-28 and later: the nginx block, the dispatcher (version gate, admission
+5. (built) `/mcp/live` for 2026-07-28 and later: the nginx block, the dispatcher (version gate, admission
    at the header), the `deadlineWriter`, the stream deadline handling, `subscriptions/listen`,
    revocation closing listens, the second `instructions` constant; the modern-only, admission,
    two-user, stalled-reader, revocation, recovery (with the documented observer, which goes into
    mcp.md with its example) and polling-unchanged tests, the listen pins, the nginx check and the
    client check (step 0) written up in mcp.md.
-6. The design document's "(planned)" removed and the decisions kept as built.
+6. (built) The design document's "(planned)" removed and the decisions kept as built.
 
 #### Open questions (defaults taken)
 

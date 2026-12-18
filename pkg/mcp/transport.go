@@ -36,7 +36,8 @@ func serveStdio(ctx context.Context, client *Client, in io.ReadCloser, out io.Wr
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	server, live := newStdioServer(ctx, client, supportedVersions, cancel)
-	bounded := &boundedWriter{out: out, onFailure: live.fail}
+	live.gateListens()
+	bounded := &boundedWriter{out: out, onFailure: live.fail, onAcknowledged: live.listenAcknowledged}
 	ran := make(chan error, 1)
 	go func() { ran <- server.Run(ctx, &mcp.IOTransport{Reader: in, Writer: nopCloserWriter{bounded}}) }()
 
@@ -68,6 +69,8 @@ var errClientStalled = errors.New("the client stopped reading the output of lane
 type boundedWriter struct {
 	out       io.Writer
 	onFailure func(reason error)
+	// onAcknowledged, when set, is told every listen whose acknowledgement was written.
+	onAcknowledged func(listen listenKey)
 
 	mu       sync.Mutex
 	isBroken bool
@@ -99,6 +102,9 @@ func (b *boundedWriter) Write(data []byte) (int, error) {
 			result.err = io.ErrShortWrite
 		}
 		if result.err == nil {
+			if id, isAcknowledgement := acknowledgedListen(data); isAcknowledgement && b.onAcknowledged != nil {
+				b.onAcknowledged(id)
+			}
 			return result.n, nil
 		}
 		result.err = fmt.Errorf("writing to the client: %w", result.err)
@@ -122,8 +128,13 @@ func (nopCloserWriter) Close() error { return nil }
 // make to api carry it as their remote address, so the API's logs and limits see the caller.
 func NewHTTPHandler(api http.Handler, timeout time.Duration, clientAddress func(*http.Request) string) http.Handler {
 	server := NewServer(bearerClient(api))
-	// Stateless: no session to remember, so each request stands on its own token.
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+	return newRequestHandler(api, timeout, clientAddress, newStatelessHandler(server))
+}
+
+// newStatelessHandler serves server over streamable HTTP with no session to remember, so each
+// request stands on its own token.
+func newStatelessHandler(server *mcp.Server) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{
 			Stateless: true, JSONResponse: true,
 			// Behind the reverse proxy a request comes from localhost with the public Host
@@ -131,30 +142,16 @@ func NewHTTPHandler(api http.Handler, timeout time.Duration, clientAddress func(
 			// trust the network; this one trusts only a bearer token.
 			DisableLocalhostProtection: true,
 		})
+}
 
+// newRequestHandler wraps mcpHandler: the body is capped, the token is checked and the request
+// ends after timeout.
+func newRequestHandler(api http.Handler, timeout time.Duration, clientAddress func(*http.Request) string, mcpHandler http.Handler) http.Handler {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 		r = r.WithContext(context.WithValue(r.Context(), clientAddressKey{}, clientAddress(r)))
-
-		token, ok := bearerToken(r.Header)
-		if !ok {
-			refuse(w, http.StatusUnauthorized, "a Lanes API token is required: Authorization: Bearer lanes_...")
-			return
-		}
-		// One cheap call per request, so that a bad token is a 401 here instead of a tool error
-		// on every call, and the token is checked again for each request, not once per session.
-		err := NewInProcessClient(api, token).get(r.Context(), "/api/me", nil, nil)
-		var apiErr *APIError
-		switch {
-		case err == nil:
+		if _, ok := authenticate(w, r, api, nil); ok {
 			mcpHandler.ServeHTTP(w, r)
-		case errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized:
-			refuse(w, http.StatusUnauthorized, "the Lanes API token is not valid: "+apiErr.Message)
-		case errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests:
-			w.Header().Set("Retry-After", apiErr.RetryAfter)
-			refuse(w, http.StatusTooManyRequests, apiErr.Message)
-		default:
-			refuse(w, http.StatusBadGateway, "the Lanes API failed to check the token")
 		}
 	})
 	// TimeoutHandler gives the request a context with the deadline, which the token check and
@@ -168,6 +165,32 @@ func NewHTTPHandler(api http.Handler, timeout time.Duration, clientAddress func(
 		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
 		withTimeout.ServeHTTP(w, r)
 	})
+}
+
+// authenticate checks the bearer token of the request with one cheap call, so that a bad token is
+// a 401 here instead of a tool error on every call, and the token is checked again for each
+// request, not once per session. The answer of the API is decoded into me when it is not nil.
+// When the token is not accepted the refusal is written and ok is false.
+func authenticate(w http.ResponseWriter, r *http.Request, api http.Handler, me any) (token string, ok bool) {
+	token, hasToken := bearerToken(r.Header)
+	if !hasToken {
+		refuse(w, http.StatusUnauthorized, "a Lanes API token is required: Authorization: Bearer lanes_...")
+		return "", false
+	}
+	err := NewInProcessClient(api, token).get(r.Context(), "/api/me", nil, me)
+	var apiErr *APIError
+	switch {
+	case err == nil:
+		return token, true
+	case errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized:
+		refuse(w, http.StatusUnauthorized, "the Lanes API token is not valid: "+apiErr.Message)
+	case errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests:
+		w.Header().Set("Retry-After", apiErr.RetryAfter)
+		refuse(w, http.StatusTooManyRequests, apiErr.Message)
+	default:
+		refuse(w, http.StatusBadGateway, "the Lanes API failed to check the token")
+	}
+	return "", false
 }
 
 func refuse(w http.ResponseWriter, status int, message string) {

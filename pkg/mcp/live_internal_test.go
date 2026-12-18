@@ -31,6 +31,9 @@ type fakeAPI struct {
 	// refuseStatus is the status of the refused streams, 401 when it is zero.
 	refuseStatus atomic.Int32
 	opens        atomic.Int32
+	// hangStreams makes an event stream hang before it answers, until its request ends; hung counts them.
+	hangStreams atomic.Bool
+	hung        atomic.Int32
 	// endStreams is how many of the next event streams end as soon as they are open.
 	endStreams atomic.Int32
 	cutMu      sync.Mutex
@@ -49,6 +52,11 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if from := f.refuseStreamsFrom.Load(); from > 0 && f.opens.Add(1) >= from {
 			status := cmp.Or(int(f.refuseStatus.Load()), http.StatusUnauthorized)
 			http.Error(w, `{"error":"refused"}`, status)
+			return
+		}
+		if f.hangStreams.Load() {
+			f.hung.Add(1)
+			<-r.Context().Done()
 			return
 		}
 		counter, _ := f.streams.LoadOrStore(r.URL.Query().Get("board"), new(atomic.Int32))
@@ -287,7 +295,7 @@ func TestTheCapsOfURIsAndBoardsHoldAtTheEdgeAndReleaseFreesThem(t *testing.T) {
 		t.Errorf("a stream was opened for the refused board")
 	}
 
-	live.unsubscribe(sub, cardURI(0))
+	live.unsubscribe(t.Context(), sub, cardURI(0))
 	if err := live.subscribe(t.Context(), sub, cardURI(maxLiveBoards)); err != nil {
 		t.Errorf("after one was released: %v", err)
 	}
@@ -307,7 +315,7 @@ func TestTheCapOfTwentyURIsHoldsAtTheEdge(t *testing.T) {
 	if err := live.subscribe(t.Context(), sub, cardURIPrefix+uuid(0)); err != nil {
 		t.Errorf("subscribing again: %v", err)
 	}
-	live.unsubscribe(sub, cardURIPrefix+uuid(0))
+	live.unsubscribe(t.Context(), sub, cardURIPrefix+uuid(0))
 	if err := live.subscribe(t.Context(), sub, cardURIPrefix+uuid(maxLiveURIs)); err != nil {
 		t.Errorf("after one was released: %v", err)
 	}
@@ -325,7 +333,7 @@ func TestStreamsAreSharedAndClosedWithTheLastSubscription(t *testing.T) {
 		t.Errorf("%d streams for three cards of one board, want 1", got)
 	}
 	for n := range 3 {
-		live.unsubscribe(sub, cardURIPrefix+uuid(n))
+		live.unsubscribe(t.Context(), sub, cardURIPrefix+uuid(n))
 	}
 	live.mu.Lock()
 	open := len(live.streams)

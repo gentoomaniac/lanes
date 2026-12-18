@@ -32,6 +32,9 @@ claude mcp add --transport http lanes https://lanes.example.com/mcp \
   --header "Authorization: Bearer lanes_..."
 ```
 
+For [live updates](#live-updates-optional) over HTTP use `/mcp/live` instead of `/mcp`; it is the
+same server with subscriptions, and needs a client of MCP 2026-07-28 or later.
+
 **stdio** (`lanes mcp` runs on the agent's machine and calls the Lanes API; it needs no
 database). Prefer the environment variables `LANES_URL` and `LANES_TOKEN` over `--url` and
 `--token`: process arguments are visible to other users of the machine.
@@ -119,14 +122,22 @@ A resource is cut at 256 KiB, because a client cannot page it: a card loses its 
 first, then the end of its description; a board loses cards from the end of each list
 (`card_count` still counts them). A cut resource has `"truncated": true` and a `note` naming the
 tool that gives the rest. `lanes://boards` holds at most 200 boards, `lanes://inbox` 100 cards and `lanes://notifications` 50 notifications, with `truncated` when there are more. Resources are not listed
-per board or card and cannot be subscribed to over `/mcp`: read them again to see changes, or use `lanes mcp` for [live updates](#live-updates-optional).
+per board or card and cannot be subscribed to over `/mcp`: read them again to see changes, or use `/mcp/live` or `lanes mcp` for [live updates](#live-updates-optional).
 
 ## Live updates (optional)
 
 An agent that runs between turns can be told when something changes instead of reading again on
 a timer. **Polling stays as it is**: nothing happens for a client that does not subscribe, and
-`/mcp` does not offer subscriptions at all. Today the live server is `lanes mcp` (stdio, any
-protocol version); nothing has to be changed to use it.
+`/mcp` does not offer subscriptions at all. There are two ways to the same live updates:
+
+- `lanes mcp` (stdio, any protocol version): nothing has to be changed to use it.
+- `https://lanes.example.com/mcp/live` (streamable HTTP): the address to put into the client
+  instead of `/mcp`. It needs **MCP 2026-07-28 or later**: a request with an older or no
+  `Mcp-Protocol-Version` is answered 400 ("use /mcp, or `lanes mcp`"), and so is a client that
+  never sends one. A client that speaks only an older protocol polls over `/mcp`, or uses
+  `lanes mcp`. It has the same tools, resources and prompts as `/mcp`, and a client that does not
+  subscribe sees no difference. Only the Go SDK client has been tried against it, and most chat
+  clients, which act only when you type, will not act on an update: for them nothing changes.
 
 A client subscribes to a resource and gets `notifications/resources/updated` with its URI and
 nothing else. An update means "read this again". Subscribe first, then read when the update
@@ -151,6 +162,23 @@ the subscription is gone; reading the resource then says not found. At most 20 r
 be subscribed at once, on at most 5 boards; a token can have 8 live streams open in all, counted
 over every process that uses it.
 
+**Over `/mcp/live`**, a subscription is a `subscriptions/listen` request whose answer stays
+open, and the Go client opens one for each URI it subscribes to. A token can hold 30 of them,
+a user 60 over all tokens, the server 400; a listen over the cap is answered 429. A listen
+ends when the client cancels or disconnects, when its last subscribed resource is gone (after the
+last update), when the token is revoked, expires or its account is deactivated, or when a write to
+the client takes longer than 10 s. The token is checked again every minute, 10 s at most each,
+and two checks in a row that cannot tell end every listen of the token; a revocation ends them at
+once. A restart of Lanes ends them too. Nothing tells a client that went quiet that it is no
+longer subscribed, so it has to watch for the end of its listens, as described below, and
+subscribe again. A listen of a revoked or invalid token is refused with 401.
+
+A reverse proxy in front of Lanes must pass `/mcp/live` without buffering, with a read timeout
+of an hour (the server sends a comment line every 30 s) and with the `Authorization`,
+`Mcp-Protocol-Version` and `Mcp-Method` headers kept; see the nginx example in
+[configuration.md](configuration.md#public-url-and-https). Over HTTP/1.1 a client holds one
+connection for each listen.
+
 **Recovery over stdio.** `lanes mcp` ends, with a message on stderr and a non-zero exit, when
 its live updates cannot go on: the token is no longer valid (revoked, expired, its account
 deactivated), Lanes could not say whether it is valid twice in a row (the check runs every minute,
@@ -166,8 +194,8 @@ then: it says not found. A client of a protocol before 2026-07-28 subscribes aga
 `resources/subscribe`. The Go SDK client of 2026-07-28 keeps its subscription for a URI until it
 unsubscribes, so it calls `Unsubscribe` and then `Subscribe` again if the resource still exists.
 
-**Subscriptions that end without the server ending** (a listen that the server or the network
-closed, a refused subscription) are seen only by a sending middleware around `subscriptions/listen`,
+**Subscriptions that end without the server ending** (a listen that the server, the network or
+`/mcp/live` closed, a refused subscription) are seen only by a sending middleware around `subscriptions/listen`,
 because the Go client's `Subscribe` returns at once and never reports an error or an end:
 
 ```go

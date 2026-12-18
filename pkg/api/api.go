@@ -389,6 +389,8 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	// Not a Server.handle route: it is no part of the JSON API (openapi.json) and does its own
 	// token check. The MCP tools call this very mux, so they pass the same auth and permissions.
 	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux, mcp.RequestTimeout, s.clientIP))
+	// The opt-in /mcp/live adds live updates for clients of MCP 2026-07-28 and later; /mcp stays as it is.
+	s.mux.Handle("/mcp/live", mcp.NewLiveHTTPHandler(s.mux, mcp.RequestTimeout, s.clientIP))
 	return &App{Handler: s.mux, workers: s.workers}
 }
 
