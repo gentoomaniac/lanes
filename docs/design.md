@@ -4253,26 +4253,61 @@ old "my cards" list of the settings (assigned cards are `assigned=true`). Decisi
 `/cards` ("Cards" in the top bar; the account menu on phones, where the bar has no room, and the
 old `/settings/cards` redirects there). It is a page of its own, not a settings page: the views
 need the full width. Its controls live in the URL (`?view=calendar`, `?scope=personal|team:<id>`,
-`?assigned=true`, `?done=show`, `?q=`, `?labels=`), so a link keeps them.
+`?assigned=true`, `?done=show`, `?q=`, `?labels=`, `?sort=`), so a link keeps them.
 
-- **Scope selector:** "All my boards", "Personal boards" and one entry per team of the user;
-  "Only cards assigned to me" is a checkbox next to it.
-- **Table** shows the first 500 cards by due date with a Board column; a note says when the list
-  was cut. **Calendar** loads the visible days (`due_from`/`due_to`) and refetches when the user
-  moves to another month or week.
+- **Bar:** the title, then on the right a sort select ("Sort by due date", recently changed,
+  title or board; `?sort=`, the server sorts so that the 500 cap keeps the first cards of that
+  order), the "Filter cards" button, "Clear filters" (disabled while no filter differs from the
+  defaults) and the Table/Calendar switch. The button opens a popover (a `<details>`) with every
+  filter and shows a count badge of the active ones: scope, "Only cards assigned to me", "Show done
+  cards", the title search and each chosen label. The defaults are all boards and done cards
+  hidden; "Clear filters" returns to them and keeps the sort and the view.
+- **Scope:** "All my boards", "Personal boards" and one entry per team of the user.
+- **Table** shows the first 500 cards (of the sort) in the order the server gave; a note says when
+  the list was cut. **Calendar** loads the visible days (`due_from`/`due_to`) and refetches when
+  the user moves to another month or week.
 - Clicking a card opens it on its board (`/b/<id>/c/<card>`); an editor can drag a card in the
   calendar to another day, which sends the same `PATCH /api/cards/{id}` as the board calendar.
-- **Done cards** are hidden unless the URL has `done=show`; "Show done cards" is a checkbox next
-  to "Only cards assigned to me". The page sends `done=hide`, so the server filters and the
-  500-card limit and `truncated` count only the cards shown. When shown, done cards (`is_done`)
-  are dimmed and struck through in the table, as in the calendar.
-- **Title filter:** a search field in the bar, applied 300 ms after the last keystroke and kept
+- **Done cards** are hidden unless the URL has `done=show`. The page sends `done=hide`, so the
+  server filters and the 500-card limit and `truncated` count only the cards shown. A card marked
+  done on the page leaves the list at once while done cards are hidden.
+- **Title filter:** a search field in the popover, applied 300 ms after the last keystroke and kept
   in the URL as `q`; it narrows both views.
-- **Label filter:** a multi-select of the label names on the user's boards (`GET /api/me/labels`,
-  with their colors); a card matches with any chosen name. Chosen names are in the URL as repeated
-  `labels`.
-- **Empty result:** when filters are active (title, labels, done cards hidden) and nothing
-  matches, the page says so and offers "Clear filters", which resets all of them.
+- **Label filter:** the label names on the user's boards (`GET /api/me/labels`, with their colors)
+  as checkboxes in the popover; a card matches with any chosen name. Chosen names are in the URL
+  as repeated `labels`.
+- **Empty result:** when a filter is active and nothing matches, the page says so and offers
+  "Clear filters".
+- **Table layout** (user, 2026-12-18: "the extra information we have but cleanliness is better"):
+  thin dividers and whitespace, no zebra stripes, hover highlights the row. Columns: Card, List
+  (muted), Labels (chips), Due date (the date, a muted "·" without one; overdue and soon-due in
+  the danger and warning colors, done ones muted), Members (overlapping avatars, three and "+N")
+  and Board (a thumbnail of its background, as the home page tiles show it and unless the person
+  hid backgrounds, then the title and under it the owning team's or owner's name). The Card cell
+  holds a round done toggle, the title (two lines at most) and a muted line with the card
+  reference, the checklist progress (`2/5`) and the date of the last change. Nothing the old
+  table showed was dropped except the sortable column headers, which the Sort select replaced
+  (it sorts on the server, where client sorting would be misleading beyond 500 cards).
+- **Done toggle:** a circle, outlined for open and filled with a check for done cards (`is_done`).
+  For cards the user may edit it sends `PATCH /api/cards/{id}` with `due_complete` at once and
+  rolls back with an error note when that fails. A card that is done because its list is a done
+  list (not its own due date) shows the check but cannot be toggled; viewers see it read-only too.
+  Done cards are struck through and dimmed.
+- **Phones (640 px and narrower):** no header row and no sideways scrolling; two lines per card.
+  Line one is the done toggle and the title (two lines at most, ellipsis). Line two is one muted
+  line that never wraps: `ref · list · due date · checklist progress · board` with the labels as
+  small colour dots after the reference (name in `title` and `aria-label`) and at most two tiny
+  avatars with "+N" at the end. Overdue stays red inside the line. No board thumbnail, owner or
+  "Changed" date there. The toggle circle is 18 px with a 32 px tap area.
+- **Colours come from the theme.** The table uses only the theme's tokens: `--text-muted` for
+  secondary text (list, reference, "·", meta line, struck-through done titles, the toggle
+  outline), `--border` for dividers and the outline of the label dots, `--surface-hover`,
+  `--danger` for overdue, `--success` for done, and the surface colour for the check mark drawn
+  on it; `--warning` is not a themed text colour, so soon-due dates keep the text colour and show
+  a warning dot. The theme engine already keeps `--text-muted`, `--danger` and `--success` at
+  4.5:1 or better on every surface (checked: all presets, light and dark, lowest muted text
+  4.85:1 on the hover surface of Ollert dark; the custom themes are covered by the engine's
+  sweep tests).
 - **Offline:** nothing of this page is saved for offline reading (it spans boards, which the
   offline copy does not); it says so. The views of a single board do work offline, see below.
 - The workspace page does not follow live events: they are per board, and one stream per tab

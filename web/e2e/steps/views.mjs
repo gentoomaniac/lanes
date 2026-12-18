@@ -95,14 +95,28 @@ export const tableAndCalendar = defineStep("table-and-calendar", "table and cale
 });
 
 export const workspaceCards = defineStep("workspace-cards", "workspace cards page: table and calendar over the boards, scope, assigned to me, drag a due date", ["table-and-calendar"], async (ctx) => {
-  const { api, boardId, clickText, dropChipOnDay, dueOn, localKey, page, plannedCard, problems, rowTitles, shot, waitForDue } = ctx;
+  const { api, apiSend, boardId, clickText, dropChipOnDay, dueOn, localKey, page, plannedCard, problems, shot, switchViewport, waitForDue } = ctx;
+  const rowTitles = () => page.$$eval(".workspace-title", (cells) => cells.map((cell) => cell.textContent));
+  // The filters sit in a popover; open it before using them.
+  const clickShowDone = (target) => target.$$eval(".cards-filter-popover label", (labels) => labels.find((label) => label.textContent.includes("Show done cards")).querySelector("input").click());
+  const openFilters = async () => {
+    if (!(await page.$(".cards-filter-menu[open]"))) await page.click(".cards-filter-button");
+  };
+  const waitForTitles = async (expected, what) => {
+    try {
+      await page.waitForFunction((titles) => JSON.stringify([...document.querySelectorAll(".workspace-title")].map((cell) => cell.textContent).sort()) === JSON.stringify(titles), { timeout: 5000 }, [...expected].sort());
+    } catch {
+      problems.push(`workspace: ${what} shows ${JSON.stringify(await rowTitles())}, expected ${JSON.stringify(expected)}`);
+    }
+  };
   await page.goto(`${baseUrl}/settings/cards`);
-  await page.waitForSelector(".cards-page .card-table");
+  await page.waitForSelector(".cards-page .workspace-table");
   if (new URL(page.url()).pathname !== "/cards") problems.push("workspace: /settings/cards did not lead to /cards");
   const rowsMatch = async (query, what) => {
-    const expected = (await api(`/me/cards${query}`)).cards.length;
+    // The page hides done cards unless it is asked not to.
+    const expected = (await api(`/me/cards${query}${query ? "&" : "?"}done=hide`)).cards.length;
     try {
-      await page.waitForFunction((count) => document.querySelectorAll(".card-table-row").length === count, { timeout: 5000 }, expected);
+      await page.waitForFunction((count) => document.querySelectorAll(".workspace-row").length === count, { timeout: 5000 }, expected);
     } catch {
       problems.push(`workspace: ${what} shows ${(await rowTitles()).length} rows, the API lists ${expected}`);
     }
@@ -110,23 +124,80 @@ export const workspaceCards = defineStep("workspace-cards", "workspace cards pag
   };
   await rowsMatch("", "all boards");
   if (!(await rowTitles()).includes(plannedCard.title)) problems.push("workspace: the card of the team board is missing");
-  if (!(await page.$(".card-table th"))) problems.push("workspace: no table header");
+  if (!(await page.$(".workspace-table th"))) problems.push("workspace: no table header");
   await shot("05h-workspace-table");
   const scopeSelect = 'select[aria-label="Which boards"]';
   const teamScope = await page.$eval(`${scopeSelect} option[value^="team:"]`, (option) => option.value);
+  await openFilters();
   await page.select(scopeSelect, teamScope);
   if ((await rowsMatch(`?scope=${encodeURIComponent(teamScope)}`, "the team scope")) === 0) problems.push("workspace: the team scope lists nothing");
   await page.select(scopeSelect, "personal");
   await rowsMatch("?scope=personal", "personal boards");
   await page.select(scopeSelect, "all");
-  await page.click('.cards-page-bar input[type="checkbox"]');
+  await page.click('.cards-filter-popover input[type="checkbox"]');
   await rowsMatch("?assigned=true", "assigned to me");
   if (!page.url().includes("assigned=true")) problems.push("workspace: the filter is not in the URL");
-  await page.click('.cards-page-bar input[type="checkbox"]');
+  await page.click('.cards-filter-popover input[type="checkbox"]');
   await rowsMatch("", "all boards again");
-  await clickText(".card-table-title button", plannedCard.title);
+
+  // Done cards are hidden, the checkbox shows them, the title filter narrows the table.
+  const firstListId = (await api(`/boards/${boardId}`)).lists[0].id;
+  const doneCard = await apiSend("POST", `/lists/${firstListId}/cards`, { title: "Filter done card" });
+  await apiSend("PATCH", `/cards/${doneCard.id}`, { due_complete: true });
+  await apiSend("POST", `/lists/${firstListId}/cards`, { title: "Filter open card" });
+  await page.goto(`${baseUrl}/cards`);
+  await page.waitForSelector(".workspace-row");
+  if ((await rowTitles()).includes("Filter done card")) problems.push("workspace: a done card is shown by default");
+  if (!(await rowTitles()).includes("Filter open card")) problems.push("workspace: an open card is missing");
+  await openFilters();
+  await clickShowDone(page);
+  await page.waitForFunction(() => [...document.querySelectorAll(".workspace-title")].some((cell) => cell.textContent === "Filter done card"), { timeout: 5000 }).catch(() => problems.push("workspace: Show done cards did not show the done card"));
+  if (!page.url().includes("done=show")) problems.push("workspace: showing done cards is not in the URL");
+  await page.type('.cards-filter-popover input[type="search"]', "Filter open");
+  await waitForTitles(["Filter open card"], "the title filter");
+  if (!page.url().includes("q=Filter+open")) problems.push("workspace: the title filter is not in the URL");
+  await page.click(".cards-page-bar > button.board-button");
+  await waitForTitles((await api("/me/cards?done=show")).cards.map((card) => card.title), "cleared filters");
+  // The toggle marks a card done; with done cards hidden it leaves the list.
+  await page.goto(`${baseUrl}/cards`);
+  await page.waitForSelector(".workspace-row");
+  await page.$$eval(".workspace-row", (rows) => rows.find((row) => row.querySelector(".workspace-title").textContent === "Filter open card").querySelector(".done-toggle").click());
+  await waitForTitles((await rowTitles()).filter((title) => title !== "Filter open card"), "the done toggle");
+  if (!(await waitUntil(async () => (await api(`/cards/${(await api(`/boards/${boardId}`)).cards.find((card) => card.title === "Filter open card").id}`)).due_complete === true, { timeoutMs: 5000, pollMs: 250 }))) problems.push("workspace: the done toggle did not save");
+  await page.goto(`${baseUrl}/cards`);
+  await page.waitForSelector(".workspace-row");
+  await clickText(".workspace-title", plannedCard.title);
   await page.waitForSelector(".card-dialog");
   if (!new URL(page.url()).pathname.startsWith(`/b/${boardId}/c/`)) problems.push("workspace: a row did not open its card");
+  // Screenshots of the table with every kind of detail: light, dark and phone width.
+  const me = await api("/me");
+  const label = await apiSend("POST", `/boards/${boardId}/labels`, { name: "Design", color: "blue" });
+  const richCard = await apiSend("POST", `/lists/${firstListId}/cards`, { title: "Filter rich card with a long title that has to wrap onto a second line" });
+  await apiSend("PATCH", `/cards/${richCard.id}`, { due_at: new Date(Date.now() - 3 * 86400000).toISOString() });
+  await apiSend("PUT", `/cards/${richCard.id}/labels/${label.id}`);
+  await apiSend("PUT", `/cards/${richCard.id}/members/${me.id}`);
+  const checklist = await apiSend("POST", `/cards/${richCard.id}/checklists`, { title: "Steps" });
+  await apiSend("POST", `/checklists/${checklist.id}/items`, { text: "One", done: true });
+  await apiSend("POST", `/checklists/${checklist.id}/items`, { text: "Two", done: false });
+  const shootTable = async (name) => {
+    await page.goto(`${baseUrl}/cards?done=show`);
+    await page.waitForSelector(".workspace-row");
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+      await shot(`${name}-${theme}`);
+    }
+    await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+  };
+  await shootTable("05h2-workspace-table-rich");
+  if (await page.$(".cards-filter-menu")) {
+    await page.click(".cards-filter-button");
+    await shot("05h3-workspace-filter-popover");
+  }
+  await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await shootTable("05h4-workspace-table-phone");
+  if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) problems.push("workspace: the table scrolls sideways on a phone");
+  await switchViewport({ width: 1280, height: 800 });
+  for (const card of (await api(`/boards/${boardId}`)).cards.filter((card) => card.title.startsWith("Filter "))) await apiSend("PATCH", `/cards/${card.id}`, { archived: true });
   await page.goto(`${baseUrl}/cards?view=calendar`);
   await page.waitForSelector(".cards-page .calendar-grid");
   // The workspace calendar fetches its cards after the grid is drawn, so wait for the chip.
