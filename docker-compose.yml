@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
 
   server:
-    image: ghcr.io/gentoomaniac/lanes-server:${LANES_VERSION:-0.10.0}
+    image: ghcr.io/gentoomaniac/lanes-server:${LANES_VERSION:-0.11.0}
     build:
       context: .
       dockerfile: deploy/Containerfile.server
@@ -52,7 +52,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: ghcr.io/gentoomaniac/lanes-web:${LANES_VERSION:-0.10.0}
+    image: ghcr.io/gentoomaniac/lanes-web:${LANES_VERSION:-0.11.0}
     build:
       context: .
       dockerfile: deploy/Containerfile.web
