@@ -579,13 +579,12 @@ func TestOneBadSubscriptionDoesNotStopTheOthers(t *testing.T) {
 	f.comment("hello")
 
 	f.waitForMessages(1)
-	waitForState(t, "the bad subscription to be deleted", func() (bool, any) {
-		n := f.count(`SELECT count(*) FROM push_subscriptions WHERE user_id = $1`, f.bob.id)
-		return n == 1, n
+	// The subscription is deleted before its failed delivery is recorded, so wait for both.
+	waitForState(t, "the bad subscription to be deleted and its failure recorded", func() (bool, any) {
+		left := f.count(`SELECT count(*) FROM push_subscriptions WHERE user_id = $1`, f.bob.id)
+		failed := f.deliveryRows("failed")
+		return left == 1 && failed == 1, [2]int{left, failed}
 	})
-	if f.deliveryRows("failed") != 1 {
-		t.Errorf("%d failed deliveries, want the one of the bad subscription", f.deliveryRows("failed"))
-	}
 }
 
 func TestASummaryTellsOnlyOfWhatIsStillToBeTold(t *testing.T) {
