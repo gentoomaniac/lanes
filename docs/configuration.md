@@ -556,6 +556,13 @@ hourly job also deletes the sessions that expired more than a day ago, which a q
 would otherwise keep until the next login. "Last used" is written at most once per 5 minutes per
 session, so it is precise to about that.
 
+**Sessions and push.** A person sees their sessions on Settings, Security and can end the others
+(it needs the password confirmed, like creating a token). They keep at most 100 live sessions: the
+101st sign-in ends the one used longest ago. A push subscription belongs to the session that made
+it: **push on a device stops when its session ends or expires** (30 days, fixed) and starts again
+at the next visit, when the app subscribes again. Subscriptions from before this existed have no
+session; "sign out all other devices" removes them too.
+
 **Trello account import.** With `TRELLO_API_KEY` (or the key in the server settings) people connect
 their Trello account on "Import from Trello" and choose boards; without a key they paste their
 own key and token; the page walks them through it ("Get a token" opens Trello's authorize page

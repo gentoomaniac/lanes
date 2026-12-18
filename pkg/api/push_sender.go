@@ -190,6 +190,11 @@ func (d *pushDeliverer) enqueueEvent(e notificationEvent) {
 	d.enqueue(pushTask{event: e})
 }
 
+// pushSessionIsLive is the condition on a push_subscriptions row aliased s: a subscription made
+// from a session works only while that session is unexpired, though the expired row stays up to a
+// day (the sweep). Subscriptions from before sessions were recorded have none and are exempt.
+const pushSessionIsLive = `(s.session_id IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE sessions.id = s.session_id AND sessions.expires_at > now()))`
+
 const pushUserSQL = `SELECT %s FROM users u WHERE u.id = $1 AND NOT u.deactivated AND NOT u.is_bot`
 
 // fanOut queues a message for each browser of the recipient of a notification.
@@ -203,7 +208,7 @@ func (d *pushDeliverer) fanOut(ctx context.Context, e notificationEvent) {
 func (d *pushDeliverer) tryFanOut(ctx context.Context, e notificationEvent) error {
 	rows, err := d.s.db.Query(ctx,
 		`SELECT s.id FROM push_subscriptions s JOIN users u ON u.id = s.user_id
-		 WHERE u.id = $1 AND NOT u.deactivated AND NOT u.is_bot ORDER BY s.created_at, s.id`, e.UserID)
+		 WHERE u.id = $1 AND NOT u.deactivated AND NOT u.is_bot AND `+pushSessionIsLive+` ORDER BY s.created_at, s.id`, e.UserID)
 	if err != nil {
 		return err
 	}
@@ -300,7 +305,7 @@ func (d *pushDeliverer) countToTellOf(ctx context.Context, userID string, notifi
 // the user's, and its endpoint still allowed. It returns nil when there is nothing to send to.
 func (d *pushDeliverer) loadTarget(ctx context.Context, send *pushSend) (*pushTarget, *webpush.Signer, error) {
 	var target pushTarget
-	err := d.s.db.QueryRow(ctx, `SELECT id, user_id, endpoint, p256dh, auth, generation FROM push_subscriptions WHERE id = $1 AND user_id = $2`,
+	err := d.s.db.QueryRow(ctx, `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, s.generation FROM push_subscriptions s WHERE s.id = $1 AND s.user_id = $2 AND `+pushSessionIsLive,
 		send.subscriptionID, send.userID).Scan(&target.id, &target.userID, &target.endpoint, &target.p256dh, &target.auth, &target.generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, nil

@@ -437,6 +437,10 @@ func (s *Server) endSession(ctx context.Context, cookieValue string) (*providerS
 	if err != nil {
 		return nil, err
 	}
+	// Another connection that holds a copy of the cookie must lose its streams at once too.
+	if err := notifyUser(ctx, tx, userEvent{Type: eventSessionEnded, UserID: userID, SessionID: sessionID}); err != nil {
+		return nil, err
+	}
 	err = recordAudit(ctx, tx, auditEntry{ActorID: userID, Kind: auditLogout, TargetType: auditTargetUser, TargetID: userID})
 	if err != nil {
 		return nil, err
@@ -521,11 +525,25 @@ func hasSession(r *http.Request, q querier, userID string) (bool, error) {
 	return found, err
 }
 
-// stillAuthenticated is the check open event streams repeat on every ping, in case a revocation
-// event was missed. A database error does not end the stream.
+// stillAuthenticated is the lenient check open event streams repeat on every ping, in case a
+// revocation event was missed: a database error does not end a stream that is already open.
 func (s *Server) stillAuthenticated(r *http.Request) bool {
 	auth, err := s.authenticate(r)
 	return !errors.Is(err, errUnauthorized) && (err != nil || auth.user != nil)
+}
+
+// requireAuthenticated is the strict check that admits a new event stream: it fails closed, with
+// errUnauthorized when the credential is gone and with the database error otherwise, so that no
+// stream opens on a check that could not be made.
+func (s *Server) requireAuthenticated(r *http.Request) error {
+	auth, err := s.authenticate(r)
+	if err != nil {
+		return err
+	}
+	if auth.user == nil {
+		return errUnauthorized
+	}
+	return nil
 }
 
 // execer is satisfied by both the pool and a transaction.
@@ -561,8 +579,20 @@ type newSession struct {
 	expires time.Time
 }
 
-// createSession stores a new session for the user and returns its secret and expiry.
-func createSession(ctx context.Context, db execer, userID string, origin sessionOrigin) (newSession, error) {
+// queryExecer is satisfied by both the pool and a transaction.
+type queryExecer interface {
+	execer
+	querier
+}
+
+// maxLiveSessionsPerUser caps the live sessions of a person; the oldest by last use ends first.
+// A script that logs in in a loop only ends its own sessions.
+const maxLiveSessionsPerUser = 100
+
+// createSession stores a new session for the user and returns its secret and expiry. At the cap
+// it ends the person's least recently used live sessions, which needs the user's row lock that the
+// callers hold, so that two sign-ins cannot both pass the cap.
+func createSession(ctx context.Context, db queryExecer, userID string, origin sessionOrigin) (newSession, error) {
 	token, err := newToken()
 	if err != nil {
 		return newSession{}, err
@@ -573,6 +603,9 @@ func createSession(ctx context.Context, db execer, userID string, origin session
 		(SELECT token_hash FROM sessions WHERE expires_at < now() LIMIT $1 FOR UPDATE SKIP LOCKED)`, expiredSessionsPerLogin); err != nil {
 		return newSession{}, err
 	}
+	if err := endSessionsAtTheCap(ctx, db, userID); err != nil {
+		return newSession{}, err
+	}
 	if _, err := db.Exec(ctx,
 		`INSERT INTO sessions (token_hash, user_id, expires_at, device, created_ip, auth_method) VALUES ($1, $2, $3, $4, $5, $6)`,
 		hashToken(token), userID, expires, origin.device, origin.ip, origin.method); err != nil {
@@ -580,6 +613,33 @@ func createSession(ctx context.Context, db execer, userID string, origin session
 	}
 	_, err = db.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, userID)
 	return newSession{token: token, expires: expires}, err
+}
+
+// endSessionsAtTheCap deletes as many of the person's least recently used live sessions as the new
+// one needs room for. Expired sessions do not count and are left to the bounded batch of
+// createSession and the sweep: deleting them here would wait for rows that a request holds. The
+// push subscriptions of an ended session go with it (cascade) and its event streams end after
+// the commit.
+func endSessionsAtTheCap(ctx context.Context, db queryExecer, userID string) error {
+	rows, err := db.Query(ctx,
+		`DELETE FROM sessions WHERE id IN (
+		   SELECT id FROM sessions WHERE user_id = $1 AND expires_at > now()
+		   ORDER BY coalesce(last_used_at, created_at), id
+		   LIMIT greatest(0, (SELECT count(*) FROM sessions WHERE user_id = $1 AND expires_at > now()) - $2 + 1)
+		 ) RETURNING id`, userID, maxLiveSessionsPerUser)
+	if err != nil {
+		return err
+	}
+	evicted, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, sessionID := range evicted {
+		if err := notifyUser(ctx, db, userEvent{Type: eventSessionEnded, UserID: userID, SessionID: sessionID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, token string, expires time.Time) {

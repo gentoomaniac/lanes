@@ -66,12 +66,21 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 	}
 	userID := me.ID
 
+	if s.afterStreamAuthenticated != nil {
+		s.afterStreamAuthenticated()
+	}
 	// Subscribing first means a membership change during the loads below is not missed.
-	sub, err := s.hub.subscribe(userID, tokenIDOf(r), boardID, topic)
+	sub, err := s.hub.subscribe(userID, tokenIDOf(r), authOf(r.Context()).sessionID, boardID, topic)
 	if err != nil {
 		return err
 	}
 	defer s.hub.unsubscribe(sub)
+	// A session or token that ended between the authentication and the subscription found no
+	// stream to close, so the credential is checked again now that revocations reach this one.
+	// Unlike the ping's check below, this one fails closed: no stream opens on a database error.
+	if err := s.requireAuthenticated(r); err != nil {
+		return err
+	}
 	isOverviewSuspended := false
 	if topic != overviewNone {
 		release, err := s.waitForOverviewLoad(r.Context(), sub)
@@ -123,6 +132,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, me *user) 
 		case <-s.ctx.Done():
 			return nil
 		case <-ping.C:
+			// Lenient on purpose: a database error does not end a stream that is open.
 			if !s.stillAuthenticated(r) {
 				return nil
 			}

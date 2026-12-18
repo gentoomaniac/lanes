@@ -20,6 +20,8 @@ const (
 	auditSudo                = "auth.sudo"
 	auditSudoFailed          = "auth.sudo_failed"
 	auditSignedOutEverywhere = "auth.signed_out_everywhere"
+	auditSessionEnded        = "auth.session_ended"
+	auditOtherSessionsEnded  = "auth.other_sessions_ended"
 	auditAccountCreated      = "account.registered"
 	auditPasswordChanged     = "password.changed"
 	auditResetRequested      = "password.reset_requested"

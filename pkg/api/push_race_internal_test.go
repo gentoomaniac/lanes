@@ -33,7 +33,8 @@ var endingAccessPaths = []endingAccess{
 		return err
 	}},
 	{"endOtherSessions", func(ctx context.Context, tx pgx.Tx, userID, keptSecret string) error {
-		return endOtherSessions(ctx, tx, userID, keptSecret)
+		_, err := endOtherSessions(ctx, tx, userID, keptSecret)
+		return err
 	}},
 }
 

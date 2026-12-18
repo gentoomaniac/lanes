@@ -508,6 +508,16 @@ func TestAQueuedPushDoesNotOutliveARevocation(t *testing.T) {
 		{"password changed", func(f pushFixture) {
 			f.bob.expect(http.StatusOK, "PATCH", "/api/me", obj{"password": "a-new-password", "current_password": f.bob.password})
 		}},
+		{"session expired", func(f pushFixture) {
+			for _, statement := range []string{
+				`UPDATE push_subscriptions SET session_id = (SELECT id FROM sessions WHERE user_id = $1) WHERE user_id = $1`,
+				`UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE user_id = $1`,
+			} {
+				if _, err := f.pool.Exec(f.t.Context(), statement, f.bob.id); err != nil {
+					f.t.Fatal(err)
+				}
+			}
+		}},
 		{"signed out everywhere", func(f pushFixture) {
 			f.bob.expectStatus(http.StatusNoContent, "POST", "/api/me/sign-out-everywhere", obj{})
 		}},

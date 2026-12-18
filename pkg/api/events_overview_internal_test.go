@@ -25,7 +25,7 @@ func knownBoards(ids ...string) map[string]bool {
 func TestOverviewHearsOnlyOfKnownBoardsAndItsOwnHints(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewCards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewCards)
 	h.setOverviewKnown(sub, knownBoards("mine"))
 
 	for _, foreign := range []eventType{eventCardMoved, eventListUpdated, eventMembersChanged, eventBoardUpdated, eventBoardDeleted} {
@@ -54,8 +54,8 @@ func TestOverviewHearsOnlyOfKnownBoardsAndItsOwnHints(t *testing.T) {
 func TestOverviewTopicsTakeOnlyTheirOwnEvents(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	boards, _ := h.subscribe("ada", "", "", overviewBoards)
-	cards, _ := h.subscribe("ada", "", "", overviewCards)
+	boards, _ := h.subscribe("ada", "", "", "", overviewBoards)
+	cards, _ := h.subscribe("ada", "", "", "", overviewCards)
 	for _, sub := range []*subscriber{boards, cards} {
 		h.setOverviewKnown(sub, knownBoards("mine"))
 	}
@@ -73,7 +73,7 @@ func TestOverviewTopicsTakeOnlyTheirOwnEvents(t *testing.T) {
 func TestOverviewIndexFollowsWhatTheStreamKnows(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewBoards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewBoards)
 
 	h.setOverviewKnown(sub, knownBoards("a", "b"))
 	if len(h.byKnown["a"]) != 1 || len(h.byKnown["b"]) != 1 {
@@ -96,7 +96,7 @@ func TestOverviewIndexFollowsWhatTheStreamKnows(t *testing.T) {
 func TestDroppedStreamIsNotIndexedByWhatItKnows(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewBoards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewBoards)
 
 	h.revokeUser("ada")
 	h.setOverviewKnown(sub, knownBoards("a"))
@@ -110,7 +110,7 @@ func TestDroppedStreamIsNotIndexedByWhatItKnows(t *testing.T) {
 func TestSuspendedOverviewIgnoresEverything(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewBoards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewBoards)
 	h.setOverviewKnown(sub, knownBoards("mine"))
 
 	h.suspendOverview(sub)
@@ -125,7 +125,7 @@ func TestSuspendedOverviewIgnoresEverything(t *testing.T) {
 func TestPendingHintsAreDeduplicatedAndBounded(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewBoards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewBoards)
 	h.setOverviewKnown(sub, knownBoards("mine"))
 	team := func(id string) event {
 		return event{Type: eventTeamChanged, Audience: &overviewAudience{TeamID: id}}
@@ -156,7 +156,7 @@ func TestHintThatCannotBeResolvedMarksEveryOverview(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.New(t)
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewCards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewCards)
 	h.setOverviewKnown(sub, knownBoards("mine"))
 	h.publish(event{Type: eventOverviewChanged, Audience: &overviewAudience{TeamID: "00000000-0000-0000-0000-000000000001"}})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -173,7 +173,7 @@ func TestHintThatCannotBeResolvedMarksEveryOverview(t *testing.T) {
 func TestRevokedBoardIsNoCauseForAFrame(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewCards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewCards)
 	h.setOverviewKnown(sub, knownBoards("gone", "kept"))
 
 	h.publish(event{BoardID: "gone", Type: eventCardMoved})
@@ -193,7 +193,7 @@ func TestRevokedBoardIsNoCauseForAFrame(t *testing.T) {
 func TestManyRevokedBoardsLeaveNoCauseForAFrame(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewCards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewCards)
 	known := map[string]bool{}
 	for i := range 100 {
 		known[fmt.Sprint("b", i)] = true
@@ -214,7 +214,7 @@ func TestManyRevokedBoardsLeaveNoCauseForAFrame(t *testing.T) {
 func TestHintsForUsersWithoutAStreamAreNotKept(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	sub, _ := h.subscribe("ada", "", "", overviewCards)
+	sub, _ := h.subscribe("ada", "", "", "", overviewCards)
 	h.setOverviewKnown(sub, knownBoards("mine"))
 
 	h.publish(event{Type: eventOverviewChanged, Audience: &overviewAudience{UserIDs: []string{"bob", "cy"}}})
@@ -232,7 +232,7 @@ func TestHintsForUsersWithoutAStreamAreNotKept(t *testing.T) {
 func TestStreamsWithoutATopicAreNotOverviews(t *testing.T) {
 	t.Parallel()
 	h := newHub()
-	plain, _ := h.subscribe("ada", "", "", overviewNone)
+	plain, _ := h.subscribe("ada", "", "", "", overviewNone)
 
 	h.publish(event{BoardID: "board", Type: eventBoardUpdated})
 	hint(h, "ada", eventOverviewChanged)

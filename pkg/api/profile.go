@@ -141,7 +141,7 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 		if !ok {
 			return errUnauthorized
 		}
-		if err := endOtherSessions(r.Context(), tx, me.ID, secret); err != nil {
+		if _, err := endOtherSessions(r.Context(), tx, me.ID, secret); err != nil {
 			return err
 		}
 		// The password just changed, so the window of the old one ends.
@@ -160,15 +160,40 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request, me *user) error
 	return nil
 }
 
+// endedOthers is what endOtherSessions took away, for the audit entry of the caller.
+type endedOthers struct {
+	sessions, pushSubscriptions int64
+}
+
 // endOtherSessions deletes every session of the user but the one the cookie value belongs to, and
 // the push subscriptions with them: the browser that changed the password gets its own back with
-// its next PUT, the other devices cannot.
-func endOtherSessions(ctx context.Context, tx pgx.Tx, userID, cookieValue string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND NOT `+secretMatches("$2"),
-		userID, hashToken(cookieValue)); err != nil {
-		return err
+// its next PUT, the other devices cannot. Their open event streams end after the commit. The
+// caller holds the user's lock.
+func endOtherSessions(ctx context.Context, tx pgx.Tx, userID, cookieValue string) (endedOthers, error) {
+	var ended endedOthers
+	keepHash := hashToken(cookieValue)
+	var keepSessionID string
+	err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE user_id = $1 AND `+secretMatches("$2"), userID, keepHash).Scan(&keepSessionID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return ended, err
 	}
-	return dropPushSubscriptions(ctx, tx, userID)
+	// Locked in id order, like every statement that ends sessions.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE user_id = $1 AND NOT `+secretMatches("$2")+` ORDER BY id FOR UPDATE`, userID, keepHash); err != nil {
+		return ended, err
+	}
+	// Counted before the sessions go: the ones bound to them go with them.
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM push_subscriptions WHERE user_id = $1`, userID).Scan(&ended.pushSubscriptions); err != nil {
+		return ended, err
+	}
+	deleted, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND NOT `+secretMatches("$2"), userID, keepHash)
+	if err != nil {
+		return ended, err
+	}
+	ended.sessions = deleted.RowsAffected()
+	if err := dropPushSubscriptions(ctx, tx, userID); err != nil {
+		return ended, err
+	}
+	return ended, notifyUser(ctx, tx, userEvent{Type: eventOtherSessionsEnded, UserID: userID, KeepSessionID: keepSessionID})
 }
 
 // checkPasswordChange runs inside the update's transaction with the user row locked, so an admin's
