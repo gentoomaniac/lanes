@@ -262,7 +262,8 @@ func TestUpdatesAreCoalescedAndOnlyOnePerResourceComesOut(t *testing.T) {
 	boardURI := "lanes://board/" + boardID
 	live.subscribe(boardURI)
 
-	release := live.live.HoldFlushes()
+	release := sync.OnceFunc(live.live.HoldFlushes())
+	t.Cleanup(release)
 	before := live.live.Dispatched()
 	for i := range 8 {
 		editor.call("add_comment", obj{"card_id": cardID, "body": strings.Repeat("c", i+1)})
