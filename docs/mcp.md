@@ -70,6 +70,10 @@ resolve for boards you are a member of. In descriptions, comments and chat messa
 the tools, `#LT-42` becomes a link to that card. Errors come back as tool errors with the API's message, for example
 "not found" for a board you cannot see.
 
+Wherever a tool takes board members (`members` of `create_card`, `add_members` and
+`remove_members` of `update_card`), `"me"` is your own account (the bot, for a bot token),
+next to names, emails or user ids.
+
 | Tool | What it does |
 |------|--------------|
 | `list_boards` | Boards you can see: id, title, visibility, team, whether it is a template (paged) |
