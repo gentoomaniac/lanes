@@ -203,12 +203,7 @@ func (d *mailDigester) digest(ctx context.Context, m *mailer, linkKey []byte, us
 		return err
 	}
 	msg.To = email
-	msg.Headers = map[string]string{
-		"List-Unsubscribe":      "<" + unsubscribeURL + ">",
-		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-		"Auto-Submitted":        "auto-generated",
-		"Precedence":            "bulk",
-	}
+	msg.Headers = unsubscribeHeaders(unsubscribeURL)
 
 	sendCtx, cancel := context.WithTimeout(ctx, mailSendTimeout)
 	defer cancel()

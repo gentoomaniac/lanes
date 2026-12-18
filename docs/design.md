@@ -6635,7 +6635,7 @@ settings (migrations A and B, `pkg/api/daily_summary_settings.go`); 4 the unsubs
 (`unsubscribeScope`, `pkg/api/mail_unsubscribe.go`); 5 the schedule and the claim: `dailySummaryDueSQL` and
 `dailySummaryClaimSQL` in `pkg/api/daily_summary.go`, `claimDailySummary` and `releaseDailySummary`, tested
 through the real statement with a fake clock, minute by minute, against the table of section 12 (the claim
-takes the clock as `$1`; nothing calls it yet, the job comes with commit 7).
+takes the clock as `$1`; nothing calls it yet, the job comes with commit 7); 6 the content and the template: `buildDailySummary` and `dailySummaryMail` (`pkg/api/daily_summary_content.go`), `summaryLineOfNotification` (`pkg/api/notification_text.go`), `templates.DailySummary` (`pkg/mail/templates/summary.go`; the layout got a section subtitle and a settings link), `make mail-preview`; the query plan of "changed" was measured (5,000 assigned cards with 40 activity rows each and one card with 200,000: 0.3 s per summary, 0.03 s with an index on `activity (card_id, created_at)`), which is slow for no one, so no index was added.
 
 ### 1. Data model (two migrations; numbers are the next free ones when built, 00063 and 00064 are taken by the unmerged OIDC work)
 

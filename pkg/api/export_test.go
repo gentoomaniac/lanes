@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gentoomaniac/lanes/pkg/config"
+	"github.com/gentoomaniac/lanes/pkg/mail"
 )
 
 // ReserveTrelloDailyBytes reserves bytes from the day's download budget, like an import does.
@@ -117,6 +118,33 @@ func UnsubscribeToken(ctx context.Context, pool *pgxpool.Pool, scope, userID, ad
 	}
 	scopes := map[string]unsubscribeScope{"copies": copiesUnsubscribe, "summary": summaryUnsubscribe}
 	return newUnsubscribeToken(scopes[scope], key, userID, address)
+}
+
+// BuildSummaryMail is the summary mail of a user as the job builds it for a claim at now whose
+// previous summary was prevAt, or nil when there is nothing to send. The mail links to
+// https://lanes.example.com.
+func BuildSummaryMail(ctx context.Context, pool *pgxpool.Pool, userID string, now time.Time, prevAt *time.Time) (*mail.Message, error) {
+	return BuildSummaryMailWith(ctx, pool, userID, now, prevAt, SummaryBuildOptions{})
+}
+
+// SummaryBuildOptions change the limits of a build, and run something between the build and the
+// check right before sending.
+type SummaryBuildOptions struct {
+	Timeout, StatementTimeout time.Duration
+	AfterBuild                func()
+}
+
+// ErrSummaryTooSlow is what a build that exceeded its limits returns.
+var ErrSummaryTooSlow = errSummaryTooSlow
+
+// ErrSummaryChoicesChanged is what a build returns when the person changed what the summary holds
+// while it was built.
+var ErrSummaryChoicesChanged = errSummaryChoicesChanged
+
+func BuildSummaryMailWith(ctx context.Context, pool *pgxpool.Pool, userID string, now time.Time, prevAt *time.Time, options SummaryBuildOptions) (*mail.Message, error) {
+	s := &Server{db: pool, summaryBuild: summaryBuildSettings{timeout: options.Timeout, statementTimeout: options.StatementTimeout, afterBuild: options.AfterBuild}}
+	m := &mailer{publicURL: "https://lanes.example.com"}
+	return s.dailySummaryMail(ctx, m, []byte("a key for the tests, 32 bytes long"), &dailySummaryClaim{userID: userID, at: now, prevAt: prevAt})
 }
 
 // SummaryClaimer claims the users who are due for a summary, as the job does with every tick.

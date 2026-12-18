@@ -54,6 +54,10 @@ offered.
 the HTML mails, nothing else is needed: the preview writes the logo as `mail-logo.png` next to the
 pages (in a real mail it is an inline part). `--url` only sets the links; a `file:` URL would be
 dropped from them by `html/template`.
+It writes the summary email too (`daily-summary`, `weekly-summary` and `daily-summary-sparse`, with sample
+data: all sections, the weekly wording, and only two sections). The schedule of the summary email is tested
+through its real SQL statement with a fake clock (`pkg/api/daily_summary_schedule_test.go`), so those tests
+need the throwaway Postgres of `make check`, like the other API tests.
 To run the server by hand:
 
 ```

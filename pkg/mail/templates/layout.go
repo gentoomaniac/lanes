@@ -31,10 +31,14 @@ type Button struct {
 	URL   string
 }
 
-// Section is a titled list of lines, each one optionally a link; the title may be empty.
+// Section is a titled list of lines, each one optionally a link; the title may be empty. A
+// subtitle, optionally a link, sits between the title and the lines (a mail that groups its
+// lines under headings).
 type Section struct {
-	Title string
-	Items []Item
+	Title       string
+	Subtitle    string
+	SubtitleURL string
+	Items       []Item
 }
 
 // Item is one line of a Section. Without a URL it is plain text.
@@ -56,6 +60,8 @@ type Content struct {
 	Outro    []string
 	// Reason tells why the recipient got the mail; it goes in the footer.
 	Reason string
+	// SettingsURL, when set, adds a line to the footer that leads to the settings of the mail.
+	SettingsURL string
 	// UnsubscribeURL, when set, adds a line to the footer that leads to turning the mails off.
 	UnsubscribeURL string
 }
@@ -95,6 +101,12 @@ func renderText(site Site, content Content) string {
 		if section.Title != "" {
 			out.WriteString(section.Title + "\n" + strings.Repeat("-", utf8.RuneCountInString(section.Title)) + "\n")
 		}
+		if section.Subtitle != "" {
+			out.WriteString(section.Subtitle + "\n")
+			if section.SubtitleURL != "" {
+				out.WriteString(section.SubtitleURL + "\n")
+			}
+		}
 		for _, item := range section.Items {
 			out.WriteString("* " + strings.ReplaceAll(wrap(item.Text, textWidth-2), "\n", "\n  ") + "\n")
 			if item.URL != "" {
@@ -110,6 +122,9 @@ func renderText(site Site, content Content) string {
 		out.WriteString(wrap(paragraph, textWidth) + "\n\n")
 	}
 	out.WriteString("--\nLanes: " + site.URL + "\n" + wrap(content.Reason, textWidth) + "\n")
+	if content.SettingsURL != "" {
+		out.WriteString("Change these mails:\n" + content.SettingsURL + "\n")
+	}
 	if content.UnsubscribeURL != "" {
 		out.WriteString("Turn off these mails:\n" + content.UnsubscribeURL + "\n")
 	}

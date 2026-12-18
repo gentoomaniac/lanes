@@ -70,6 +70,8 @@ type Server struct {
 	startedAt time.Time
 	// trustedProxies are the proxies whose X-Forwarded-For is believed, see client_ip.go.
 	trustedProxies config.TrustedProxies
+	// summaryBuild bounds and instruments the build of a summary email, see daily_summary_content.go.
+	summaryBuild summaryBuildSettings
 	// mailLimit caps the emails one user can make the server send, see ratelimit.go.
 	mailLimit *rateLimiter
 	// signOutMails caps the "signed out everywhere" mails per user, see sign_out_everywhere.go.
