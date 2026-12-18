@@ -41,6 +41,12 @@ type bot struct {
 // botColumns is a var because the avatar URL is built by SQL; see avatarURLColumn.
 var botColumns = `id, name, avatar_color, ` + avatarURLColumn("") + `, deactivated, bot_admin_disabled, bot_owner_user_id, bot_owner_team_id, created_at`
 
+// managedBotIDsSQL selects the ids of the bots the user in $1 manages, by the rule of manageBot:
+// their own bots and those of the teams they own or administer.
+const managedBotIDsSQL = `SELECT id FROM users
+	WHERE is_bot AND NOT bot_deleted AND (bot_owner_user_id = $1 OR bot_owner_team_id IN (
+	  SELECT team_id FROM team_members WHERE user_id = $1 AND role IN ('` + teamRoleOwner + `', '` + teamRoleAdmin + `')))`
+
 func scanBot(row pgx.Row) (bot, error) {
 	var b bot
 	err := row.Scan(&b.ID, &b.Name, &b.AvatarColor, &b.AvatarURL, &b.Disabled, &b.DisabledByAdmin, &b.OwnerUserID, &b.OwnerTeamID, &b.CreatedAt)
