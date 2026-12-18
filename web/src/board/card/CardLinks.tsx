@@ -7,13 +7,7 @@ import { Popover } from "../../components/Popover";
 import type { CardDetail, CardLink, LinkType } from "../../types";
 import { useLoad } from "../../useLoad";
 import { useAttempt, useBoard } from "../BoardContext";
-
-/** One way to add a link: a type read from this card's end ("blocks" or "is blocked by"). */
-interface LinkChoice {
-  typeId: string;
-  direction: "outward" | "inward";
-  name: string;
-}
+import { addCardLink, type LinkChoice } from "./cardRequests";
 
 function choicesOf(types: LinkType[]): LinkChoice[] {
   return types.flatMap((type) => {
@@ -62,7 +56,8 @@ export function CardLinks({ card }: { card: CardDetail }) {
           <Popover button="Add link" buttonClassName="button card-links-add" title="Add link">
             {(close) => (
               <AddLink
-                card={card}
+                cardId={card.id}
+                boardId={card.board_id}
                 onAdded={() => {
                   close();
                   void afterChange();
@@ -112,9 +107,10 @@ export function CardLinks({ card }: { card: CardDetail }) {
   );
 }
 
-function AddLink({ card, onAdded }: { card: CardDetail; onAdded: () => void }) {
+/** The form to link a card to another one; also the "Link to card" panel of the card menu on the board. */
+export function AddLink({ cardId, boardId, onAdded }: { cardId: string; boardId: string; onAdded: () => void }) {
   const attempt = useAttempt();
-  const { data: linkTypes } = useLoad<LinkType[]>(`/link-types?board_id=${card.board_id}`, []);
+  const { data: linkTypes } = useLoad<LinkType[]>(`/link-types?board_id=${boardId}`, []);
   const choices = useMemo(() => choicesOf(linkTypes), [linkTypes]);
   const [choiceIndex, setChoiceIndex] = useState(0);
   const [query, setQuery] = useState("");
@@ -124,7 +120,7 @@ function AddLink({ card, onAdded }: { card: CardDetail; onAdded: () => void }) {
     attempt(async () => {
       const choice = choices[choiceIndex];
       if (!choice) return;
-      await api.post(`/cards/${card.id}/links`, { link_type_id: choice.typeId, direction: choice.direction, other_card_id: otherCardId });
+      await addCardLink(cardId, choice, otherCardId);
       onAdded();
     });
 

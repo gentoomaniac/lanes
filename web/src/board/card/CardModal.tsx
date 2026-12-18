@@ -10,8 +10,8 @@ import { InlineEdit } from "../../components/InlineEdit";
 import { Popover } from "../../components/Popover";
 import { BoardContext, useAttempt, useBoard } from "../BoardContext";
 import { colorValue } from "../colors";
-import { cardsOfList, sortedLists, toSummary, upsertCard } from "../model";
-import type { CardDetail, MoveResult } from "../../types";
+import { sortedLists, toSummary, upsertCard } from "../model";
+import type { CardDetail } from "../../types";
 import { CardAttachments, useAttachmentUploads } from "./CardAttachments";
 import { CardChecklists } from "./CardChecklists";
 import { CardActivity } from "./CardActivity";
@@ -22,6 +22,7 @@ import "./card.css";
 import { useConfirm } from "../../components/Confirm";
 import { LinkPreview, LinkPreviewPlaceholder, useShowsLinkPreviews } from "../LinkPreview";
 import { ReactionBar } from "../../reactions/ReactionBar";
+import { moveCardToListEnd } from "./cardRequests";
 import { CardQuickActions } from "./CardQuickActions";
 
 function Section({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
@@ -146,10 +147,9 @@ export function CardModal() {
 
   const moveToList = (listId: string) =>
     attempt(async () => {
-      const index = cardsOfList(view.cards, listId).filter((other) => other.id !== card.id).length;
-      const result = await api.post<MoveResult>(`/cards/${card.id}/move`, { list_id: listId, index });
-      setLoadedCard((current) => ({ ...current, list_id: result.list_id ?? listId, position: result.position }));
-      if (result.renumbered || result.automation_ran || card.link_count > 0) await reload();
+      const moved = await moveCardToListEnd(card, view, listId);
+      setLoadedCard((current) => ({ ...current, list_id: moved.listId, position: moved.position }));
+      if (moved.shouldReloadBoard) await reload();
     });
 
   const deleteCard = () =>
