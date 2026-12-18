@@ -118,7 +118,10 @@ checks the codes and builds the `otpauth://` address; its tests run the RFC 6238
 verification" in [design.md](design.md). The second login step is `pkg/api/two_factor_login.go`;
 until the enrolment routes exist, tests turn it on with `env.enableTwoFactor(t, userID)`, which
 returns the secret and the ten recovery codes, and compute codes with `totpAt(secret, time)` on a
-`testClock` (`withClock`), so that a test chooses the 30 second step of a code.
+`testClock` (`withClock`), so that a test chooses the 30 second step of a code. The e2e scripts
+log in to such an account with `Client.login(email, password, {secret})` and
+`submitLoginForm(page, {email, password, secret})` (`web/e2e/lib.mjs`), which compute the code with
+`web/e2e/totp.mjs` (same algorithm in `node:crypto`; importing it checks the RFC 6238 vectors).
 
 ## Go tests
 

@@ -2,6 +2,7 @@
 // browser, the page helpers, the API clients and the problem report.
 import { mkdirSync } from "node:fs";
 import puppeteer from "puppeteer-core";
+import { totpCode } from "./totp.mjs";
 
 export const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
 const chromePath = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
@@ -159,30 +160,59 @@ export async function registerThroughForm(page, { name, email, password }) {
   await page.waitForSelector(".topbar .avatar");
 }
 
-/** Fills in and sends the login form; what follows depends on where the login leads. */
-export async function submitLoginForm(page, { email, password }) {
+/**
+ * Fills in and sends the login form; what follows depends on where the login leads. For an account
+ * with two-step verification pass its `secret` (bytes): the page that asks for the code is filled in
+ * too.
+ */
+export async function submitLoginForm(page, { email, password, secret }) {
   await page.waitForSelector('input[type="email"]');
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', password);
+  await page.click("button.primary");
+  if (!secret) return;
+  await page.waitForSelector('input[autocomplete="one-time-code"]');
+  await page.type('input[autocomplete="one-time-code"]', totpCode(secret));
   await page.click("button.primary");
 }
 
 /** A client of the API with its own login, for seeding through the real endpoints (no browser). */
 export class Client {
   cookie = "";
+  // The cookie of a second login step that is pending (see login).
+  challengeCookie = "";
 
   async request(method, path, body) {
     const isForm = body instanceof FormData;
+    const cookies = [this.cookie, this.challengeCookie].filter(Boolean).join("; ");
     const response = await fetch(`${baseUrl}/api${path}`, {
       method,
-      headers: { "X-Requested-With": "lanes", ...(isForm ? {} : { "Content-Type": "application/json" }), Cookie: this.cookie },
+      headers: { "X-Requested-With": "lanes", ...(isForm ? {} : { "Content-Type": "application/json" }), Cookie: cookies },
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
     const text = await response.text();
     if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text}`);
-    const sessionCookie = response.headers.getSetCookie().find((header) => header.startsWith("lanes_session="));
+    const setCookies = response.headers.getSetCookie();
+    const sessionCookie = setCookies.find((header) => header.startsWith("lanes_session="));
     if (sessionCookie) this.cookie = sessionCookie.split(";")[0];
+    const challengeCookie = setCookies.find((header) => header.startsWith("lanes_2fa="));
+    if (challengeCookie) {
+      // The server ends the challenge by sending the cookie again with no value.
+      const pair = challengeCookie.split(";")[0];
+      this.challengeCookie = pair === "lanes_2fa=" ? "" : pair;
+    }
     return text ? JSON.parse(text) : null;
+  }
+
+  /**
+   * Logs in with the password. An account with two-step verification answers 202; with its `secret`
+   * (bytes) the code is computed and sent, which makes the session.
+   */
+  async login(email, password, { secret } = {}) {
+    const answer = await this.request("POST", "/auth/login", { email, password });
+    if (!answer?.two_factor_required) return answer;
+    if (!secret) throw new Error(`login of ${email}: the account asks for a second step and no secret was given`);
+    return this.request("POST", "/auth/two-factor", { code: totpCode(secret) });
   }
 
   upload(method, path, bytes, filename, type) {
