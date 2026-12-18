@@ -77,7 +77,8 @@ users(id, email unique, name, password_hash, avatar_color, avatar_key NULL, avat
       theme, color_theme, show_link_previews, use_board_themes, show_board_backgrounds, cards_table, is_admin, created_at, must_change_password, deactivated, last_login_at,
       last_active_at, is_bot, bot_owner_user_id NULL, bot_owner_team_id NULL,
       bot_admin_disabled, admin_from_groups, admin_grant_generation)   -- bots: see "Bot accounts"; the flag: see "Single logout and group claims"
-sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_until NULL)
+sessions(token_hash pk, id uuid unique, user_id, created_at, expires_at, sudo_until NULL,
+         device, created_ip, auth_method, last_used_at NULL, last_ip)   -- where it was started and last used: see "Sessions: manage your devices"
 api_tokens(id, user_id, name, token_hash unique, prefix, scope: read|write, created_at, expires_at NULL,
            last_used_at NULL, revoked_at NULL)
 teams(id, name, description, created_at)
@@ -1746,7 +1747,9 @@ Decisions:
   can be copied only when it is created. The register page asks `GET /api/invites/{token}`
   (public) to show the team; unknown, expired, used and revoked links all answer `valid: false`.
 - A use is taken inside the sign-up transaction, so a sign-up that fails (duplicate email) keeps
-  the link usable, and two sign-ups cannot take the last use together.
+  the link usable, and two sign-ups cannot take the last use together. The account's first
+  session is made in that transaction too (the cookie is set after the commit), so an account
+  never exists without it.
 - Invites may be created in every mode (they are harmless outside `invite` mode); the team's
   Settings page only offers them in `invite` mode.
 - Races between admin changes and sessions are closed with row locks: login holds the user row
@@ -2998,6 +3001,14 @@ that decide the designs:
   `auditRefusal`. Its address column is the client address (`clientIP`).
 
 ### Sessions: manage your devices (planned, LT-129)
+
+**Build status.** Commit 1 is built: the migration (`00069_session_origin.sql`; the numbers 67 and
+68 belong to the summary email branch, and goose runs without allow-missing), `sessionOrigin`
+for the three callers of `createSession` (guarded by `TestOnlyTheKnownCallersCreateSessions`),
+`deviceLabel`, and the sign-up that creates its first session inside the registration
+transaction. As built: `createSession` returns a `newSession{token, expires}`; a migration also
+indexes `push_subscriptions.session_id`, which the cascade needs; an agent with no browser and no
+system is "Unknown browser" (a known system alone stays "Browser on Linux").
 
 **What the user gets.** On Settings, Security, a "Sessions" block lists the account's live
 sessions, most recently used first: the device ("Firefox on Linux"), the address, when it signed

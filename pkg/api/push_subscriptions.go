@@ -131,7 +131,7 @@ func (s *Server) putPushSubscription(w http.ResponseWriter, r *http.Request, me 
 		var err error
 		id, err = savePushSubscription(r.Context(), tx, me.ID, secret, pushDevice{
 			endpoint: body.Endpoint, oldEndpoint: body.OldEndpoint, p256dh: p256dh, auth: auth,
-			label: pushLabel(r.UserAgent()), canMove: body.Move,
+			label: deviceLabel(r.UserAgent()), canMove: body.Move,
 		})
 		return err
 	})
@@ -350,8 +350,9 @@ func dropPushSubscriptions(ctx context.Context, tx pgx.Tx, userID string) error 
 	return err
 }
 
-// pushLabel names a device for the list from the User-Agent: browser and system, no versions.
-func pushLabel(userAgent string) string {
+// deviceLabel names a device for the lists of push subscriptions and sessions from the
+// User-Agent: browser and system, no versions. The raw header is a fingerprint and is never kept.
+func deviceLabel(userAgent string) string {
 	browser := "Browser"
 	for _, candidate := range []struct{ marker, name string }{
 		{"Edg/", "Edge"},
@@ -380,6 +381,9 @@ func pushLabel(userAgent string) string {
 		if strings.Contains(userAgent, candidate.marker) {
 			return browser + " on " + candidate.name
 		}
+	}
+	if browser == "Browser" {
+		return "Unknown browser"
 	}
 	return browser
 }

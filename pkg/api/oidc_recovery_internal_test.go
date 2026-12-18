@@ -91,12 +91,12 @@ func TestLogoutWaitsForALinkThatCheckedTheSession(t *testing.T) {
 	s := &Server{db: pool}
 	ctx := t.Context()
 	userID := insertReturningID(t, pool, `INSERT INTO users (email, name, password_hash) VALUES ('a@example.com', 'a', 'x') RETURNING id`)
-	token, _, err := createSession(ctx, pool, userID)
+	created, err := createSession(ctx, pool, userID, sessionOrigin{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest(http.MethodGet, "/api/auth/oidc/callback", nil)
-	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: created.token})
 
 	// The callback holds the user as its plan says, checks the session and inserts the identity.
 	link, err := pool.Begin(ctx)
@@ -118,7 +118,7 @@ func TestLogoutWaitsForALinkThatCheckedTheSession(t *testing.T) {
 
 	logoutErr := make(chan error, 1)
 	go func() {
-		_, err := s.endSession(ctx, token)
+		_, err := s.endSession(ctx, created.token)
 		logoutErr <- err
 	}()
 	waitUntilBlocked(t, pool)
