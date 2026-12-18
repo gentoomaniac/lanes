@@ -9,7 +9,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const defaultNotifications = 20
+const (
+	defaultNotifications = 20
+	maxNotificationsPage = 50 // the API's own page cap
+)
 
 func registerChecklistTools(server *mcp.Server, clients ClientSource) {
 	addTool(server, clients, "add_checklist",

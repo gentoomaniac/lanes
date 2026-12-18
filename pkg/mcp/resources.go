@@ -26,6 +26,7 @@ const (
 
 	boardsURI        = "lanes://boards"
 	inboxURI         = "lanes://inbox"
+	notificationsURI = "lanes://notifications"
 	boardURIPrefix   = "lanes://board/"
 	cardURIPrefix    = "lanes://card/"
 	boardURITemplate = boardURIPrefix + "{board}"
@@ -48,6 +49,11 @@ type inboxResource struct {
 	truncation
 }
 
+type notificationsResource struct {
+	listNotificationsOut
+	truncation
+}
+
 type boardResource struct {
 	getBoardOut
 	truncation
@@ -67,6 +73,10 @@ func registerResources(server *mcp.Server, clients ClientSource) {
 		URI: inboxURI, Name: "inbox", MIMEType: resourceMIMEType,
 		Description: "Your personal inbox, a private list of cards that only you see, newest first. The same as list_inbox. A bot has no inbox.",
 	}, resourceHandler(clients, readInbox))
+	server.AddResource(&mcp.Resource{
+		URI: notificationsURI, Name: "notifications", MIMEType: resourceMIMEType,
+		Description: "Your unread notifications, newest first: mentions, cards you were added to, due dates, changes to what you watch. The same as list_notifications.",
+	}, resourceHandler(clients, readNotifications))
 	server.AddResourceTemplate(&mcp.ResourceTemplate{
 		URITemplate: boardURITemplate, Name: "board", MIMEType: resourceMIMEType,
 		Description: "One board: its lists with their cards, labels and members. The same as get_board. {board} is the board's id or slug (LT), not its title.",
@@ -174,6 +184,28 @@ func (i *inboxResource) dropCards(int) bool {
 	}
 	i.Cards = i.Cards[:len(i.Cards)/2]
 	i.Truncated, i.Note = true, "cards were left out to fit the size limit; list_inbox reads the inbox in pages"
+	return true
+}
+
+func readNotifications(ctx context.Context, c *Client, _ string) ([]byte, error) {
+	out, err := listNotifications(ctx, c, listNotificationsIn{Limit: maxNotificationsPage})
+	if err != nil {
+		return nil, err
+	}
+	resource := &notificationsResource{listNotificationsOut: out}
+	if out.NextBefore != "" {
+		resource.Truncated, resource.Note = true, fmt.Sprintf("only the newest %d unread notifications are listed; list_notifications with before reads the rest", maxNotificationsPage)
+	}
+	return marshalWithinCap(ctx, resource, "list_notifications", resource.dropNotifications)
+}
+
+// dropNotifications halves the notifications, from the end, and says whether there was one to drop.
+func (n *notificationsResource) dropNotifications(int) bool {
+	if len(n.Notifications) == 0 {
+		return false
+	}
+	n.Notifications = n.Notifications[:len(n.Notifications)/2]
+	n.Truncated, n.Note = true, "notifications were left out to fit the size limit; list_notifications reads them in pages"
 	return true
 }
 

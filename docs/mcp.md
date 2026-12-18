@@ -113,11 +113,12 @@ found", the same answer as for one that does not exist.
 | `lanes://board/{board}` | `get_board`; `{board}` is the board's id or slug (`LT`), never its title |
 | `lanes://card/{card}` | `get_card`; `{card}` is the card's id or reference (`LT-42`) |
 | `lanes://inbox` | `list_inbox`: your personal inbox, the newest 100 cards (a bot has no inbox and gets the API's refusal) |
+| `lanes://notifications` | `list_notifications`: your newest 50 unread notifications |
 
 A resource is cut at 256 KiB, because a client cannot page it: a card loses its oldest comments
 first, then the end of its description; a board loses cards from the end of each list
 (`card_count` still counts them). A cut resource has `"truncated": true` and a `note` naming the
-tool that gives the rest. `lanes://boards` holds at most 200 boards and `lanes://inbox` 100 cards, with `truncated` when there are more. Resources are not listed
+tool that gives the rest. `lanes://boards` holds at most 200 boards, `lanes://inbox` 100 cards and `lanes://notifications` 50 notifications, with `truncated` when there are more. Resources are not listed
 per board or card and cannot be subscribed to: read them again to see changes.
 
 ## Default behaviour on boards

@@ -153,7 +153,7 @@ func TestTheResourceListsAreTheSameForEveryone(t *testing.T) {
 		}
 		seen = append(seen, uris)
 	}
-	want := []string{"lanes://boards", "lanes://inbox", "lanes://board/{board}", "lanes://card/{card}"}
+	want := []string{"lanes://boards", "lanes://inbox", "lanes://notifications", "lanes://board/{board}", "lanes://card/{card}"}
 	for i, uris := range seen {
 		if !reflect.DeepEqual(uris, want) {
 			t.Errorf("caller %d is told %v, want %v", i, uris, want)
