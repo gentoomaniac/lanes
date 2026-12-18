@@ -13,10 +13,6 @@ move to [docs/tasks-done.md](docs/tasks-done.md).
    except syncs to other services): RP-initiated logout, the group sync for teams, admin from groups
    and the suggestions are built (plan commits 1 to 3 and 5 to 8). Only the back-channel commit is
    left; it waits for the provider's logout-token shape (LT-121, question 8).
-3. **MCP live updates** (LT-133; user 2026-12-18: "a second option for an agent"): plan "MCP live
-   updates (planned, LT-133)" in docs/design.md approved (Opus one round, Sol three). Build its six
-   commits in order, with Sonnet and Sol reviews; stdio first. Commits 1-4 (stdio, `lanes mcp`) are
-   built; 5 (`/mcp/live` with nginx) and 6 are left. Release v0.11.0 once it is on main (user, LT-131).
 
 Dropped: **Linked Trello boards** (user, 2026-12-17: "won't do").
 
