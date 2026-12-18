@@ -40,6 +40,15 @@
 
 <p align="center"><sub>Screenshots follow your GitHub theme; <code>make e2e</code> takes them.</sub></p>
 
+## Who it's for
+
+Lanes is for homelabs and small and medium-sized companies: one instance for a household, a club
+or a company of up to about a thousand users (a few hundred active at once), run by one person.
+
+It is not built for hosting providers or multi-tenant SaaS at scale: Lanes is one server process
+next to one PostgreSQL database, with no sharding or horizontal scaling, and simple operation wins
+over throughput beyond that size (see the [scale target](docs/design.md#scale-target)).
+
 ## What you get
 
 **Boards and cards**
