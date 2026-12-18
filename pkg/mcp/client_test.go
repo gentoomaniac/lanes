@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -34,6 +36,20 @@ func TestAReadOnlyClientSendsNothingButGET(t *testing.T) {
 	}
 	if len(methods) != 1 || methods[0] != http.MethodGet {
 		t.Errorf("the API saw %v, want a single GET", methods)
+	}
+}
+
+// A handler that gives up when its context ends answers nothing; over the network the caller
+// would see the timeout, and in process it must too, not the empty 200 the handler left.
+func TestAnInProcessCallWhoseContextEndsIsAnError(t *testing.T) {
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	err := NewInProcessClient(api, "lanes_x").get(ctx, "/api/me", nil, nil)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("got %v, want the deadline", err)
 	}
 }
 
