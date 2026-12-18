@@ -2,6 +2,8 @@ import { api } from "../api";
 import { BrowserNotificationSettings } from "../browserNotifications/BrowserNotificationSettings";
 import { SETTINGS_CHANNEL } from "../browserNotifications/support";
 import { PushNotificationSettings } from "../push/PushNotificationSettings";
+import { DailySummarySettings } from "./DailySummarySettings";
+import { MailConfirmation } from "./MailConfirmation";
 import { MailCopiesSettings } from "./MailCopiesSettings";
 import { FormError } from "../components/FormError";
 import { useAction } from "../useAction";
@@ -44,7 +46,9 @@ export function NotificationSettingsSection() {
         ))}
         <BrowserNotificationSettings settings={settings} change={change} />
         <PushNotificationSettings settings={settings} change={change} />
+        <MailConfirmation onSaved={saved} />
         <MailCopiesSettings settings={settings} onSaved={saved} />
+        <DailySummarySettings settings={settings} onSaved={saved} />
         <FormError message={error} />
       </div>
     </fieldset>
