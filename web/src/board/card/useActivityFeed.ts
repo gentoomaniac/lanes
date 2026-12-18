@@ -2,6 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../../api";
 import { newestRequestGuard } from "../../newestRequest";
 import { olderFeed, refreshedFeed, type Feed, type FeedItem, type FeedPage } from "./activityFeed";
+import { ApiError } from "../../httpResult";
+
+/** What went wrong; `status` is the HTTP status when the server answered. */
+interface FeedError {
+  message: string;
+  status?: number;
+}
+
+const feedError = (problem: unknown): FeedError => ({ message: errorMessage(problem), status: problem instanceof ApiError ? problem.status : undefined });
 
 const NO_ITEMS: Feed<never> = { items: [], hasOlder: false };
 
@@ -17,7 +26,7 @@ export function useActivityFeed<T extends FeedItem>(path: string, isPaused = fal
   const [feed, setFeed] = useState<Feed<T>>(NO_ITEMS);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
-  const [error, setError] = useState<{ message: string } | null>(null);
+  const [error, setError] = useState<FeedError | null>(null);
   const beginRequest = useMemo(newestRequestGuard, []);
   // What the server's last answer said about recorded changes: a role change flips it. Null for
   // feeds without that field and before the first answer.
@@ -40,7 +49,7 @@ export function useActivityFeed<T extends FeedItem>(path: string, isPaused = fal
       setError(null);
       setFeed((current) => refreshedFeed(current, page, wasIncluded));
     } catch (problem) {
-      if (isNewest()) setError({ message: errorMessage(problem) });
+      if (isNewest()) setError(feedError(problem));
     } finally {
       if (isNewest()) setIsLoading(false);
     }
@@ -65,7 +74,7 @@ export function useActivityFeed<T extends FeedItem>(path: string, isPaused = fal
       if (currentPath.current !== path || (page.changes_included ?? null) !== changesIncluded.current) return;
       setFeed((current) => olderFeed(current, page));
     } catch (problem) {
-      if (currentPath.current === path) setError({ message: errorMessage(problem) });
+      if (currentPath.current === path) setError(feedError(problem));
     } finally {
       setIsLoadingOlder(false);
     }

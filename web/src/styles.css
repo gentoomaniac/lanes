@@ -1098,3 +1098,25 @@ label input {
 .markdown img {
   cursor: zoom-in;
 }
+
+/* The Personal | Bots switch and the bot filter of the Activity page. */
+.activity-view-switch {
+  display: flex;
+  gap: 8px;
+}
+
+.activity-bot-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.activity-bot-filter label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}

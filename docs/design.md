@@ -11843,7 +11843,10 @@ Built; sections of features that do not exist are not offered.
   recovery codes"; see "Two-step verification"); online only, see "Sessions: manage your devices" and
   "Personal data export"),
   `/settings/storage` (the quota and the user's files, see "Storage page and my files"), `/settings/activity` (the changes I made, `GET /api/me/activity`,
-  newest first, "Show older" with the shared time+id cursor; an item links to its card and board),
+  newest first, "Show older" with the shared time+id cursor; an item links to its card and board. A Personal | Bots switch at the top
+  (`?view=bots`) shows the changes of the bots I manage instead, each line naming the bot; a checkbox per bot from `GET /api/me/bots`
+  filters them, all chosen by default, kept as `bot` search parameters (a single empty `bot=` is none, which shows a hint and asks
+  nothing); without bots the view links to the application settings),
   `/settings/notifications` (the list of everything that concerns me, see "Personal notifications"),
   `/settings/preferences`, labelled "Settings" (appearance, colour theme, offline reading,
   link previews, notifications with the desktop notifications and auto-watch) and `/settings/applications` (API
