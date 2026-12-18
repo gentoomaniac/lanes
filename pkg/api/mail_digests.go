@@ -192,13 +192,13 @@ func (d *mailDigester) digest(ctx context.Context, m *mailer, linkKey []byte, us
 	if err != nil {
 		return err
 	}
-	token, err := newUnsubscribeToken(linkKey, userID, email)
+	token, err := newUnsubscribeToken(copiesUnsubscribe, linkKey, userID, email)
 	if err != nil {
 		return err
 	}
-	unsubscribeURL := m.link(unsubscribePath + "?token=" + url.QueryEscape(token))
+	unsubscribeURL := m.link(copiesUnsubscribe.apiPath + "?token=" + url.QueryEscape(token))
 	msg, err := templates.NotificationDigest(m.site(), name, entries, len(readable.ids)-len(entries),
-		m.link("/"), m.link(unsubscribePagePath+"?token="+url.QueryEscape(token)))
+		m.link("/"), m.link(copiesUnsubscribe.pageURL(token)))
 	if err != nil {
 		return err
 	}

@@ -134,6 +134,12 @@ export const adminEmail = defineStep("admin-email", "admin email settings and th
   await forgotPage.click("button.primary");
   await forgotPage.waitForSelector(".form-error");
   await forgotPage.screenshot({ path: `${shotsDir}/05p-unsubscribe-invalid.png` });
+  // The same for the link of the summary email.
+  await forgotPage.goto(`${baseUrl}/unsubscribe?token=not-a-real-token&scope=summary`);
+  await forgotPage.waitForSelector("button.primary");
+  if (!(await forgotPage.$eval("h1", (el) => el.textContent.includes("summary")))) problems.push("unsubscribe page: the summary link does not say it is for the summary");
+  await forgotPage.click("button.primary");
+  await forgotPage.waitForSelector(".form-error");
   await forgotPage.close();
 });
 
