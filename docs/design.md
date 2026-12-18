@@ -1480,6 +1480,15 @@ contract. Plan, in three steps:
      `is_done`, so the tool creates the list and then PATCHes it; a failed PATCH is an error that
      names the list it made) and `rename_list` takes `done` next to an optional `title`, instead
      of a tool of its own for one flag.
+   - **Default behaviour in the instructions** (user, 2026-12-18, LT-134): the server's
+     `instructions` end with how to work on a board by default (lists ToDo, Questions, Doing, Done,
+     Won't do, created only on an empty board; cards the agent picks go to Doing, questions to
+     Questions; follow `GET /api/me/events?board=<id>` when a connection can be held, else poll).
+     The order is the person's words, the board's setup, the defaults, so a board that is set up
+     differently is not bent to them. The text is the user's wording; a test checks that every tool
+     it names exists, so it cannot drift from the tools. The stream route takes API tokens like
+     the rest of the API and wants the board by id (`parseID`), not by slug. An MCP-native way to
+     follow events is LT-133. User docs: "Default behaviour on boards" in [mcp.md](mcp.md).
    - Limits of the API show through: moving a card to another board is not possible, the board
      view carries `has_description` instead of a description excerpt, and boards have no
      description to set. MCP resources and prompts are built (below). Scopes stay read
