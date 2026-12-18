@@ -4504,6 +4504,21 @@ every count.
   comments, attachments, checklist done/total (green when complete), linked cards, due date (red
   overdue, yellow soon, green complete), and the card's members as a small `AvatarStack` on the
   right. Covers and link previews sit above the labels. The row wraps on narrow columns.
+- **Card menu** (`CardContextMenu`). A right click on a card front, or the menu key or Shift+F10
+  on a focused card, opens a menu at the pointer (at the card's corner for the keyboard), kept
+  inside the viewport (`placeBeside`): Assign members, Add labels, Link to card, a separator,
+  Move to list, Archive. The first four open a submenu beside the item. Members and labels are
+  checkable items that stay open while toggling, Link to card is the card dialog's `AddLink` form
+  (type and direction, then the card picker), Move to list offers the board's other lists and puts
+  the card at the end of the list, like the dialog's Move, and Archive has no confirmation, like the
+  dialog's. The requests are the dialog's (`card/cardRequests.ts`); the menu then updates the
+  board view itself, and our own changes cause no live event for this tab, so nothing is
+  counted twice. Arrow keys move between items, Enter or Right opens a submenu, Left or Escape
+  goes back (a second Escape closes the menu), and Escape, a click outside, scrolling or a
+  resize close it, with focus back on the card. The menu only opens where the user may edit the
+  board and for cards that are not archived; otherwise the browser's own menu stays. It is
+  for the board's lanes only (not the table, calendar, inbox or cards page). Touch has no
+  long press for it: a long press starts the drag.
 - Avatars have fixed sizes in CSS, so loading pictures does not shift the layout. Keyboard focus
   shows on cards (`:focus-visible` border) and buttons.
 
