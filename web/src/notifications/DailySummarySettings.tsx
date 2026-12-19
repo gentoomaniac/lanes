@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { api } from "../api";
+import { boardsOfGroups } from "../boardGroups";
 import { FormError } from "../components/FormError";
 import { useSession } from "../session";
-import type { Board } from "../types";
+import type { Board, BoardGroups } from "../types";
 import { useAction } from "../useAction";
 import { useLoad } from "../useLoad";
 import {
@@ -53,7 +54,7 @@ export function DailySummarySettings({ settings, onSaved }: Props) {
 
   // The boards are loaded only for the picker, which shows only while "only these boards" is on.
   const isPicking = settings !== null && !settings.daily_summary_all_boards;
-  const { data: openBoards } = useLoad<Board[]>(isPicking ? "/boards" : null);
+  const { data: boardGroups } = useLoad<BoardGroups>(isPicking ? "/boards" : null);
   const { data: archivedBoards } = useLoad<Board[]>(isPicking ? "/boards/archived" : null);
 
   if (!settings || !user) return null;
@@ -76,7 +77,8 @@ export function DailySummarySettings({ settings, onSaved }: Props) {
 
   const frequency = settings.daily_summary_frequency;
   const offer = zoneOffer(settings, browserZone);
-  const boards = filterBoards(pickerBoards(openBoards ?? [], archivedBoards ?? [], settings.daily_summary_boards), query);
+  const openBoards = boardGroups ? boardsOfGroups(boardGroups) : [];
+  const boards = filterBoards(pickerBoards(openBoards, archivedBoards ?? [], settings.daily_summary_boards), query);
   const emptyNote = emptySelectionNote(settings);
   const sectionLabel: Record<SectionKey, string> = {
     daily_summary_overdue: "Overdue",
