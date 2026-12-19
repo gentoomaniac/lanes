@@ -40,6 +40,7 @@ func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 		"list_inbox":         nil,
 		"list_link_types":    nil,
 		"list_notifications": nil,
+		"list_automations":   {"board": fixture.board, "list": "Todo"},
 	}
 	writes := map[string]obj{
 		"create_board":       {"title": "Another"},
@@ -60,6 +61,10 @@ func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 		"post_chat_message":  {"board": fixture.board, "body": "hello"},
 		"add_to_inbox":       {"title": "x"},
 		"move_from_inbox":    {"card_id": fixture.inboxCard, "board": fixture.board, "list": "Todo"},
+		"add_automation":     {"board": fixture.board, "list": "Todo", "actions": []obj{{"kind": "archive"}}},
+		"update_automation":  {"rule_id": "00000000-0000-0000-0000-000000000001", "actions": []obj{{"kind": "archive"}}},
+		"order_automations":  {"board": fixture.board, "list": "Todo", "rule_ids": []string{}},
+		"delete_automation":  {"rule_id": "00000000-0000-0000-0000-000000000001"},
 	}
 
 	listed, err := tools.session.ListTools(t.Context(), nil)
