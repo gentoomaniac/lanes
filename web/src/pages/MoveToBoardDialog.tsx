@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { api } from "../api";
 import { sortedLists } from "../board/model";
+import { boardsOfGroups } from "../boardGroups";
 import { Dialog, DialogHeader } from "../components/Dialog";
 import { FormError } from "../components/FormError";
 import { newestRequestGuard } from "../newestRequest";
@@ -13,13 +14,6 @@ interface MoveToBoardDialogProps {
   onClose: () => void;
   /** Called with the card as it is on the board, after it moved. */
   onMoved: (card: CardDetail) => void;
-}
-
-/** The boards of every group the user belongs to, once each; closed boards and templates cannot take a card. */
-function boardsOf(groups: BoardGroups): Board[] {
-  const all = [...groups.personal, ...groups.teams.flatMap((group) => group.boards), ...groups.shared];
-  const seen = new Set<string>();
-  return all.filter((board) => !board.archived && !board.is_template && !seen.has(board.id) && seen.add(board.id));
 }
 
 /**
@@ -35,7 +29,7 @@ export function MoveToBoardDialog({ card, onClose, onMoved }: MoveToBoardDialogP
   const [placement, setPlacement] = useState<"top" | "bottom">("bottom");
 
   const beginPick = useMemo(newestRequestGuard, []);
-  const boards = useMemo(() => (groups ? boardsOf(groups) : []), [groups]);
+  const boards = useMemo(() => (groups ? boardsOfGroups(groups).filter((board) => !board.archived && !board.is_template) : []), [groups]);
   const shown = boards.filter((board) => board.title.toLowerCase().includes(query.trim().toLowerCase()));
   const openLists = target ? sortedLists(target.lists).filter((list) => !list.archived) : [];
   const canMoveThere = target !== null && (target.my_role === "editor" || target.my_role === "owner");
