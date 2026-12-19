@@ -1491,6 +1491,17 @@ contract. Plan, in three steps:
      `is_done`, so the tool creates the list and then PATCHes it; a failed PATCH is an error that
      names the list it made) and `rename_list` takes `done` next to an optional `title`, instead
      of a tool of its own for one flag.
+   - **Automation over MCP** (user, 2026-12-20, LT-135: "agents can't set up automation or the
+     marks, we need to add that then as MCP features"; this replaces the earlier decision that MCP gets
+     no such tools because a rule outlives a token): `list_automations`, `add_automation`,
+     `update_automation`, `order_automations`, `delete_automation` (`pkg/mcp/list_automation.go`) are
+     thin wrappers of the routes of "List automation". **They add no rights**: the API decides, so
+     only editors save, a bot token gets `403` on add, update and order (it may delete), a read
+     token cannot write, and the API's text is the tool error. The
+     `list_id`, `label_id` and `user_id` of an action take names like the other tools do (list title,
+     label name, member name, email or "me", with the `board`; `resolveActionTargets`); the answer
+     carries ids. The instructions tell agents to set rules only when the person asks, since a rule
+     keeps running after the session.
    - **Default behaviour in the instructions** (user, 2026-12-18, LT-134): the server's
      `instructions` end with how to work on a board by default (lists ToDo, Questions, Doing, Done,
      Won't do, created only on an empty board; cards the agent picks go to Doing, questions to
@@ -8545,8 +8556,8 @@ list_automation_actions(id uuid pk, list_id -> list_automations ON DELETE CASCAD
   Carol is told (see 6) like for a manual add. **Bot accounts cannot save rules**
   (`POST`, `PUT` and the order route answer `403` for a bot, like the routes closed to bots by `peopleOnly`), so a rule always runs as
   a person: a bot's rule would keep running after its token was revoked, with nobody watching. A person's
-  rule is stopped by deactivating the person or taking away the editing right. MCP gets no tool to save
-  rules either, since a rule is standing behaviour that outlives the token that made it (see 7).
+  rule is stopped by deactivating the person or taking away the editing right. MCP has no rights of its own:
+  its rule tools call these routes with the caller's token (see 7), so a bot token is refused there too.
 
 **4. Where it runs, and the locks.**
 
@@ -8698,8 +8709,8 @@ stay in step. `PUT` and `DELETE` need a `write` token (mutations, `admitToken`).
 
 - **MCP** (`pkg/mcp`): `update_card` takes `marker` and the card outputs show it (`get_card`, `get_board`,
   `search_cards`), so an agent can mark cards without any automation. **No tool to save or delete rules**
-  in 0.7.0: a rule is standing behaviour that outlives the token that made it (decision 3), which is not
-  what a "keep my boards up to date" agent should create unseen. `get_board` shows `has_automation` on lists so
+  in 0.7.0 (a rule is standing behaviour that outlives the token that made it, decision 3); the rule tools
+  came on 2026-12-20, see "MCP" in "API tokens, bot accounts and MCP". `get_board` shows `has_automation` on lists so
   an agent knows that a move triggers something, and `move_card` (`pkg/mcp/cards.go`) reports the card's
   final list from the answer and says when a rule ran (`automation_ran`), so the agent does not believe
   the card is where it put it. The REST API and OpenAPI cover everything. Documented in
@@ -9434,9 +9445,9 @@ rests on a stale number. A hint says that cards restored before the feature was 
 
 **7. MCP** (built; `pkg/mcp`). `get_board` shows `cleanup_after_days` on a list that has a clean-up, next to
 `has_automation` and omitted when there is none, so an agent knows that cards left in that list are
-archived (`boardListOut` and `apiList` in `pkg/mcp/boards.go` and `apitypes.go`). **No tool saves or
-deletes a clean-up**, for the reason arrival rules have none ("How it works", 7): standing behaviour that
-outlives the token. Documented in `docs/mcp.md`.
+archived (`boardListOut` and `apiList` in `pkg/mcp/boards.go` and `apitypes.go`). There was **no tool
+to save or delete a clean-up** at first, for the reason arrival rules had none ("How it works", 7);
+the clean-up tools come in a later change of 2026-12-20, see "API tokens, bot accounts and MCP". Documented in `docs/mcp.md`.
 
 **8. Settings.** The sweep's interval (one hour) and the cap per board per run (50) are **constants, not
 server settings**: nobody needs to tune them on a homelab, a setting is a test surface and a docs paragraph
@@ -10057,7 +10068,7 @@ and may still be changed on the board.
    built):* a template board's rules are copied, run as the person who makes the board, with the targets
    mapped to the new board's lists and labels; actions that name other people are dropped; see "Follow-ups", C.
    On a team's board the copied rules are the team's, "Team-owned automation", 5.
-7. **No MCP tools to save rules** in 0.7.0. Default: none, only the marker and a read flag.
+7. **No MCP tools to save rules** in 0.7.0. Default: none, only the marker and a read flag. *Changed 2026-12-20 (user, LT-135): the tools exist, see "API tokens, bot accounts and MCP".*
 8. **One rule per list** (one trigger). Default: yes; it is also what "leave out everything else" asks for.
    *Changed 2026-12-17 (user: "make it server settings and set this as a default"; built):* rules per list (default 1) and actions per rule (default 10) are admin server settings,
    so a list may hold several rules, run in order; copy actions stay fixed at 3 per list; see "Follow-ups", B.

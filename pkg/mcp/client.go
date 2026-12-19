@@ -212,6 +212,11 @@ func (c *Client) put(ctx context.Context, path string) error {
 	return c.call(ctx, http.MethodPut, path, nil, nil, nil)
 }
 
+// putJSON is a PUT that replaces something with a body, unlike put, which only sets a mark.
+func (c *Client) putJSON(ctx context.Context, path string, body, out any) error {
+	return c.call(ctx, http.MethodPut, path, nil, body, out)
+}
+
 func (c *Client) delete(ctx context.Context, path string) error {
 	return c.call(ctx, http.MethodDelete, path, nil, nil, nil)
 }
