@@ -16,6 +16,9 @@ func registerListTools(server *mcp.Server, clients ClientSource) {
 	addTool(server, clients, "archive_list",
 		"Archive a list with its cards. Give the list by id, or by title together with its board.",
 		false, archiveList)
+	addTool(server, clients, "watch_list",
+		"Watch a list to get notifications about its cards, or stop watching it. Members of the board only. Give the list by id, or by title together with its board.",
+		false, watchList)
 }
 
 type createListIn struct {
@@ -87,4 +90,29 @@ func patchList(ctx context.Context, c *Client, boardRef, listRef string, patch m
 		return listOut{}, err
 	}
 	return listOut{ID: changed.ID, Title: changed.Title}, nil
+}
+
+type watchListIn struct {
+	List     string `json:"list" jsonschema:"list id or title"`
+	Board    string `json:"board,omitempty" jsonschema:"board id or title; needed when the list is given by title"`
+	Watching bool   `json:"watching" jsonschema:"true watches the list, false stops watching it"`
+}
+
+type watchListOut struct {
+	ID       string `json:"id"`
+	Watching bool   `json:"watching"`
+}
+
+func watchList(ctx context.Context, c *Client, in watchListIn) (watchListOut, error) {
+	list, err := c.findList(ctx, in.Board, in.List)
+	if err != nil {
+		return watchListOut{}, err
+	}
+	path := "/api/lists/" + list.ID + "/watch"
+	if in.Watching {
+		err = c.put(ctx, path)
+	} else {
+		err = c.delete(ctx, path)
+	}
+	return watchListOut{ID: list.ID, Watching: in.Watching}, err
 }
