@@ -1494,10 +1494,11 @@ contract. Plan, in three steps:
    - **Automation over MCP** (user, 2026-12-20, LT-135: "agents can't set up automation or the
      marks, we need to add that then as MCP features"; this replaces the earlier decision that MCP gets
      no such tools because a rule outlives a token): `list_automations`, `add_automation`,
-     `update_automation`, `order_automations`, `delete_automation` (`pkg/mcp/list_automation.go`) are
-     thin wrappers of the routes of "List automation". **They add no rights**: the API decides, so
-     only editors save, a bot token gets `403` on add, update and order (it may delete), a read
-     token cannot write, and the API's text is the tool error. The
+     `update_automation`, `order_automations`, `delete_automation` (`pkg/mcp/list_automation.go`) and
+     `get_list_cleanup`, `set_list_cleanup`, `remove_list_cleanup`, `preview_list_cleanup`
+     (`pkg/mcp/list_cleanup.go`) are thin wrappers of the routes of "List automation". **They add no
+     rights**: the API decides, so only editors save, a bot token gets `403` on add, update, order
+     and set (it may delete), a read token cannot write, and the API's text is the tool error. The
      `list_id`, `label_id` and `user_id` of an action take names like the other tools do (list title,
      label name, member name, email or "me", with the `board`; `resolveActionTargets`); the answer
      carries ids. The instructions tell agents to set rules only when the person asks, since a rule
@@ -9447,7 +9448,7 @@ rests on a stale number. A hint says that cards restored before the feature was 
 `has_automation` and omitted when there is none, so an agent knows that cards left in that list are
 archived (`boardListOut` and `apiList` in `pkg/mcp/boards.go` and `apitypes.go`). There was **no tool
 to save or delete a clean-up** at first, for the reason arrival rules had none ("How it works", 7);
-the clean-up tools come in a later change of 2026-12-20, see "API tokens, bot accounts and MCP". Documented in `docs/mcp.md`.
+the clean-up tools came on 2026-12-20, see "API tokens, bot accounts and MCP". Documented in `docs/mcp.md`.
 
 **8. Settings.** The sweep's interval (one hour) and the cap per board per run (50) are **constants, not
 server settings**: nobody needs to tune them on a homelab, a setting is a test surface and a docs paragraph
