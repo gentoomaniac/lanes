@@ -215,7 +215,7 @@ func recheckAuthentication(ctx context.Context, tx pgx.Tx) error {
 			lock = "FOR UPDATE"
 		}
 		err = tx.QueryRow(ctx,
-			`SELECT token_hash FROM sessions WHERE `+secretMatches("$1")+` AND user_id = $2 AND expires_at > now() `+lock,
+			`SELECT token_hash FROM sessions WHERE `+secretMatchesRow("$1")+` AND user_id = $2 AND expires_at > now() `+lock,
 			auth.sessionSecretHash, auth.user.ID).Scan(new([]byte))
 	}
 	if errors.Is(err, pgx.ErrNoRows) {

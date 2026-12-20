@@ -66,6 +66,43 @@ func TestWritesCheckTheSessionAgainInTheirTransaction(t *testing.T) {
 	}
 }
 
+// TestSessionLookupHonoursTheGraceOfARotatedSecret: the lookup of every request (sessionAuth) and
+// of the ping (hasSession) finds a session by its current secret, and by the previous one only
+// within the grace.
+func TestSessionLookupHonoursTheGraceOfARotatedSecret(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.New(t)
+	s := &Server{db: pool}
+	userID := insertReturningID(t, pool, `INSERT INTO users (email, name, password_hash) VALUES ('a@example.com', 'a', 'x') RETURNING id`)
+	const secret = "session-secret"
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.AddCookie(&http.Cookie{Name: sessionCookie, Value: secret})
+
+	for _, c := range []struct {
+		name, change string
+		wantFound    bool
+	}{
+		{"current secret", `SELECT 1`, true},
+		{"expired", `UPDATE sessions SET expires_at = now() - interval '1 second'`, false},
+		{"previous secret in its grace", `UPDATE sessions SET prev_secret_hash = token_hash, prev_valid_until = now() + interval '1 minute', token_hash = '\x01'`, true},
+		{"previous secret, grace over", `UPDATE sessions SET prev_secret_hash = token_hash, prev_valid_until = now() - interval '1 minute', token_hash = '\x01'`, false},
+		{"no such secret", `UPDATE sessions SET token_hash = '\x01'`, false},
+	} {
+		mustExec(t, pool, `DELETE FROM sessions`)
+		mustExec(t, pool, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')`, hashToken(secret), userID)
+		mustExec(t, pool, c.change)
+
+		auth, err := s.sessionAuth(request)
+		hasLiveSession, hasErr := hasSession(request, pool, userID)
+		if err != nil || hasErr != nil {
+			t.Fatalf("%s: %v, %v", c.name, err, hasErr)
+		}
+		if (auth.user != nil) != c.wantFound || hasLiveSession != c.wantFound {
+			t.Errorf("%s: sessionAuth found a user: %v, hasSession: %v, want %v", c.name, auth.user != nil, hasLiveSession, c.wantFound)
+		}
+	}
+}
+
 // TestResetBetweenAuthenticationAndBodyStopsTheWrite: patching a comment authorizes first and
 // reads the body afterwards; a session that is deleted in between must get 401 and change nothing.
 func TestResetBetweenAuthenticationAndBodyStopsTheWrite(t *testing.T) {
