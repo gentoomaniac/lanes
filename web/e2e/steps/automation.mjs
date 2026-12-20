@@ -6,7 +6,7 @@ export const automation = defineStep(
   "list automation: two rules label, mark and move a card added to a list; the activity and the linked cards show it",
   ["card-links"],
   async (ctx) => {
-    const { answerConfirm, api, apiSend, boardId, clickText, openBoardSettings, page, problems, shot, waitForApi, waitForText } = ctx;
+    const { answerConfirm, api, apiSend, boardId, clickText, clickWhenStable, openBoardSettings, page, problems, shot, waitForApi, waitForText } = ctx;
     const openAutomation = async (listTitle) => {
       await page.click(`.list[aria-label="${listTitle}"] button[title="List actions"]`);
       await clickText(".popover .menu-item", "Automation…");
@@ -46,7 +46,8 @@ export const automation = defineStep(
     await page.click('.popover .emoji-button[title="check mark button"]');
     await saveRule(2);
     const ordered = waitForApi("PUT", "/lists/");
-    await page.click('button[aria-label="Move rule 2 up"]');
+    // The button is disabled while the rule saves, and the dialog renders again from the answer.
+    await clickWhenStable('button[aria-label="Move rule 2 up"]');
     await ordered;
     await page.waitForFunction(
       (selector) => document.querySelector(selector)?.textContent.includes("Add the label"),
