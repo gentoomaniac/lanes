@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -121,8 +122,9 @@ func (s *Server) activityActors(r *http.Request, me *user) (condition string, bo
 
 // listMyActivity returns the recorded changes the user made on boards, or those of the bots
 // they manage (of=bots), newest first. A board shows up only while the user can still read it
-// and its activity setting lets the user see its changes (canReadSQL, for the user and never for
-// the bot), so leaving a board or losing the view of its activity hides the rows.
+// and its activity setting lets the user see its changes, both asked from the user's side
+// (accessible_boards and activityLevelShownSQL, for the user and never for the bot), so leaving a
+// board or losing the view of its activity hides the rows.
 func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user) error {
 	limit, err := pageLimit(r, activityPageSize, activityPageSize)
 	if err != nil {
@@ -137,13 +139,18 @@ func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user
 		return err
 	}
 	rows, err := s.db.Query(r.Context(), `
+		WITH readable AS MATERIALIZED (
+		  SELECT board_id, level FROM accessible_boards($1::uuid, `+strconv.Itoa(int(roleReader))+`))
 		SELECT a.id::text, a.kind, a.user_id::text, actor.name, a.created_at, a.board_id, b.title, a.card_id, c.title, a.data
 		FROM activity a
+		JOIN readable ON readable.board_id = a.board_id
 		JOIN boards b ON b.id = a.board_id
 		LEFT JOIN users actor ON actor.id = a.user_id
 		LEFT JOIN cards c ON c.id = a.card_id
 		WHERE `+actorCondition+` AND ($5::uuid[] IS NULL OR a.user_id = ANY($5))
-		  AND a.chat_message_id IS NULL AND `+canReadSQL("$1::uuid")+`
+		  AND a.chat_message_id IS NULL
+		  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid AND NOT u.deactivated)
+		  AND (a.kind NOT IN (`+changeKindsSQL+`) OR `+activityLevelShownSQL("readable.level", "b")+`)
 		  AND ($2::timestamptz IS NULL OR (a.created_at, a.id) < ($2, $3::bigint))
 		ORDER BY a.created_at DESC, a.id DESC LIMIT $4`, me.ID, beforeAt, beforeID, limit+1, botIDs)
 	if err != nil {
