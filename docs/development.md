@@ -39,7 +39,9 @@ a selected one needs run first and are marked "(needed by a selected step)" in t
 `steps/index.mjs` at the place where it runs, with the ids of the steps it relies on; the first
 failing step ends the run, and its problems start with its id. Steps wait for what they expect
 (`waitForText`, `waitForApi`, `waitUntil`, `settle` before a screenshot, see `lib.mjs`) and do not
-sleep; the few `sleep`s left say in a comment why nothing can be waited for. Console errors a
+sleep; the few `sleep`s left say in a comment why nothing can be waited for. A click on what the page
+renders again right before (after a save, a viewport switch) goes through `clickWhenStable(selector)`,
+which looks the element up when it clicks, not through a handle from `page.$`. Console errors a
 step provokes on purpose are declared with its `expects` option or `expectErrorsDuring`.
 CI runs a shorter script, `web/e2e/ci-smoke.mjs` (register, log in, board, list, card), in the `smoke` job
 of `tests.yaml`; against any running Lanes: `BASE_URL=... CHROME=... node web/e2e/ci-smoke.mjs`.

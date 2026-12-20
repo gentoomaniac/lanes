@@ -120,6 +120,21 @@ export function createHelpers(page, { shotsDir } = {}) {
     return answer;
   };
 
+  /**
+   * Clicks the element the selector finds when the click happens: it waits (up to `timeout`) until
+   * the element is attached, visible, enabled and has stopped moving, and looks the element up
+   * again when a render replaced it. Use it for what the page renders again right before (a save,
+   * a viewport switch); a handle from `page.$` would be the detached node of the old render. A
+   * timeout names the selector, and the stack names the step.
+   */
+  async function clickWhenStable(selector, { timeout = waitMs, target = page } = {}) {
+    try {
+      await target.locator(selector).setTimeout(timeout).click();
+    } catch (cause) {
+      throw new Error(`clicking ${selector} failed: ${cause.message}`, { cause });
+    }
+  }
+
   async function typeInto(selector, text) {
     await page.waitForSelector(selector);
     await page.type(selector, text);
@@ -146,7 +161,7 @@ export function createHelpers(page, { shotsDir } = {}) {
       body,
     );
 
-  return { clickText, waitForText, typeInto, shot, settle, api, apiSend, waitForApi };
+  return { clickText, clickWhenStable, waitForText, typeInto, shot, settle, api, apiSend, waitForApi };
 }
 
 /** The registration form: the user is logged in once the top bar shows their avatar. */
