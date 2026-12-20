@@ -253,6 +253,9 @@ or higher than here:
    sequential scan of `activity` (no index on `user_id`) joined with all boards. It grows with
    the history, not with the load. Needs an index on `activity (user_id, created_at DESC, id DESC)`
    and a join that starts from the rows found.
+   *After LT-142:* the index (migration 73) and a query that reads the user's rows in index
+   order and joins them with `accessible_boards`: a page takes about 2 ms on the seeded
+   database instead of 270 ms (numbers in the commit message).
 3. **Search.** 154 ms mean, p99 1.1 to 1.6 s at 600 people. Part of it is the board filter of
    (1); the rest is the trigram scan of common words (an upper bound, see above).
 4. **The size of the connection pool.** The one stall at 600 people. Not configurable and tied to

@@ -62,10 +62,17 @@ var changeKindsSQL = func() string {
 // activityShownSQL is true when the board's activity setting lets the user see its recorded
 // changes; board and user are SQL expressions.
 func activityShownSQL(board, user string) string {
-	return fmt.Sprintf(`EXISTS (SELECT 1 FROM boards ab WHERE ab.id = %[1]s AND CASE board_access_level(ab.id, %[2]s)
-	    WHEN %[3]d THEN true WHEN %[4]d THEN ab.activity_editors
-	    WHEN %[5]d THEN ab.activity_viewers WHEN %[6]d THEN ab.activity_readers ELSE false END)`,
-		board, user, roleOwner, roleEditor, roleViewer, roleReader)
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM boards ab WHERE ab.id = %s AND %s)`,
+		board, activityLevelShownSQL("board_access_level(ab.id, "+user+")", "ab"))
+}
+
+// activityLevelShownSQL is true when a viewer with the access level `level` (an SQL expression)
+// may see the recorded changes of the board with the table alias `board`: owners always, the
+// other roles when the board's activity setting allows them.
+func activityLevelShownSQL(level, board string) string {
+	return fmt.Sprintf(`CASE %[1]s WHEN %[3]d THEN true WHEN %[4]d THEN %[2]s.activity_editors
+	    WHEN %[5]d THEN %[2]s.activity_viewers WHEN %[6]d THEN %[2]s.activity_readers ELSE false END`,
+		level, board, roleOwner, roleEditor, roleViewer, roleReader)
 }
 
 // canReadSQL is true when the user in `user` can still read what the activity row `a` is

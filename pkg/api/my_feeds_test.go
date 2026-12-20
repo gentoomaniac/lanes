@@ -77,3 +77,41 @@ func TestMyActivityFollowsAccessAndTheBoardSetting(t *testing.T) {
 		t.Errorf("a removed editor sees %d changes, want 0", got)
 	}
 }
+
+func TestMyActivityPagesSkipALostBoardWithoutGapsOrRepeats(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newBoardFixture(e)
+	editor := e.register("editor")
+	f.addBoardMember(editor, "editor")
+	otherBoard := createBoard(f.owner, obj{"title": "Other"})
+	otherTodo := createList(f.owner, otherBoard, "To do")
+	f.owner.expect(http.StatusCreated, "POST", "/api/boards/"+otherBoard+"/members", obj{"user_id": editor.id, "role": "editor"})
+	for _, c := range []struct{ list, title string }{
+		{f.todo, "A1"}, {otherTodo, "X1"}, {otherTodo, "X2"}, {f.todo, "A2"}, {otherTodo, "X3"}, {f.todo, "A3"},
+	} {
+		createCard(editor, c.list, c.title)
+	}
+	f.owner.expectStatus(http.StatusNoContent, "DELETE", "/api/boards/"+otherBoard+"/members/"+editor.id, nil)
+
+	// Hidden rows between visible ones neither shorten a page nor are skipped by the cursor.
+	var titles []string
+	query := "?limit=2"
+	for {
+		page := editor.expect(http.StatusOK, "GET", "/api/me/activity"+query, nil)
+		items := listOf(t, page, "items")
+		for _, item := range items {
+			titles = append(titles, strOf(t, item.(obj), "card_title"))
+		}
+		if page["has_more"] != true {
+			break
+		}
+		if len(items) != 2 {
+			t.Fatalf("a page with more behind it has %d items, want 2", len(items))
+		}
+		query = "?limit=2&" + cursor(t, items[1].(obj))
+	}
+	if got := fmt.Sprint(titles); got != "[A3 A2 A1]" {
+		t.Errorf("paging past a lost board gave %s, want [A3 A2 A1]", got)
+	}
+}
