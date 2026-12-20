@@ -4,7 +4,7 @@ Flags or environment variables of `lanes` (they apply to `serve` and `migrate`; 
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `DATABASE_URL` | required by `serve` and `migrate` | PostgreSQL connection URL |
+| `DATABASE_URL` | required by `serve` and `migrate` | PostgreSQL connection URL. The pool holds at most 10 connections, or one per CPU on machines with more; `pool_max_conns=N` in the URL (or key=value string) sets another maximum. Postgres allows 100 connections by default, shared by all clients |
 | `LISTEN_ADDR` | `:8000` | Address the HTTP server listens on |
 | `COOKIE_SECURE` | `false` | Always mark the session cookie Secure. Not needed when `PUBLIC_URL` is an `https://` address, which does it too; see [Public URL and HTTPS](#public-url-and-https) |
 | `ATTACHMENTS_DIR` | `/var/lib/lanes/files` | Directory where uploaded files are stored |
