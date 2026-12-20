@@ -1059,7 +1059,11 @@ stay as the user gave them; "How it is built" lists the choices where they left 
     secret hash moves to `prev_secret_hash` with `prev_valid_until` = now + 60 s. During that
     grace the old secret authenticates the same session for plain requests, so tabs and requests
     already on their way do not log out, but it never counts as sudo mode and cannot open it or
-    rotate again. Logging out with either secret deletes the whole session. Rotation first takes
+    rotate again. The lookups that only keep matching sessions (every request, the ping of a
+    stream, the recheck in a transaction) use `secretMatchesRow`, which Postgres can answer from
+    the two secret indexes; `secretMatches` hides its second condition behind a `coalesce`, which
+    made each lookup a scan of all sessions, so it stays for the places that need a value or a
+    `NOT`. Logging out with either secret deletes the whole session. Rotation first takes
     `FOR UPDATE` on the session row, so a logout racing it either comes first (the rotation
     finds nothing and sets no cookie) or waits and deletes the session through the previous
     secret: a delayed response never leaves a valid privileged cookie behind a logout. The
