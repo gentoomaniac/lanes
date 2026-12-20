@@ -29,6 +29,9 @@ func registerBoardTools(server *mcp.Server, clients ClientSource) {
 	addTool(server, clients, "update_board",
 		"Rename a board, or mark it as a template (or not; owners only). (Boards have no description field; record a project's purpose on a card instead.)",
 		false, updateBoard)
+	addTool(server, clients, "watch_board",
+		"Watch a board to get notifications about its changes, or stop watching it. Members of the board, viewers included. Give the board by id, slug or title.",
+		false, watchBoard)
 	addTool(server, clients, "create_label",
 		"Add a label to a board. Colours: "+labelColors+". Labels without a name show as their colour.",
 		false, createLabel)
@@ -290,6 +293,39 @@ func updateBoard(ctx context.Context, c *Client, in updateBoardIn) (createBoardO
 		return createBoardOut{}, err
 	}
 	return createBoardOut{ID: board.ID, Slug: board.Slug, Title: board.Title, Visibility: board.Visibility}, nil
+}
+
+type watchBoardIn struct {
+	Board    string `json:"board" jsonschema:"board id, slug or title"`
+	Watching bool   `json:"watching" jsonschema:"true watches the board, false stops watching it"`
+}
+
+// watchOut says what a watch tool did; the API answers with nothing.
+type watchOut struct {
+	ID       string `json:"id"`
+	Watching bool   `json:"watching"`
+}
+
+func watchBoard(ctx context.Context, c *Client, in watchBoardIn) (watchOut, error) {
+	boardID, err := c.resolveBoard(ctx, in.Board)
+	if err != nil {
+		return watchOut{}, err
+	}
+	return setWatch(ctx, c, "/api/boards/"+boardID+"/watch", boardID, in.Watching)
+}
+
+// setWatch watches or unwatches the board, list or card whose watch route it is given.
+func setWatch(ctx context.Context, c *Client, path, id string, isWatching bool) (watchOut, error) {
+	var err error
+	if isWatching {
+		err = c.put(ctx, path)
+	} else {
+		err = c.delete(ctx, path)
+	}
+	if err != nil {
+		return watchOut{}, err
+	}
+	return watchOut{ID: id, Watching: isWatching}, nil
 }
 
 // labelPalette are the colours the web app offers for labels; the API accepts any text.

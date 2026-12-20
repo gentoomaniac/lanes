@@ -1528,6 +1528,9 @@ contract. Plan, in three steps:
      `watch_list` (`pkg/mcp/lists.go`) is the list menu's Watch item, found by the gap check
      against `ListColumn.tsx`. The instructions tell agents to set rules only when the person
      asks, since a rule keeps running after the session.
+   - **Watching and board settings over MCP** (user, 2026-12-20, LT-140): `watch_board`
+     (`pkg/mcp/boards.go`) and `watch_card` (`pkg/mcp/cards.go`) are the board header's and the
+     card's Watch buttons, with `watching` true or false like `watch_list`; all three share `setWatch`.
    - **Default behaviour in the instructions** (user, 2026-12-18, LT-134): the server's
      `instructions` end with how to work on a board by default (lists ToDo, Questions, Doing, Done,
      Won't do, created only on an empty board; cards the agent picks go to Doing, questions to
