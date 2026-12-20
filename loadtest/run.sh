@@ -112,6 +112,7 @@ echo "loadtest: collecting"
 curl -s -H "Authorization: Bearer $metrics_token" "$base_url/metrics" >"$RESULTS_DIR/metrics-final.txt" || true
 sql "COPY (SELECT round(total_exec_time::numeric) AS total_ms, calls, round(mean_exec_time::numeric, 2) AS mean_ms, round(max_exec_time::numeric) AS max_ms, rows, regexp_replace(query, '\s+', ' ', 'g') AS query FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'postgres') ORDER BY total_exec_time DESC LIMIT 40) TO STDOUT WITH CSV HEADER" >"$RESULTS_DIR/pg-by-total-time.csv"
 sql "COPY (SELECT round(mean_exec_time::numeric, 2) AS mean_ms, calls, round(max_exec_time::numeric) AS max_ms, round(total_exec_time::numeric) AS total_ms, rows, regexp_replace(query, '\s+', ' ', 'g') AS query FROM pg_stat_statements WHERE calls >= 50 AND dbid = (SELECT oid FROM pg_database WHERE datname = 'postgres') ORDER BY mean_exec_time DESC LIMIT 40) TO STDOUT WITH CSV HEADER" >"$RESULTS_DIR/pg-by-mean-time.csv"
+podman logs "$run_id-server" 2>&1 | gzip >"$RESULTS_DIR/server.log.gz"
 podman logs "$run_id-server" 2>&1 | grep -c -i '"level":"error"\|panic' >"$RESULTS_DIR/server-error-lines.txt" || true
 podman logs "$run_id-server" 2>&1 | grep -i '"level":"error"\|panic' | head -n 50 >"$RESULTS_DIR/server-errors.log" || true
 node loadtest/report.mjs "$RESULTS_DIR" >"$RESULTS_DIR/report.md"

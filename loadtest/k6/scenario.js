@@ -49,6 +49,8 @@ export const options = {
       gracefulRampDown: "10s",
     },
   },
+  // No url tag: every id in a path would make a time series of its own, a hundred thousand of them.
+  systemTags: ["status", "method", "scenario", "error", "error_code"],
   summaryTrendStats: ["med", "p(95)", "p(99)", "max", "count"],
   thresholds: thresholds(),
 };
@@ -312,5 +314,5 @@ export function handleSummary(data) {
   for (const name of ["http_reqs", "http_req_failed", "http_req_duration", "iterations", "vus_max"]) {
     totals[name] = data.metrics[name] ? data.metrics[name].values : null;
   }
-  return { [dir + "/k6-rows.json"]: JSON.stringify({ rows, totals }, null, 1), [dir + "/k6-raw.json"]: JSON.stringify(data) };
+  return { [dir + "/k6-rows.json"]: JSON.stringify({ rows, totals }, null, 1) };
 }
