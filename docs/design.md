@@ -14,6 +14,9 @@ process is fine and needs no Redis or broker; no sharding, no horizontal scaling
 queries must stay fast at that size (indexes, paging, no per-request scans of all boards), and
 simplicity and easy operation win over throughput beyond it.
 
+The load test ([load-test.md](load-test.md)) checks this target: 300 active people are well within
+it, the first limit shows at 500 to 600.
+
 ## Shutdown
 
 On SIGINT or SIGTERM the server stops in one sequence (`cmd/lanes/lifecycle.go`):
