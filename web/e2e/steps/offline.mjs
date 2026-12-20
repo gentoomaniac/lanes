@@ -128,7 +128,7 @@ export const savedDataCleared = defineStep("saved-data-cleared", "saved data is 
 }, { expects: [/401/] });
 
 export const savedBoardsLost = defineStep("saved-boards-lost", "saved boards lost while offline are dropped when the app is back online, and live when the board is open", ["saved-data-cleared"], async (ctx) => {
-  const { apiSend, browser, expectErrorsDuring, openAndSave, page, problems, savedBoardUrl, setOffline, unique, waitForSavedData } = ctx;
+  const { apiSend, browser, clickWhenStable, expectErrorsDuring, openAndSave, page, problems, savedBoardUrl, setOffline, unique, waitForSavedData } = ctx;
   const grantor = await browser.createBrowserContext();
   const grantorPage = await grantor.newPage();
   grantorPage.on("pageerror", (error) => problems.push(`grantor pageerror: ${error.message}`));
@@ -145,7 +145,8 @@ export const savedBoardsLost = defineStep("saved-boards-lost", "saved boards los
   };
   const saveWithItsCard = async (shared) => {
     await openAndSave(shared.url, shared.boardPath);
-    await page.click(".card-front");
+    // The board's cards render after the menu does.
+    await clickWhenStable(".card-front");
     await page.waitForSelector(".card-dialog");
     await waitForSavedData(true, shared.cardPath);
     await page.keyboard.press("Escape");
