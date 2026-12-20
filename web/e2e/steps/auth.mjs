@@ -257,7 +257,7 @@ export const sessions = defineStep("sessions", "sessions: the security page list
 });
 
 export const twoFactor = defineStep("two-factor", "two-step verification: set up on the security page, log out, log in with the code, then with a recovery code, turn it off", ["card-front"], async (ctx) => {
-  const { apiSend, browser, clickText, openSettingsPage, page: adminPage, problems, settle, shotsDir, switchViewport, unique } = ctx;
+  const { apiSend, browser, clickText, clickWhenStable, openSettingsPage, page: adminPage, problems, settle, shotsDir, switchViewport, unique } = ctx;
   // The admin makes the person: sign-ups are limited per address and the other steps use most of them.
   const person = { email: `two-factor-${unique}@example.com`, name: "Two Step", password: "correct horse battery" };
   const temporaryPassword = "temporary-pass";
@@ -285,7 +285,8 @@ export const twoFactor = defineStep("two-factor", "two-step verification: set up
   const nextStepCode = (secret) => totpCode(secret, Date.now() + 30000);
 
   // Set up: the password, then the dialog with the QR code and the key, then the first code.
-  await page.click("#two-factor button.primary");
+  // The security page loads the status of the account after it opens; the button is there once that is in.
+  await clickWhenStable("#two-factor button.primary", { target: page });
   await confirmPassword();
   await page.waitForSelector(".confirm-dialog svg.qr-code path");
   const shapes = await page.$eval(".confirm-dialog svg.qr-code path", (path) => path.getAttribute("d"));
