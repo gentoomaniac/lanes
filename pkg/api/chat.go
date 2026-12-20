@@ -210,11 +210,20 @@ func (s *Server) channelsOf(ctx context.Context, userID, onlyID string) ([]chatC
 	return channelsIn(ctx, s.db, userID, onlyID)
 }
 
+// allChannels is the `only` of channelsSQL for the list of every channel of the user.
+const allChannels = "NULL::uuid"
+
 // channelsSQL selects the channels that the user may read, with their name and whether the user
 // writes in them: the one rule that channelsIn, and the reactions of messages, go by. user and
-// only are SQL expressions (a user id; a channel id or NULL for all); see channelsOf for what it
-// returns.
+// only are SQL expressions (a user id; a channel id, or allChannels); see channelsOf for what it
+// returns. For allChannels the boards come from accessible_boards, so that the cost follows the
+// boards of the user and not all boards; for one channel the access function is asked of its
+// board alone.
 func channelsSQL(user, only string) string {
+	boardAccess := boardRoleAtLeastSQL("b.id", user, roleViewer)
+	if only == allChannels {
+		boardAccess = "b.id IN (SELECT board_id FROM accessible_boards(" + user + ", " + strconv.Itoa(int(roleViewer)) + "))"
+	}
 	only = "(" + only + ")"
 	return `SELECT ch.id, ch.kind, ch.team_id, ch.board_id, t.name AS name, NULL::text AS team_name, true AS can_write
 		   FROM chat_channels ch
@@ -228,17 +237,21 @@ func channelsSQL(user, only string) string {
 		   JOIN boards b ON b.id = ch.board_id
 		   LEFT JOIN teams t ON t.id = b.owner_team_id
 		   WHERE (` + only + ` IS NULL OR ch.id = ` + only + `) AND (NOT b.archived OR ` + only + ` IS NOT NULL) AND ` +
-		boardRoleAtLeastSQL("b.id", user, roleViewer)
+		boardAccess
 }
 
 func channelsIn(ctx context.Context, db querier, userID, onlyID string) ([]chatChannel, error) {
-	var only *string
-	if onlyID != "" {
-		only = &onlyID
+	var rows pgx.Rows
+	var err error
+	if onlyID == "" {
+		rows, err = db.Query(ctx,
+			`SELECT c.* FROM (`+channelsSQL("$1::uuid", allChannels)+`) c
+			 ORDER BY c.kind DESC, lower(c.name), c.id`, userID)
+	} else {
+		rows, err = db.Query(ctx,
+			`SELECT c.* FROM (`+channelsSQL("$1::uuid", "$2::uuid")+`) c
+			 ORDER BY c.kind DESC, lower(c.name), c.id`, userID, onlyID)
 	}
-	rows, err := db.Query(ctx,
-		`SELECT c.* FROM (`+channelsSQL("$1::uuid", "$2::uuid")+`) c
-		 ORDER BY c.kind DESC, lower(c.name), c.id`, userID, only)
 	if err != nil {
 		return nil, err
 	}
