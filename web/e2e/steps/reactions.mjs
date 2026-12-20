@@ -153,6 +153,9 @@ export const reactions = defineStep("reactions", "reactions: a card, a comment a
   await chip(page, onMessage, "👍 2");
   await shot("20-reactions-chat");
   await page.click(`${onMessage} .reaction-chip`);
+  // One after the other: the second removal starts from the state the first one left on both pages.
+  await chip(page, onMessage, "👍 1");
+  await chip(otherPage, onMessage, "👍 1");
   await otherPage.click(`${onMessage} .reaction-chip`);
   await noChip(page, onMessage);
   await noChip(otherPage, onMessage);
