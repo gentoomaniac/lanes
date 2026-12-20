@@ -27,8 +27,13 @@ func registerBoardTools(server *mcp.Server, clients ClientSource) {
 			"Use it to find card ids and to see what is where. Long lists are cut at max_cards_per_list; pass `list` to read only one list in full.",
 		true, getBoard)
 	addTool(server, clients, "update_board",
-		"Rename a board, or mark it as a template (or not; owners only). (Boards have no description field; record a project's purpose on a card instead.)",
+		"Rename a board, mark it as a template (or not), or set who can read it with `visibility` (owners only): members (default), "+
+			"instance (every logged-in account) or world (anyone with the link, without login). world publishes the board and its cards, "+
+			"so set it only when the person you work for asks. (Boards have no description field; record a project's purpose on a card instead.)",
 		false, updateBoard)
+	addTool(server, clients, "star_board",
+		"Star a board for yourself (list_boards shows `starred`), or remove the star. Members of the board only.",
+		false, starBoard)
 	addTool(server, clients, "watch_board",
 		"Watch a board to get notifications about its changes, or stop watching it. Members of the board, viewers included. Give the board by id, slug or title.",
 		false, watchBoard)
@@ -274,6 +279,7 @@ type updateBoardIn struct {
 	Board      string  `json:"board" jsonschema:"board id or title"`
 	Title      *string `json:"title,omitempty" jsonschema:"the new title"`
 	IsTemplate *bool   `json:"is_template,omitempty" jsonschema:"true marks the board as a template for new boards, false unmarks it; only owners can"`
+	Visibility *string `json:"visibility,omitempty" jsonschema:"members, instance or world; only owners can. world makes the board public"`
 }
 
 func updateBoard(ctx context.Context, c *Client, in updateBoardIn) (createBoardOut, error) {
@@ -288,11 +294,41 @@ func updateBoard(ctx context.Context, c *Client, in updateBoardIn) (createBoardO
 	if in.IsTemplate != nil {
 		patch["is_template"] = *in.IsTemplate
 	}
+	if in.Visibility != nil {
+		patch["visibility"] = *in.Visibility
+	}
 	var board apiBoard
 	if err := c.patch(ctx, "/api/boards/"+boardID, patch, &board); err != nil {
 		return createBoardOut{}, err
 	}
 	return createBoardOut{ID: board.ID, Slug: board.Slug, Title: board.Title, Visibility: board.Visibility}, nil
+}
+
+type starBoardIn struct {
+	Board   string `json:"board" jsonschema:"board id, slug or title"`
+	Starred bool   `json:"starred" jsonschema:"true stars the board, false removes the star"`
+}
+
+type starBoardOut struct {
+	ID      string `json:"id"`
+	Starred bool   `json:"starred"`
+}
+
+func starBoard(ctx context.Context, c *Client, in starBoardIn) (starBoardOut, error) {
+	boardID, err := c.resolveBoard(ctx, in.Board)
+	if err != nil {
+		return starBoardOut{}, err
+	}
+	path := "/api/boards/" + boardID + "/star"
+	if in.Starred {
+		err = c.put(ctx, path)
+	} else {
+		err = c.delete(ctx, path)
+	}
+	if err != nil {
+		return starBoardOut{}, err
+	}
+	return starBoardOut{ID: boardID, Starred: in.Starred}, nil
 }
 
 type watchBoardIn struct {

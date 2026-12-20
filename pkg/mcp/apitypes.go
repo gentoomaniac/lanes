@@ -300,21 +300,33 @@ func (v *apiBoardView) labelIDs(refs []string) ([]string, error) {
 	return ids, nil
 }
 
-// memberIDs maps user ids, emails or names of board members to user ids.
+// memberIDs maps user ids, emails or names of board members to user ids. An id wins; a name or
+// email that fits several members is refused, so that no tool acts on the wrong person.
 func (v *apiBoardView) memberIDs(refs []string) ([]string, error) {
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
-		i := slices.IndexFunc(v.Members, func(m apiBoardMember) bool {
-			return m.UserID == ref || strings.EqualFold(m.Email, ref) || strings.EqualFold(m.Name, ref)
-		})
-		if i < 0 {
+		if i := slices.IndexFunc(v.Members, func(m apiBoardMember) bool { return m.UserID == ref }); i >= 0 {
+			ids = append(ids, v.Members[i].UserID)
+			continue
+		}
+		var matches []string
+		for _, m := range v.Members {
+			if strings.EqualFold(m.Email, ref) || strings.EqualFold(m.Name, ref) {
+				matches = append(matches, m.UserID)
+			}
+		}
+		switch len(matches) {
+		case 1:
+			ids = append(ids, matches[0])
+		case 0:
 			names := make([]string, len(v.Members))
 			for j, m := range v.Members {
 				names[j] = m.Name
 			}
 			return nil, fmt.Errorf("%q is not a member of this board (members: %s)", ref, strings.Join(names, ", "))
+		default:
+			return nil, fmt.Errorf("%q matches %d members (ids %s); use the user id or email", ref, len(matches), strings.Join(matches, ", "))
 		}
-		ids = append(ids, v.Members[i].UserID)
 	}
 	return ids, nil
 }
