@@ -9,6 +9,19 @@ import (
 	"github.com/gentoomaniac/lanes/pkg/dbtest"
 )
 
+// A SQL function of this shape is not inlined and is planned again at every call site of every
+// statement, which cost the event streams a millisecond per access check (migration 74).
+func TestBoardAccessLevelKeepsItsPlan(t *testing.T) {
+	pool := dbtest.New(t)
+
+	var language string
+	err := pool.QueryRow(context.Background(),
+		`SELECT l.lanname FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.proname = 'board_access_level'`).Scan(&language)
+	if err != nil || language != "plpgsql" {
+		t.Fatalf("board_access_level is %q (err %v), want plpgsql", language, err)
+	}
+}
+
 // boardLevels runs a query of (board id, level) rows into a map.
 func boardLevels(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) map[string]int {
 	t.Helper()
