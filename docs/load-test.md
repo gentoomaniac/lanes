@@ -22,7 +22,8 @@ What `loadtest/run.sh` does:
 1. Builds the server image from the working tree and starts a pod with Postgres (with
    `pg_stat_statements`) and the server, each with CPU and memory limits.
 2. Migrates and seeds the database (`loadtest/seed`, 15 seconds).
-3. Runs the k6 scenario (`loadtest/k6/scenario.js`) in a container, and next to it
+3. Runs the k6 scenario (`loadtest/k6/scenario.js`) in a container inside the pod (since run 2 it
+   talks to the server over the pod's localhost, not the published port), and next to it
    `loadtest/sse`, which holds the live event streams.
 4. Samples CPU, memory, the connection pool and Postgres every 10 seconds (`loadtest/sample.mjs`).
 5. Collects the slowest statements from `pg_stat_statements` and writes `report.md`
