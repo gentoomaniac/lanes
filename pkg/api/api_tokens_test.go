@@ -318,7 +318,7 @@ func TestTokenCanOpenTheEventStream(t *testing.T) {
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", e.url+"/api/me/events", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := plainClient().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

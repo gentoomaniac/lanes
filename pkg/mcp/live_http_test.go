@@ -241,7 +241,7 @@ func TestListensThatHoldNothingHoldNoSlot(t *testing.T) {
 	} {
 		req := listenRequest(t, server.URL, ada.token)
 		replaceBody(req, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"notifications":%s,%s}}`, notifications, modernMeta))
-		status, answer := answerOf(t, &http.Client{Timeout: 5 * time.Second}, req)
+		status, answer := answerOf(t, &http.Client{Transport: testTransport, Timeout: 5 * time.Second}, req)
 		if status != 200 || !strings.Contains(answer, `"result"`) {
 			t.Errorf("%s: %d %s, want an answer that ended", name, status, answer)
 		}
@@ -263,7 +263,7 @@ func TestAListenWithABadOrRevokedTokenIsRefusedWith401(t *testing.T) {
 		if token == "" {
 			req.Header.Del("Authorization")
 		}
-		status, body := answerOf(t, http.DefaultClient, req)
+		status, body := answerOf(t, plainClient(), req)
 		if status != 401 {
 			t.Errorf("%s: %d %s, want 401", name, status, body)
 		}
@@ -292,7 +292,7 @@ func TestARevokedTokenEndsItsListensAndNotThoseOfAnotherToken(t *testing.T) {
 	revoked.expectListenEnded(boardURI)
 	revoked.expectListenEnded("lanes://notifications")
 	expectHeld(t, registry, 1, 1)
-	status, body := answerOf(t, http.DefaultClient, listenRequest(t, server.URL, str(created, "token"), boardURI))
+	status, body := answerOf(t, plainClient(), listenRequest(t, server.URL, str(created, "token"), boardURI))
 	if status != 401 {
 		t.Errorf("a listen of the revoked token: %d %s, want 401", status, body)
 	}
@@ -387,7 +387,7 @@ func TestNothingIsToldBeforeTheAcknowledgementOfAListenWithSeveralURIs(t *testin
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	resp, err := http.DefaultClient.Do(listenRequest(t, server.URL, "lanes_x", "lanes://notifications", "lanes://boards"))
+	resp, err := plainClient().Do(listenRequest(t, server.URL, "lanes_x", "lanes://notifications", "lanes://boards"))
 	if err != nil {
 		t.Fatal(err)
 	}

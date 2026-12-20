@@ -554,7 +554,8 @@ func listenOn(t *testing.T, url string) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer lanes_x")
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	req.Header.Set("Mcp-Method", "subscriptions/listen")
-	return http.DefaultClient.Do(req)
+	// Not http.DefaultClient: httptest.Server.Close of a parallel test closes its idle connections.
+	return (&http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}).Do(req)
 }
 
 // The dispatcher answers a listen over the cap with 429 and frees the slot when a listen ends.

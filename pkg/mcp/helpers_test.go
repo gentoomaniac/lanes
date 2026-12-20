@@ -33,6 +33,14 @@ type stack struct {
 	handler http.Handler
 }
 
+// testTransport is the transport of every client the tests build. It is not http.DefaultTransport,
+// whose idle connections httptest.Server.Close closes: with the tests in parallel, that cancelled
+// another test's request that waited for a connection ("CloseIdleConnections called").
+var testTransport = http.DefaultTransport.(*http.Transport).Clone()
+
+// plainClient is a client without cookies on testTransport.
+func plainClient() *http.Client { return &http.Client{Transport: testTransport} }
+
 func newStack(t *testing.T) *stack {
 	t.Helper()
 	pool := dbtest.New(t)
@@ -61,7 +69,7 @@ func (s *stack) register(name string) *person {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	p := &person{browser: &http.Client{Jar: jar}, stack: s}
+	p := &person{browser: &http.Client{Jar: jar, Transport: testTransport}, stack: s}
 	user := p.session("POST", "/api/auth/register", obj{"email": name + "@example.com", "name": name, "password": "password-" + name})
 	p.id = user["id"].(string)
 	p.session("POST", "/api/me/sudo", obj{"password": "password-" + name}) // minting a token needs it

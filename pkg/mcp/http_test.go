@@ -18,7 +18,7 @@ type bearerTransport struct{ token string }
 func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
-	return http.DefaultTransport.RoundTrip(r)
+	return testTransport.RoundTrip(r)
 }
 
 func (p *person) connectHTTP() *toolSession {
@@ -94,7 +94,7 @@ func TestTokensStayOutOfAdminRoutesAndMCPHasNoAdminTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+admin.token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := plainClient().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

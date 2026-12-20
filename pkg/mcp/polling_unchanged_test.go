@@ -66,7 +66,7 @@ func TestPollingStaysAsItWas(t *testing.T) {
 				req.Header.Set(name, value)
 			}
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := plainClient().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

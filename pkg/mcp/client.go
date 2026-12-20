@@ -42,10 +42,14 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("%s (HTTP %d)", e.Message, e.Status)
 }
 
+// apiTransport is the clients' own connection pool, not http.DefaultTransport, which anything in the
+// process may close (httptest.Server.Close does in the tests).
+var apiTransport = http.DefaultTransport.(*http.Transport).Clone()
+
 // NewClient talks to the Lanes instance at baseURL over HTTP.
 func NewClient(baseURL, token string) *Client {
 	return &Client{
-		http:  &http.Client{Timeout: 30 * time.Second},
+		http:  &http.Client{Timeout: 30 * time.Second, Transport: apiTransport},
 		base:  strings.TrimSuffix(baseURL, "/"),
 		token: token,
 	}

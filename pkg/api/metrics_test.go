@@ -19,7 +19,7 @@ func scrape(t *testing.T, e *env, authorization string) (int, string) {
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := plainClient().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

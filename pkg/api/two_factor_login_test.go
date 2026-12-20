@@ -161,7 +161,7 @@ func TestPasswordLoginAsksForTheSecondStepOnlyWhenItIsOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.AddCookie(&http.Cookie{Name: "lanes_session", Value: cookie.Value})
-	resp2, err := http.DefaultClient.Do(req)
+	resp2, err := plainClient().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
