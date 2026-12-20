@@ -7,7 +7,7 @@ import { FAKE_TRELLO_BOARDS, fakeImportView } from "./fixtures.mjs";
 
 const fixture = fileURLToPath(new URL("../../testdata/trello/board.json", import.meta.url));
 
-export function createUiHelpers({ browser, clickText, expectErrors, page, problems, settle, shot, shotsDir, waitForApi }) {
+export function createUiHelpers({ browser, clickText, clickWhenStable, expectErrors, page, problems, settle, shot, shotsDir, waitForApi }) {
   /**
    * Sets a viewport that switches between phone and desktop emulation and waits until the page has
    * reloaded, which puppeteer does some time after setViewport returns. Without the wait, a
@@ -31,8 +31,12 @@ export function createUiHelpers({ browser, clickText, expectErrors, page, proble
    */
   async function openBoardSettings(section) {
     for (let attempt = 1; attempt <= 3; attempt++) {
-      // A late click on the menu button would not matter on the settings page, which has none.
-      if (!(await page.$(".settings-page"))) await page.locator('[aria-label="Board menu"]').click();
+      // The settings can open between the check and the click, which takes the button away; the click gives up after the time the settings need to show, not after the default 30 s.
+      if (!(await page.$(".settings-page"))) {
+        await clickWhenStable('[aria-label="Board menu"]', { timeout: 5000 }).catch((error) => {
+          if (!(error instanceof TimeoutError)) throw error;
+        });
+      }
       const settings = await page.waitForSelector(".settings-page", { timeout: 5000 }).catch((error) => {
         if (!(error instanceof TimeoutError)) throw error;
       });
