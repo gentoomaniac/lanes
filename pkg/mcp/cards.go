@@ -48,6 +48,9 @@ func registerCardTools(server *mcp.Server, clients ClientSource) {
 	addTool(server, clients, "add_comment",
 		"Comment on a card (Markdown). Use it to report progress so that people see it in the card's history.",
 		false, addComment)
+	addTool(server, clients, "watch_card",
+		"Watch a card to get notifications about it, or stop watching it. Members of the board, viewers included.",
+		false, watchCard)
 	addTool(server, clients, "react",
 		"Add or remove your emoji reaction on a card, a comment of a card or a chat message (ids from get_card, post_chat_message). "+
 			"Use it as a light acknowledgement instead of a comment. Nobody is notified.",
@@ -628,6 +631,22 @@ func addComment(ctx context.Context, c *Client, in addCommentIn) (idOut, error) 
 	var comment idOut
 	err = c.post(ctx, "/api/cards/"+cardID+"/comments", map[string]string{"body": body}, &comment)
 	return comment, err
+}
+
+type watchCardIn struct {
+	CardID   string `json:"card_id"`
+	Watching bool   `json:"watching" jsonschema:"true watches the card, false stops watching it"`
+}
+
+func watchCard(ctx context.Context, c *Client, in watchCardIn) (watchOut, error) {
+	cardID, err := c.resolveCardID(ctx, in.CardID)
+	if err != nil {
+		return watchOut{}, err
+	}
+	if err := requireID("card_id", cardID); err != nil {
+		return watchOut{}, err
+	}
+	return setWatch(ctx, c, "/api/cards/"+cardID+"/watch", cardID, in.Watching)
 }
 
 type reactIn struct {

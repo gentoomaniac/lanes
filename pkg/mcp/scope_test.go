@@ -68,6 +68,8 @@ func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 		"order_automations":   {"board": fixture.board, "list": "Todo", "rule_ids": []string{}},
 		"delete_automation":   {"rule_id": "00000000-0000-0000-0000-000000000001"},
 		"watch_list":          {"board": fixture.board, "list": "Todo", "watching": true},
+		"watch_board":         {"board": fixture.board, "watching": true},
+		"watch_card":          {"card_id": fixture.card, "watching": true},
 		"set_list_cleanup":    {"board": fixture.board, "list": "Todo", "days": 30},
 		"remove_list_cleanup": {"board": fixture.board, "list": "Todo"},
 	}

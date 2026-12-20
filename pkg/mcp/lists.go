@@ -98,21 +98,10 @@ type watchListIn struct {
 	Watching bool   `json:"watching" jsonschema:"true watches the list, false stops watching it"`
 }
 
-type watchListOut struct {
-	ID       string `json:"id"`
-	Watching bool   `json:"watching"`
-}
-
-func watchList(ctx context.Context, c *Client, in watchListIn) (watchListOut, error) {
+func watchList(ctx context.Context, c *Client, in watchListIn) (watchOut, error) {
 	list, err := c.findList(ctx, in.Board, in.List)
 	if err != nil {
-		return watchListOut{}, err
+		return watchOut{}, err
 	}
-	path := "/api/lists/" + list.ID + "/watch"
-	if in.Watching {
-		err = c.put(ctx, path)
-	} else {
-		err = c.delete(ctx, path)
-	}
-	return watchListOut{ID: list.ID, Watching: in.Watching}, err
+	return setWatch(ctx, c, "/api/lists/"+list.ID+"/watch", list.ID, in.Watching)
 }
