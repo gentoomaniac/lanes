@@ -99,12 +99,13 @@ node loadtest/sample.mjs "$run_id" "$base_url" "$metrics_token" "$RESULTS_DIR/sa
 pids+=("$!")
 "$RESULTS_DIR/sse" -base "$base_url" -users "$RESULTS_DIR/users.json" -stages "$LOAD_STAGES" -out "$RESULTS_DIR" >"$RESULTS_DIR/sse.log" 2>&1 &
 pids+=("$!")
-# The k6 container shares the host network to reach the published port (user 0 is the invoking user
-# in rootless podman, so that it can read users.json and write the results); CPU-capped so that it
-# does not starve the server, which has its own limit.
-timeout 20m podman run --rm --name "$run_id-k6" --network host --cpus 6 --memory 3g --user 0:0 \
+# The k6 container joins the pod and talks to the server over the pod's localhost, so that its
+# traffic does not cross the pasta port proxy (run 1 did, see docs/load-test.md). User 0 is the
+# invoking user in rootless podman, so that it can read users.json and write the results. It is
+# CPU-capped so that it does not starve the server, which has its own limit.
+timeout 20m podman run --rm --name "$run_id-k6" --pod "$run_id" --cpus 6 --memory 3g --user 0:0 \
   -v "$PWD/loadtest/k6:/scripts:ro" -v "$RESULTS_DIR:/results" \
-  -e BASE_URL="$base_url" -e USERS_FILE=/results/users.json -e STAGES="$LOAD_STAGES" -e RESULT_DIR=/results \
+  -e BASE_URL="http://127.0.0.1:8000" -e USERS_FILE=/results/users.json -e STAGES="$LOAD_STAGES" -e RESULT_DIR=/results \
   "$K6_IMAGE" run --quiet --no-usage-report /scripts/scenario.js >"$RESULTS_DIR/k6.log" 2>&1 || echo "loadtest: k6 exited with $?" >&2
 sleep 6 # the SSE client ends five seconds after the ramp
 

@@ -63,6 +63,8 @@ function thresholds() {
     for (const tier of holdTiers) {
       const tags = `{route:${route},tier:${tier}}`;
       result["http_req_duration" + tags] = ["max>=0"];
+      result["http_req_waiting" + tags] = ["max>=0"];
+      result["http_req_receiving" + tags] = ["max>=0"];
       result["http_req_failed" + tags] = ["rate>=0"];
       if (route.startsWith("mcp.")) result["mcp_tool_failed" + tags] = ["rate>=0"];
     }
@@ -294,19 +296,24 @@ function writeOrMarkReadOnly(answer) {
 
 const dir = __ENV.RESULT_DIR || "/results";
 
-// One row per route and tier: count, p50, p95, p99, max in ms, and the share of failed requests.
+// One row per route and tier: count, p50, p95, p99, max in ms, the p50 and p95 of the time to first
+// byte (waiting) and of the delivery of the body (receiving), and the share of failed requests.
 export function handleSummary(data) {
   const rows = [];
   for (const route of routes) {
     for (const tier of holdTiers) {
       const tags = `{route:${route},tier:${tier}}`;
       const duration = data.metrics["http_req_duration" + tags];
+      const waiting = data.metrics["http_req_waiting" + tags];
+      const receiving = data.metrics["http_req_receiving" + tags];
       const failed = data.metrics["http_req_failed" + tags];
       const toolFailures = data.metrics["mcp_tool_failed" + tags];
       if (!duration || duration.values.count === 0) continue;
       rows.push({
         route, tier: String(tier), count: duration.values.count, p50: duration.values.med, p95: duration.values["p(95)"],
-        p99: duration.values["p(99)"], max: duration.values.max, failed: Math.max(failed ? failed.values.rate : 0, toolFailures ? toolFailures.values.rate : 0),
+        p99: duration.values["p(99)"], max: duration.values.max,
+        waitingP50: waiting?.values.med, waitingP95: waiting?.values["p(95)"],
+        receivingP50: receiving?.values.med, receivingP95: receiving?.values["p(95)"], failed: Math.max(failed ? failed.values.rate : 0, toolFailures ? toolFailures.values.rate : 0),
       });
     }
   }

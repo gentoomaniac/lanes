@@ -45,6 +45,10 @@ if (k6) {
     out.push(`## Latency ${title} in ms, per route and number of people`, "");
     out.push(table(["route", ...tiers.map(String)], routes.map((route) => [route, ...tiers.map((tier) => ms(cell(route, tier, field)))])), "");
   }
+  for (const [title, field] of [["time to first byte (waiting) p50", "waitingP50"], ["time to first byte (waiting) p95", "waitingP95"], ["body delivery (receiving) p50", "receivingP50"], ["body delivery (receiving) p95", "receivingP95"]]) {
+    out.push(`## ${title[0].toUpperCase() + title.slice(1)} in ms, per route and number of people`, "");
+    out.push(table(["route", ...tiers.map(String)], routes.map((route) => [route, ...tiers.map((tier) => ms(cell(route, tier, field)))])), "");
+  }
   out.push("## Requests per route and number of people", "");
   out.push(table(["route", ...tiers.map(String)], routes.map((route) => [route, ...tiers.map((tier) => String(cell(route, tier, "count") ?? "-"))])), "");
   const failing = routes.filter((route) => tiers.some((tier) => cell(route, tier, "failed") > 0));
