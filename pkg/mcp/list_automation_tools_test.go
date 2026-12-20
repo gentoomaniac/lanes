@@ -45,6 +45,9 @@ func TestAutomationToolsAddReadUpdateOrderAndDeleteARule(t *testing.T) {
 		{"kind": "set_marker", "marker": "✅"},
 	}})
 	actions := list(rule, "actions")
+	if str(actions[0], "list_title") != "Done" || str(actions[1], "label_name") != "urgent" {
+		t.Fatalf("the actions name their list and label: %v", actions)
+	}
 	if len(actions) != 4 || str(actions[0], "list_id") != f.done || str(actions[0], "placement") != "top" ||
 		str(actions[1], "label_id") != f.label || str(actions[2], "user_id") != f.owner.id {
 		t.Fatalf("names turn into ids, in run order: %v", actions)
@@ -54,6 +57,12 @@ func TestAutomationToolsAddReadUpdateOrderAndDeleteARule(t *testing.T) {
 	}
 
 	listed := f.ada.call("list_automations", obj{"board": f.board, "list": "To do"})
+	if named := list(list(listed, "rules")[0], "actions"); str(named[0], "list_title") != "Done" || str(named[1], "label_name") != "urgent" {
+		t.Fatalf("list_automations names them too: %v", named)
+	}
+	if bare := list(list(f.ada.call("list_automations", obj{"list": f.todo}), "rules")[0], "actions"); bare[0]["list_title"] != nil {
+		t.Fatalf("without a board there are no names: %v", bare)
+	}
 	if len(list(listed, "rules")) != 1 || listed["limits"].(map[string]any)["actions_per_rule"] == nil {
 		t.Fatalf("rules and limits: %v", listed)
 	}
@@ -153,5 +162,34 @@ func TestAutomationTargetsNeedTheirBoardAndMustExist(t *testing.T) {
 		if !strings.Contains(failure, "action 1") || !strings.Contains(failure, "nothing like it") {
 			t.Errorf("%s: an unknown name names the action: %q", kind, failure)
 		}
+	}
+}
+
+func TestAutomationLimitsOfMovesAndCopiesAreRefused(t *testing.T) {
+	f := newAutomationFixture(t)
+	f.owner.session("PATCH", "/api/admin/settings", obj{"automation_rules_per_list": 3})
+	copyTo := obj{"kind": "copy", "list_id": f.done}
+
+	if failure := f.ada.fails("add_automation", obj{"list": f.todo, "actions": []obj{{"kind": "move", "list_id": f.done}, {"kind": "move", "list_id": f.done}}}); !strings.Contains(failure, "moves the card at most once") {
+		t.Errorf("two moves: %q", failure)
+	}
+	f.ada.call("add_automation", obj{"list": f.todo, "actions": []obj{copyTo, copyTo}})
+	f.ada.call("add_automation", obj{"list": f.todo, "actions": []obj{copyTo}})
+	if failure := f.ada.fails("add_automation", obj{"list": f.todo, "actions": []obj{copyTo}}); !strings.Contains(failure, "at most 3 copies") {
+		t.Errorf("a fourth copy: %q", failure)
+	}
+}
+
+func TestAutomationTargetListOfAnotherBoardIsRefused(t *testing.T) {
+	f := newAutomationFixture(t)
+	otherBoard := str(f.ada.call("create_board", obj{"title": "Other"}), "id")
+	foreign := str(f.ada.call("create_list", obj{"board": otherBoard, "title": "Elsewhere"}), "id")
+
+	// By id the API decides; by title the name is not on this board.
+	if failure := f.ada.fails("add_automation", obj{"list": f.todo, "actions": []obj{{"kind": "move", "list_id": foreign}}}); !strings.Contains(failure, "list of this board") {
+		t.Errorf("a list id of another board: %q", failure)
+	}
+	if failure := f.ada.fails("add_automation", obj{"board": f.board, "list": f.todo, "actions": []obj{{"kind": "move", "list_id": "Elsewhere"}}}); !strings.Contains(failure, "no list") {
+		t.Errorf("a list title of another board: %q", failure)
 	}
 }

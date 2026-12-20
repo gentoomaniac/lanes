@@ -50,13 +50,21 @@ type automationPersonOut struct {
 	Bot  bool   `json:"bot,omitempty"`
 }
 
+// automationActionOut is an action as a tool shows it: with the names of the list and the label
+// its ids point to, when the board is known.
+type automationActionOut struct {
+	automationAction
+	ListTitle string `json:"list_title,omitempty" jsonschema:"move and copy: the title of the target list"`
+	LabelName string `json:"label_name,omitempty" jsonschema:"add_label and remove_label: the name of the label, or its colour when it has no name"`
+}
+
 type automationRuleOut struct {
-	ID           string              `json:"id"`
-	Actions      []automationAction  `json:"actions" jsonschema:"in the order they run"`
-	CreatedBy    automationPersonOut `json:"created_by" jsonschema:"saved the rule first"`
-	UpdatedBy    automationPersonOut `json:"updated_by" jsonschema:"saved the rule last; the rule runs with their rights"`
-	Paused       bool                `json:"paused" jsonschema:"the rule does not run"`
-	PausedReason string              `json:"paused_reason,omitempty" jsonschema:"editors only: inactive (the person who saved it is deactivated), not_editor (they can no longer edit the board) or needs_review (saving it again starts it)"`
+	ID           string                `json:"id"`
+	Actions      []automationActionOut `json:"actions" jsonschema:"in the order they run"`
+	CreatedBy    automationPersonOut   `json:"created_by" jsonschema:"saved the rule first"`
+	UpdatedBy    automationPersonOut   `json:"updated_by" jsonschema:"saved the rule last; the rule runs with their rights"`
+	Paused       bool                  `json:"paused" jsonschema:"the rule does not run"`
+	PausedReason string                `json:"paused_reason,omitempty" jsonschema:"editors only: inactive (the person who saved it is deactivated), not_editor (they can no longer edit the board) or needs_review (saving it again starts it)"`
 }
 
 type automationLimitsOut struct {
@@ -77,7 +85,7 @@ type removedOut struct {
 
 type listAutomationsIn struct {
 	List  string `json:"list" jsonschema:"list id or title"`
-	Board string `json:"board,omitempty" jsonschema:"board id, slug or title; needed when the list is given by title"`
+	Board string `json:"board,omitempty" jsonschema:"board id, slug or title; needed when the list is given by title; with it the rules name their target lists and labels"`
 }
 
 func listAutomations(ctx context.Context, c *Client, in listAutomationsIn) (listAutomationsOut, error) {
@@ -86,8 +94,16 @@ func listAutomations(ctx context.Context, c *Client, in listAutomationsIn) (list
 		return listAutomationsOut{}, err
 	}
 	var out listAutomationsOut
-	err = c.get(ctx, "/api/lists/"+list.ID+"/automations", nil, &out)
-	return out, err
+	if err := c.get(ctx, "/api/lists/"+list.ID+"/automations", nil, &out); err != nil {
+		return out, err
+	}
+	board := &boardLookup{client: c, ref: in.Board}
+	for i := range out.Rules {
+		if err := board.nameActionTargets(ctx, &out.Rules[i]); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 type addAutomationIn struct {
@@ -101,13 +117,16 @@ func addAutomation(ctx context.Context, c *Client, in addAutomationIn) (automati
 	if err != nil {
 		return automationRuleOut{}, err
 	}
-	actions, err := c.resolveActionTargets(ctx, in.Board, in.Actions)
+	board := &boardLookup{client: c, ref: in.Board}
+	actions, err := board.resolveActionTargets(ctx, in.Actions)
 	if err != nil {
 		return automationRuleOut{}, err
 	}
 	var rule automationRuleOut
-	err = c.post(ctx, "/api/lists/"+list.ID+"/automations", map[string]any{"actions": actions}, &rule)
-	return rule, err
+	if err := c.post(ctx, "/api/lists/"+list.ID+"/automations", map[string]any{"actions": actions}, &rule); err != nil {
+		return automationRuleOut{}, err
+	}
+	return rule, board.nameActionTargets(ctx, &rule)
 }
 
 type updateAutomationIn struct {
@@ -120,13 +139,16 @@ func updateAutomation(ctx context.Context, c *Client, in updateAutomationIn) (au
 	if err := requireID("rule_id", in.RuleID); err != nil {
 		return automationRuleOut{}, err
 	}
-	actions, err := c.resolveActionTargets(ctx, in.Board, in.Actions)
+	board := &boardLookup{client: c, ref: in.Board}
+	actions, err := board.resolveActionTargets(ctx, in.Actions)
 	if err != nil {
 		return automationRuleOut{}, err
 	}
 	var rule automationRuleOut
-	err = c.putJSON(ctx, "/api/automations/"+in.RuleID, map[string]any{"actions": actions}, &rule)
-	return rule, err
+	if err := c.putJSON(ctx, "/api/automations/"+in.RuleID, map[string]any{"actions": actions}, &rule); err != nil {
+		return automationRuleOut{}, err
+	}
+	return rule, board.nameActionTargets(ctx, &rule)
 }
 
 type orderAutomationsIn struct {
@@ -141,8 +163,16 @@ func orderAutomations(ctx context.Context, c *Client, in orderAutomationsIn) (li
 		return listAutomationsOut{}, err
 	}
 	var out listAutomationsOut
-	err = c.putJSON(ctx, "/api/lists/"+list.ID+"/automations/order", map[string]any{"rule_ids": in.RuleIDs}, &out)
-	return out, err
+	if err := c.putJSON(ctx, "/api/lists/"+list.ID+"/automations/order", map[string]any{"rule_ids": in.RuleIDs}, &out); err != nil {
+		return out, err
+	}
+	board := &boardLookup{client: c, ref: in.Board}
+	for i := range out.Rules {
+		if err := board.nameActionTargets(ctx, &out.Rules[i]); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 type deleteAutomationIn struct {
@@ -159,73 +189,112 @@ func deleteAutomation(ctx context.Context, c *Client, in deleteAutomationIn) (re
 	return removedOut{ID: in.RuleID}, nil
 }
 
-// resolveActionTargets turns the lists, labels and members that actions name by title, name,
-// email or "me" into ids, with the resolvers of the other tools. The board is only read when an
-// action needs it.
-func (c *Client) resolveActionTargets(ctx context.Context, boardRef string, actions []automationAction) ([]automationAction, error) {
-	var view *apiBoardView
-	boardView := func() (*apiBoardView, error) {
-		if view != nil {
-			return view, nil
-		}
-		if boardRef == "" {
-			return nil, errors.New("a list, label or member given by name needs its board")
-		}
-		boardID, err := c.resolveBoard(ctx, boardRef)
-		if err != nil {
-			return nil, err
-		}
-		view, err = c.board(ctx, boardID)
-		return view, err
-	}
-	// resolve replaces *ref by an id when it is a name; action is the number shown in errors.
-	resolve := func(action int, ref **string, find func(*apiBoardView, string) (string, error)) error {
-		if *ref == nil || isID(**ref) {
-			return nil
-		}
-		board, err := boardView()
-		if err != nil {
-			return err
-		}
-		id, err := find(board, **ref)
-		if err != nil {
-			return fmt.Errorf("action %d: %w", action, err)
-		}
-		*ref = &id
-		return nil
-	}
+// boardLookup reads the board a tool names once, and only when a list, label or member of it is
+// needed.
+type boardLookup struct {
+	client *Client
+	ref    string
+	view   *apiBoardView
+}
 
-	resolved := make([]automationAction, len(actions))
-	copy(resolved, actions)
-	for i := range resolved {
-		action := &resolved[i]
-		err := resolve(i+1, &action.ListID, func(board *apiBoardView, ref string) (string, error) {
+func (b *boardLookup) read(ctx context.Context) (*apiBoardView, error) {
+	if b.view != nil {
+		return b.view, nil
+	}
+	boardID, err := b.client.resolveBoard(ctx, b.ref)
+	if err != nil {
+		return nil, err
+	}
+	b.view, err = b.client.board(ctx, boardID)
+	return b.view, err
+}
+
+// actionTarget is what an action may name by title, name, email or "me": a list, a label or a member.
+type actionTarget struct {
+	ref  func(*automationAction) **string
+	find func(ctx context.Context, c *Client, board *apiBoardView, ref string) (id string, err error)
+}
+
+var actionTargets = []actionTarget{
+	{
+		ref: func(a *automationAction) **string { return &a.ListID },
+		find: func(_ context.Context, _ *Client, board *apiBoardView, ref string) (string, error) {
 			list, err := board.findList(ref)
 			return list.ID, err
-		})
-		if err != nil {
-			return nil, err
-		}
-		err = resolve(i+1, &action.LabelID, func(board *apiBoardView, ref string) (string, error) {
+		},
+	},
+	{
+		ref: func(a *automationAction) **string { return &a.LabelID },
+		find: func(_ context.Context, _ *Client, board *apiBoardView, ref string) (string, error) {
 			ids, err := board.labelIDs([]string{ref})
 			if err != nil {
 				return "", err
 			}
 			return ids[0], nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		err = resolve(i+1, &action.UserID, func(board *apiBoardView, ref string) (string, error) {
+		},
+	},
+	{
+		ref: func(a *automationAction) **string { return &a.UserID },
+		find: func(ctx context.Context, c *Client, board *apiBoardView, ref string) (string, error) {
 			ids, err := c.memberIDs(ctx, board, []string{ref})
 			if err != nil {
 				return "", err
 			}
 			return ids[0], nil
-		})
-		if err != nil {
-			return nil, err
+		},
+	},
+}
+
+// resolveActionTargets turns the lists, labels and members that actions name by title, name,
+// email or "me" into ids, with the resolvers of the other tools.
+func (b *boardLookup) resolveActionTargets(ctx context.Context, actions []automationAction) ([]automationAction, error) {
+	resolved := make([]automationAction, len(actions))
+	copy(resolved, actions)
+	for i := range resolved {
+		for _, target := range actionTargets {
+			ref := target.ref(&resolved[i])
+			if *ref == nil || isID(**ref) {
+				continue
+			}
+			if b.ref == "" {
+				return nil, errors.New("a list, label or member given by name needs its board")
+			}
+			view, err := b.read(ctx)
+			if err != nil {
+				return nil, err
+			}
+			id, err := target.find(ctx, b.client, view, **ref)
+			if err != nil {
+				return nil, fmt.Errorf("action %d: %w", i+1, err)
+			}
+			*ref = &id
 		}
 	}
 	return resolved, nil
+}
+
+// nameActionTargets adds the title of the target list and the name of the label to the actions of
+// a rule. No route tells a list's board, so without one given there are no names.
+func (b *boardLookup) nameActionTargets(ctx context.Context, rule *automationRuleOut) error {
+	if b.ref == "" {
+		return nil
+	}
+	view, err := b.read(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range rule.Actions {
+		action := &rule.Actions[i]
+		if action.ListID != nil {
+			action.ListTitle = view.listTitle(*action.ListID)
+		}
+		if action.LabelID != nil {
+			for _, label := range view.Labels {
+				if label.ID == *action.LabelID {
+					action.LabelName = labelText(label)
+				}
+			}
+		}
+	}
+	return nil
 }

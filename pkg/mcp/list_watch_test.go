@@ -23,6 +23,12 @@ func TestWatchListWatchesAndUnwatchesAList(t *testing.T) {
 		t.Fatal("the list is watched")
 	}
 	tools.call("watch_list", obj{"list": todo, "watching": false})
+	slug := str(tools.call("get_board", obj{"board": boardID}), "slug")
+	tools.call("watch_list", obj{"board": slug, "list": "To do", "watching": true})
+	if !isWatching() {
+		t.Fatal("the board is found by its slug")
+	}
+	tools.call("watch_list", obj{"list": todo, "watching": false})
 	if isWatching() {
 		t.Fatal("the list is not watched any more")
 	}
