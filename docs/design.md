@@ -1131,8 +1131,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   owned boards, the boards of the user's teams, the explicit memberships, the member teams and,
   for `min_level` 1, the instance and world boards, and leaves out inboxes. It must give what
   `board_access_level` gives; `accessible_boards_test.go` compares them for every source and edge
-  case, so a change of the rule changes both. Matrix tests (`access_matrix_test.go`) run owner kind x
-  visibility x relation x endpoint group.
+  case, so a change of the rule changes both. The channel list (`channelsSQL` for all channels) uses it the same way. Matrix tests (`access_matrix_test.go`) run owner kind x visibility x relation x endpoint group.
 - **Answers read on the transaction's connection.** A change answers from the transaction that
   checked the access (a read on the pool after the commit could show what a revocation in between
   should have hidden), and a loader that is handed a transaction or `db` never reaches for `s.db`
