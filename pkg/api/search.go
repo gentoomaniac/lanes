@@ -59,22 +59,29 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 	results := []searchResult{}
 	if query != "" {
 		rows, err := s.db.Query(r.Context(),
-			`SELECT c.id, c.number, `+cardRefSQL("c")+`, c.title, b.id, b.title, l.id, l.title,
+			`WITH hits AS (
+			   SELECT c.id
+			   FROM accessible_boards($1::uuid, CASE WHEN $5 AND $6::text IS NULL THEN `+strconv.Itoa(int(roleReader))+` ELSE `+strconv.Itoa(int(roleViewer))+` END) a
+			   JOIN cards c ON c.board_id = a.board_id
+			   WHERE ($4::uuid IS NULL OR a.board_id = $4::uuid) AND (c.title ILIKE $2 OR c.description ILIKE $2)
+			   UNION
+			   SELECT c.id
+			   FROM boards b
+			   JOIN cards c ON c.board_id = b.id
+			   WHERE $7::int IS NOT NULL AND c.number = $7 AND ($4::uuid IS NULL OR b.id = $4::uuid) AND CASE WHEN $6::text IS NULL
+			         THEN $4::uuid IS NOT NULL AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader)+`
+			         ELSE `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleViewer)+`
+			              AND EXISTS (SELECT 1 FROM board_slugs s WHERE s.board_id = b.id AND s.slug = $6) END)
+			 SELECT c.id, c.number, `+cardRefSQL("c")+`, c.title, b.id, b.title, l.id, l.title,
 			        coalesce((SELECT json_agg(json_build_object('id', lb.id, 'name', lb.name, 'color', lb.color)
 			                                  ORDER BY lb.color, lb.id)
 			                  FROM card_labels cl JOIN labels lb ON lb.id = cl.label_id WHERE cl.card_id = c.id), '[]'),
 			        c.marker
-			 FROM boards b
-			 JOIN cards c ON c.board_id = b.id
+			 FROM hits
+			 JOIN cards c ON c.id = hits.id
+			 JOIN boards b ON b.id = c.board_id
 			 JOIN lists l ON l.id = c.list_id
 			 WHERE NOT b.archived AND NOT l.archived AND NOT c.archived
-			   AND ($4::uuid IS NULL OR b.id = $4::uuid)
-			   AND ((board_access_level(b.id, $1::uuid) >= CASE WHEN $5 AND $6::text IS NULL THEN `+strconv.Itoa(int(roleReader))+` ELSE `+strconv.Itoa(int(roleViewer))+` END
-			         AND (c.title ILIKE $2 OR c.description ILIKE $2))
-			        OR (c.number = $7 AND CASE WHEN $6::text IS NULL
-			              THEN $4::uuid IS NOT NULL AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader)+`
-			              ELSE `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleViewer)+`
-			                   AND EXISTS (SELECT 1 FROM board_slugs s WHERE s.board_id = b.id AND s.slug = $6) END))
 			 ORDER BY c.is_template, c.title ILIKE $2 DESC, c.updated_at DESC
 			 LIMIT $3`, me.ID, "%"+escapeLike(query)+"%", maxSearchResults, boardID, includePublic, slug, number)
 		if err != nil {
