@@ -1531,6 +1531,14 @@ contract. Plan, in three steps:
    - **Watching and board settings over MCP** (user, 2026-12-20, LT-140): `watch_board`
      (`pkg/mcp/boards.go`) and `watch_card` (`pkg/mcp/cards.go`) are the board header's and the
      card's Watch buttons, with `watching` true or false like `watch_list`; all three share `setWatch`.
+     `star_board` is the header's star, `update_board` takes the `visibility` (owners; a token needs
+     no password confirmation to make a board `world`, so the tool text and the instructions say to
+     do it only when asked) and `add_board_member`, `set_board_member_role` and `remove_board_member`
+     (`pkg/mcp/board_members.go`) are the people section of the board settings. The rights stay with the
+     API. Left out: background (images, photos, colours), colour theme, archive lane, covers, link
+     previews, activity visibility, slug aliases, board and team ownership transfer, the teams of
+     a board, archive and delete: they are looks and ownership, or destructive, and an agent
+     can do its work without them.
    - **Default behaviour in the instructions** (user, 2026-12-18, LT-134): the server's
      `instructions` end with how to work on a board by default (lists ToDo, Questions, Doing, Done,
      Won't do, created only on an empty board; cards the agent picks go to Doing, questions to
