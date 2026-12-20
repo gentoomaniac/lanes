@@ -164,6 +164,7 @@ The levels 200 and 400 are in the run's `report.md`. Read the table with care:
   over the whole run.
 - `board` has two kinds of answers: 4 to 5 ms for a small board, and about 210 ms for the few boards
   with 300 or more cards (the 95th and 99th percentile are those). That does not change with load.
+  *Second run:* the 210 ms most likely came from the network path of k6, not from the handler (see "Second run").
 - The search words come from a list of 58 (the card titles use the same words), so every word is in about a fifth of the cards and a
   search finds about 19,000 cards before the access filter. Real searches are more selective; the
   search times are an upper bound.
@@ -236,6 +237,7 @@ or higher than here:
 - The pool has 24 connections here because the host has 24 cores: `pgxpool` takes the larger of 4
   and the number of cores, and Lanes has no setting for it. On a 4 core machine the server gets 4
   connections and will stall much earlier.
+  *After LT-143:* at least 10, and `pool_max_conns` in `DATABASE_URL` sets it.
 - Everything else on the host shared the machine and nginx was not in the path, in either
   direction.
 
@@ -264,14 +266,164 @@ or higher than here:
    [configuration.md](configuration.md)) would let the operator size it against Postgres'
    `max_connections`. What exactly started the stall is not known: the server log was not kept in
    this run (it is now, as `server.log.gz`).
+   *After LT-143:* at least 10 connections, and `pool_max_conns` in `DATABASE_URL` sets it.
 5. **Work per stream and event.** A notification reaching a stream costs two statements for each
    receiver (the frame, 1.2 ms, and the unread count, 2.5 ms, which also calls
    `board_access_level` for every unread notification); a chat event costs a channel access check
    (0.6 to 1 ms); a board event a role check. 20,000 notifications and 20,000 chat events were
    delivered in 11 minutes. Fine at this size, but it is what grows with watchers times
    activity.
-6. **Whole board in one answer.** `GET /api/boards/{id}` takes about 210 ms for a board with 300 to
-   400 cards, whatever the load (paging or lazy lists would help a very large board).
+6. **Whole board in one answer.** `GET /api/boards/{id}` was measured at about 210 ms for a board
+   with 300 to 400 cards, whatever the load. *Second run:* that time most likely came from the
+   network path of k6, not from the handler (see "Second run").
+
+## Second run (2026-12-20)
+
+The same scenario, seed and ramp to 600 people, 05:03 to 05:15 (11 min 37 s from start to
+cleanup). The host was quiet: load average 0.54 before the run and 1.84 at most in the samples
+(mean 0.4 to 1.0 per level). Run 1 had 1.2 before and 1.6 to 3.1 during.
+
+**Numbers in brackets, and the columns marked run 1, are run 1.**
+
+### What changed between the runs
+
+- LT-147: `accessible_boards` (migration 72) for the board list, the channel list, my cards and search.
+- LT-142: an index for "my activity" (migration 73).
+- LT-143: the pool has at least 10 connections. It is 24 on this host in both runs.
+- **The network path of k6.** In run 1 k6 ran with `--network host`. It reached the server
+  through the published port, which rootless podman serves with pasta.
+  Now k6 runs inside the pod and calls `127.0.0.1:8000`. Its requests skip the port proxy.
+  The stream client (`loadtest/sse`) still uses the published port.
+- The host load also differed (see above).
+- `report.mjs` also shows k6's `http_req_waiting` (time to first byte) and
+  `http_req_receiving` (delivery of the body).
+
+So the runs differ in several things at once. Where a difference can be traced to one of them,
+the text says how sure that is.
+
+### Per level
+
+| People | Requests/s | Failed % | Worst route p95 ms | Server CPU mean / max | Postgres CPU mean / max | Pool in use max (sampled) | Pool waits (seconds waited) |
+|--------|-----------|----------|--------------------|-----------------------|-------------------------|---------------------------|-----------------------------|
+| 100 | 16.1 | 0.00 (0.00) | 20 my.cards (425 my.activity) | 2 / 3 (2 / 3) | 11 / 16 (43 / 112) | 0 (2) | 0, 0 s (0, 0 s) |
+| 200 | 32.8 | 0.10 (0.00) | 21 my.cards (417 my.activity) | 4 / 4 (4 / 4) | 20 / 24 (72 / 135) | 1 (4) | 2, 0 s (1, 0 s) |
+| 300 | 49.5 | 0.05 (0.10) | 21 my.cards (413 my.activity) | 5 / 6 (6 / 6) | 32 / 38 (114 / 159) | 1 (3) | 0, 0 s (2, 0 s) |
+| 400 | 66.6 | 0.05 (0.08) | 21 my.cards (415 my.activity) | 7 / 8 (7 / 8) | 47 / 51 (158 / 193) | 1 (3) | 21, 0 s (6, 0 s) |
+| 500 | 83.9 | 0.04 (0.04) | 20 my.cards (424 my.activity) | 9 / 10 (10 / 11) | 62 / 67 (209 / 262) | 8 (4) | 10, 0 s (49, 0 s) |
+| 600 | 98.7 | 0.09 (0.05) | 21 my.cards (655 my.activity) | 12 / 13 (13 / 14) | 85 / 90 (258 / 313) | 1 (21) | 228, 0.1 s (4,600, 139 s) |
+
+CPU is in percent of one core (limit 400 %). The request rate is the same in both runs because
+the scenario sets it. In all, 39,589 requests (39,441), 1 failed at HTTP level (4); p50 3.7 ms
+(4.3), p95 8.6 ms (153), p99 17 ms (309), slowest 102 ms (2,091), a `search` at 600 people. At
+600 people the server used 156 MB and 3,035 goroutines (156 MB, 3,066). Postgres had 26
+connections at most in both runs, 12 of them active at most (24).
+
+### Per route in ms (p50 / p95 / p99)
+
+Only the routes that tell the story. The other routes sit at 1 to 10 ms in both runs, and the
+p95 of all of them is in the run's `report.md`. The last two columns are k6's time to first byte
+and delivery of the body at 600 people (p95).
+
+| Route | Run 1 at 300 | Run 2 at 300 | Run 1 at 600 | Run 2 at 600 | Run 2 at 600: waiting p95 | receiving p95 |
+|---|---|---|---|---|---|---|
+| board | 4.6 / 14 / 214 | 4.2 / 7.1 / 11 | 4.6 / 212 / 890 | 4.2 / 7.6 / 11 | 7.6 | 0.1 |
+| chat.list | 2.5 / 4.3 / 212 | 2.6 / 3.5 / 4.5 | 2.5 / 22 / 337 | 2.6 / 3.3 / 4.1 | 3.2 | 0.0 |
+| search | 138 / 154 / 226 | 4.2 / 7.7 / 9.6 | 145 / 445 / 1140 | 4.2 / 7.3 / 9.5 | 7.3 | 0.0 |
+| notifications | 2.6 / 10 / 209 | 2.6 / 9.2 / 11 | 3.4 / 113 / 215 | 3.0 / 8.5 / 16 | 8.5 | 0.1 |
+| my.cards | 75 / 274 / 285 | 17 / 21 / 23 | 77 / 288 / 696 | 17 / 21 / 25 | 21 | 0.2 |
+| my.activity | 205 / 413 / 448 | 2.7 / 3.7 / 4.6 | 250 / 655 / 1962 | 2.6 / 4.0 / 4.7 | 4.0 | 0.0 |
+| mcp.get_board | 4.3 / 208 / 212 | 3.7 / 11 / 12 | 4.1 / 210 / 505 | 3.7 / 6.9 / 11 | 6.9 | 0.1 |
+
+For every route and level with more than 5 requests, the p95 of the whole request is within
+0.23 ms of the p95 of the time to first byte. The p95 of the delivery is 0.4 ms at most.
+
+The failures are on the same routes as in run 1. They are `item.toggle` (one failed request at
+600 people) and the agents' write tools `mcp.add_comment`, `mcp.move_card` and
+`mcp.post_chat_message` (1 to 6 % tool errors). No 429, no 5xx, no timeout. The server log of
+this run is empty (`server.log.gz`, 20 bytes), so it says nothing about the run.
+
+### The large boards: run 1's claim
+
+Run 1 said that `board` takes about 210 ms for a board with 300 or more cards, whatever the
+load, and listed it as a bottleneck. Run 2 does not show it. With the same seed, `board` has
+p99 11 ms at every level and 14.4 ms at most. At 600 people its p95 is 7.6 ms: time to first
+byte 7.6 ms, delivery 0.1 ms.
+
+The cause is most likely the network path of k6: in run 1 the answer of about 250 KB crossed
+the pasta port proxy, now it does not. This is not measured on either path. Run 1 did not record
+waiting and receiving, and the SQL fixes and the host load changed at the same time.
+
+Two other facts point away from the handler:
+
+- LT-145 profiled a 400-card board on this seed and found 10 to 13 ms in the server.
+- Run 1's server histogram (`metrics-final.txt`) has a mean of 8.6 ms and 99.3 % of the requests
+  under 50 ms. That excludes a slow handler for the p95 at most levels, but not firmly at 600
+  people.
+
+The old figure should not be used as a measure of Lanes. The real setup has nginx in front, with
+a path of its own; this run says nothing about it.
+
+### The pool at 600 people
+
+In run 2 the pool counted 228 waits worth 0.1 s at 600 people. Run 1 had 4,600 waits worth
+139 s. The counter is the better evidence: samples every 10 s cannot show a stall of about ten
+seconds.
+
+The samples agree. At most 1 of 24 connections was in use, and Postgres had 12 active
+connections at most (24 in run 1, with 313 % CPU).
+
+So no stall occurred in run 2. What started the stall of run 1 is still not known. Its server
+log was not kept, and the log of run 2 is empty. The pool is now at least 10 connections and
+`pool_max_conns` sets it (LT-143); on this host it is 24 either way.
+
+### Streams
+
+1,200 open streams at 600 people, none dropped, none failed to open (the same in run 1).
+Opening one took 4.4 ms (p50), 7.7 ms (p95), 10.2 ms (p99); run 1: 53, 102, 158 ms.
+A chat message reached another connection after 7.1 ms (p50), 8.7 ms (p95), 10.6 ms (p99),
+slowest 41 ms; 164 probes, none lost (run 1: 6.7, 9.7, 11.8, 54 ms). The stream client still
+crosses the pasta proxy. The faster opening fits the faster channel and board lists.
+
+### Where the knee is now
+
+Not reached. Up to 600 people (98.7 requests/s, 1,200 streams) the p95 of every route stays at
+21 ms or below, and nothing grows with the level. The server used 12 % of one core and Postgres
+85 % (limit 400 % each). Run 1 tipped at 500 to 600 people. The knee is above the tested range,
+more than twice the scale target of 300. Finding it takes a ramp beyond 600.
+
+The caveats of run 1 hold. The scenario is busier than most real people, and nginx is not in
+the path. A small host has a pool of 10 connections now, not 4.
+
+### Slowest statements in Postgres, and what remains
+
+From `pg_stat_statements` over the whole run. The nine add up to about 200 s of database time in
+11 minutes, spread over up to 12 connections. The sixth is part of the others. Nothing limits at
+this load; the order is by database time.
+
+| Total s | Calls | Mean ms | Max ms | Statement |
+|---------|-------|---------|--------|-----------|
+| 42.4 | 20,362 | 2.08 | 14 | unread count, `SELECT count(*) FROM notifications n JOIN activity a ...` (stream, per notification) |
+| 34.2 | 60,006 | 0.57 | 2 | `SELECT board_access_level($1, $2)`, called by handlers |
+| 33.3 | 26,445 | 1.26 | 4 | channels of a user (stream start and chat events) |
+| 22.9 | 54,082 | 0.42 | 3 | the session lookup, on every request |
+| 21.1 | 19,822 | 1.07 | 5 | the notification frame (stream) |
+| 17.6 | 1,917,482 | 0.01 | 2 | `board_access_level` itself, inside other statements (run 1: 25.5 million calls) |
+| 15.6 | 5,995 | 2.61 | 8 | the overview query of a user (`WITH owned, member, via_team`) |
+| 11.8 | 927 | 12.76 | 24 | my cards, the highest mean of all statements; about 390 rows per call |
+| 8.1 | 2,902 | 2.79 | 100 | card search via `accessible_boards` (run 1: 154 ms mean) |
+
+What remains, worst first:
+
+1. **Work per stream and event** (rows 1, 3 and 5). It grows with watchers times activity. 20,000
+   notifications and 20,000 chat events were delivered.
+2. **Access checks per request** (rows 2, 4 and 6). Each call is cheap (0.01 to 0.6 ms); the
+   sum is what counts.
+3. **`GET /api/me/cards`** (row 8). The slowest route of the web scenario (p50 17 ms, p95 21 ms
+   in k6), and far from a problem.
+4. **Search** (row 9). Only worth a look if real searches cost more than these.
+
+The pool is no longer on the list: run 2 used 1 of 24 connections, and a small host now gets 10
+and can tune it. The whole board in one answer is not a bottleneck either; see above.
 
 ## What the test does not show
 
