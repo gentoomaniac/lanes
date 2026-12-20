@@ -94,7 +94,7 @@ func patchList(ctx context.Context, c *Client, boardRef, listRef string, patch m
 
 type watchListIn struct {
 	List     string `json:"list" jsonschema:"list id or title"`
-	Board    string `json:"board,omitempty" jsonschema:"board id or title; needed when the list is given by title"`
+	Board    string `json:"board,omitempty" jsonschema:"board id, slug or title; needed when the list is given by title"`
 	Watching bool   `json:"watching" jsonschema:"true watches the list, false stops watching it"`
 }
 

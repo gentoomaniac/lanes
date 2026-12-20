@@ -1522,10 +1522,12 @@ contract. Plan, in three steps:
      rights**: the API decides, so only editors save, a bot token gets `403` on add, update, order
      and set (it may delete), a read token cannot write, and the API's text is the tool error. The
      `list_id`, `label_id` and `user_id` of an action take names like the other tools do (list title,
-     label name, member name, email or "me", with the `board`; `resolveActionTargets`); the answer
-     carries ids. `watch_list` (`pkg/mcp/lists.go`) is the list menu's Watch item, found by the
-     gap check against `ListColumn.tsx`. The instructions tell agents to set rules only when the person asks, since a rule
-     keeps running after the session.
+     label name, member name, email or "me", with the `board`; `boardLookup.resolveActionTargets`); the
+     answer carries ids, and with the `board` given also `list_title` and `label_name` of the targets,
+     so a rule reads without `get_board` (no route tells a list's board, so without it only ids).
+     `watch_list` (`pkg/mcp/lists.go`) is the list menu's Watch item, found by the gap check
+     against `ListColumn.tsx`. The instructions tell agents to set rules only when the person
+     asks, since a rule keeps running after the session.
    - **Default behaviour in the instructions** (user, 2026-12-18, LT-134): the server's
      `instructions` end with how to work on a board by default (lists ToDo, Questions, Doing, Done,
      Won't do, created only on an empty board; cards the agent picks go to Doing, questions to
