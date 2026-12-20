@@ -273,6 +273,15 @@ or higher than here:
    (0.6 to 1 ms); a board event a role check. 20,000 notifications and 20,000 chat events were
    delivered in 11 minutes. Fine at this size, but it is what grows with watchers times
    activity.
+   *After LT-144:* most of the cost was the planning of the queries, not their work.
+   `board_access_level` is a SQL function that Postgres plans again at every call site of every
+   statement (about 1 ms, 0.04 ms to run), so the 60,000 direct role checks and every chat access
+   check paid it. Migration 74 writes it in PL/pgSQL, which keeps its plan per connection (see
+   "Permissions" in design.md): one role check 0.69 to 0.03 ms, a channel access check 1.2 to
+   0.07 ms, the unread count of someone with 12 unread 1.6 to 0.4 ms. The session lookup of every
+   request and ping also scanned all sessions (a `coalesce` hid the grace condition from the
+   indexes); it is now a keyed lookup, 0.65 to 0.03 ms at a thousand sessions. Numbers from the
+   seeded database, one connection, prepared statements; not measured under load.
 6. **Whole board in one answer.** `GET /api/boards/{id}` was measured at about 210 ms for a board
    with 300 to 400 cards, whatever the load. *Second run:* that time most likely came from the
    network path of k6, not from the handler (see "Second run").
