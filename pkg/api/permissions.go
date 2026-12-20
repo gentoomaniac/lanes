@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -103,8 +104,14 @@ func boardRoleBelowSQL(board, user string, minRole boardRole) string {
 }
 
 // isMemberOfBoard holds for the boards b of which the user $1 is a member: owner, editor or
-// viewer, also through a team. Reading an instance or world board does not make a member.
-var isMemberOfBoard = boardRoleAtLeastSQL("b.id", "$1::uuid", roleViewer)
+// viewer, also through a team. Reading an instance or world board does not make a member. It
+// starts from the boards of the user (accessible_boards) instead of asking every board, so it is
+// the form for a list of boards; for one board, or a few ids, isMemberOfOneBoard does not build
+// the whole set.
+var isMemberOfBoard = "b.id IN (SELECT board_id FROM accessible_boards($1::uuid, " + strconv.Itoa(int(roleViewer)) + "))"
+
+// isMemberOfOneBoard is isMemberOfBoard asked of the board b alone.
+var isMemberOfOneBoard = boardRoleAtLeastSQL("b.id", "$1::uuid", roleViewer)
 
 // accessLog remembers, for one request, the access that requireBoardRole granted. The grant is made before the request body or an upload is read, so a mutation checks
 // it again inside its transaction (see recheckAccess): an editor who was demoted or removed

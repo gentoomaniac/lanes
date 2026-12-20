@@ -142,7 +142,7 @@ func (s *Server) saveDailySummaryContent(ctx context.Context, tx pgx.Tx, userID 
 	}
 	// A board the user cannot see is not told apart from one that does not exist.
 	var memberOf int
-	err = tx.QueryRow(ctx, `SELECT count(*) FROM boards b WHERE b.id = ANY($2::uuid[]) AND `+isMemberOfBoard, userID, ids).Scan(&memberOf)
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM boards b WHERE b.id = ANY($2::uuid[]) AND `+isMemberOfOneBoard, userID, ids).Scan(&memberOf)
 	if err != nil {
 		return err
 	}
