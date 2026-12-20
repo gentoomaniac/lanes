@@ -12,7 +12,9 @@ and a single PostgreSQL, run by one person. It is not a multi-tenant SaaS for mi
 Decisions follow from that: in-memory state (rate limiters, event hub, job queues) in the one
 process is fine and needs no Redis or broker; no sharding, no horizontal scaling of the server;
 queries must stay fast at that size (indexes, paging, no per-request scans of all boards), and
-simplicity and easy operation win over throughput beyond it.
+simplicity and easy operation win over throughput beyond it. The database pool holds at least 10
+connections (one per CPU on bigger machines, `pool_max_conns` in `DATABASE_URL` sets it), so on
+a small box one slow query does not hold up every other request.
 
 The load test ([load-test.md](load-test.md)) checks this target: 300 active people are well within
 it, the first limit shows at 500 to 600.

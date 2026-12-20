@@ -7,6 +7,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,7 +22,28 @@ var migrations embed.FS
 const (
 	connectRetryDelay = 2 * time.Second
 	connectTimeout    = 2 * time.Minute
+	// minPoolConns is the least size of the pool when the URL sets none. pgx's default is the
+	// number of CPUs (at least 4), which on a small box let one slow query hold up every other
+	// request (docs/load-test.md, "Scale target" in docs/design.md).
+	minPoolConns = 10
 )
+
+// poolMaxConnsSetting finds pool_max_conns as a parameter of a URL or a key=value string, not as
+// part of a password.
+var poolMaxConnsSetting = regexp.MustCompile(`(^|[?&\s])pool_max_conns\s*=`)
+
+// poolConfig parses the URL. Without pool_max_conns in it, the pool gets at least minPoolConns
+// connections.
+func poolConfig(url string) (*pgxpool.Config, error) {
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	if !poolMaxConnsSetting.MatchString(url) {
+		config.MaxConns = max(config.MaxConns, minPoolConns)
+	}
+	return config, nil
+}
 
 // Connect opens a pool and waits for the database to answer, so the server can start before
 // Postgres is ready (as in a pod where all containers start at once).
@@ -29,9 +51,13 @@ func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, url)
+	config, err := poolConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("open database pool: %w", err)
 	}
 	for {
 		err = pool.Ping(ctx)
