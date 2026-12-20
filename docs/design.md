@@ -1123,15 +1123,18 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   readers, the visibility (`world` for everybody, `instance` for any logged-in user; `user` is
   `NULL` for a visitor); since migration 51 it answers 0 first for a board of `kind = 'inbox'`
   (see "Personal inbox"). `boardRoleOf` (Go) and the SQL helpers `isMemberOfBoard` and
-  `boardRoleAtLeastSQL` all call it (`isMemberOfBoard`, the form for lists, through `accessible_boards`),
-  so lists, search, chat, notifications and watches cannot
-  disagree with the permission checks. A list of boards does not ask the function of every board
-  (a scan of all boards, one call per row, which the scale target rules out): `accessible_boards(user,
-  min_level)` (migration 72) returns the boards with their level from the user's side, the
-  owned boards, the boards of the user's teams, the explicit memberships, the member teams and,
-  for `min_level` 1, the instance and world boards, and leaves out inboxes. It must give what
-  `board_access_level` gives; `accessible_boards_test.go` compares them for every source and edge
-  case, so a change of the rule changes both. The channel list (`channelsSQL` for all channels) uses it the same way. Matrix tests (`access_matrix_test.go`) run owner kind x visibility x relation x endpoint group.
+  `boardRoleAtLeastSQL` all call it (`isMemberOfBoard` through `accessible_boards`), so lists,
+  search, chat, notifications and watches cannot disagree with the permission checks. A list of
+  boards does not ask the function of every board (a scan of all boards, one call per row, which
+  the scale target rules out). `accessible_boards(user, min_level)` (migration 72) returns the
+  boards with their level from the user's side: the owned boards, the boards of the user's
+  teams, the explicit memberships, the member teams and, for `min_level` 1, the instance and
+  world boards, without inboxes. It must give what `board_access_level` gives;
+  `accessible_boards_test.go` compares the two for every source and edge case, so a change of
+  the rule changes both. The channel list (`channelsSQL` for all channels) and the card search
+  use it the same way: the search finds its text matches in the cards of the user's boards, and
+  a reference by its number separately. Matrix tests (`access_matrix_test.go`) run owner kind x
+  visibility x relation x endpoint group.
 - **Answers read on the transaction's connection.** A change answers from the transaction that
   checked the access (a read on the pool after the commit could show what a revocation in between
   should have hidden), and a loader that is handed a transaction or `db` never reaches for `s.db`
