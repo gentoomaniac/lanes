@@ -1118,7 +1118,7 @@ stay as the user gave them; "How it is built" lists the choices where they left 
 
 ### How it is built
 
-- **One access function.** `board_access_level(board, user)` (SQL, migration 14) returns 0 none,
+- **One access function.** `board_access_level(board, user)` (migration 14, PL/pgSQL since 74) returns 0 none,
   1 reader, 2 viewer, 3 editor, 4 owner, the strongest of: the owning account (4), the owners and
   admins of the owning team (4), the other members of the owning team (3), an explicit
   `board_members` row, a member team (`board_member_teams`, through `team_members`), and, for
@@ -1135,7 +1135,11 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   `accessible_boards_test.go` compares the two for every source and edge case, so a change of
   the rule changes both. The channel list (`channelsSQL` for all channels) and the card search
   use it the same way: the search finds its text matches in the cards of the user's boards, and
-  a reference by its number separately. Matrix tests (`access_matrix_test.go`) run owner kind x
+  a reference by its number separately. The function is PL/pgSQL on purpose (migration 74): a
+  SQL function that is not inlined is planned again at every call site of every statement
+  (about 1 ms against 0.04 ms to run), which made each role check and channel access check of an
+  event stream cost a millisecond; PL/pgSQL keeps its plan per connection. Keep it that way
+  when the rule changes. Matrix tests (`access_matrix_test.go`) run owner kind x
   visibility x relation x endpoint group.
 - **Answers read on the transaction's connection.** A change answers from the transaction that
   checked the access (a read on the pool after the commit could show what a revocation in between
