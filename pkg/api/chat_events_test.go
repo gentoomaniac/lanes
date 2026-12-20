@@ -90,3 +90,31 @@ func TestChatStreamFollowsMembershipChanges(t *testing.T) {
 	f.ada.say(f.teamChannel, "cy has left")
 	stream.expectNoEvent()
 }
+
+// A board's channel follows the access to the board: lose it behind the stream's back and the
+// channel's messages stop, while the team channel of the same stream keeps coming.
+func TestChatStreamStopsABoardChannelAfterTheBoardAccessIsLost(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := newChatFixture(e)
+	soloBoard := createBoard(f.ada, obj{"title": "Solo"})
+	f.ada.expect(http.StatusCreated, "POST", "/api/boards/"+soloBoard+"/members", obj{"user_id": f.bob.id, "role": "viewer"})
+	soloChannel := f.ada.channelNamed("Solo")
+	stream := f.bob.mustOpenStream("")
+
+	f.ada.say(soloChannel, "while bob is a member")
+	if got := stream.next(); got["type"] != "message.created" || got["channel_id"] != soloChannel {
+		t.Fatalf("got %v, want the message of the board channel", got)
+	}
+
+	_, err := e.pool.Exec(t.Context(), `DELETE FROM board_members WHERE board_id = $1 AND user_id = $2`, soloBoard, f.bob.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ada.say(soloChannel, "after bob was removed")
+	stream.expectNoEvent()
+	f.ada.say(f.teamChannel, "the team channel stays")
+	if got := stream.next(); got["type"] != "message.created" || got["channel_id"] != f.teamChannel {
+		t.Fatalf("got %v, want the message of the team channel", got)
+	}
+}
