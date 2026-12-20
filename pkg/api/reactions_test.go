@@ -1,10 +1,12 @@
 package api_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gentoomaniac/lanes/pkg/api"
@@ -533,5 +535,66 @@ func TestReactionQueryAppliesTeamChannelAccess(t *testing.T) {
 	f.ada.expectStatus(http.StatusNoContent, "DELETE", "/api/teams/"+f.teamID+"/members/"+f.bob.id, nil)
 	if groups(f.bob.id) != 0 {
 		t.Error("a removed team member still gets the reactions")
+	}
+}
+
+// TestTwoPeopleRemovingTheSameReactionAtOnceBothSucceed removes a reaction from two sides at the
+// same time: two people who both reacted, and one person in two tabs. The test holds the item's
+// row lock until both removals wait on it, so they really overlap. Both answer 200, neither
+// answer shows the remover's own reaction, and nothing is left afterwards. The e2e step of
+// reactions does its removals one after the other (LT-122), so this is where the race is tested.
+func TestTwoPeopleRemovingTheSameReactionAtOnceBothSucceed(t *testing.T) {
+	t.Parallel()
+	f := newReactionFixture(t)
+	thumbs := "👍"
+	for _, item := range []struct{ kind, itemID, lock string }{
+		{"cards", f.cardID, `SELECT 1 FROM cards WHERE id = $1 FOR UPDATE`},
+		{"chat/messages", f.messageID, `SELECT 1 FROM chat_messages WHERE id = $1 FOR UPDATE`},
+	} {
+		t.Run(item.kind, func(t *testing.T) {
+			path := reactionPath(item.kind, item.itemID, thumbs)
+			for _, removers := range [][2]*client{{f.ada, f.eve}, {f.ada, f.ada}} {
+				for _, c := range removers {
+					c.react("PUT", path)
+				}
+				tx, err := f.e.pool.Begin(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(context.Background()) // a no-op after the commit
+				if _, err := tx.Exec(t.Context(), item.lock, item.itemID); err != nil {
+					t.Fatal(err)
+				}
+				var statuses [2]int
+				var answers [2]any
+				var wg sync.WaitGroup
+				for i, c := range removers {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						statuses[i] = c.do("DELETE", path, nil, &answers[i])
+					}()
+				}
+				waitForLockWaits(t, f.e, 2)
+				if err := tx.Commit(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				wg.Wait()
+				for i := range removers {
+					if statuses[i] != http.StatusOK {
+						t.Fatalf("removal %d answered %d", i, statuses[i])
+					}
+					for _, g := range answers[i].([]any) {
+						if g.(obj)["mine"] == true {
+							t.Errorf("removal %d still shows the remover's reaction: %v", i, g)
+						}
+					}
+				}
+				// Removing a reaction that is not there answers with what is left.
+				if got := reactionSummary(t, f.ada.react("DELETE", reactionPath(item.kind, item.itemID, "❤️"))); got != "" {
+					t.Fatalf("after both removals: %q", got)
+				}
+			}
+		})
 	}
 }
