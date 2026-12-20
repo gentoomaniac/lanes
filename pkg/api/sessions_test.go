@@ -42,7 +42,7 @@ type userAgentTransport struct{ userAgent string }
 func (t userAgentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("User-Agent", t.userAgent)
-	return http.DefaultTransport.RoundTrip(r)
+	return testTransport.RoundTrip(r)
 }
 
 func TestSignUpAndPasswordLoginStoreDeviceAddressAndMethod(t *testing.T) {

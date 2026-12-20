@@ -31,7 +31,7 @@ func TestReadDeadlineEndsWithTheBody(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	for range 2 { // the second request reuses the connection
-		resp, err := http.Post(server.URL, "text/plain", strings.NewReader("body"))
+		resp, err := server.Client().Post(server.URL, "text/plain", strings.NewReader("body"))
 		if err != nil {
 			t.Fatal(err)
 		}

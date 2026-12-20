@@ -40,7 +40,7 @@ func TestSummaryUnsubscribeTurnsOffTheSummaryOnly(t *testing.T) {
 	t.Parallel()
 	f := newSummaryFixture(t)
 
-	resp := f.linkRequestAt(&http.Client{}, "POST", summaryUnsubscribePath, f.token("summary"), "List-Unsubscribe=One-Click")
+	resp := f.linkRequestAt(plainClient(), "POST", summaryUnsubscribePath, f.token("summary"), "List-Unsubscribe=One-Click")
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("POST: %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
 	}
@@ -56,7 +56,7 @@ func TestCopiesUnsubscribeLeavesTheSummaryOn(t *testing.T) {
 	t.Parallel()
 	f := newSummaryFixture(t)
 
-	if got := f.linkRequest(&http.Client{}, "POST", f.token("copies"), "List-Unsubscribe=One-Click").StatusCode; got != http.StatusOK {
+	if got := f.linkRequest(plainClient(), "POST", f.token("copies"), "List-Unsubscribe=One-Click").StatusCode; got != http.StatusOK {
 		t.Fatalf("POST: %d", got)
 	}
 	if f.copiesAreOn() || !f.summaryIsOn() {
@@ -68,10 +68,10 @@ func TestEachUnsubscribeRouteRefusesTheTokenOfTheOtherScope(t *testing.T) {
 	t.Parallel()
 	f := newSummaryFixture(t)
 
-	if got := f.linkRequestAt(&http.Client{}, "POST", summaryUnsubscribePath, f.token("copies"), "").StatusCode; got != http.StatusBadRequest {
+	if got := f.linkRequestAt(plainClient(), "POST", summaryUnsubscribePath, f.token("copies"), "").StatusCode; got != http.StatusBadRequest {
 		t.Errorf("a copies token on the summary route: %d, want 400", got)
 	}
-	if got := f.linkRequest(&http.Client{}, "POST", f.token("summary"), "").StatusCode; got != http.StatusBadRequest {
+	if got := f.linkRequest(plainClient(), "POST", f.token("summary"), "").StatusCode; got != http.StatusBadRequest {
 		t.Errorf("a summary token on the copies route: %d, want 400", got)
 	}
 	if !f.copiesAreOn() || !f.summaryIsOn() {
@@ -111,7 +111,7 @@ func TestSummaryUnsubscribeIgnoresCookiesAndRefusesForgedTokens(t *testing.T) {
 		"cut short":           token[:len(token)-4],
 		"empty":               "",
 	} {
-		if got := f.linkRequestAt(&http.Client{}, "POST", summaryUnsubscribePath, forged, "").StatusCode; got != http.StatusBadRequest {
+		if got := f.linkRequestAt(plainClient(), "POST", summaryUnsubscribePath, forged, "").StatusCode; got != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", name, got)
 		}
 	}
@@ -119,7 +119,7 @@ func TestSummaryUnsubscribeIgnoresCookiesAndRefusesForgedTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.linkRequestAt(&http.Client{}, "POST", summaryUnsubscribePath, otherUser, "").StatusCode; got != http.StatusBadRequest {
+	if got := f.linkRequestAt(plainClient(), "POST", summaryUnsubscribePath, otherUser, "").StatusCode; got != http.StatusBadRequest {
 		t.Errorf("a token signed for another address: %d, want 400", got)
 	}
 	if !f.summaryIsOn() {
@@ -136,7 +136,7 @@ func TestSummaryUnsubscribeIgnoresCookiesAndRefusesForgedTokens(t *testing.T) {
 
 	// A token is for the address the mails went to.
 	f.exec(`UPDATE users SET daily_summary = true, confirmed_email = 'bob@elsewhere.example' WHERE id = $1`, f.bob.id)
-	if got := f.linkRequestAt(&http.Client{}, "POST", summaryUnsubscribePath, token, "").StatusCode; got != http.StatusBadRequest {
+	if got := f.linkRequestAt(plainClient(), "POST", summaryUnsubscribePath, token, "").StatusCode; got != http.StatusBadRequest {
 		t.Errorf("a token of another address: %d, want 400", got)
 	}
 }

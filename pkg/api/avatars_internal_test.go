@@ -163,7 +163,7 @@ func TestStalledUploadsDoNotBlockOtherUsers(t *testing.T) {
 		go pipeWriter.Write(form.Bytes()[:40])
 		request := newRequest(fmt.Sprintf("stalled%d", i), pipeReader)
 		go func() {
-			resp, err := http.DefaultClient.Do(request)
+			resp, err := server.Client().Do(request)
 			if err == nil {
 				resp.Body.Close()
 			}
@@ -173,7 +173,7 @@ func TestStalledUploadsDoNotBlockOtherUsers(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 
 	start := time.Now()
-	resp, err := http.DefaultClient.Do(newRequest("fast", bytes.NewReader(form.Bytes())))
+	resp, err := server.Client().Do(newRequest("fast", bytes.NewReader(form.Bytes())))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,7 +55,7 @@ func (f digestFixture) linkRequestAt(c *http.Client, method, path, token, body s
 
 // withoutRedirects is a client that shows the redirect instead of following it.
 func withoutRedirects() *http.Client {
-	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{Transport: testTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 func (f digestFixture) copiesAreOn() bool {
@@ -68,14 +68,14 @@ func TestUnsubscribeByPostNeedsNoLoginAndNoHeader(t *testing.T) {
 	f := newDigestFixture(t)
 	token := f.sendDigest()
 
-	resp := f.linkRequest(&http.Client{}, "POST", token, "List-Unsubscribe=One-Click")
+	resp := f.linkRequest(plainClient(), "POST", token, "List-Unsubscribe=One-Click")
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("POST: %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
 	}
 	if f.copiesAreOn() {
 		t.Fatal("the copies are still on")
 	}
-	if f.linkRequest(&http.Client{}, "POST", token, "List-Unsubscribe=One-Click").StatusCode != http.StatusOK {
+	if f.linkRequest(plainClient(), "POST", token, "List-Unsubscribe=One-Click").StatusCode != http.StatusOK {
 		t.Error("unsubscribing twice must work, as mail clients retry")
 	}
 }
@@ -140,7 +140,7 @@ func TestUnsubscribeRefusesForgedTokens(t *testing.T) {
 		"empty":               "",
 		"not base64":          "!!!!",
 	} {
-		if got := f.linkRequest(&http.Client{}, "POST", forged, "List-Unsubscribe=One-Click").StatusCode; got != http.StatusBadRequest {
+		if got := f.linkRequest(plainClient(), "POST", forged, "List-Unsubscribe=One-Click").StatusCode; got != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", name, got)
 		}
 	}
@@ -150,7 +150,7 @@ func TestUnsubscribeRefusesForgedTokens(t *testing.T) {
 
 	// A token is for the address the copies went to.
 	f.exec(`UPDATE users SET confirmed_email = 'bob@elsewhere.example' WHERE id = $1`, f.bob.id)
-	if got := f.linkRequest(&http.Client{}, "POST", token, "List-Unsubscribe=One-Click").StatusCode; got != http.StatusBadRequest {
+	if got := f.linkRequest(plainClient(), "POST", token, "List-Unsubscribe=One-Click").StatusCode; got != http.StatusBadRequest {
 		t.Errorf("a token of another address: %d, want 400", got)
 	}
 }
@@ -173,7 +173,7 @@ func TestUnsubscribeIsLimitedPerClientAddress(t *testing.T) {
 	f := newDigestFixture(t)
 	var last int
 	for range 121 {
-		last = f.linkRequest(&http.Client{}, "POST", "x", "").StatusCode
+		last = f.linkRequest(plainClient(), "POST", "x", "").StatusCode
 	}
 	if last != http.StatusTooManyRequests {
 		t.Fatalf("the 121st request of an hour: %d, want 429", last)

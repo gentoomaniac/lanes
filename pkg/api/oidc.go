@@ -101,9 +101,13 @@ type issuerDiscovery struct {
 	failedAt time.Time
 }
 
+// oidcTransport is the identity providers' own connection pool, not http.DefaultTransport, which
+// anything in the process may close (httptest.Server.Close does in the tests).
+var oidcTransport = http.DefaultTransport.(*http.Transport).Clone()
+
 func oidcContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(ctx, oidcHTTPTimeout)
-	return oidc.ClientContext(ctx, &http.Client{Timeout: oidcHTTPTimeout}), cancel
+	return oidc.ClientContext(ctx, &http.Client{Timeout: oidcHTTPTimeout, Transport: oidcTransport}), cancel
 }
 
 // get returns the provider of the issuer, reading its .well-known document at most once an hour,

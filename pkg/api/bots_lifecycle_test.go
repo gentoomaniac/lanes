@@ -285,7 +285,7 @@ func TestEndedCredentialsStopRequestsThatAreStillSending(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		status := make(chan int, 1)
 		go func() {
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := plainClient().Do(req)
 			if err != nil {
 				status <- 0
 				return

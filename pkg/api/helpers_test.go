@@ -108,6 +108,14 @@ func limitsOf(change func(*api.Limits)) api.Limits {
 	return lim
 }
 
+// testTransport is the transport of every client the tests build. It is not http.DefaultTransport,
+// whose idle connections httptest.Server.Close closes: with the tests in parallel, that cancelled
+// another test's request that waited for a connection ("CloseIdleConnections called").
+var testTransport = http.DefaultTransport.(*http.Transport).Clone()
+
+// plainClient is a client without cookies on testTransport.
+func plainClient() *http.Client { return &http.Client{Transport: testTransport} }
+
 // client is one browser: it keeps its own cookies.
 type client struct {
 	t    *testing.T
@@ -131,7 +139,7 @@ func (e *env) newClient() *client {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return &client{t: e.t, url: e.url, pool: e.pool, http: &http.Client{Jar: jar}}
+	return &client{t: e.t, url: e.url, pool: e.pool, http: &http.Client{Jar: jar, Transport: testTransport}}
 }
 
 // register creates the account "<name>@example.com" and returns a logged-in client.
