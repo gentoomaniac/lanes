@@ -1123,7 +1123,8 @@ stay as the user gave them; "How it is built" lists the choices where they left 
   readers, the visibility (`world` for everybody, `instance` for any logged-in user; `user` is
   `NULL` for a visitor); since migration 51 it answers 0 first for a board of `kind = 'inbox'`
   (see "Personal inbox"). `boardRoleOf` (Go) and the SQL helpers `isMemberOfBoard` and
-  `boardRoleAtLeastSQL` all call it, so lists, search, chat, notifications and watches cannot
+  `boardRoleAtLeastSQL` all call it (`isMemberOfBoard`, the form for lists, through `accessible_boards`),
+  so lists, search, chat, notifications and watches cannot
   disagree with the permission checks. A list of boards does not ask the function of every board
   (a scan of all boards, one call per row, which the scale target rules out): `accessible_boards(user,
   min_level)` (migration 72) returns the boards with their level from the user's side, the

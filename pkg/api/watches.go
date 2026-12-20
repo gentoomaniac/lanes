@@ -44,7 +44,7 @@ func (s *Server) setWatch(object string, watching bool) handler {
 		err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
 			var isMember bool
 			err := tx.QueryRow(r.Context(),
-				`SELECT EXISTS (SELECT 1 FROM boards b WHERE b.id = $2 AND `+isMemberOfBoard+`)`,
+				`SELECT EXISTS (SELECT 1 FROM boards b WHERE b.id = $2 AND `+isMemberOfOneBoard+`)`,
 				me.ID, boardID).Scan(&isMember)
 			if err != nil {
 				return err
@@ -78,7 +78,7 @@ func autoWatch(ctx context.Context, tx pgx.Tx, setting, userID, objectKind, obje
 	_, err := tx.Exec(ctx,
 		`INSERT INTO watches (user_id, object_kind, object_id)
 		 SELECT u.id, $2, $3 FROM users u, boards b
-		 WHERE u.id = $1::uuid AND b.id = $4 AND u.`+setting+` AND `+isMemberOfBoard+`
+		 WHERE u.id = $1::uuid AND b.id = $4 AND u.`+setting+` AND `+isMemberOfOneBoard+`
 		 ON CONFLICT DO NOTHING`,
 		userID, objectKind, objectID, boardID)
 	return err
