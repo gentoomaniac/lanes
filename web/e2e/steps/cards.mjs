@@ -57,9 +57,12 @@ export const dragCard = defineStep("drag-card", "drag a card to another list", [
 export const dragEdgeScroll = defineStep("drag-edge-scroll", "drag a card to a list that is off screen on a phone", ["drag-card"], async (ctx) => {
   const { api, apiSend, page, problems, switchViewport, waitForApi } = ctx;
   await switchViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
-  await page.waitForSelector(".card-front");
-  const card = await page.$(".list-cards .card-front");
-  const box = await card.boundingBox();
+  // The viewport switch reloads the page; the card is read when it is there, not from a handle of the render before.
+  const box = await page
+    .locator(".list-cards .card-front")
+    .map((card) => card.getBoundingClientRect().toJSON())
+    .setTimeout(10000)
+    .wait();
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   // The long press starts the drag; the card shows it with the class.
