@@ -1,7 +1,7 @@
 // What the browser scripts of this folder share (smoke.mjs, ci-smoke.mjs, readme-shots.mjs): the
 // browser, the page helpers, the API clients and the problem report.
 import { mkdirSync } from "node:fs";
-import puppeteer from "puppeteer-core";
+import puppeteer, { TimeoutError } from "puppeteer-core";
 import { totpCode } from "./totp.mjs";
 
 export const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
@@ -125,13 +125,15 @@ export function createHelpers(page, { shotsDir } = {}) {
    * the element is attached, visible, enabled and has stopped moving, and looks the element up
    * again when a render replaced it. Use it for what the page renders again right before (a save,
    * a viewport switch); a handle from `page.$` would be the detached node of the old render. A
-   * timeout names the selector, and the stack names the step.
+   * timeout names the selector (it is still a TimeoutError, for loops that click again), and the
+   * stack names the step; a bare locator timeout says only "Timed out after waiting 30000ms".
    */
   async function clickWhenStable(selector, { timeout = waitMs, target = page } = {}) {
     try {
       await target.locator(selector).setTimeout(timeout).click();
     } catch (cause) {
-      throw new Error(`clicking ${selector} failed: ${cause.message}`, { cause });
+      const ErrorType = cause instanceof TimeoutError ? TimeoutError : Error;
+      throw new ErrorType(`clicking ${selector} failed: ${cause.message}`, { cause });
     }
   }
 

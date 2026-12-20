@@ -278,13 +278,14 @@ export const secondUser = defineStep("second-user", "second user: add as viewer,
 });
 
 export const visibility = defineStep("visibility", "visibility: every change asks, widening needs the title, going public the password too", ["chat"], async (ctx) => {
-  const { api, boardId, clickText, closeBoardSettings, expectErrorsDuring, openBoardSettings, page, problems, shot, switchViewport, waitForApi } = ctx;
+  const { api, boardId, clickText, clickWhenStable, closeBoardSettings, expectErrorsDuring, openBoardSettings, page, problems, shot, switchViewport, waitForApi } = ctx;
   const visibilityNow = async () => (await api(`/boards/${boardId}`)).board.visibility;
   // A reload or refetch after a viewport switch can replace the header and close the popover again,
   // so the button is clicked until the popover is there.
   const chooseInHeader = async (text) => {
     for (let attempt = 1; attempt <= 3 && !(await page.$(".popover .menu-item")); attempt++) {
-      await page.locator('.board-header [title="Change visibility"]').click();
+      // A header that is not there after 5 s fails here, naming the button, not after a locator's 30 s.
+      await clickWhenStable('.board-header [title="Change visibility"]', { timeout: 5000 });
       await page.waitForSelector(".popover .menu-item", { timeout: 2000 }).catch((error) => {
         if (!(error instanceof TimeoutError)) throw error;
       });
