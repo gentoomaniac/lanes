@@ -3,7 +3,7 @@ SHELL := bash
 
 POSTGRES_IMAGE ?= docker.io/library/postgres:17
 
-.PHONY: build test test-ci web-check icons e2e readme-shots mail-preview fmt fmt-check check images up down logs backup restore backup-test
+.PHONY: build test test-ci web-check icons e2e readme-shots loadtest mail-preview fmt fmt-check check images up down logs backup restore backup-test
 
 build:
 	mkdir -p bin
@@ -56,6 +56,11 @@ e2e: web-check
 # Retakes the README screenshots in docs/assets/screenshots from a seeded demo on the e2e stack.
 readme-shots: web-check
 	E2E_SCRIPT=readme-shots.mjs web/e2e/run.sh
+
+# Load test at the scale target in a throwaway pod (podman, k6 image, about 12 minutes; see
+# docs/load-test.md); not part of check, never touches the running app.
+loadtest:
+	loadtest/run.sh
 
 # Writes every email with sample data (HTML and text) to MAIL_PREVIEW_DIR for a look in the browser.
 MAIL_PREVIEW_DIR ?= $(HOME)/.cache/trello-work/mails

@@ -5,6 +5,7 @@ make check   # gofumpt, go vet, tests against a throwaway Postgres, frontend lin
 make fmt     # format the Go code with gofumpt (the version CI uses)
 make e2e     # browser smoke test with screenshots (needs Chrome)
 make readme-shots  # retake the README screenshots in docs/assets/screenshots from a seeded demo (needs Chrome)
+make loadtest  # load test with up to 600 people against a seeded throwaway pod, about 12 minutes (docs/load-test.md)
 make mail-preview  # write every email with sample data (HTML and text) to ~/.cache/trello-work/mails
 make build   # bin/lanes
 make backup  # back up the pod's database and file store together (restore: make restore BACKUP=<dir>; see operations.md)
