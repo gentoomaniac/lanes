@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router";
 import { api } from "../api";
+import { ApiError } from "../httpResult";
 import { isId } from "../ids";
 import { useSession } from "../session";
 import { BoardPage } from "./BoardPage";
@@ -9,6 +10,7 @@ import { CardModal } from "./card/CardModal";
 import { useAnnounceOpenBoard } from "./openBoard";
 import { knownBoardId, toKnownBoard, type KnownBoard } from "./knownBoard";
 import { SHORT_REF } from "./paths";
+import { rememberedBoardId } from "./rememberedSlugs";
 
 // Members see boards as /b/LT and cards as /b/LT/42; the routes with ids stay for everybody else
 // and for old links (see "Card numbers and board slugs" in docs/design.md). Slugs and numbers
@@ -19,16 +21,21 @@ interface RefTarget {
   card: { id: string } | null;
 }
 
-/** What the lookup found; null while it runs (or when there is nothing to look up) and "missing" when the reference names nothing the viewer has a role on. */
-function useRefTarget(ref: string | null, boardId?: string): RefTarget | "missing" | null {
-  const [found, setFound] = useState<{ key: string; target: RefTarget | "missing" } | null>(null);
+type RefLookup = RefTarget | "missing" | "unreachable";
+
+/**
+ * What the lookup found; null while it runs (or when there is nothing to look up), "missing" when
+ * the reference names nothing the viewer has a role on, "unreachable" when the server did not say.
+ */
+function useRefTarget(ref: string | null, boardId?: string): RefLookup | null {
+  const [found, setFound] = useState<{ key: string; target: RefLookup } | null>(null);
   const key = `${ref}@${boardId ?? ""}`;
   useEffect(() => {
     if (ref === null) return;
     let isCurrent = true;
     api.get<RefTarget>(`/refs/${encodeURIComponent(ref)}${boardId ? `?board_id=${boardId}` : ""}`).then(
       (target) => isCurrent && setFound({ key, target }),
-      () => isCurrent && setFound({ key, target: "missing" }),
+      (error) => isCurrent && setFound({ key, target: error instanceof ApiError && [401, 403, 404].includes(error.status) ? "missing" : "unreachable" }),
     );
     return () => {
       isCurrent = false;
@@ -53,6 +60,7 @@ function NotFound({ what }: { what: string }) {
 export function BoardEntry() {
   const { boardId: segment = "" } = useParams();
   const { state } = useLocation();
+  const { user } = useSession();
   // BoardPage leaves the id it resolved in the state of its own address changes (the slug was
   // renamed, an id became a slug); later addresses of the same board (a card, the settings) carry
   // none. Both spare a lookup and keep the page from reloading.
@@ -60,12 +68,15 @@ export function BoardEntry() {
   const knownId = knownBoardId(segment, state, known);
   const isSlug = !isId(segment);
   const looked = useRefTarget(isSlug && !knownId ? segment : null);
-  const boardId = isSlug ? (knownId ?? (typeof looked === "object" ? looked?.board_id : undefined)) : segment;
+  // Offline, the slug cannot be looked up, but a board saved for reading can still be opened by its id.
+  const remembered = looked === "unreachable" && user ? rememberedBoardId(user.id, segment) : undefined;
+  const boardId = isSlug ? (knownId ?? remembered ?? (typeof looked === "object" ? looked?.board_id : undefined)) : segment;
   useEffect(() => {
     if (isSlug && boardId) setKnown(toKnownBoard(segment, boardId));
   }, [isSlug, segment, boardId]);
   useAnnounceOpenBoard(boardId);
   if (isSlug && !boardId && looked === "missing") return <NotFound what={`Board ${segment}`} />;
+  if (isSlug && !boardId && looked === "unreachable") return <p className="page-message">The board could not be looked up. Reload when the connection is back.</p>;
   return boardId ? <BoardPage boardId={boardId} /> : <p className="page-message">Loading…</p>;
 }
 

@@ -21,6 +21,7 @@ import { filterToParams, isFilterActive, matchesFilter, parseFilter, type CardFi
 import { useBoardEvents, type BoardEvent } from "./liveUpdates";
 import { moveCardLocally, moveListLocally, sortedLists } from "./model";
 import { canonicalBoardPath } from "./paths";
+import { rememberBoardSlug } from "./rememberedSlugs";
 import { OpenSidePanel } from "./OpenSidePanel";
 import "./board.css";
 
@@ -128,6 +129,10 @@ export function BoardPage({ boardId }: { boardId: string }) {
     if (pathname === location.pathname) return;
     navigate({ pathname, search: location.search, hash: location.hash }, { replace: true, state: { boardId, boardSlug: view.board.slug } });
   }, [view, boardId, location.pathname, location.search, location.hash, navigate]);
+
+  useEffect(() => {
+    if (user && view?.board.id === boardId && view.my_role !== "reader") rememberBoardSlug(user.id, view.board.slug, boardId);
+  }, [user, view?.board.id, view?.board.slug, view?.my_role, boardId]);
 
   // Live updates: other tabs' changes are applied by refetching, but never in the middle of a
   // drag, which would pull the cards from under the pointer.
