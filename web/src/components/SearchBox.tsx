@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from "react";
-import { useMatch, useNavigate } from "react-router";
-import { isId } from "../ids";
+import { useNavigate } from "react-router";
+import { useOpenBoardId } from "../board/openBoard";
 import type { SearchResult } from "../types";
 import { CardPicker, type CardPickerHandle } from "./CardPicker";
 import { Icon } from "./Icon";
@@ -19,7 +19,7 @@ export function SearchBox() {
   const [isOpen, setIsOpen] = useState(false);
   const [includePublic, setIncludePublic] = useState(false);
   // A bare card number (42) is looked up on the board that is open.
-  const openBoardId = useMatch({ path: "/b/:boardId", end: false })?.params.boardId;
+  const openBoardId = useOpenBoardId();
 
   useShortcut("/", () => inputRef.current?.focus());
 
@@ -65,7 +65,7 @@ export function SearchBox() {
             <input type="checkbox" checked={includePublic} onChange={(event) => setIncludePublic(event.target.checked)} />
             Include public boards
           </label>
-          <CardPicker ref={pickerRef} query={query} onPick={open} includePublic={includePublic} boardId={openBoardId && isId(openBoardId) ? openBoardId : undefined} />
+          <CardPicker ref={pickerRef} query={query} onPick={open} includePublic={includePublic} boardId={openBoardId} />
         </div>
       )}
     </div>

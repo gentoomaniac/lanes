@@ -7,7 +7,7 @@ import { Icon } from "../components/Icon";
 import { InlineEdit } from "../components/InlineEdit";
 import { Popover } from "../components/Popover";
 import { OWNER_ONLY_NOTE, VISIBILITIES, VISIBILITY_ICONS, VISIBILITY_LABELS, VISIBILITY_NAMES } from "../components/visibility";
-import { boardSettingsPath } from "../pages/settings/sections";
+import { boardSettingsPath } from "./paths";
 import { useSession } from "../session";
 import type { Visibility } from "../types";
 import { useAttempt, useBoard, useBoardDisplay } from "./BoardContext";
@@ -68,7 +68,7 @@ export function BoardHeader() {
           top bar and the board menu (see board.css). */}
       {view.members.some((member) => member.user_id !== user?.id) && (
         <span className={user ? "board-members hide-on-phone" : "board-members"}>
-          <BoardMembers onManage={() => navigate(boardSettingsPath(board.id, "people"))} />
+          <BoardMembers onManage={() => navigate(boardSettingsPath(board, view.my_role, "people"))} />
         </span>
       )}
       <ViewSwitch
@@ -125,7 +125,7 @@ export function BoardHeader() {
         </span>
       )}
       {canWatch && (
-        <Link className="board-button icon" aria-label="Board menu" title="Board menu" to={boardSettingsPath(board.id)}>
+        <Link className="board-button icon" aria-label="Board menu" title="Board menu" to={boardSettingsPath(board, view.my_role)}>
           <Icon name="more" size={16} />
         </Link>
       )}

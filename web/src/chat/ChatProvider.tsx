@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMatch } from "react-router";
+import { useOpenBoardId } from "../board/openBoard";
 import { api, clientId } from "../api";
 import { newestRequestGuard } from "../newestRequest";
 import { followChat, RESYNC } from "../liveEvents";
@@ -110,7 +110,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [loadChannels, refreshChannels]);
 
   // On a board page its channel is the one to show, once per board visited.
-  const boardId = useMatch("/b/:boardId/*")?.params.boardId;
+  const boardId = useOpenBoardId();
   const preselectedFor = useRef<string>();
   useEffect(() => {
     if (!boardId || !channels || preselectedFor.current === boardId) return;

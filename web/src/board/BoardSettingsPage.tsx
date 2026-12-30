@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { Navigate, useLocation } from "react-router";
+import { Navigate, useParams } from "react-router";
 import { LinkTypeEditor } from "../components/LinkTypeEditor";
-import { boardPath, boardSettingsPath, type SettingsSection } from "../pages/settings/sections";
+import type { SettingsSection } from "../pages/settings/sections";
 import { SettingsShell } from "../pages/settings/SettingsShell";
 import { useBoard } from "./BoardContext";
+import { boardPath, boardSettingsPath } from "./paths";
 import { LabelList } from "./LabelList";
 import { ActivitySection } from "./settings/ActivitySection";
 import { ArchiveSection } from "./settings/ArchiveSection";
@@ -15,14 +16,15 @@ import { PeopleSection, TeamsSection } from "./settings/PeopleSection";
 import { SlugSection } from "./settings/SlugSection";
 import "./board-settings.css";
 
-/** The /b/<id>/settings/<page> pages: the settings of the open board, one page per sidebar entry. */
+/** The /b/<slug>/settings/<page> pages: the settings of the open board, one page per sidebar entry. */
 export function BoardSettingsPage() {
   const { view, canEdit } = useBoard();
-  const { pathname } = useLocation();
-  const boardId = view.board.id;
+  // Matched by the section alone: the address may still be an id, an old slug or in lower case.
+  const { page: section } = useParams();
+  const { board } = view;
 
   // A reader has no board menu, so there is nothing to open for them.
-  if (view.my_role === "reader") return <Navigate to={boardPath(boardId)} replace />;
+  if (view.my_role === "reader") return <Navigate to={boardPath(board, view.my_role)} replace />;
 
   const pages: { slug: string; label: string; content: ReactNode }[] = [
     ...(canEdit ? [{ slug: "background", label: "Appearance", content: <AppearanceSection /> }] : []),
@@ -55,7 +57,7 @@ export function BoardSettingsPage() {
             content: (
               <>
                 <p className="hint">Only cards of this board can be linked with these. The global types are set by instance admins.</p>
-                <LinkTypeEditor boardId={boardId} />
+                <LinkTypeEditor boardId={board.id} />
               </>
             ),
           },
@@ -67,15 +69,15 @@ export function BoardSettingsPage() {
     { slug: "danger", label: "Danger zone", content: <DangerSection /> },
   ];
   const sections: SettingsSection[] = [
-    { id: "board", title: "Board settings", items: pages.map(({ slug, label }) => ({ path: boardSettingsPath(boardId, slug), label })) },
+    { id: "board", title: "Board settings", items: pages.map(({ slug, label }) => ({ path: boardSettingsPath(board, view.my_role, slug), label })) },
   ];
 
   // /settings alone, or a page this role does not have, opens the first one.
-  const page = pages.find(({ slug }) => boardSettingsPath(boardId, slug) === pathname);
+  const page = pages.find(({ slug }) => slug === section);
   if (!page) return <Navigate to={sections[0].items[0].path} replace />;
 
   return (
-    <SettingsShell sections={sections} closeTo={boardPath(boardId)} closeLabel="Close board settings" fallbackTitle="Board settings">
+    <SettingsShell sections={sections} closeTo={boardPath(board, view.my_role)} closeLabel="Close board settings" fallbackTitle="Board settings">
       <div className="stack">
         <h1>{page.label}</h1>
         {page.content}

@@ -1,37 +1,40 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useParams } from "react-router";
 import { api } from "../api";
 import { isId } from "../ids";
 import { useSession } from "../session";
 import { BoardPage } from "./BoardPage";
+import { useBoard } from "./BoardContext";
 import { CardModal } from "./card/CardModal";
+import { useAnnounceOpenBoard } from "./openBoard";
+import { knownBoardId, toKnownBoard, type KnownBoard } from "./knownBoard";
+import { SHORT_REF } from "./paths";
 
-// The routes /b/LT and /b/LT/42 (board slug and card number) and /b/<board>/c/42 are for members:
-// they are looked up (GET /api/refs) and the address then switches to the id form, which is the
-// one that is copied and shared (see "Card numbers and board slugs" in docs/design.md).
+// Members see boards as /b/LT and cards as /b/LT/42; the routes with ids stay for everybody else
+// and for old links (see "Card numbers and board slugs" in docs/design.md). Slugs and numbers
+// are looked up with GET /api/refs, which answers members only.
 
 interface RefTarget {
   board_id: string;
   card: { id: string } | null;
 }
 
-/** Looks the reference up and replaces the address with `pathOf(target)`; true when that failed. */
-function useRefRedirect(ref: string, boardId: string | null, pathOf: (target: RefTarget) => string) {
-  const navigate = useNavigate();
-  const { search } = useLocation();
-  const [isMissing, setIsMissing] = useState(false);
+/** What the lookup found; null while it runs (or when there is nothing to look up) and "missing" when the reference names nothing the viewer has a role on. */
+function useRefTarget(ref: string | null, boardId?: string): RefTarget | "missing" | null {
+  const [found, setFound] = useState<{ key: string; target: RefTarget | "missing" } | null>(null);
+  const key = `${ref}@${boardId ?? ""}`;
   useEffect(() => {
+    if (ref === null) return;
     let isCurrent = true;
     api.get<RefTarget>(`/refs/${encodeURIComponent(ref)}${boardId ? `?board_id=${boardId}` : ""}`).then(
-      (target) => isCurrent && navigate({ pathname: pathOf(target), search }, { replace: true }),
-      () => isCurrent && setIsMissing(true),
+      (target) => isCurrent && setFound({ key, target }),
+      () => isCurrent && setFound({ key, target: "missing" }),
     );
     return () => {
       isCurrent = false;
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- pathOf only reads what the reference names
-  }, [ref, boardId, search, navigate]);
-  return isMissing;
+  }, [ref, boardId, key]);
+  return found?.key === key ? found.target : null;
 }
 
 function NotFound({ what }: { what: string }) {
@@ -43,36 +46,56 @@ function NotFound({ what }: { what: string }) {
   );
 }
 
-/** /b/<id> opens the board; /b/LT and /b/LT/42 look the slug (and the number) up first. */
+/**
+ * /b/<id> opens the board as it is; /b/LT looks the slug up first. The page works on the id
+ * either way, and the address changes only in BoardPage, which knows the viewer's role.
+ */
 export function BoardEntry() {
-  const { boardId = "" } = useParams();
-  return isId(boardId) ? <BoardPage /> : <BoardBySlug slug={boardId} />;
+  const { boardId: segment = "" } = useParams();
+  const { state } = useLocation();
+  // BoardPage leaves the id it resolved in the state of its own address changes (the slug was
+  // renamed, an id became a slug); later addresses of the same board (a card, the settings) carry
+  // none. Both spare a lookup and keep the page from reloading.
+  const [known, setKnown] = useState<KnownBoard | null>(null);
+  const knownId = knownBoardId(segment, state, known);
+  const isSlug = !isId(segment);
+  const looked = useRefTarget(isSlug && !knownId ? segment : null);
+  const boardId = isSlug ? (knownId ?? (typeof looked === "object" ? looked?.board_id : undefined)) : segment;
+  useEffect(() => {
+    if (isSlug && boardId) setKnown(toKnownBoard(segment, boardId));
+  }, [isSlug, segment, boardId]);
+  useAnnounceOpenBoard(boardId);
+  if (isSlug && !boardId && looked === "missing") return <NotFound what={`Board ${segment}`} />;
+  return boardId ? <BoardPage boardId={boardId} /> : <p className="page-message">Loading…</p>;
 }
 
-function BoardBySlug({ slug }: { slug: string }) {
-  const { pathname } = useLocation();
-  // What follows the slug: nothing, a card number, or a path of the board such as /settings.
-  const rest = pathname.slice(pathname.indexOf(slug) + slug.length);
-  const number = /^\/(\d+)\/?$/.exec(rest)?.[1];
-  const isMissing = useRefRedirect(number ? `${slug}-${number}` : slug, null, (target) =>
-    target.card ? `/b/${target.board_id}/c/${target.card.id}` : `/b/${target.board_id}${rest}`,
-  );
-  return isMissing ? <NotFound what={number ? `Card ${slug}-${number}` : `Board ${slug}`} /> : <p className="page-message">Loading…</p>;
-}
-
-/** /b/<board>/c/<id> opens the card; /b/<board>/c/42 looks the number up on the board first. */
+/** /b/<board>/c/<id> opens the card; /b/<board>/c/42 is the card of that number. */
 export function CardEntry() {
-  const { boardId = "", cardId = "" } = useParams();
-  return isId(cardId) ? <CardModal /> : <CardByNumber boardId={boardId} number={cardId} />;
-}
-
-function CardByNumber({ boardId, number }: { boardId: string; number: string }) {
-  const isMissing = useRefRedirect(number, boardId, (target) => `/b/${target.board_id}/c/${target.card?.id}`);
-  return isMissing ? <NotFound what={`Card ${number}`} /> : null;
+  const { cardId = "" } = useParams();
+  return isId(cardId) ? <CardModal cardId={cardId} /> : <CardByNumber number={cardId} />;
 }
 
 /** /b/<board>/42 opens the card of that number. */
 export function CardNumberEntry() {
-  const { boardId = "", number = "" } = useParams();
-  return <CardByNumber boardId={boardId} number={number} />;
+  const { number = "" } = useParams();
+  return <CardByNumber number={number} />;
+}
+
+function CardByNumber({ number }: { number: string }) {
+  const { view } = useBoard();
+  const inView = view.cards.find((card) => card.number === Number(number));
+  // An archived card is not in the view; the server finds it.
+  const looked = useRefTarget(inView ? null : number, view.board.id);
+  const cardId = inView?.id ?? (typeof looked === "object" ? looked?.card?.id : undefined);
+  if (cardId) return <CardModal cardId={cardId} />;
+  return looked === "missing" ? <NotFound what={`Card ${number}`} /> : null;
+}
+
+/** /LT-42 (any case) is the short form of /b/LT/42. */
+export function ShortRefEntry() {
+  const { shortRef = "" } = useParams();
+  const { search } = useLocation();
+  const match = SHORT_REF.exec(shortRef);
+  if (!match) return <NotFound what="This page" />;
+  return <Navigate to={{ pathname: `/b/${match[1].toUpperCase()}/${match[2]}`, search }} replace />;
 }

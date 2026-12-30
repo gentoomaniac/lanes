@@ -1,5 +1,5 @@
 // Steps of the board settings and of who may do what on a board: background, archive, deleting, people, visibility, templates.
-import { baseUrl, registerThroughForm, sleep, waitUntil } from "../lib.mjs";
+import { baseUrl, boardIdOfPage, registerThroughForm, sleep, waitUntil } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 import { TimeoutError } from "puppeteer-core";
 
@@ -221,7 +221,7 @@ export const deleteBoardConfirm = defineStep("delete-board-confirm", "delete boa
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".confirm-dialog", { hidden: true });
-  if ((await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`)).board?.title !== "Sprint board") problems.push("Enter on Cancel deleted the board");
+  if ((await api(`/boards/${await boardIdOfPage(page, api)}`)).board?.title !== "Sprint board") problems.push("Enter on Cancel deleted the board");
   await closeBoardSettings();
 });
 
@@ -375,7 +375,7 @@ export const visibility = defineStep("visibility", "visibility: every change ask
 });
 
 export const worldBoard = defineStep("world-board", "world board while logged out", ["visibility"], async (ctx) => {
-  const { boardId, browser, problems, settle, shotsDir, switchViewport } = ctx;
+  const { api, boardId, browser, expectErrorsDuring, problems, settle, shotsDir, switchViewport } = ctx;
   const anonymous = await browser.createBrowserContext();
   const anonymousPage = await anonymous.newPage();
   await anonymousPage.setViewport({ width: 1280, height: 800 });
@@ -392,6 +392,16 @@ export const worldBoard = defineStep("world-board", "world board while logged ou
   await anonymousPage.goto(`${baseUrl}/b/${boardId}/settings/owner`);
   await anonymousPage.waitForFunction((boardId) => location.pathname === `/b/${boardId}`, {}, boardId);
   await anonymousPage.screenshot({ path: `${shotsDir}/05e-world-light.png` });
+  await anonymousPage.click(".card-front");
+  await anonymousPage.waitForSelector(".card-dialog");
+  // A visitor has no role: the addresses keep the ids, and the slug (a members-only lookup) does not open.
+  if (!new URL(anonymousPage.url()).pathname.startsWith(`/b/${boardId}/c/`)) problems.push(`a visitor's card address is not the id form: ${anonymousPage.url()}`);
+  const { slug } = (await api(`/boards/${boardId}`)).board;
+  await expectErrorsDuring(/404|401/, async () => {
+    await anonymousPage.goto(`${baseUrl}/b/${slug}`);
+    await anonymousPage.waitForFunction(() => document.querySelector(".page-message")?.textContent.includes("was not found"));
+  });
+  await anonymousPage.goto(`${baseUrl}/b/${boardId}`);
   await anonymousPage.click(".card-front");
   await anonymousPage.waitForSelector(".card-dialog");
   if ((await anonymousPage.$$(".card-dialog .composer-open, .card-dialog textarea")).length) problems.push("logged-out visitor can edit a card");

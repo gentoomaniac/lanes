@@ -11,6 +11,7 @@ import { Popover } from "../../components/Popover";
 import { BoardContext, useAttempt, useBoard } from "../BoardContext";
 import { colorValue } from "../colors";
 import { sortedLists, toSummary, upsertCard } from "../model";
+import { cardPath } from "../paths";
 import type { CardDetail } from "../../types";
 import { CardAttachments, useAttachmentUploads } from "./CardAttachments";
 import { CardChecklists } from "./CardChecklists";
@@ -36,8 +37,9 @@ function Section({ icon, title, children }: { icon: IconName; title: string; chi
   );
 }
 
-export function CardModal() {
-  const { boardId, cardId } = useParams();
+export function CardModal({ cardId }: { cardId: string }) {
+  // The address's own form of the board (slug or id), so that closing the dialog keeps it.
+  const { boardId: boardSegment } = useParams();
   const navigate = useNavigate();
   const board = useBoard();
   const { kind, view, canEdit: canEditBoard, setView, reload, showError, subscribe, archiveChanged, moveToBoard } = board;
@@ -55,7 +57,7 @@ export function CardModal() {
 
   const { search } = useLocation();
   // Keeps the filter in the URL query when the dialog closes; a card of the inbox goes back to the inbox page.
-  const close = useCallback(() => navigate({ pathname: isInbox ? "/inbox" : `/b/${boardId}`, search }), [navigate, isInbox, boardId, search]);
+  const close = useCallback(() => navigate({ pathname: isInbox ? "/inbox" : `/b/${boardSegment}`, search }), [navigate, isInbox, boardSegment, search]);
 
   useEffect(() => {
     setCard(null);
@@ -222,7 +224,7 @@ export function CardModal() {
                 </>
               )}
               {/* The link keeps the id route, which also opens for readers who are no members. */}
-              <CopyButton text={`${window.location.origin}${isInbox ? "/inbox" : `/b/${card.board_id}`}/c/${card.id}`} label="Copy link" />
+              <CopyButton text={`${window.location.origin}${isInbox ? `/inbox/c/${card.id}` : cardPath(view.board, card, view.my_role)}`} label="Copy link" />
               {isInbox && canEdit && moveToBoard && (
                 <button className="button" onClick={() => moveToBoard(card)}>
                   <Icon name="move" size={14} /> Move to board…
@@ -328,4 +330,10 @@ export function CardModal() {
       </Dialog>
     </BoardContext.Provider>
   );
+}
+
+/** The inbox route's card dialog: the card is named by the address. */
+export function InboxCardModal() {
+  const { cardId = "" } = useParams();
+  return <CardModal cardId={cardId} />;
 }

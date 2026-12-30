@@ -55,7 +55,7 @@ export const inbox = defineStep("inbox", "personal inbox: quick-add, the card di
   await clickText(".dialog .button.danger", "Move to Sorted cards");
 
   // 5. It shows on the board, with a number, its checklist and comment.
-  await page.waitForFunction((id) => location.pathname.startsWith(`/b/${id}/c/`), {}, board.id);
+  await page.waitForFunction((slug) => location.pathname.startsWith(`/b/${slug}/`), {}, board.slug);
   await page.waitForSelector(".card-dialog .card-ref");
   const ref = await page.$eval(".card-dialog .card-ref", (element) => element.textContent);
   check(/^[A-Z0-9]+-1$/.test(ref), `the card has the number 1 of the board: ${ref}`);

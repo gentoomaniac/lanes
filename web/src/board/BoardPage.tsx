@@ -1,6 +1,6 @@
 import { DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useLocation, useMatch, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Outlet, useLocation, useMatch, useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { ApiError } from "../httpResult";
 import { boardBackgroundStyle } from "../backgrounds";
@@ -20,6 +20,7 @@ import { ListColumn } from "./ListColumn";
 import { filterToParams, isFilterActive, matchesFilter, parseFilter, type CardFilter } from "./filter";
 import { useBoardEvents, type BoardEvent } from "./liveUpdates";
 import { moveCardLocally, moveListLocally, sortedLists } from "./model";
+import { canonicalBoardPath } from "./paths";
 import { OpenSidePanel } from "./OpenSidePanel";
 import "./board.css";
 
@@ -28,8 +29,8 @@ const ERROR_TOAST_MS = 6000;
 const REFETCH_DEBOUNCE_MS = 150;
 const DUE_FILTER_REFRESH_MS = 60_000;
 
-export function BoardPage() {
-  const { boardId } = useParams();
+/** The board with this id, at whatever address the route found it by. */
+export function BoardPage({ boardId }: { boardId: string }) {
   const { user } = useSession();
   const { isOffline } = useOnline();
   const location = useLocation();
@@ -57,10 +58,10 @@ export function BoardPage() {
   const templateCards = useMemo(() => view?.cards.filter((card) => card.is_template && !card.archived) ?? [], [view?.cards]);
   const viewParam = searchParams.get("view");
   // Without ?view= the board opens in the view the user used last on it.
-  const viewKind = useMemo(() => parseViewKind(viewParam) ?? rememberedViewKind(user?.id, boardId ?? ""), [viewParam, user?.id, boardId]);
+  const viewKind = useMemo(() => parseViewKind(viewParam) ?? rememberedViewKind(user?.id, boardId), [viewParam, user?.id, boardId]);
   useEffect(() => {
     const kind = parseViewKind(viewParam);
-    if (kind) rememberViewKind(user?.id, boardId ?? "", kind);
+    if (kind) rememberViewKind(user?.id, boardId, kind);
   }, [viewParam, user?.id, boardId]);
   const setViewKind = useCallback(
     (kind: BoardViewKind) =>
@@ -118,6 +119,15 @@ export function BoardPage() {
     setLoadError(null);
     void reload();
   }, [reload, user?.id]);
+
+  // People with a role see the board's slug and the card numbers in the address; it also follows
+  // a renamed slug. Replaced, not pushed, so that back does not return to the form it came from.
+  useEffect(() => {
+    if (!view || view.board.id !== boardId || view.my_role === "reader") return;
+    const pathname = canonicalBoardPath(location.pathname, view.board, view.cards);
+    if (pathname === location.pathname) return;
+    navigate({ pathname, search: location.search, hash: location.hash }, { replace: true, state: { boardId, boardSlug: view.board.slug } });
+  }, [view, boardId, location.pathname, location.search, location.hash, navigate]);
 
   // Live updates: other tabs' changes are applied by refetching, but never in the middle of a
   // drag, which would pull the cards from under the pointer.
