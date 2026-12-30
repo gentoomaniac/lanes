@@ -5,6 +5,7 @@ import { BoardContext, type BoardContextValue } from "../board/BoardContext";
 import { dueState, formatDate } from "../board/dates";
 import { useBoardEvents, type BoardEvent } from "../board/liveUpdates";
 import { toSummary } from "../board/model";
+import { memberCardPath } from "../board/paths";
 import { useConfirm } from "../components/Confirm";
 import { FormError } from "../components/FormError";
 import { Icon } from "../components/Icon";
@@ -260,7 +261,7 @@ export function InboxPage() {
             // The page is left at once, so what it would show of the card and the badge is settled here.
             setInbox((current) => current && { ...current, cards: current.cards.filter((card) => card.id !== moved.id) });
             if (user) setUser({ ...user, inbox_count: Math.max(0, (user.inbox_count ?? 1) - 1) });
-            navigate(`/b/${moved.board_id}/c/${moved.id}`);
+            navigate(memberCardPath(moved.ref));
           }}
         />
       )}

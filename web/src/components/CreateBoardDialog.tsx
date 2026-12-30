@@ -5,6 +5,7 @@ import { backgroundStyle, DEFAULT_BACKGROUND } from "../backgrounds";
 import type { Board, BoardGroups, Team, Visibility } from "../types";
 import { useAction } from "../useAction";
 import { useLoad } from "../useLoad";
+import { boardPath } from "../board/paths";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { createBoardRequest } from "./createBoardRequest";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -38,7 +39,7 @@ export function CreateBoardDialog({ initialTeamId, onClose }: CreateBoardDialogP
     return run(async () => {
       const board = await api.post<Board>("/boards", createBoardRequest({ title, teamId, visibility, background, templateId, keepDueDates }));
       onClose();
-      navigate(`/b/${board.id}`);
+      navigate(boardPath(board, "owner"));
     });
   };
 

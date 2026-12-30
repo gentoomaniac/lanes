@@ -4,6 +4,7 @@ import { api, errorMessage } from "../api";
 import { useConfirm } from "../components/Confirm";
 import type { ArchiveKind, ArchivedCard, ArchivedList, ArchivedPage, CardDetail } from "../types";
 import { useAttempt, useBoard } from "./BoardContext";
+import { boardPath, cardPath } from "./paths";
 import { toSummary, upsertCard } from "./model";
 import { useRefreshOnEvent } from "./useRefreshOnEvent";
 
@@ -94,7 +95,12 @@ export function useOpenCard(): (cardId: string) => void {
   const { view } = useBoard();
   const navigate = useNavigate();
   const { search } = useLocation();
-  return (cardId) => navigate({ pathname: `/b/${view.board.id}/c/${cardId}`, search });
+  return (cardId) => {
+    const card = view.cards.find((candidate) => candidate.id === cardId);
+    // An archived card is not in the view; BoardPage turns its address into the number form once it is open.
+    const pathname = card ? cardPath(view.board, card, view.my_role) : `${boardPath(view.board, view.my_role)}/c/${cardId}`;
+    navigate({ pathname, search });
+  };
 }
 
 export const cardCountLabel = (count: number) => (count === 1 ? "1 card" : `${count} cards`);

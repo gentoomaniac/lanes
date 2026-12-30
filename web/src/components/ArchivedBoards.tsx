@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { ArchivedBoard } from "../types";
 import { useAction } from "../useAction";
 import type { Load } from "../useLoad";
+import { boardPath } from "../board/paths";
 import { useConfirm } from "./Confirm";
 import { FormError } from "./FormError";
 
@@ -48,7 +49,7 @@ export function ArchivedBoards({ archive, onRestored }: { archive: Load<Archived
         <ul className="archived-list">
           {boards.map((board) => (
             <li key={board.id} className="archived-row">
-              <Link to={`/b/${board.id}`} className="archived-title">
+              <Link to={boardPath(board, board.my_role)} className="archived-title">
                 {board.title}
               </Link>
               {(board.my_role === "editor" || board.my_role === "owner") && (

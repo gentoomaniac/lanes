@@ -6,6 +6,7 @@ import { CardTable } from "../cardviews/CardTable";
 import type { BoardView, CardSummary } from "../types";
 import type { ViewCard } from "../cardviews/viewCard";
 import { useBoard, useBoardDisplay } from "./BoardContext";
+import { cardPath } from "./paths";
 
 function toViewCard(card: CardSummary, view: BoardView, canEdit: boolean): ViewCard {
   const list = view.lists.find((candidate) => candidate.id === card.list_id);
@@ -39,7 +40,7 @@ export function BoardCardViews({ kind }: { kind: "table" | "calendar" }) {
   const cards = useMemo(() => view.cards.filter(isCardShown).map((card) => toViewCard(card, view, canEdit)), [view, isCardShown, canEdit]);
 
   // The URL query holds the filter and the view, which have to survive opening a card.
-  const openCard = (card: ViewCard) => navigate({ pathname: `/b/${view.board.id}/c/${card.id}`, search });
+  const openCard = (card: ViewCard) => navigate({ pathname: cardPath(view.board, card, view.my_role), search });
 
   const moveDue = async (card: ViewCard, dueAt: string) => {
     setView((current) => ({ ...current, cards: current.cards.map((existing) => (existing.id === card.id ? { ...existing, due_at: dueAt } : existing)) }));

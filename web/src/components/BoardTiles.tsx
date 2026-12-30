@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { api } from "../api";
 import { boardBackgroundStyle } from "../backgrounds";
+import { boardPath } from "../board/paths";
 import { useSession } from "../session";
 import type { Board } from "../types";
 import "./board-tiles.css";
@@ -13,9 +14,11 @@ interface BoardTilesProps {
   onCreate?: () => void;
   /** Team names by team id: team boards then show "(team name)" after their title. */
   teamNames?: Map<string, string>;
+  /** Whether the user has a role on these boards; the recently viewed ones may be boards that are merely readable, which have no slug address. */
+  areMemberBoards?: boolean;
 }
 
-export function BoardTiles({ boards, onChanged, onCreate, teamNames }: BoardTilesProps) {
+export function BoardTiles({ boards, onChanged, onCreate, teamNames, areMemberBoards = true }: BoardTilesProps) {
   const { user } = useSession();
   const areBackgroundsShown = user?.show_board_backgrounds ?? true;
   const toggleStar = async (board: Board) => {
@@ -27,7 +30,7 @@ export function BoardTiles({ boards, onChanged, onCreate, teamNames }: BoardTile
     <div className="tiles">
       {boards.map((board) => (
         <div key={board.id} className={`tile ${areBackgroundsShown ? "" : "tile-plain"}`} style={boardBackgroundStyle(board.background, areBackgroundsShown)}>
-          <Link to={`/b/${board.id}`} className="tile-link">
+          <Link to={boardPath(board, areMemberBoards ? "viewer" : undefined)} className="tile-link">
             <span className="tile-title">
               {board.title}
               {board.is_template && <span className="tile-template">Template</span>}

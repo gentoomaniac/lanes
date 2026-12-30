@@ -53,7 +53,7 @@ export function HomePage() {
             </>
           }
         >
-          <BoardTiles boards={groups.recent} onChanged={load} teamNames={teamNames} />
+          <BoardTiles boards={groups.recent} onChanged={load} teamNames={teamNames} areMemberBoards={false} />
         </Section>
       )}
       <Section title="Personal boards">

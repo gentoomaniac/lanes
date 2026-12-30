@@ -10510,6 +10510,12 @@ room. Critical path (Sol review): slug lookups, reference resolution and the acc
   role who opens one gets the address replaced (no history entry) with the slug form, once the
   board is loaded and so its role known; a card that is not in the board view (an archived one)
   keeps its id after the slug. The same replacement follows a renamed slug.
+  In-app links use `paths.ts` (`boardPath`, `cardPath`, `memberCardPath`) wherever the viewer's
+  role on the board is known: the board's own cards and settings, the workspace cards, the search
+  (not its public results), the board tiles (not "Recently viewed", which also holds boards that
+  are merely readable) and a new or imported board. Where it is not known (links between cards,
+  notifications, the activity list, the admin board list, chat references) the link keeps the id
+  and the replacement above does the rest.
 - API: boards carry `slug`, cards `number` and `ref` (`LT-42`); REST routes stay id-based;
   `GET /api/refs/LT-42` resolves a reference under the member rule above. OpenAPI updated.
 - MCP: tools that take a card id also take `LT-42`, and a board id also takes the slug;

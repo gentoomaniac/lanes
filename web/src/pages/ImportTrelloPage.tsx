@@ -6,6 +6,7 @@ import { nullIfSkipped, suggestedMapping, TrelloMemberMapping, type MemberMappin
 import { VISIBILITIES, VISIBILITY_LABELS } from "../components/visibility";
 import type { Team, TrelloImportResult, TrelloPreview, Visibility } from "../types";
 import { useLoad } from "../useLoad";
+import { boardPath } from "../board/paths";
 import { TrelloAccountImport } from "./TrelloAccountImport";
 import "./import-trello.css";
 
@@ -54,7 +55,7 @@ export function ImportTrelloPage() {
       form.append("file", file);
       const result = await api.post<TrelloImportResult>("/import/trello", form);
       if (result.warnings.length === 0) {
-        navigate(`/b/${result.board.id}`);
+        navigate(boardPath(result.board, "owner"));
         return;
       }
       setImported(result);
@@ -77,7 +78,7 @@ export function ImportTrelloPage() {
         <h1>Import from Trello</h1>
         <section className="home-section">
           <p>
-            <Link to={`/b/${imported.board.id}`}>{imported.board.title}</Link> was imported, with {imported.warnings.length === 1 ? "1 note" : `${imported.warnings.length} notes`}:
+            <Link to={boardPath(imported.board, "owner")}>{imported.board.title}</Link> was imported, with {imported.warnings.length === 1 ? "1 note" : `${imported.warnings.length} notes`}:
           </p>
           <ul className="import-warnings">
             {imported.warnings.map((warning) => (

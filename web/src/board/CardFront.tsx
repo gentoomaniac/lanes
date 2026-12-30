@@ -8,6 +8,7 @@ import type { CardSummary, Reaction } from "../types";
 import { useBoard, useBoardDisplay } from "./BoardContext";
 import { CardContextMenu } from "./CardContextMenu";
 import { colorValue } from "./colors";
+import { cardPath } from "./paths";
 import { dueState, formatDate } from "./dates";
 import { LinkPreview, useShowsLinkPreviews } from "./LinkPreview";
 import { toReactionCounts } from "./model";
@@ -23,7 +24,7 @@ export function CardFront({ card, index }: { card: CardSummary; index: number })
   const navigate = useNavigate();
   const { search } = useLocation();
   // The URL query holds the filter, which has to survive opening a card.
-  const openCard = () => navigate({ pathname: `/b/${view.board.id}/c/${card.id}`, search });
+  const openCard = () => navigate({ pathname: cardPath(view.board, card, view.my_role), search });
   const labels = view.labels.filter((label) => card.label_ids.includes(label.id));
   const members = view.members.filter((member) => card.member_ids.includes(member.user_id));
   // The board knows how many people reacted, not who; the bar shows what it has.
