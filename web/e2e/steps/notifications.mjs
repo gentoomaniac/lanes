@@ -37,7 +37,9 @@ export const notifications = defineStep("notifications", "notifications: a watch
   await otherPage.screenshot({ path: `${shotsDir}/15-notifications-light.png` });
   await otherPage.click(".notification-main");
   await otherPage.waitForSelector(".card-dialog");
-  if (!otherPage.url().endsWith(`/c/${watchedCard.id}`)) problems.push(`notifications: clicking an entry went to ${otherPage.url()}`);
+  // The address becomes the number form once the board is loaded.
+  await otherPage.waitForFunction((number) => location.pathname.endsWith(`/${number}`), { timeout: 5000 }, watchedCard.number).catch(() => {}); // the check below reports it
+  if (!otherPage.url().endsWith(`/${watchedCard.number}`)) problems.push(`notifications: clicking an entry went to ${otherPage.url()}`);
   try {
     await waitForBadge("");
   } catch {
@@ -209,7 +211,8 @@ export const browserNotifications = defineStep("browser-notifications", "browser
     await follower.waitForFunction(() => window.__shown.length > 0, { timeout: 8000, polling: 100 });
     await follower.evaluate(() => window.__shown[0].onclick());
     await follower.waitForSelector(".card-dialog");
-    if (!follower.url().endsWith(`/c/${watchedCard.id}`)) problems.push(`browser notifications: clicking one went to ${follower.url()}`);
+    await follower.waitForFunction((number) => location.pathname.endsWith(`/${number}`), { timeout: 5000 }, watchedCard.number).catch(() => {}); // the check below reports it
+    if (!follower.url().endsWith(`/${watchedCard.number}`)) problems.push(`browser notifications: clicking one went to ${follower.url()}`);
   } catch {
     problems.push("browser notifications: no tab took over after the leader closed");
   }

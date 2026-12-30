@@ -1,5 +1,5 @@
 // Steps of the card numbers and board slugs: the numbers on the card face, the /b/LT and
-// /b/LT/42 routes, the # picker and the chips of references, the renaming of the slug, and what a
+// /b/LT/42 routes and the short /LT-42, the slug address of members, the # picker and the chips of references, the renaming of the slug, and what a
 // reader without access sees.
 import { baseUrl, watchPage } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
@@ -34,13 +34,25 @@ export const cardNumbers = defineStep(
     const numbers = await page.$$eval(".card-front .card-number", (spans) => spans.map((span) => span.textContent));
     check(numbers.join() === "#1,#2,#3", `numbers on the card faces: ${numbers}`);
 
-    // /b/lt/2 opens the card and the address switches to the id form.
+    // Members see the slug and the number in the address, whatever form they opened.
+    const pathOf = () => new URL(page.url()).pathname;
+    await page.goto(`${baseUrl}/${slug.toLowerCase()}-2`);
+    await page.waitForSelector(".card-dialog");
+    check(pathOf() === `/b/${slug}/2`, `address after the short link /${slug.toLowerCase()}-2: ${page.url()}`);
+    check((await textOf(".card-location .card-ref")) === `${slug}-2`, `the dialog shows ${slug}-2`);
     await page.goto(`${baseUrl}/b/${slug.toLowerCase()}/2`);
     await page.waitForSelector(".card-dialog");
-    check(new URL(page.url()).pathname === `/b/${board.id}/c/${cards["Build the migration"].id}`, `address after /b/${slug}/2: ${page.url()}`);
-    check((await textOf(".card-location .card-ref")) === `${slug}-2`, `the dialog shows ${slug}-2`);
+    check(pathOf() === `/b/${slug}/2`, `address after /b/${slug.toLowerCase()}/2: ${page.url()}`);
+    await page.goto(`${baseUrl}/b/${board.id}/c/${cards["Build the migration"].id}`);
+    await page.waitForFunction((path) => location.pathname === path, {}, `/b/${slug}/2`);
+    check((await textOf(".card-location .card-ref")) === `${slug}-2`, "the card of the id link opens");
+    // Closing the dialog goes to the slug address of the board, and back does not return to the id form.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((path) => location.pathname === path, {}, `/b/${slug}`);
+    await page.goBack();
+    await page.waitForFunction((path) => location.pathname === path, {}, `/b/${slug}/2`);
     await page.goto(`${baseUrl}/b/${board.id}/c/3`);
-    await page.waitForFunction((id) => location.pathname.endsWith(`/c/${id}`), {}, cards["Review the picker"].id);
+    await page.waitForFunction((path) => location.pathname === path, {}, `/b/${slug}/3`);
     await ctx.expectErrorsDuring(/404/, async () => {
       await page.goto(`${baseUrl}/b/NOPE/1`);
       await page.waitForFunction(() => document.querySelector(".page-message")?.textContent.includes("was not found"));
@@ -68,7 +80,7 @@ export const cardNumbers = defineStep(
     const stored = (await api(`/cards/${cards["Write the plan"].id}`)).description;
     check(stored === `Waits for #card:${cards["Review the picker"].id} and #hello`, `the description is stored with the token: ${stored}`);
     await page.click(".description-view .chat-chip-card");
-    await page.waitForFunction((id) => location.pathname.endsWith(`/c/${id}`), {}, cards["Review the picker"].id);
+    await page.waitForFunction((path) => location.pathname === path, {}, `/b/${slug}/3`);
 
     // A comment with a reference.
     await page.goto(`${baseUrl}/b/${board.id}/c/${cards["Build the migration"].id}`);
@@ -111,6 +123,13 @@ export const cardNumbers = defineStep(
     await page.goto(`${baseUrl}/b/${slug}/1`);
     await page.waitForSelector(".card-dialog");
     check((await textOf(".card-location .card-ref")) === "TASKS-1", "the old slug leads to the card, now called TASKS-1");
+    check(pathOf() === "/b/TASKS/1", `the old slug is replaced by the new one in the address: ${page.url()}`);
+    // Deep links to a settings page by id, in lower case and by the old slug end on that page of the slug address.
+    for (const segment of [board.id, "tasks", slug]) {
+      await page.goto(`${baseUrl}/b/${segment}/settings/people`);
+      await page.waitForFunction((path) => location.pathname === path, {}, "/b/TASKS/settings/people");
+      check((await textOf(".settings-page h1")) === "People and teams", `/b/${segment}/settings/people opens the People and teams page`);
+    }
 
     // The table has a # column, and the filter finds a number.
     await page.goto(`${baseUrl}/b/${board.id}?view=table&q=3`);

@@ -10498,8 +10498,18 @@ room. Critical path (Sol review): slug lookups, reference resolution and the acc
   read the linked card); `LT-42` next to the subject card's title in notifications and mails.
   The read-only and public board views show the numbers of their own board.
 - Search (top bar, table filter, the API's `q`) finds `42` on the current board and `LT-42` on
-  boards the caller has a role on. Routes: `/b/<slug>` and `/b/<slug>/<number>`, then the address
-  switches to the UUID form; `/b/<board>/c/<number>` opens a card by number. The UUID routes stay.
+  boards the caller has a role on.
+- **Addresses** (user, 2026-12-30: "the url should show slugs for boards and ticket names instead
+  of uuids; right now you can't easily construct the url to jump to a specific ticket"). People
+  with a role on a board (viewer or more, the rule of the lookups above) see `/b/LT` for the
+  board, `/b/LT/42` for a card and `/b/LT/settings/<page>` for its settings. `/LT-42` (any case:
+  a slug, a dash, digits, so it cannot clash with `/login` and the other app routes) is the short
+  form and becomes `/b/LT/42`. The UUID routes `/b/<id>`, `/b/<id>/c/<id>` and `/b/<board>/c/<number>`
+  stay, for everybody without a role (world and instance boards, logged out, the public views:
+  a slug lookup answers members only) and for old links, mails and notifications. A viewer with a
+  role who opens one gets the address replaced (no history entry) with the slug form, once the
+  board is loaded and so its role known; a card that is not in the board view (an archived one)
+  keeps its id after the slug. The same replacement follows a renamed slug.
 - API: boards carry `slug`, cards `number` and `ref` (`LT-42`); REST routes stay id-based;
   `GET /api/refs/LT-42` resolves a reference under the member rule above. OpenAPI updated.
 - MCP: tools that take a card id also take `LT-42`, and a board id also takes the slug;
@@ -10550,11 +10560,16 @@ to a text field there.
   tools (descriptions, comments, chat) turn `#LT-42` (with the `#`, so `ISO-8601` stays text) into
   `#card:<id>` when it names a card of a board the user is a member of. The tools show `slug` and
   `ref`.
-- Web: `/b/LT`, `/b/LT/42` and `/b/<board>/c/42` are looked up through `GET /api/refs` (`RefRoutes.tsx`)
-  and replace the address with the id form (`/b/<id>` or `/b/<id>/c/<id>`), which is what the
-  "Copy link" button of the card dialog copies, so that a link also works for readers who are no
-  members; "Copy LT-42" copies the reference. A page that cannot resolve says so and, for a visitor
-  who is logged out, offers the login. The card face shows a muted `#42` first in its footer, the table a `#`
+- Web: `/b/LT` is looked up through `GET /api/refs` (`RefRoutes.tsx`); the page works on the id it
+  found and the address stays. `BoardPage` replaces any address of a member (an id, an old slug,
+  another case, `/c/<id>`, `/c/42`) with the canonical slug form (`paths.ts`), and leaves the id
+  it resolved in the history state of that replacement, which spares a second lookup and keeps the
+  page from reloading when the slug is renamed. A card by number is found in the board view, else
+  through `GET /api/refs?board_id=`. The parts around the page that need the id (chat, top bar
+  search) read it from `openBoard.tsx`, not from the address. "Copy link" of the card dialog
+  copies the slug form for members and the UUID form for readers of a world or instance board, who
+  could not open a slug; "Copy LT-42" copies the reference. A page that cannot resolve says so and,
+  for a visitor who is logged out, offers the login. The card face shows a muted `#42` first in its footer, the table a `#`
   column (`LT-42` in the workspace table across boards), the card links and the notifications the
   reference. The board filter and the top bar search find `42`, `#42` and `LT-42`; the top bar
   hands the open board to the search for a bare number.

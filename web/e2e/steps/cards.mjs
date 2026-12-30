@@ -1,6 +1,6 @@
 // Steps of the team, the board and its cards: creating them, the card dialog, attachments, search, filters and links.
 import { writeFileSync } from "node:fs";
-import { waitUntil } from "../lib.mjs";
+import { boardIdOfPage, isCardAddress, waitUntil } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const team = defineStep("team", "create team", ["register"], async (ctx) => {
@@ -47,7 +47,7 @@ export const dragCard = defineStep("drag-card", "drag a card to another list", [
   const firstCard = await page.$(".card-front");
   const secondList = (await page.$$(".list-cards"))[1];
   await drag(firstCard, secondList);
-  const view = await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`);
+  const view = await api(`/boards/${await boardIdOfPage(page, api)}`);
   const moved = view.cards.find((card) => card.title === "Write the spec");
   const doingList = view.lists.find((list) => list.title === "Doing");
   if (moved.list_id !== doingList.id) problems.push("drag: card was not moved to the second list on the server");
@@ -78,7 +78,7 @@ export const dragEdgeScroll = defineStep("drag-edge-scroll", "drag a card to a l
   const moved = waitForApi("POST", "/cards/");
   await page.touchscreen.touchEnd();
   await moved;
-  const view = await api(`/boards/${page.url().split("/b/")[1].split("/")[0]}`);
+  const view = await api(`/boards/${await boardIdOfPage(page, api)}`);
   const doneList = view.lists.find((list) => list.title === "Done");
   const movedCard = view.cards.find((candidate) => candidate.list_id === doneList.id);
   if (!movedCard) problems.push("drag edge scroll: the card was not moved to the list that was off screen");
@@ -91,7 +91,7 @@ export const cardDetail = defineStep("card-detail", "open the card detail", ["dr
   const { page, problems } = ctx;
   await page.click(".card-front");
   await page.waitForSelector(".card-dialog");
-  if (!page.url().includes("/c/")) problems.push("card dialog did not change the URL");
+  if (!/^\/b\/[A-Z0-9]+\/\d+$/.test(new URL(page.url()).pathname)) problems.push(`card dialog did not change the URL to the number form: ${page.url()}`);
 });
 
 export const cardEdit = defineStep("card-edit", "edit description, labels, members, dates and cover", ["card-detail"], async (ctx) => {
@@ -300,7 +300,7 @@ export const search = defineStep("search", "search finds a card and opens it", [
   await shot("05a-search");
   await page.click(".card-picker-result");
   await page.waitForSelector(".card-dialog");
-  if (!page.url().includes("/c/")) problems.push("search result did not open the card dialog");
+  if (!isCardAddress(page.url())) problems.push("search result did not open the card dialog");
   if (!(await page.$eval(".card-dialog-title", (el) => el.textContent)).includes("Write the spec")) problems.push("search opened the wrong card");
   await page.keyboard.press("Escape");
   await page.waitForSelector(".card-dialog", { hidden: true });
@@ -337,7 +337,7 @@ export const filterByLabel = defineStep("filter-by-label", "filter by label hide
 
 export const cardContextMenu = defineStep("card-context-menu", "right click a card: label it, move it to another list, archive it", ["card-links"], async (ctx) => {
   const { api, apiSend, page, problems, settle, shot, waitForApi, waitForText } = ctx;
-  const boardId = page.url().split("/b/")[1].split("/")[0];
+  const boardId = await boardIdOfPage(page, api);
   const lists = (await api(`/boards/${boardId}`)).lists;
   const created = await apiSend("POST", `/lists/${lists.find((list) => list.title === "To do").id}/cards`, { title: "Menu card" });
   await page.reload();
@@ -409,8 +409,8 @@ export const cardContextMenu = defineStep("card-context-menu", "right click a ca
 });
 
 export const cardLinks = defineStep("card-links", "card links: a blocker marks the blocked card until it is in a Done list", ["filter-by-label"], async (ctx) => {
-  const { cardCount, clickText, drag, page, problems, shot } = ctx;
-  const boardId = page.url().split("/b/")[1].split("/")[0];
+  const { api, cardCount, clickText, drag, page, problems, shot } = ctx;
+  const boardId = await boardIdOfPage(page, api);
   const cardFrontWithTitle = async (title) => {
     const handle = await page.evaluateHandle((title) => [...document.querySelectorAll(".card-front")].find((card) => card.textContent.includes(title)), title);
     return handle.asElement();

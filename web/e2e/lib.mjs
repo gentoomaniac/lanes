@@ -8,6 +8,15 @@ export const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:15173";
 const chromePath = process.env.CHROME ?? "/usr/bin/google-chrome-stable";
 const waitMs = 10000;
 
+/** The id of the board the page shows; its address has the board's slug (or the id, for readers). */
+export async function boardIdOfPage(page, api) {
+  const segment = new URL(page.url()).pathname.split("/")[2];
+  return /^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(segment) ? segment : (await api(`/refs/${segment}`)).board_id;
+}
+
+/** Whether the address is that of a card: /b/LT/42 for members, /b/<id>/c/<id> for everybody else. */
+export const isCardAddress = (url) => /^\/b\/[^/]+\/(\d+|c\/[^/]+)$/.test(new URL(url).pathname);
+
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**

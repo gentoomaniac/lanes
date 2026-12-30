@@ -6,8 +6,9 @@ import { OidcNotice } from "./components/OidcNotice";
 import { RecoveryCodesNotice } from "./components/RecoveryCodesNotice";
 import { loginReturnPath } from "./loginReturn";
 import { TopBar } from "./components/TopBar";
-import { BoardEntry, CardEntry, CardNumberEntry } from "./board/RefRoutes";
-import { CardModal } from "./board/card/CardModal";
+import { BoardEntry, CardEntry, CardNumberEntry, ShortRefEntry } from "./board/RefRoutes";
+import { OpenBoardProvider } from "./board/openBoard";
+import { InboxCardModal } from "./board/card/CardModal";
 import { BoardSettingsPage } from "./board/BoardSettingsPage";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
@@ -63,19 +64,21 @@ function AppShell() {
     rememberSettingsReturn(location.pathname);
   }, [location.pathname]);
   return (
-    <div className="app-layout">
-      <div className="app-main">
-        <TopBar />
-        {user && <OidcNotice />}
-        {user && <RecoveryCodesNotice />}
-        {/* A new key starts the page over when the connection is back after a read failed. */}
-        <Fragment key={connectionEpoch}>
-          <Outlet />
-        </Fragment>
+    <OpenBoardProvider>
+      <div className="app-layout">
+        <div className="app-main">
+          <TopBar />
+          {user && <OidcNotice />}
+          {user && <RecoveryCodesNotice />}
+          {/* A new key starts the page over when the connection is back after a read failed. */}
+          <Fragment key={connectionEpoch}>
+            <Outlet />
+          </Fragment>
+        </div>
+        {user && <ChatDock />}
+        {user && <BrowserNotifier />}
       </div>
-      {user && <ChatDock />}
-      {user && <BrowserNotifier />}
-    </div>
+    </OpenBoardProvider>
   );
 }
 
@@ -92,6 +95,7 @@ export function App() {
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/unsubscribe" element={<UnsubscribePage />} />
         <Route element={<AppShell />}>
+          <Route path="/:shortRef" element={<ShortRefEntry />} />
           <Route path="/b/:boardId" element={<BoardEntry />}>
             <Route path="c/:cardId" element={<CardEntry />} />
             <Route path=":number" element={<CardNumberEntry />} />
@@ -101,7 +105,7 @@ export function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/cards" element={<CardsPage />} />
             <Route path="/inbox" element={<InboxPage />}>
-              <Route path="c/:cardId" element={<CardModal />} />
+              <Route path="c/:cardId" element={<InboxCardModal />} />
             </Route>
             <Route path="/t/:teamId" element={<TeamRedirect />} />
             <Route path="/settings" element={<SettingsLayout />}>

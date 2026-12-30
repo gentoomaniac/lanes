@@ -1,5 +1,5 @@
 // Steps of the personal settings: the avatar, themes, API tokens, the bot icon and the sidebar of the settings pages.
-import { baseUrl } from "../lib.mjs";
+import { baseUrl, boardIdOfPage } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const avatar = defineStep("avatar", "avatar: upload in the profile, see it in the top bar and on the card, remove it", ["card-front"], async (ctx) => {
@@ -152,14 +152,14 @@ export const themes = defineStep("themes", "themes: pick a preset, edit a custom
 });
 
 export const boardThemes = defineStep("board-themes", "board themes: a board's theme shows on the board only; each person can switch it, and the backgrounds, off", ["themes"], async (ctx) => {
-  const { boardUrl, page, patchMe, problems, settle, shot, topbarColor, waitForTopbar } = ctx;
+  const { api, boardUrl, page, patchMe, problems, settle, shot, topbarColor, waitForTopbar } = ctx;
   const patchApi = (path, patch) =>
     page.evaluate(
       (path, patch) => fetch(`/api${path}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "lanes" }, body: JSON.stringify(patch) }).then((response) => response.status),
       path,
       patch,
     );
-  const boardThemePath = `/boards/${new URL(boardUrl).pathname.split("/")[2]}`;
+  const boardThemePath = `/boards/${await boardIdOfPage(page, api)}`;
   const EMBER_TOPBAR = "rgb(58, 33, 24)";
   const boardBackgroundImage = async () => {
     await page.waitForSelector(".board-page");
@@ -349,7 +349,8 @@ export const settingsPages = defineStep("settings-pages", "settings pages: the s
   await goToSettingsPage("/settings/preferences");
   await page.click(".settings-close");
   await page.waitForSelector(".card-front");
-  if (new URL(page.url()).pathname !== `/b/${boardId}`) problems.push(`settings: the close button did not return to the board (${new URL(page.url()).pathname})`);
+  const { slug } = (await api(`/boards/${boardId}`)).board;
+  if (new URL(page.url()).pathname !== `/b/${slug}`) problems.push(`settings: the close button did not return to the board (${new URL(page.url()).pathname})`);
   await page.goto(`${baseUrl}/settings/activity`);
   await page.waitForSelector(".settings-page .archive-item");
   await page.goto(`${baseUrl}/t/${platformId}`);

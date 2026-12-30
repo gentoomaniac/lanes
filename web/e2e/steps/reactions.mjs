@@ -1,5 +1,5 @@
 // Steps of the emoji reactions on cards, comments and chat messages.
-import { baseUrl } from "../lib.mjs";
+import { baseUrl, isCardAddress } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const reactions = defineStep("reactions", "reactions: a card, a comment and a chat message; chips toggle, the second user sees them live", ["chat-typing", "live-updates"], async (ctx) => {
@@ -111,7 +111,7 @@ export const reactions = defineStep("reactions", "reactions: a card, a comment a
   await page.waitForSelector(".emoji-picker", { hidden: true });
   await chip(page, onTile, "👍 1");
   await chip(otherPage, onTile, "👍 1");
-  if ((await page.$(".card-dialog")) || page.url().includes("/c/")) problems.push("board reactions: adding a reaction from the card on the board opened the card");
+  if ((await page.$(".card-dialog")) || isCardAddress(page.url())) problems.push("board reactions: adding a reaction from the card on the board opened the card");
   const label = await tile.$eval(".reaction-chip.mine", (el) => el.getAttribute("aria-label"));
   if (!label.startsWith("React with ") || !label.endsWith("1 person, including you")) problems.push(`board reactions: unexpected chip label "${label}"`);
   await tile.hover();
@@ -137,7 +137,7 @@ export const reactions = defineStep("reactions", "reactions: a card, a comment a
   }
   await noChip(page, onTile);
   await noChip(otherPage, onTile);
-  if ((await page.$(".card-dialog")) || page.url().includes("/c/")) problems.push("board reactions: a chip on the card on the board opened the card");
+  if ((await page.$(".card-dialog")) || isCardAddress(page.url())) problems.push("board reactions: a chip on the card on the board opened the card");
 
   // A chat message: the first user reacts to the first message, the second sees and removes it.
   const onMessage = ".chat-message .reaction-bar";

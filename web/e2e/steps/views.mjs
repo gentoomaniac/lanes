@@ -1,5 +1,5 @@
 // Steps of the table and calendar views of a board and of the workspace cards page.
-import { baseUrl, waitUntil } from "../lib.mjs";
+import { baseUrl, isCardAddress, waitUntil } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const tableAndCalendar = defineStep("table-and-calendar", "table and calendar views of a board: switch, sort, open a card, drag a due date, a viewer cannot drag", ["second-user"], async (ctx) => {
@@ -47,7 +47,7 @@ export const tableAndCalendar = defineStep("table-and-calendar", "table and cale
   await shot("05e-table");
   await clickText(".card-table-title button", plannedCard.title);
   await page.waitForSelector(".card-dialog");
-  if (!page.url().includes("/c/") || !page.url().includes("view=table")) problems.push(`views: opening a row lost the card route or the view (${page.url()})`);
+  if (!isCardAddress(page.url()) || !page.url().includes("view=table")) problems.push(`views: opening a row lost the card route or the view (${page.url()})`);
   await page.keyboard.press("Escape");
   await page.waitForSelector(".card-dialog", { hidden: true });
   if (!(await page.$(".card-table"))) problems.push("views: closing the card did not return to the table");
@@ -168,7 +168,7 @@ export const workspaceCards = defineStep("workspace-cards", "workspace cards pag
   await page.waitForSelector(".workspace-row");
   await clickText(".workspace-title", plannedCard.title);
   await page.waitForSelector(".card-dialog");
-  if (!new URL(page.url()).pathname.startsWith(`/b/${boardId}/c/`)) problems.push("workspace: a row did not open its card");
+  if (!/^\/b\/[A-Z0-9]+\/\d+$/.test(new URL(page.url()).pathname)) problems.push("workspace: a row did not open its card");
   // Screenshots of the table with every kind of detail: light, dark and phone width.
   const me = await api("/me");
   const label = await apiSend("POST", `/boards/${boardId}/labels`, { name: "Design", color: "blue" });

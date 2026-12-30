@@ -1,11 +1,13 @@
 // Steps of the service worker's saved data, the cut connection and the logout that cannot be sent.
-import { baseUrl, sleep } from "../lib.mjs";
+import { baseUrl, boardIdOfPage, sleep } from "../lib.mjs";
 import { defineStep } from "../runner.mjs";
 
 export const offlineReading = defineStep("offline-reading", "offline: the saved board and card can be read, nothing can be changed, nothing is sent", ["card-front"], async (ctx) => {
-  const { apiSend, page, problems, setOffline, settle, shot, switchViewport, waitForSavedData } = ctx;
-  const savedBoardUrl = page.url();
-  const savedBoardPath = `/api/boards/${savedBoardUrl.split("/b/")[1].split(/[/?]/)[0]}`;
+  const { api, apiSend, page, problems, setOffline, settle, shot, switchViewport, waitForSavedData } = ctx;
+  const savedBoardId = await boardIdOfPage(page, api);
+  // Opened by its id, the address becomes the slug one with the id in the history state, which a reload without a connection keeps.
+  const savedBoardUrl = `${baseUrl}/b/${savedBoardId}${new URL(page.url()).search}`;
+  const savedBoardPath = `/api/boards/${savedBoardId}`;
   // In a browser tab nothing is saved unless the user chooses so.
   await page.goto(savedBoardUrl);
   await page.waitForSelector(".card-front");

@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router";
 import { OWNER_ONLY_NOTE } from "../../components/visibility";
-import { boardPath } from "../../pages/settings/sections";
+import { boardPath } from "../paths";
 import type { ActivityVisibility } from "../../types";
 import { useAttempt, useBoard } from "../BoardContext";
 import { useBoardPanels } from "../BoardPanels";
@@ -46,7 +46,7 @@ export function ActivitySection() {
             className="button"
             onClick={() => {
               setActivityOpen(true);
-              navigate(boardPath(view.board.id));
+              navigate(boardPath(view.board, view.my_role));
             }}
           >
             Open activity

@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router";
-import { boardPath } from "../../pages/settings/sections";
+import { boardPath } from "../paths";
 import { useAttempt, useBoard } from "../BoardContext";
 import { useBoardPanels } from "../BoardPanels";
 
@@ -24,7 +24,7 @@ export function ArchiveSection() {
           className="button"
           onClick={() => {
             setArchiveOrigin("settings");
-            navigate(boardPath(view.board.id));
+            navigate(boardPath(view.board, view.my_role));
           }}
         >
           Open archive

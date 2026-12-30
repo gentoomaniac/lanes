@@ -4,7 +4,7 @@ import { Avatar } from "../components/Avatar";
 import { AutomationAvatar } from "../components/AutomationAvatar";
 import { SidePanel } from "../components/SidePanel";
 import type { ArchiveKind, ArchivedCard, ArchivedList } from "../types";
-import { boardSettingsPath } from "../pages/settings/sections";
+import { boardSettingsPath } from "./paths";
 import { ArchiveActions, cardCountLabel, useArchived, useOpenCard } from "./archive";
 import { useBoard } from "./BoardContext";
 import { useBoardPanels } from "./BoardPanels";
@@ -30,7 +30,7 @@ export function ArchivePanel() {
 
   const backToSettings = () => {
     setArchiveOrigin(null);
-    navigate(boardSettingsPath(view.board.id, "archive"));
+    navigate(boardSettingsPath(view.board, view.my_role, "archive"));
   };
 
   useEffect(() => {
