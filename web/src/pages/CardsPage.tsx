@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, errorMessage } from "../api";
 import { useOverviewReload } from "../board/liveUpdates";
+import { memberCardPath } from "../board/paths";
 import { CardCalendar } from "../cardviews/CardCalendar";
 import { CompactTable } from "../cardviews/CompactTable";
 import { WorkspaceTable } from "../cardviews/WorkspaceTable";
@@ -128,7 +129,7 @@ export function CardsPage() {
   };
   const isEmptyByFilters = shownCards !== null && shownCards.length === 0 && activeFilterCount(filters) > 0;
 
-  const openCard = (card: ViewCard) => navigate(`/b/${card.boardId}/c/${card.id}`);
+  const openCard = (card: ViewCard) => navigate(memberCardPath(card.ref));
 
   const toggleDone = async (card: ViewCard, isDone: boolean) => {
     const setDone = (value: boolean) =>

@@ -1,6 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { useOpenBoardId } from "../board/openBoard";
+import { memberCardPath } from "../board/paths";
 import type { SearchResult } from "../types";
 import { CardPicker, type CardPickerHandle } from "./CardPicker";
 import { Icon } from "./Icon";
@@ -31,7 +32,8 @@ export function SearchBox() {
   const open = (result: SearchResult) => {
     close();
     setQuery("");
-    navigate(`/b/${result.board_id}/c/${result.id}`);
+    // Only the search over public boards finds cards of boards without a role.
+    navigate(includePublic ? `/b/${result.board_id}/c/${result.id}` : memberCardPath(result.ref));
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
