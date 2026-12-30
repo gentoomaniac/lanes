@@ -10570,7 +10570,10 @@ to a text field there.
   found and the address stays. `BoardPage` replaces any address of a member (an id, an old slug,
   another case, `/c/<id>`, `/c/42`) with the canonical slug form (`paths.ts`), and leaves the id
   it resolved in the history state of that replacement, which spares a second lookup and keeps the
-  page from reloading when the slug is renamed. A card by number is found in the board view, else
+  page from reloading when the slug is renamed. A slug cannot be looked up offline, so a board that
+  was opened by its slug is also remembered per user in localStorage (`rememberedSlugs.ts`), and
+  that id is used when the server cannot be reached (not when it says 404), which keeps a saved
+  board readable offline at its slug address. A card by number is found in the board view, else
   through `GET /api/refs?board_id=`. The parts around the page that need the id (chat, top bar
   search) read it from `openBoard.tsx`, not from the address. "Copy link" of the card dialog
   copies the slug form for members and the UUID form for readers of a world or instance board, who
