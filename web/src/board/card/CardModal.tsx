@@ -11,6 +11,7 @@ import { Popover } from "../../components/Popover";
 import { BoardContext, useAttempt, useBoard } from "../BoardContext";
 import { colorValue } from "../colors";
 import { sortedLists, toSummary, upsertCard } from "../model";
+import { cardIdPath } from "../cardRef";
 import { cardPath } from "../paths";
 import type { CardDetail } from "../../types";
 import { CardAttachments, useAttachmentUploads } from "./CardAttachments";
@@ -83,7 +84,10 @@ export function CardModal({ cardId }: { cardId: string }) {
           showError(notice);
           close();
         };
-        if (event.type === "card.deleted") return closeWithNotice("This card was deleted.");
+        // A card that was deleted and one that moved to a board of its own are told apart by the
+        // refetch: the card is still there (on another board) for those who may read it, and
+        // gone for everybody else. The words for the second case say nothing of where it went.
+        const isDeleted = event.type === "card.deleted";
         const isNewest = beginCardRequest();
         api.get<CardDetail>(`/cards/${cardId}`).then(
           (fresh) => {
@@ -96,7 +100,7 @@ export function CardModal({ cardId }: { cardId: string }) {
           },
           (e) => {
             if (!isNewest()) return;
-            if (e instanceof ApiError && e.status === 404) closeWithNotice("This card is no longer available.");
+            if (e instanceof ApiError && e.status === 404) closeWithNotice(isDeleted ? "This card is no longer on this board." : "This card is no longer available.");
             // The refetch outdated the first load, so nothing else would show this.
             else if (!isLoaded.current) setLoadError(errorMessage(e));
           },
@@ -105,11 +109,18 @@ export function CardModal({ cardId }: { cardId: string }) {
     [subscribe, cardId, close, showError, beginCardRequest],
   );
 
+  // A card that is on another board than the dialog's (it moved, or the address named the old board)
+  // opens on its own board, by the address every reader of it may open.
+  const cardBoardId = card?.board_id;
+  useEffect(() => {
+    if (cardBoardId && !isInbox && cardBoardId !== view.board.id) navigate({ pathname: cardIdPath(cardBoardId, cardId), search }, { replace: true, state: { boardId: cardBoardId } });
+  }, [cardBoardId, isInbox, view.board.id, cardId, search, navigate]);
+
   // Keeps the card front on the board in step with every change made in the dialog.
   useEffect(() => {
-    if (!card) return;
+    if (!card || card.board_id !== view.board.id) return;
     setView((current) => ({ ...current, cards: card.archived ? current.cards.filter((existing) => existing.id !== card.id) : upsertCard(current.cards, toSummary(card)) }));
-  }, [card, setView]);
+  }, [card, setView, view.board.id]);
 
   if (loadError) {
     return (
