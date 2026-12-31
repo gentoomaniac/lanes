@@ -5157,6 +5157,41 @@ Asked by the user on 2026-12-15.
     activity is not available offline." The card feed's saved first page follows the existing
     rule (what the user could read stays readable offline).
 
+### Board log
+
+Asked by the user on 2026-12-31 (LT-151): the board settings get a "Log" page that shows when
+lists are created, changed or deleted, people are added or removed, and cards are created,
+deleted or moved in from or out to other boards. Built in steps; this section holds what exists.
+
+- **A filtered view of `activity`, not a new table.** The log is the rows of a board whose kind
+  is in `boardLogKinds` (`board_log_kinds.go`), written by the same handlers in the same
+  transactions as the rest of the activity, so a failed change leaves no row and a board delete,
+  an account delete and the personal export already treat them right. The kinds are in groups
+  (`lists`, `people`, `cards`, `board`, `labels`, `automation`), the filters of the page. Every
+  declared kind is in a group or in `kindsOutOfTheLog` with the reason (comments, card details,
+  moves within the board, chat, reminders); a test makes a new kind choose. A partial index
+  (`activity_board_log_idx`, migration 00076) serves the log; a test keeps its list equal to
+  `boardLogKinds`.
+- **Who sees the log.** The same switches as the activity, minus readers who are not members:
+  the owner always, editors and viewers when their switch is on. Readers of an instance or world
+  board never see the log, whatever `activity_readers` says.
+- **Member-only rows.** What the board no longer shows (the title of a deleted card, list or
+  label) and who lost a place or a role (`card_deleted`, `list_deleted`, `label_deleted`,
+  `board_member_removed`, `board_member_role_changed`, `board_team_added`,
+  `board_team_role_changed`, `board_team_removed`) are `boardMemberOnlyKinds`. One predicate,
+  `memberOnlyRowsSQL`, leaves them out for a reader who is not a member (a former member
+  included) on every read path: the board feed, the card feed, my activity and `canReadSQL`
+  (notifications, mail, push and the summary).
+- **The setting hides the log's kinds like the other changes.** `settingGatedKindsSQL` (the
+  change kinds and the log's kinds, but not `board_member_added`, which is addressed to the
+  person) is what `logRowShownSQL` checks in my activity and in `canReadSQL`. None of the new
+  kinds notifies anybody.
+- **The feed decides access in its own snapshot.** `readBoardFeed` asks again for the caller's
+  role and the setting inside the read-only transaction that loads the rows, so a member who is
+  removed or excluded after the handler checked gets `404` or `403`, not rows.
+- **Retention: none.** The log keeps what `activity` keeps (until the board goes). Nothing from
+  before the feature is back-filled.
+
 ## Instance audit log
 
 Asked by the user on 2026-12-15: "an audit log so that you can see recent activity" and "audit

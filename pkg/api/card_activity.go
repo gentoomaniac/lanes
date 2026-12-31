@@ -71,7 +71,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	maySeeChanges, err := s.canSeeBoardActivity(r.Context(), boardID, role)
+	maySeeChanges, err := canSeeBoardActivity(r.Context(), s.db, boardID, role)
 	if err != nil {
 		return err
 	}
@@ -85,11 +85,12 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 			  UNION ALL
 			  SELECT a.id::text, a.kind, a.user_id, a.created_at, NULL, NULL, a.data
 			  FROM activity a WHERE a.card_id = $1 AND a.kind NOT IN (`+activityCommentAdded.sql()+`, `+activityCardLeftBoard.sql()+`) AND NOT $4
+			    AND `+memberOnlyRowsSQL("board_access_level(a.board_id, $6::uuid)")+`
 			)
 			SELECT f.id, f.kind, f.user_id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, f.created_at, f.body, f.edited_at, f.data
 			FROM feed f LEFT JOIN users u ON u.id = f.user_id
 			WHERE $2::timestamptz IS NULL OR (f.created_at, f.id) < ($2, $5)
-			ORDER BY f.created_at DESC, f.id DESC LIMIT $3`, cardID, beforeAt, limit+1, onlyComments, before)
+			ORDER BY f.created_at DESC, f.id DESC LIMIT $3`, cardID, beforeAt, limit+1, onlyComments, before, viewerOrNil(userIDOf(me)))
 		if err != nil {
 			return err
 		}
