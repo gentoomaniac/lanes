@@ -131,8 +131,9 @@ type Server struct {
 	anonymousBoardReads       chan struct{}
 	anonymousBoardReadWait    time.Duration
 	anonymousBoardSendTimeout time.Duration
-	// listCleanupBoardTimeout is how long the list clean-up works on one board; zero: the default.
-	listCleanupBoardTimeout time.Duration
+	// listCleanupBoardTimeout is how long the list clean-up works on a board; nil: the default.
+	// Tests set it to give a blocked board less time than the others.
+	listCleanupBoardTimeout func(boardID string) time.Duration
 	// bodyReadTimeout and uploadReadTimeout are the absolute deadlines for reading request
 	// bodies, see wrap.
 	bodyReadTimeout, uploadReadTimeout time.Duration

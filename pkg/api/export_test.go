@@ -106,8 +106,8 @@ func SweepListCleanups(ctx context.Context, pool *pgxpool.Pool) error {
 	return (&Server{db: pool}).sweepListCleanups(ctx)
 }
 
-// SweepListCleanupsWithin is SweepListCleanups with a shorter time for each board.
-func SweepListCleanupsWithin(ctx context.Context, pool *pgxpool.Pool, boardTimeout time.Duration) error {
+// SweepListCleanupsWithin is SweepListCleanups with the time for each board set by boardTimeout.
+func SweepListCleanupsWithin(ctx context.Context, pool *pgxpool.Pool, boardTimeout func(boardID string) time.Duration) error {
 	return (&Server{db: pool, listCleanupBoardTimeout: boardTimeout}).sweepListCleanups(ctx)
 }
 

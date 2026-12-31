@@ -561,6 +561,23 @@ func TestATemplateBoardsCleanupArchivesNothingUntilTheBoardIsCopied(t *testing.T
 	}
 }
 
+// The blocked board uses up its whole budget, so it stays short; unblocked boards get a budget no
+// slow machine can use up.
+const (
+	blockedBoardTimeout   = 2 * time.Second
+	unblockedBoardTimeout = 30 * time.Second
+)
+
+// onlyBlocked gives the board that somebody holds locked a short budget and every other board a long one.
+func onlyBlocked(blockedBoardID string) func(boardID string) time.Duration {
+	return func(boardID string) time.Duration {
+		if boardID == blockedBoardID {
+			return blockedBoardTimeout
+		}
+		return unblockedBoardTimeout
+	}
+}
+
 func TestABoardThatIsAlwaysBlockedDoesNotKeepOthersFromTheSweep(t *testing.T) {
 	t.Parallel()
 	f := newAutomationFixture(t)
@@ -583,7 +600,7 @@ func TestABoardThatIsAlwaysBlockedDoesNotKeepOthersFromTheSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := api.SweepListCleanupsWithin(t.Context(), e.pool, 200*time.Millisecond); err != nil {
+	if err := api.SweepListCleanupsWithin(t.Context(), e.pool, onlyBlocked(f.boardID)); err != nil {
 		t.Fatal(err)
 	}
 	if e.openCards(other) != 0 || e.openCards(f.boardID) != 2 {
@@ -598,7 +615,7 @@ func TestABoardThatIsAlwaysBlockedDoesNotKeepOthersFromTheSweep(t *testing.T) {
 	thirdList := createList(f.owner, third, "List")
 	f.putCleanup(f.owner, http.StatusOK, thirdList, cleanupDays)
 	e.overdueCards(third, thirdList, 2)
-	if err := api.SweepListCleanupsWithin(t.Context(), e.pool, 200*time.Millisecond); err != nil {
+	if err := api.SweepListCleanupsWithin(t.Context(), e.pool, onlyBlocked(f.boardID)); err != nil {
 		t.Fatal(err)
 	}
 	if e.openCards(third) != 0 {
@@ -643,7 +660,7 @@ func TestACleanupRowThatIsHeldDoesNotKeepOthersFromTheSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := api.SweepListCleanupsWithin(t.Context(), e.pool, 200*time.Millisecond); err != nil {
+	if err := api.SweepListCleanupsWithin(t.Context(), e.pool, onlyBlocked("")); err != nil {
 		t.Fatal(err)
 	}
 	if e.openCards(other) != 0 {

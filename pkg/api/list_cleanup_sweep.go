@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"time"
 
@@ -146,7 +145,7 @@ func (s *Server) listCleanupRound(ctx context.Context, dropped []string) (boards
 // timeout and skips the rows that somebody holds locked (a save, a delete) instead of waiting for
 // them: such a board is being changed, and the run goes on with the others.
 func (s *Server) markListCleanupAttempt(ctx context.Context, boardID string) error {
-	ctx, cancel := context.WithTimeout(ctx, s.boardTimeout())
+	ctx, cancel := context.WithTimeout(ctx, s.boardTimeout(boardID))
 	defer cancel()
 	_, err := s.db.Exec(ctx,
 		`UPDATE list_cleanups SET last_attempt_at = now() WHERE list_id IN (
@@ -156,8 +155,11 @@ func (s *Server) markListCleanupAttempt(ctx context.Context, boardID string) err
 }
 
 // boardTimeout is how long the sweep works on one board.
-func (s *Server) boardTimeout() time.Duration {
-	return cmp.Or(s.listCleanupBoardTimeout, defaultListCleanupBoardTimeout)
+func (s *Server) boardTimeout(boardID string) time.Duration {
+	if s.listCleanupBoardTimeout == nil {
+		return defaultListCleanupBoardTimeout
+	}
+	return s.listCleanupBoardTimeout(boardID)
 }
 
 // endedOrFailed is nil for the error of a run that ran out of time, which is no failure.
@@ -217,7 +219,7 @@ func (s *Server) listCleanupPlan(ctx context.Context, boardID string) (plan func
 func (s *Server) cleanUpListBoard(ctx context.Context, boardID string) (archived int, err error) {
 	// The timeout also ends the wait for the plan's locks, which is where a board held by somebody
 	// else hurts; a statement_timeout set inside the transaction would come after them.
-	ctx, cancel := context.WithTimeout(withoutAuthentication(ctx), s.boardTimeout())
+	ctx, cancel := context.WithTimeout(withoutAuthentication(ctx), s.boardTimeout(boardID))
 	defer cancel()
 	plan, requireSameSetters := s.listCleanupPlan(ctx, boardID)
 	err = s.inTxReplanned(ctx, plan, func(tx pgx.Tx) error {
