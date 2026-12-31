@@ -15,6 +15,7 @@ import * as appearance from "./appearance.mjs";
 import * as linkPreviews from "./link-previews.mjs";
 import * as trelloImport from "./trello-import.mjs";
 import * as cardNumbers from "./card-numbers.mjs";
+import * as cardMoveBoard from "./card-move-board.mjs";
 import * as automation from "./automation.mjs";
 import * as inbox from "./inbox.mjs";
 
@@ -64,6 +65,7 @@ export const steps = [
   views.tableAndCalendar,
   views.workspaceCards,
   cardNumbers.cardNumbers,
+  cardMoveBoard.cardMoveBoard,
   inbox.inbox,
   liveUpdates.liveUpdates,
   liveUpdates.liveStreamRetry,
