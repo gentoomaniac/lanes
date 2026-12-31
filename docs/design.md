@@ -10700,753 +10700,97 @@ references round-trip through an edit, also hidden ones.
 
 ### Moving cards between boards (LT-150, built)
 
-Asked for by the user on 2026-12-31 (LT-150): "moving cards to other boards. they should get the new
-id but we likely want the old id to still work (LT-149 for instance when the new one is SL-123). It
-should also add an entry in the card history." "Id" means the reference (LT-149); the card's UUID
-stays the same. Built in the commits listed under "Commits" below. A claim about Lanes code names the file it
-was read in. Where the user has not decided, the default taken is marked **Decision** and
-can be changed; a change of a default is explained where it departs from the brief. Critical path
-(Sol review on top of the Sonnet one): the alias resolution, the access checks on both boards, and
-what the history, notifications and board activity show to readers of one board only.
+Asked for by the user on 2026-12-31: "moving cards to other boards. they should get the new id but
+we likely want the old id to still work (LT-149 for instance when the new one is SL-123). It
+should also add an entry in the card history." And on the same day: "the card should move to the
+new board so the old board won't show it any more. it can still be linked though ... So not
+entirely without a trace but we don't keep a shadow of it or similar around." "Id" means the
+reference; the card's UUID stays.
+Critical path (Sol review): alias resolution, the checks on both boards, and what history,
+notifications and feeds show to readers of one board only.
 
-This replaces "cards do not move between boards, but out of a personal inbox" in "Card numbers and
-board slugs": a card also moves between two boards, by the route below. Moving into the inbox still
-has no route, and moving out of it stays with `POST /api/inbox/cards/{id}/move`.
+**Route.** `POST /api/cards/{id}/move-board` `{list_id, placement?: top|bottom}` (people and bots,
+write scope) answers the card detail (`card_move_board.go`, `moveCardToBoard`, `writeCardMove`).
+It is separate from `POST /api/cards/{id}/move`, which stays within a board. MCP `move_card` takes
+`board` (id, slug or title); without it, or with the card's own board, it is the ordinary move. The
+card dialog has "Move to board…" (`web/src/pages/MoveToBoardDialog.tsx`, shared with the inbox),
+with a label preview.
 
-**Status:** built, in the ten commits below: 1 (migration 00075), 2 (the reads and link writes check the
-card's board, see "Permissions"), 3 (`convertBoardLocalLinks`), 4 (the read side: the two activity
-kinds, `redactMoveData`, the title rule of the feeds, `loadNotifications`), 5 (`refs.go` and
-`search.go` resolve the aliases; the MCP follows through `GET /api/refs`), 6 (the web follows a moved
-card, see "Card numbers and board slugs" and "Live updates"), 7 (the route
-`POST /api/cards/{id}/move-board`, `card_move_board.go`), 8 (the MCP `move_card` takes `board`: id,
-slug or title through `resolveBoard`; the list is looked up on that board; without `board`, or with
-the card's own, it is the ordinary move; `index` is refused for another board; the answer has `ref`,
-`board` and a note that the old reference works), 9 (the picker and the "Move to board…" button, see
-"Card view") and 10 (the e2e step `card-move-board.mjs` and this read of the document).
+**Rules.**
+- The caller must be an editor or owner on both boards. An archived or template board on either
+  side, an archived card or a template card gives `409`. An archived target list or a full target
+  gives `400`. An inbox on either side gives `404`. One card per request; there is no undo,
+  because moving the card back is the undo.
+- **Numbering:** the card takes the target's next number, or the number it had there before (a card
+  that goes LT -> SL -> LT is LT-149 again). Every number it leaves behind becomes an alias. The
+  counter never goes back, so no number is reused, not even after a card is deleted. The slug of a
+  deleted board stays reserved and resolves to no board (`board_slugs.board_id` is `SET NULL`), so
+  its old references answer `404`.
+- **Old references** (`/b/LT/149`, `/LT-149`, `GET /api/refs`, search, MCP, `#` completion)
+  resolve only for readers of the card on its current board, and need no role on the old board.
+  Everyone else gets the `404` of an unknown number. Stored `#card:<id>` tokens work as before.
+- **Labels** are matched by name (`matchLabels`, `card_move_labels.go`). The key is typed: the
+  trimmed lower-case name, or for a label with no name its colour, and the two kinds never match
+  (a label named "red" is not the red label with no name). Same colour wins, then the smallest id,
+  capped at the label limit. Unmatched labels are dropped, never created, and the history names
+  each dropped label (name, colour, "no match" or "over the label limit"). Go and TypeScript share the fixture
+  `pkg/api/testdata/label_matching.json`.
+- **Members and watchers** without a role on the target are removed from the card. Board and list
+  watches stay.
+- **Links** hang on card ids and stay. A link of a type local to the source board is converted to
+  the global type with the same names and flags, otherwise it is dropped and named in the history
+  (`card_move_links.go`). The advisory `lockCardLinks` is taken before the type lookup, so a
+  global type's flags cannot change between the match and the update. Invariant: both cards of a
+  link of a board-local type are on that board, so deleting a board never breaks. Migration 00075
+  backs it with the triggers `card_links_type_board` and `cards_local_links`.
+- **Link writes check each card's board**, so a link can't be created or deleted on a card that
+  just moved away. Creating a link checks the other card with `requireRoleFor(kindCard, other,
+  roleReader)`, which records the binding. Deleting one binds the authorizing endpoint, plans both
+  endpoint boards and runs `requireSameIDs` on both under the locks. A card that moved in between
+  gives `409`.
+- **Attachments** follow the card (`attachments.board_id`). Storage usage does not change.
+- The target list's arrival automation runs; the source list's does not. As for any arrival, the
+  automation acts as the person on a personal board and as the team on a team board
+  (`newAutomationActor`). The move row's actor is always the person.
 
-**Decisions taken while building**
-- `redactMoveData` (`card_move_history.go`) keeps the stored key names and rewrites them per reader.
-  For each side of a `card_moved_board` entry (`from_*`, `to_*`) a readable board keeps its id,
-  number and list and gains `<side>_slug`, `<side>_board_title` and `<side>_ref` (current slug and
-  title); an unreadable one loses id, number and list. `links_dropped` gives the other card as
-  `ref` to readers of that card and nothing else, `other_card_id` never leaves. A `card_left_board`
-  entry gains `ref` (the card's number on the board it left, with that board's current slug) and
-  keeps `to_board_id` with `to_slug` and `to_board_title` only for a reader of that board.
-- The card's own feed leaves out `card_left_board` rows: the same move has its `card_moved_board`
-  row there, and a reader of the card is never a reader of the entry of the board that lost it.
-- `card_left_board` is a change kind (`changeKindsSQL`) without being a watcher kind, so a board
-  whose activity setting hides changes from a role hides it too.
-- The title of a feed row (`feedCardTitleSQL`, board feed and "my activity") is the snapshot of the
-  row for `card_left_board`, else the card's current title to a reader of the board the card is
-  on, else null.
-- **The route's steps** (`moveCardToBoard`, `writeCardMove`) follow the plan. `requireMovable` is the
-  one function for the refusals before and under the locks (card archived or template, board
-  archived or template on either side, list archived). The label match is `matchLabels`
-  (`card_move_labels.go`), tested against `testdata/label_matching.json`; its key is the trimmed
-  lower-case name, or for a label with no name its colour, and the two kinds never match each
-  other (a label named "red" is not the red label with no name). `lockCardLinks` sets a 5 second
-  statement timeout for the rest of the transaction, as it does for a link change.
-- A watcher whose card watch was removed because the card left their board is named in
-  `watchers_removed` of the history entry; a person who is both a member and a watcher is named
-  in both lists.
-- **Departures from the plan, all small.** The read handlers do not put the board id in
-  every query as planned: `readCardOnBoard` (a REPEATABLE READ read-only transaction) checks the
-  card is on the board and runs the whole load in that snapshot, which also covers the lists that
-  hang on the card (comments, links, activity). A label key is typed, so the name
-  "red" and the colour red of a label with no name never meet. The card's own feed leaves out
-  `card_left_board` (above). The text of a notification about a card the recipient may not read
-  says "a deleted card", since the card is null either way. The conversion of a link to a type
-  local to the target board is not made, as the plan says: its other end is not on the target.
-- **Where the tests are:** `pkg/db/card_move_aliases_test.go` (the table, both alias triggers, the
-  link-type invariant, the wait on the board row), `card_read_race_test.go` (the hook between check
-  and load, link create and delete, MCP `get_card`), `card_move_links_internal_test.go`,
-  `card_move_redaction_test.go` and `card_move_guards_internal_test.go` (rows written directly, every
-  reader class, the single loader and the readers of `a.data`), `card_move_aliases_test.go` (every
-  resolver, with an unknown number as the control), `card_move_board_test.go`,
-  `card_move_board_effects_test.go` and `card_move_board_race_test.go` (the route, labels, people,
-  history, events, automation, links, the races), `card_move_labels_internal_test.go` with
-  `testdata/label_matching.json`, `card_move_tables_internal_test.go` (every table with a
-  `board_id` is named), `pkg/mcp/move_board_test.go`, the vitest files `cardRef.test.ts`,
-  `labelMatching.test.ts` and `describeChange.test.ts`, and the e2e step `card-move-board.mjs`.
-- **The final grep** (`cardRefSQL`, `board_slugs`, `scanNotification`, readers of `a.data`) found
-  no path the plan missed: `cardRefSQL` is used by the board view, the search, `readableCardRefs`,
-  the card links (which name a card only to a reader of its board), the workspace table and the
-  summary's due lists (both filter by access to the card's current board) and the notification
-  query (null unless the recipient reads the board); the slug table is read by the resolvers and
-  the slug routes only; `scanNotification` by `loadNotifications` only (a test); the readers of
-  `a.data` are the board feed, the card feed, my activity and the notification query, which
-  redact, and the clean-up lookup of `archive.go`, which reads one list id (a test).
-- The personal export lists notifications by kind, ids and times only, so there is no data or
-  title in it to redact.
+**History and what each side sees** (`card_move_history.go`).
+- Two rows: `card_moved_board` on the target (a watcher kind) and `card_left_board` on the source
+  (feed only, with a title and number snapshot). The card's earlier activity rows are re-homed to
+  the target, so the source keeps only "LT-149 left this board". The card's own feed leaves out
+  `card_left_board`. Stored rows hold ids and numbers only, never a slug or title, so a renamed
+  board shows its current name.
+- `redactMoveData` rewrites `data` for each reader when it is read: a board's id, slug, title and
+  ref appear only to readers of that board. Source-only members learn **that** the card left,
+  never where (user, 2026-12-31: the card leaves the old board, "not entirely without a trace").
+  This holds in feeds, errors, events, notifications and mail. A feed row's title is the snapshot
+  for `card_left_board`, the current title for readers of the card's board, otherwise null.
+- Live events: `card.deleted` on the source and `card.created` on the target. An open card dialog
+  refetches: a card now on another board follows to its new address; a `404` closes the dialog
+  with "This card is no longer on this board."
+- **Web addresses** (`RefRoutes.tsx`, `CardRefEntry`): an address with a card is looked up before
+  its board opens. An address that names the wrong board is replaced by the id form of the card's
+  current board, which `BoardPage` turns into `/b/SL/123` for members. A lookup that finds nothing,
+  or cannot be made (offline), leaves the existing flow to answer: not found, or the saved board.
 
-#### What exists today (read before building)
+**Data model: migration 00075 `card_number_aliases`** `(board_id, number, card_id, moved_at)`,
+primary key `(board_id, number)`, `UNIQUE (card_id, board_id)`, cascading on board and card
+delete. The migration also adds the two link-type triggers above. Two alias triggers (on `cards`
+and on the alias table, both taking `FOR SHARE` on the board row)
+make sure an alias never equals a live number and never sits on the card's current board. A move
+writes in this order: delete the card's alias on the target, `UPDATE cards`, then insert the
+source alias.
 
-- `moveCard` (`cards.go`) answers `400` for a list of another board; `moveInboxCard`
-  (`inbox_move.go`) was the one cross-board move and is the model: it plans the two boards with
-  `plan.readBoards(source, target)`, checks under the locks with `requireSameIDs`, takes
-  `takeCardNumber(target)`, updates `cards` and `attachments.board_id`, moves the `activity` rows to
-  the target board and runs the list's automation.
-- `cards.number` with `UNIQUE (board_id, number)` and `boards.next_card_number` (migration 00046,
-  `takeCardNumber` in `board_slugs.go`): the counter never goes back, so a number of a card that
-  left stays free of other cards by construction.
-- A reference is resolved by `resolveRef` (`refs.go`, one query slug -> board -> role -> card),
-  by the search (`search.go`, the `LT-42` branch of `hits`), by the MCP through `GET /api/refs`
-  (`pkg/mcp/refs.go`, `resolveCardID`), and displayed through `cardRefSQL` (`board_slugs.go`) from
-  `cards.number` and the board's current slug. `#card:<id>` tokens resolve by id
-  (`readableCardRefs`, `refs.go`).
-- Card history is `activity` rows. The card's own feed reads `WHERE a.card_id = $1`
-  (`card_activity.go`); the board's feed reads `WHERE a.board_id = $1` and **joins `cards` for the
-  title** (`board_activity.go`), notifications join the card's current title and ref
-  (`notifications.go`).
-- There is no custom-field table: the only board-specific things on a card are its labels
-  (`card_labels` -> `labels.board_id`), its members, its watches, a board-local link type
-  (`link_types.board_id`) and the per-board link preview cache (`link_previews`, key `(board_id,
-  url)`). Template cards (`cards.is_template`) and `marker` (free text) are the card's own.
-- There is no undo for moves, in a board or between boards (the only "undo" in the design are the
-  editor's text history and per-feature restores such as "Show link previews again").
-- Locks: `txPlan` takes users, then teams, then boards in id order (`tx_plan.go`); `recheckAccess`
-  repeats the grants the request got (`permissions.go`).
+**Concurrency.** Both boards are locked `FOR UPDATE` in id order, after the users (`txPlan`). Under
+the locks, `requireSameIDs` and `recheckAccess` repeat the checks. A card that already left the
+checked board gives `409` "this card is no longer on this board" (`requireMovable`), the same
+words whatever the reason. Reads of one card (`getCard`, comments, links, activity) run in one
+read-only snapshot after the board check (`readCardOnBoard`, `permissions.go`), so a read racing
+a move returns `404`, never the card on its new board.
 
-#### Decisions
-
-1. **Who may move.** An editor or owner on the source board and on the target board (role >= 3 on
-   both). The source role comes from `requireCardRoleFor(kindCard, id, roleEditor)`, the target
-   from `requireBoardRole(target, roleEditor)` on the target list's board (`requireTargetList`
-   stays the one check, so a list of an inbox is closed). Both grants are in the access log, so
-   `recheckAccess` repeats them under the locks.
-2. **Archived and template boards are refused** (`409`, "restore the board first" / "a template
-   board has no cards to move into"), on either side: a closed board is read-only by intent and a
-   template board is copied wholesale. A card that is archived or a template card
-   (`is_template`) cannot move either (`409`, "unarchive it first" as for the inbox; a template
-   card is a template of its board). An archived target list is `400`, as in the inbox.
-3. **The source or target is an inbox: `404`.** The route is for boards (`isInboxBoard` on the
-   card's board, as `moveInboxCard` does the other way round).
-4. **Labels are matched, not created, by a fixed mapping.** Labels have no name uniqueness
-   (`labels`, migration 00001), so the matching is defined in full and computed before anything is
-   deleted: for each label of the card (ordered by colour, id) the key is `lower(btrim(name))`, and
-   for an empty name the colour; the target label is the one of the target board with the same key
-   that has the same colour if any, else the smallest id (one target per source label, so the
-   choice is deterministic). The destination ids are deduplicated (two source labels may map to
-   one target label; the primary key `(card_id, label_id)` is never violated), and at most the
-   per-card label budget of `card_labels` (`card_labels_members.go`, `addLabelToCard`) is kept, in
-   (colour, id) order; the overflow is dropped and named "over the label limit". The whole
-   mapping is held in memory, then `DELETE FROM card_labels WHERE card_id` and one `INSERT`. The
-   dialog's advisory preview is the same function: it is written once in Go and once in TypeScript
-   and both are tested against **one shared fixture file** of cases (duplicates, case folding,
-   empty names, tie-breaks, the cap), so the preview cannot drift from the server.
-   Unmatched labels are dropped, not created: a move would otherwise spend the target's label
-   budget and add labels its owner never wanted; the history names what was dropped (name and
-   colour).
-5. **Members and watchers** who have no role >= viewer on the target board are removed from the
-   card (`card_members`, and `watches` with `object_kind = 'card'`); those who keep access stay.
-   Watches of the source board or list are not the card's and stay as they are.
-6. **Links: a board-local link type never outlives its board's cards.** Links hang on card ids and
-   stay on a move, except those of a **board-local type** (`link_types.board_id` set). Today the
-   link row references its type without `ON DELETE CASCADE` (`card_links.link_type_id`,
-   migration 00008) while board delete cascades to the type, so a link of a local type whose
-   cards have left the board would make the old board **undeletable** (`boards.go` delete
-   fails on the foreign key), and the old board's editors could retype or delete the type of
-   links between cards that are no longer theirs (`link_types.go`). **Decision, the lifecycle:**
-   - **Invariant:** both cards of a link of a board-local type are on that type's board. The
-     create route already enforces it (`links.go`, "this link type only links cards of its own
-     board": it rejects when the type's board differs from either card's board; read in the
-     code) and a database backstop holds it (migration 00075: a
-     constraint trigger on `card_links` for insert and update, and the same check in the trigger
-     on `cards` that fires when `board_id` changes, both taking `FOR SHARE` on the board row).
-     Migration 00075 first removes violating rows that cannot exist today (cards have not
-     moved) and a `pkg/db` test asserts none are found.
-   - **On a move**, in the same transaction and before the `UPDATE cards`: each link of the card
-     whose type is local to the source board is **converted**, under `lockCardLinks` (round-2
-     finding 5): the transaction takes the advisory lock after its planned board locks and
-     **before** the type lookup, the duplicate check and the conversion, as `createLink` and
-     `patchLinkType` do (`links.go`, `link_types.go`: the flags of an unused **global** type
-     can change under that lock, and board locks do not serialise that), so the matched type
-     cannot change its symmetry or blocking between the match and the update. The match is
-     made after taking the lock: a link is converted to to the global type with the same
-     `(outward_name, inward_name, is_symmetric, blocks_target)`, else to a type local to the
-     target board with the same four values **when the other card is on the target board too**
-     (it is not, by the invariant, except for a move that follows the other card: not handled),
-     else **dropped**. The dropped links are listed in the history entry (type name, direction,
-     the other card by id, shown as its `ref` to readers who may read it, "another card"
-     otherwise). Conversion keeps `created_by` and `created_at`, and the `UNIQUE (from_card_id,
-     to_card_id, link_type_id)` is checked first (a duplicate after conversion is dropped).
-     Rows of global types stay untouched. The links dialog and `lockCardLinks` need no change.
-   - **Why this and not "keep the type":** keeping a local type on a link between boards
-     leaves the old board undeletable and lets its editors edit another board's links; dropping
-     everything loses the common case (`blocks`, `relates to`, `is parent of` are global). The
-     conversion keeps what has a meaning on every board and names what it cannot keep.
-   - **Board delete cannot break:** with the invariant, a link of a local type exists only
-     between cards of its board, which `DELETE FROM boards` removes with the type; a test deletes
-     a board after every card of it moved, and after a move that dropped links.
-   - **Deleting a link has the same hole and the same fix** (round-2 finding 2): `deleteLink`
-     (`links.go`) picks the better endpoint's board by unlocked reads, records only a board
-     grant and deletes with `inTx`, no board lock and no binding of the endpoint. Moving both
-     endpoints to an unreadable board between check and delete would let the caller delete a link
-     they can no longer edit. It becomes: `requireRoleFor(kindCard, endpoint, roleEditor)` for the
-     authorizing endpoint (it records the binding, so `recheckAccess` returns the neutral `409`
-     when the endpoint left), `inTxReplanned` with both endpoint boards (`readBoards`), and
-     `requireSameIDs` that the link's endpoints still sit on the planned boards. Test: the hook
-     (below) between the check and the plan, move both endpoints, then resume: `409`, the link
-     row is still there.
-   - **The other card of a new link** is checked with `requireRoleFor(kindCard, otherID,
-     roleReader)` (not the unrecorded `requireBoardRole` of `links.go`), so the object-to-board
-     binding of **both** cards is in the access log and `recheckAccess` repeats it; a card that
-     moved to a board the caller cannot read meanwhile gives `409`, not a link (finding 6; see
-     "Concurrent reads and writes").
-7. **Numbering.** The card takes the target board's next number, **unless it had a number there
-   before**: then it takes that old number back (the alias row is deleted, nothing is taken from
-   the counter). Reason: a card that goes LT -> SL -> LT is then LT-149 again, the same text as
-   before, and a card never has two numbers on one board, which keeps the alias table a clean
-   `UNIQUE (card_id, board_id)`. The user's default was open between "new number" and "old
-   number back"; this is the cheaper to explain.
-8. **Aliases, several moves.** The old `(board, number)` becomes a row of `card_number_aliases`
-   pointing at the card's id. A card moved A -> B -> C holds aliases for A and B and a live number
-   on C; all three references resolve. Aliases of a card are never dropped except by moving back
-   to the board (above), deleting the card or the board.
-9. **Old references resolve only for readers of the card on its new board**, under the member
-   rule of its kind (slug forms: role >= viewer on the card's current board; bare number with
-   `board_id`: read access on it, as `resolveRef` does today) and need **no role on the old
-   board** (the brief: people who may read the card on its new board). Everybody else gets the
-   `404` of an unknown number, from the same query shape, so the alias reveals neither that the
-   card moved nor where. Aliases never resolve for logged-out visitors (`resolveRef` answers them
-   `404` first). `/b/LT/149`, `/LT-149`, `GET /api/refs/LT-149`, the search, MCP and `#` completion
-   all go through those two code paths (below).
-10. **Stored `#card:<id>` tokens keep working** (id based). They display as `#SL-123` to readers
-    of the target (`readableCardRefs` joins the current board and number) and as "#hidden card"
-    to a reader who lost access: no change of the display rule. Stored excerpts (notification
-    text) keep "a card".
-11. **History** is two rows, because the two boards have different readers:
-    - `card_moved_board` on the **target** board (`board_id` = target, `card_id`): a watcher kind,
-      so card watchers who keep access hear it. Data: `from_board_id`, `from_number`,
-      `to_board_id`, `to_number`, `from_list_id`, `list_id`, the labels carried (by name) and
-      dropped (name, colour), the members and watchers removed (id and name: the card's feed
-      already named them in its "added" entries), and the old title is not repeated.
-    - `card_left_board` on the **source** board (`board_id` = source, `card_id`): not a watcher
-      kind (`NoWatchers`), a feed entry only. Data: `number`, `title` (a snapshot, see below),
-      `to_board_id`. It has no slug or title of the target.
-    - **What a reader sees is decided when the row is read, never stored.** The server rewrites
-      `data` of both kinds for the reader (`redactMoveData`, below): board ids, slugs and titles
-      appear only for a board the reader can read (role >= reader, `board_access_level`),
-      otherwise the entry reads "moved from another board" / "moved to another board" and carries
-      no id. A source-only member sees "moved LT-149 to another board"; a target-only reader sees
-      "moved from another board"; a reader of both sees "moved from LT-149 (board LT) to SL-123".
-      **Decision (coordinator, 2026-12-31; a question for the user, default taken):** members of
-      the source board may learn **that** a card moved away, never **where**: no board, title,
-      slug or new reference, in the feed, in an error, in an event, in a notification or in a
-      mail. This is what Trello does, and it keeps the board's own record whole ("LT-149 left")
-      instead of a card that vanishes. A pending change by a source-only member gets a `409` "this
-      card is no longer on this board", the same words whatever the reason (see Concurrency). The
-      alias rule stays strict: an old reference **never** resolves for someone who cannot read the
-      card on its new board. Review finding 1 proposed suppressing the entry for such readers;
-      that alternative is listed in the open questions.
-      The data of the rows holds ids and numbers only (no slug, no title of a board), so a renamed
-      board shows its current name.
-    - **The move re-homes the card's own history to the target board** (round-2 findings 3 and 4;
-      this replaces the earlier `BEFORE DELETE ON boards` trigger, which is dropped: it was unsafe
-      when the destination is deleted in the same statement as the former board (team and account
-      deletion delete several boards in one statement) and took board locks against the global
-      order). **Decision:** inside the move transaction, which already holds both board locks, step
-      11.8 runs `UPDATE activity SET board_id = $target WHERE card_id = $card AND kind <>
-      'card_left_board'` (index `activity_card_idx`), *before* the two new rows are written. The
-      only rows of the card that stay on a board are its `card_left_board` rows (this move's, and
-      those of earlier moves, each on the board it left). Consequences, all intended:
-      - Deleting a former board can never touch the card's history: no trigger, no new lock
-        order, no multi-board case. Deleting the target deletes the card and its rows as today.
-      - The source board's feed loses the card's earlier entries and keeps "LT-149 left". Its
-        members learn only that the card left (decision above), so they have no use for the rest;
-        the card feed (by `card_id`) stays whole for readers of the target.
-      - The board feed's join to `cards` for a title no longer finds a moved card's rows on the
-        source, except `card_left_board`, whose title is its snapshot (never the join).
-      - Notifications already addressed to people for those rows are judged by `canReadSQL` on the
-        row's board, which is now the target: a source-only member stops seeing the old
-        notifications of the card, a reader of the target keeps them (redacted, see Leaks). This
-        is the same as hiding the card from them, and the safe direction.
-      - **Checked: no other table keys card history on the board.** `activity` is the only table
-        with both `board_id` and `card_id` for history; `notifications` hangs on `activity_id`
-        (cascade, migration 00010), `comments`, `checklists`, `reactions`, `card_links`,
-        `card_members`, `card_labels` and `watches` hang on the card id; `attachments.board_id` is
-        updated in step 11.5; `link_previews` is a per-board cache of URLs, not history (previews
-        are re-queued after the commit); `board_visits`, `daily_summary_content` and `chat_*`
-        have no card history. A test asserts the list: every table with a `board_id` column is
-        either handled by the move or named as not card history.
-      - A return move re-homes the rows again (including the `card_moved_board` rows), and the
-        `card_left_board` rows of the board it returns to stay there.
-    - **The board feed must not follow the card's title.** `board_activity.go` joins `cards` for
-      the title; for a row whose card is no longer on the row's board (only `card_left_board`
-      qualifies after the re-homing), the title comes from the snapshot of that row, never from
-      the join; otherwise it is `null` ("a card that left this board"). Same rule wherever a feed or notification joins the card by id
-      (see "Leaks to close").
-12. **Notifications.** Watchers of the card who keep access get `card_moved_board` (the target
-    board's rules: `canReadSQL` with `a.board_id` = target, the board's activity setting, so a
-    viewer on a board whose activity is hidden gets nothing). The watchers removed in step 5 are
-    removed before the row is recorded, so they get nothing. The actor never gets one. Members
-    and watchers of the *target board or list* hear it through `watcherKinds` like `card_created`.
-13. **Live events.** In the transaction: `card.deleted` on the source board (its views drop the
-    card), `card.created` on the target board (its views add it; the clients refetch the card);
-    both through `notify`. The card's own events follow the card from then on (`emitBoardEvent`
-    reads `cards.board_id`). **An open card dialog on the source board:** `CardModal` today closes
-    with "This card was deleted." on `card.deleted`. It now refetches `GET /api/cards/{id}`
-    first: a `200` with another `board_id` means "moved": the dialog follows the card to
-    the new board's card address (`/b/SL/123`, see Web); a `404` closes it with
-    "This card is no longer on this board." (the same words for a delete and a move, naming no
-    board).
-14. **Automation.** The target list's "card enters list" rules run, as on a move within a board
-    (`runListAutomation`, `arrival{boardID: target, listID, cardID, triggeredBy: me.ID,
-    copiesAllowed}`), with `takeCopyAllowance(me.ID, listID)` before the transaction like
-    `moveInboxCard`. The source list's rules do not run (a rule fires on arrival only). **No
-    loops:** the actions of a rule never call the handlers of an arrival (list_automation_run.go),
-    and a rule moves cards only within its board, so a move between boards cannot start a chain;
-    a rule that moves the card on its target board ends the run, as for any arrival. The actor is
-    the person for a personal board and the team for a team board (`newAutomationActor`), as
-    today; the move row's actor is always the person.
-15. **Concurrency.** `plan := automationPlan(ctx, targetBoardID, listID)` then
-    `planned.readBoards(sourceBoardID, targetBoardID)` and `s.inTxReplanned`; `acquirePlan`
-    locks both boards `FOR UPDATE` in id order whichever way round, after the users (the actor
-    and the people of the target list's rules), so two opposite moves (A -> B and B -> A) take
-    turns and cannot deadlock. Under the locks: `requireSameIDs` that the card is still on the
-    planned source board and the list still on the planned target board (stale plan: replanned,
-    then `404`); `recheckAccess` repeats both grants. Moves of one card by two requests take turns
-    on the source lock; the second finds the card on another board and answers `404`. The board
-    lock also serialises with `takeCardNumber` of card creates, so no number is skipped or
-    doubled, and with the board lock of a slug rename (aliases are by board id, not by slug).
-    **Not a promise of `404`s.** `recheckAccess` (`permissions.go`, run by the plan runner before the
-    callback) returns `errObjectMoved` (`409`) for an object that is on another board than the
-    request was admitted for, and `404` for one that is gone. The message says "moved to another
-    board", which is more than a source-only caller may be told by decision 11 *and* more than a
-    deletion says: it is reworded to "this card is no longer on this board" and **kept as a
-    `409` for every caller** (decision 11 allows it; it names no board). A second move of the same
-    card by someone who lost access gets that `409`, never the destination.
-16. **API.** A **new route** `POST /api/cards/{id}/move-board` `{list_id, placement?: top|bottom}`
-    (write scope, people and bots), answer: the card detail (`cardDetail`, `200`), as
-    `moveInboxCard`. Not an extension of `POST /api/cards/{id}/move`: that route's body requires
-    `index`, answers `moveResult` and plans one board; sharing it would give two plans and two
-    answers behind one name and would let a client that sends a foreign `list_id` by mistake move
-    a card instead of getting its `400`. OpenAPI: a new operation `moveCardToBoard` in
-    `openapi_operations.go`, and the description of `moveCard` says "within its board; use
-    moveCardToBoard for another board".
-17. **MCP.** `move_card` gains `board` (id, slug or title, resolved by `resolveBoard`): without it,
-    the move stays within the card's board; with it, the tool calls `move-board` and the list is
-    looked up on that board (id or title). The answer says the card's new `ref` and `board`, and
-    that the old reference still works for people who can read the card. The description loses
-    "The API moves cards within one board only". A target that equals the card's board is an
-    ordinary move.
-18. **Undo.** None exists for moves, and none is built. Moving the card back is the undo: it takes
-    its old number back (decision 7), so the references are as before; the history shows both
-    moves. No clever restore of dropped labels, members or watches.
-19. **Bulk moves are out of scope** (several cards per request would need a plan per board pair
-    and one history row per card). The route moves one card.
-20. **Storage and budgets.** Storage is the sum of `attachments.uploaded_by` (`uploadedBytesSQL`),
-    so no user's usage changes and `requireStorageFor` is not called; the 100 attachments per
-    card stay. The target's open-card budget is checked (`requireRoomForOpenCard`, `400`).
-    Attachment rows get the target board (`UPDATE attachments SET board_id = $target WHERE
-    card_id = $card`, as the inbox move does; comment files carry the card id too, to be asserted
-    in the test), after which the target's editors may delete a file the source's editor uploaded,
-    as on any shared card; `my_files` shows the new board.
-
-#### Data model: migration 00075 `card_number_aliases`
-
-```sql
-CREATE TABLE card_number_aliases (
-    board_id  uuid        NOT NULL REFERENCES boards ON DELETE CASCADE,
-    number    integer     NOT NULL CHECK (number > 0),
-    card_id   uuid        NOT NULL REFERENCES cards  ON DELETE CASCADE,
-    moved_at  timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (board_id, number),
-    UNIQUE (card_id, board_id)
-);
-CREATE INDEX card_number_aliases_card_idx ON card_number_aliases (card_id);
-```
-
-- A separate table, not a column of `cards`: a card has any number of old references. The primary
-  key is the lookup (`slug -> board_id`, number -> card).
-- `UNIQUE (card_id, board_id)`: a card has at most one old number per board (decision 7).
-- **Deleting the board an alias names** (the old board): the rows go (`CASCADE`). The slug of a
-  deleted board stays reserved but resolves to no board (`board_slugs.board_id` is `SET NULL`),
-  so its old references answer `404` as every number of it already does; the number is not reusable
-  either way, since the counter dies with the board row and the slug is reserved. Board delete,
-  team delete and account delete all delete `boards` rows, so the one foreign key covers the three
-  paths (assert in the test, as `board_slugs_test.go` does for slugs).
-- **Deleting the card** (`DELETE /api/cards/{id}`, the target board's deletion, the clean-up
-  that deletes): `CASCADE`. The number stays burnt (counter), and the old reference answers `404`.
-- **A live number and an alias never collide**, and a card has no alias on the board it is on. The
-  invariants, in this order of strength:
-  1. an alias `(board, number)` is never the live `(board_id, number)` of any card (the
-     `cards` primary lookup);
-  2. an alias of a card is never on the board the card is currently on, **whatever the number**
-     (so the card cannot have `LT-149` as alias and `LT-150` as live number on LT).
-  Two triggers hold them, both taking `FOR SHARE` on the board row of the board they check, so
-  that they wait for a writer that holds the board `FOR UPDATE` (every writer of a card number or
-  an alias does, by the plan) and are no race under READ COMMITTED: a `BEFORE INSERT OR UPDATE
-  OF board_id, number` trigger on `cards` raises when an alias exists for `(NEW.board_id,
-  NEW.number)` of another card, or for `(NEW.id, NEW.board_id)` of this card; a `BEFORE INSERT
-  OR UPDATE` trigger on the alias table raises when a card has `(NEW.board_id, NEW.number)`, or
-  when `NEW.card_id` is on `NEW.board_id`. **The write order of a move matches them** (decision
-  7, step 11): delete the card's alias on the target, `UPDATE cards`, **then** insert the alias
-  of the source, so no state of the transaction is a violation. Tests: INSERT and UPDATE of both
-  tables; two connections, the second blocks on the board row until the first commits (a card
-  create racing a move into the board, and a move out racing a create that would take the
-  freed number: the counter makes the second impossible, asserted anyway). The bulk paths number
-  a board created in the same transaction and cannot hit an alias.
-- No backfill (nothing has moved yet). The Down drops the triggers and the table. Backups carry
-  the table; the personal export has no card numbers of other people's boards and needs no section.
-
-#### Every code path that resolves a reference
-
-Aliases change two shapes only: "number on this board -> card" and "card -> its reference". The
-first needs the alias, the second does not (a card has one live ref).
-
-| Path | File | Change |
-|------|------|--------|
-| `GET /api/refs/{ref}` slug form (`LT-149`) | `refs.go` | The card join becomes `LEFT JOIN cards c ON c.number = $3 AND c.board_id = b.id` **or** the alias: resolve the card first (`cards` by `(board, number)`, else `card_number_aliases` by `(board, number)` -> `cards`), then require the role >= viewer on **the card's board** (decision 9). One query, no row for unknown, for hidden and for an alias the reader may not read alike. The old board needs no role. The answer carries the card's current board (`board_id`, `slug`, `ref` = `SL-123`). |
-| `GET /api/refs/149?board_id=<old>` | `refs.go` | Same alias lookup; read access (`roleReader`) on the card's current board, as the direct number rule. |
-| Board only form `LT` | `refs.go` | No change: an alias resolves a card, not the board (the board LT still exists). |
-| Web routes `/b/LT/149`, `/LT-149`, `/b/<board>/c/149` | `RefRoutes.tsx`, `paths.ts`, `knownBoard.ts` | **Code change** (finding 7, see Web): the card reference is resolved before the old board is required, `CardByNumber` honours the answer's `board_id`, and the address becomes `/b/SL/123`. Tests for destination-only members and every URL form. |
-| Search `LT-149`, `#LT-149`, `149` with `board_id` | `search.go` | The `hits` reference branch (`c.number = $7 ... board_slugs`) gains a second branch through `card_number_aliases`, with the role condition on the card's current board `b` (viewer for slug forms, reader for a bare number scoped by `board_id`: the alias's board is the filter there). Result rows already show the card's current `ref`. |
-| MCP `resolveCardID`, `get_card`, `lanes://card/LT-149`, every tool that takes a card id | `pkg/mcp/refs.go` | Free: they call `GET /api/refs`. A test for `get_card` and `lanes://card/LT-149`. |
-| `#` completion in descriptions, comments and chat | web, `search.go` | Free through the search; it shows `SL-123` (the card's ref). Typed `LT-149` is never converted (existing rule). |
-| `#card:<id>` display | `refs.go` `readableCardRefs` | No change (by id, current number, current board). |
-| Notification `card.ref`, daily summary, link cards, workspace table | `cardRefSQL` | No change: live ref only. |
-| Admin or audit paths that print a ref | grep `cardRefSQL`, `"-" + number` | None expected; the grep is step 8's check. |
-| Card creation, template, copy, import | `cards.go`, `templates.go`, `import_trello.go` | None, but the trigger above is their backstop. |
-
-#### Leaks to close (the source board must not follow the card)
-
-A card that left still has `activity` and `notifications` rows with the old `board_id` and the
-card's id, and queries that join `cards` by id would show the new title and ref to someone with no
-access to the new board. One rule for all of them: **a card's current title, ref and board are
-shown only when the reader can read the card's current board** (one SQL predicate,
-`cardReadableSQL(card, user)`, the predicate of `readableCardRefs`), otherwise `null`, shown as "a
-card that left this board" (feeds) or "a card" (notifications). A reader of the source board
-learns **that** the card left (decision 11), never where.
-
-- `board_activity.go` (the feed and its `a.card_id = $2` filter): title and ref by the rule above;
-  the `card_left_board` row carries the snapshot title and number of that moment.
-- **Notifications: one recipient-aware loader** (round-2 finding 1). Today there is none:
-  `listNotifications` (`notifications.go`), `newNotificationFrame` (the SSE frame of
-  `events_stream.go` **and** the source of Web Push in `push_sender.go`), the daily summary
-  (`daily_summary_content.go`) and the digests (`mail_digests.go`, where the notification mail
-  content lives; `notification_mail.go` only holds settings and address confirmation) each run
-  `notificationQuery` and `scanNotification` themselves. The **frame carries the complete
-  notification**, not ids. New `loadNotifications(ctx, db, recipientID, where, args)` in
-  `notifications.go` runs the query, scans, attaches the bots and then **redacts for that
-  recipient**: card title, ref and board are `NULL` unless `cardReadableSQL`, and `data` of the
-  two move kinds goes through `redactMoveData`. All four consumers (list, frame, summary,
-  digests) are changed to call it, and `scanNotification` is not called anywhere else (a test
-  greps the package for that). Old notifications of a card that later moved again are redacted
-  at read time. Tests assert the **actual SSE frame** (read from `/api/me/events`), the push
-  message and the digest body for a source-only recipient and a target-only recipient: the
-  frame has no destination board id, slug, title or new reference for the former, and no source
-  ones for the latter; the HTTP list answers the same.
-- **Daily summary and digest mails** (finding 5): `daily_summary_content.go` renders notification
-  text while it builds the summary, and its final check keeps notification ids by activity-board
-  access only (`activity.go` `canReadSQL`). That check gains `cardReadableSQL` for every
-  notification with a `card_id`, and the rendered text is built after it from the redacted
-  rows, so a card that left no longer appears with its new title or ref to someone who cannot
-  read it; an entry that fails the check is dropped, not blanked. `mail_digests.go` (which names
-  subject cards) goes through the loader, so the predicate runs at send time. The neutral embedded-token
-  excerpts of stored text stay "a card".
-- `my_feeds.go` ("my activity") and `personal_export_sections.go`: the same title rule and
-  `redactMoveData`.
-- `workspace_cards.go`, `links.go`, `search.go`, `daily_summary_content.go` (due lists): filter by
-  access to the card's current board already.
-- `redactMoveData` is the only place that turns the stored ids of the two kinds into names. A
-  test lists every reader of `activity.data` (`grep "a.data"`) and fails when one is not in the
-  list the function covers.
-- **Nothing else names the target** (checked by a test per channel, with a source-only member
-  as the observer): the `409` message, the `404` of the old card id, the `card.deleted` event
-  (the same as for a delete), the card dialog's close notice, the board activity, notification
-  list and SSE, push body, mail and the daily summary.
-
-#### Concurrent reads and writes (findings 2, 3, 6)
-
-The access check of a read handler and its data load are two statements. Between them a move can
-put the card on a board the reader cannot read, so `getCard` (`cards.go:302-306`, then
-`loadCardDetail` by id alone), `listCardActivity`, the comments, checklists, attachments, links and
-reactions lists, and the link-preview reads (`link_previews.go:414-433`) could return the **new**
-board id, title and ref to a source-only reader, and the MCP `get_card` inherits it.
-**Mechanism (lands before the route):** every card-scoped read takes the board id its check
-returned and puts it in the data query: `... WHERE c.id = $1 AND c.board_id = $2` (for tables
-that hang on the card, `EXISTS (SELECT 1 FROM cards WHERE id = $1 AND board_id = $2)` or a join).
-A miss is `errNotFound` (a `404`, the answer of a card the reader may not read; also for a reader of
-both boards, see the outcome below). No transaction
-is needed, since the check and the data agree on the board id, not on a snapshot. `loadCardDetail`
-takes `boardID` (inbox create and inbox reads pass the inbox board; the response of an inbox move, loaded at `inbox_move.go:147` after the card's board changed, passes `targetBoardID`); a grep of `requireRoleFor(kindCard`
-and `requireCardRoleFor` lists the call sites in the commit message and a test per site.
-- **Writes** are covered by `recheckAccess` (it repeats the object-to-board binding under the
-  board locks and returns the reworded `409`); the one write that read a card's board without
-  recording it is the other card of a link (decision 6), fixed there.
-- **Tests (deterministic, no sleeps).** The hook is a **nil no-op field on the server struct**,
-  `afterAccessCheck func(ctx context.Context)`, declared in production code and called as
-  `s.pause(ctx)` (nil: nothing) in the read helpers, between the access check and the load, and in
-  `createLink`, `deleteLink` and `moveCardToBoard` between the check and `inTxPlanned`. Only its
-  setter lives in `export_test.go`, on the server of that test (each `newEnv` has its own server, so
-  the parallel tests of `locking_test.go` cannot interfere; the hook is cleared in `t.Cleanup`
-  and a guard turns re-entry into a no-op). It runs **before any board lock is held** (`tx_plan.go`
-  locks inside `inTxPlanned`, after the call), so the move it triggers cannot deadlock with the
-  paused request. **Outcome decided:** an in-flight read whose card left its authorised board gets
-  `404` **for every caller, a reader of both boards included**; that reader's next request, by the
-  new address, succeeds (the dialog refetches on the `card.deleted` event, which is a new
-  request). One test per read handler, one for MCP `get_card`, one each for link create and link
-  delete (`409`, no row created or deleted), and one for a second move whose caller lost the
-  target (the neutral `409`). Where `locking_test.go`'s barrier already fits, reuse it.
-
-#### The access checks, step by step
-
-1. Route `routeAuthed("POST /api/cards/{id}/move-board", s.moveCardToBoard)` (write scope; people and
-   bots, since `move_card` is a tool).
-2. `pathID`; **`requireRoleFor(kindCard, cardID, roleEditor)`** -> source board id (`404` for an
-   unknown or unreadable card, `403` for a viewer or reader). The closed variant, not
-   `requireCardRoleFor`: the route is for boards, an inbox card gets the `404` of the closed door
-   without any `isInboxBoard` check, and the handler is not a door function, so
-   `door_internal_test.go` (which rejects unlisted `requireCardRoleFor` callers) needs no change
-   (finding 12). The grant and the card's board are recorded in the access log.
-3. (the inbox is closed by step 2; a test asserts `404` for an inbox card and for a list of an
-   inbox.)
-4. Body: `list_id` (`badRequest` when not an id), `placement` (default `bottom`).
-5. `requireTargetList(me, listID)` -> target board id (`404`/`403` for a list on a board where
-   the caller is no editor; an inbox list is closed). **The same status for "no such list" and
-   "list on a board you cannot read"**, as `createCard` answers today.
-6. `target == source`: `400` "use move for a list of the same board" (no silent same-board move).
-7. Read without a lock: the card is neither archived nor a template, source and target boards
-   are neither archived nor templates (`409`s above), the list is not archived (`400`).
-8. `takeCopyAllowance(me.ID, listID)`.
-9. Plan: `automationPlan(target, list)` + `readBoards(source, target)`; `inTxReplanned`.
-10. In the transaction: `requireSamePeople`; `requireSameIDs` for the list's board and for the
-    card's board; re-read archived/template flags under the lock (the `409`s again, since an
-    archive may have run while the request waited); `requireRoomForOpenCard(target)`;
-    `recheckAccess` (done by the plan runner) repeats both grants and the binding of the card
-    and the list to their boards, so an editor demoted meanwhile fails with the usual error and a
-    card that left meanwhile with the reworded `409` of decision 15.
-11. **Order of the writes**, all in this one transaction:
-    1. the number: an alias row `(target, n)` for this card exists -> `DELETE` it **now** and reuse
-       `n`; else `takeCardNumber(target)`;
-    2. the position (`nextPosition`/`firstPosition` in the target list);
-    3. the links of a board-local type of the source (decision 6) are converted or dropped;
-    4. `UPDATE cards SET board_id, list_id, number, position, list_entered_at = now(), updated_at`;
-       then `INSERT INTO card_number_aliases (source, oldNumber, card)` (after the update, so the
-       card is no longer on the source; `ON CONFLICT DO NOTHING` is not used: a conflict is a bug
-       and fails the request);
-    5. `UPDATE attachments SET board_id = target WHERE card_id = card`;
-    6. labels: the helper `mapCardLabels(ctx, tx, cardID, sourceBoardID, targetBoardID,
-       s.budgets.LabelsPerCard)` of decision 4 (the cap is `s.budgets.LabelsPerCard`, as
-       `addLabelToCard` uses) returns the mapping materialised in memory: the target label ids
-       to keep and the dropped source labels with their reason. Only then `DELETE FROM
-       card_labels WHERE card_id = $1` and one `INSERT` of the kept ids. No name join is written
-       anywhere else. Final tie-break: among target labels with the same key, the same colour
-       first, then the **smallest id**, also when several share the colour;
-    7. members and card watches without role >= viewer on the target (`boardRoleBelowSQL`, as
-       `dropWatchesWithoutMembership`): `DELETE ... RETURNING user_id` for the history;
-    8. `recordActivity(card_moved_board)` on the target, then `recordActivity(card_left_board)` on
-       the source (`NoWatchers`);
-    9. `runListAutomation` on the target list;
-    10. `notify(card.deleted, source)` and `notify(card.created, target)`;
-    11. `loadCardDetail`.
-    (Step 8 above also runs the re-homing `UPDATE activity ... WHERE card_id = $card AND kind <>
-    'card_left_board'` **before** it records the two new rows.)
-12. After the commit: `queueCardPreviews(cardID)` (the target's setting decides; the removal
-    rows by card id are kept).
-13. Audit: no audit entry (card moves are not audited today); the activity rows are the record.
-
-#### Concurrency and failure cases
-
-- Deadlock: two opposite moves lock the two boards in id order (`acquirePlan`); a team board's
-  people of the rules come first (users before boards). Covered by a test that starts A -> B and
-  B -> A at once, many times.
-- A move racing a `PATCH` slug rename: aliases are by board id; unaffected.
-- A move racing the deletion of the target board: stale plan -> `404`.
-- A move racing a card create on either board: both take `FOR UPDATE` on the board, so numbers
-  stay distinct (the existing concurrent-create test has a variant with a move in the mix).
-- A move racing "archive the card": the second to take the source lock sees the new state and
-  answers `409`.
-- A failure after partial writes rolls everything back (one transaction); the files and
-  `notify` calls inside it commit with it (`emitBoardEvent` is `pg_notify`).
-
-#### Web (against main after PR #162: `RefRoutes.tsx`, `paths.ts`, `knownBoard.ts`)
-
-On main, `App.tsx` mounts `BoardEntry` (and `BoardPage` of the **old** board) for every `/b/:boardId`
-address before the card is looked at; `CardByNumber` ignores `looked.board_id`; and `CardModal`
-loads `GET /cards/<id>` and accepts a card of another board without changing the board context.
-So a destination-only member cannot follow `/b/LT/149`, `/b/<old uuid>/149`,
-`/b/<old uuid>/c/149` or a cold permalink `/b/<old uuid>/c/<card uuid>`, and an editor of both
-opens the card under the old board's context. **This part is minimal and lands before the route
-is activated (commit 6); the picker comes later.** Design: **resolve first, canonicalise by id.**
-- A `CardRefEntry` wraps the `/b/:boardId` routes that carry a card (`c/:cardId`, `:number`):
-  before `BoardEntry` mounts it resolves the card, and then replaces the address with the id
-  form `/b/<board_id>/c/<card_id>` of the card's **current** board, which the existing
-  `BoardPage` canonicalises to `/b/SL/123` for members (it knows the viewer's role on the
-  destination; the old board's `view.my_role` is never used). The four forms:
-  1. slug and number `/b/LT/149`, `/LT-149` (via `ShortRefEntry`): `GET /api/refs/LT-149`;
-  2. UUID and number `/b/<uuid>/149`, `/b/<uuid>/c/149`: `GET /api/refs/149?board_id=<uuid>`
-     (read access on the card's current board, as Decision 9);
-  3. cold UUID card permalinks `/b/<uuid>/c/<card uuid>`: `GET /api/cards/<id>` (the response
-     has `board_id`) and a mismatch with the segment navigates; a navigation inside the app
-     (state carries `{boardId}`, see `knownBoard.ts`) skips the request, so only cold loads pay
-     one;
-  4. the same board in the answer: nothing changes, the existing flow renders.
-  A `404` or `401` falls through to the existing not-found page (the page of an unknown number:
-  no hint of a move).
-  An **unreachable** lookup (offline, 5xx; `/api/refs` is not cached by the service worker) is not
-  an answer: forms 1 and 2 fall back to the existing flow (`rememberedBoardId` and the saved board's
-  own cards, as in `BoardEntry` and `CardByNumber` today), and form 3 to the board in the address.
-  An authoritative `404` never falls back. Test: a board saved for reading opens `/b/LT/149` offline.
-- `CardByNumber` (a number inside a loaded board) compares `looked.board_id` with
-  `view.board.id` and navigates to the id form of the other board.
-- `CardModal` (loaded `card.board_id` differs from the board context: navigate the same way) and
-  its `card.deleted` handler: refetch; a `200` with another board follows the card (people with
-  access to both), a `404` closes with "This card is no longer on this board." (same words for a
-  delete and a move away).
-- `RefTarget` in `RefRoutes.tsx` gains `slug`, `card.number`, `card.ref` (the server sends them).
-- **"Copy link"** already uses `cardPath(view.board, card, view.my_role)` (`CardModal.tsx`), so
-  members get `/b/SL/123` and others the id form; unchanged. "Copy SL-123" copies the new ref.
-- **After a move** (picker): navigate to the id form of the target with the
-  `{boardId}` state hint; `BoardPage` canonicalises it.
-- **Picker and menu** (`CardModal.tsx`, `MoveToBoardDialog.tsx`): "Move to board..." for editors and
-  owners, a dialog **generalised from `web/src/pages/MoveToBoardDialog.tsx`** (parameterised by
-  route and text); boards not archived, not templates, not the current one; the role from loading
-  the picked board. It says what changes: the new reference, that `LT-149` keeps working for
-  people who can read the card, which labels will be dropped (the shared-fixture function of
-  decision 4), the links that are converted or dropped, and that members and watchers without
-  access are removed. The board view drops the card on `card.deleted` and adds it on
-  `card.created` (`liveUpdates.ts`, as for the inbox move). `describeChange.ts` and
-  `notifications/describe.ts` get the two kinds (these land with the read-side commit).
-
-#### Tests
-
-Strict unit tests first, each written before the code and **seen failing once** (run against the
-tree without the step, then with it), as in "Personal inbox". `pkg/api` unless noted.
-
-- `card_move_board_test.go`: the happy path (UUID, comments, checklists, attachments, reactions,
-  due date, cover, links, history kept; new number from the target's counter; the target counter
-  advanced by one, the source's not touched); viewers, readers and non-members on either side get
-  `403`/`404` with the inbox move's statuses; archived and template boards, archived and template
-  cards, an archived list, a list of the same board, an inbox on either side; a full target
-  (`400`); `placement` top and bottom.
-- `card_move_aliases_test.go` (the member rule, one case per resolver, each with an unknown number
-  as the control: the status, the body and the headers are **identical** for "no such card",
-  "card on a board I cannot read" and "alias of a card I cannot read"): `GET /api/refs/LT-149`,
-  `/refs/149?board_id=`, the search for `LT-149`, `#LT-149` and `149`, MCP `get_card` and
-  `lanes://card/LT-149`, logged out, a viewer of the new board only (resolves), an editor of the
-  old board only (`404`: no leak that it moved), a reader of a world board.
-- Moves several times: A -> B -> C resolves all three; moving back to A gives the old number and
-  deletes the alias; A -> B -> A -> B -> A ends with one number per board.
-- Aliases and deletion: delete the card, the old board, the new board, the team, the account: no
-  row left, no number reused (`pkg/db/card_move_aliases_test.go` for the constraints and the two
-  triggers: a card inserted with an aliased number fails, an alias of a live number fails).
-- Labels by name (same name, empty name and colour, no match dropped), members and watchers
-  removed per role (a viewer stays, a non-member goes), watches of the board and list kept.
-- History: both rows; `redactMoveData` for every reader class (both boards, source only, target
-  only, none) in the card feed, the board feed, my activity and the export; the data of the stored
-  rows holds no slug and no title; the source board's feed never shows the title of a card that
-  left, also for older rows of that card; notifications of a reader without access show no title
-  or ref.
-- Notifications: a watcher with access gets `card_moved_board`; one without gets none and has no
-  watch left; the actor gets none; a viewer on a board with activity hidden gets none.
-- Events: `card.deleted` on the source stream and `card.created` on the target stream, committed
-  with the transaction (not seen on rollback), `events_commit_test.go` style.
-- Automation: the target list's rule runs once with the person as actor (and the team for a team
-  board); a rule that moves the card on its board; no rule of the source list runs; the "skipped"
-  records still apply; no chain.
-- Concurrency (`locking_test.go` style): opposite moves, a move against a create, against an archive,
-  against a delete of the target board, two moves of one card.
-- Review findings, one test each (written failing first): finding 2 (the read handlers and MCP
-  `get_card` with the hook between check and load); 3 (the second move and pending mutations:
-  `409` "no longer on this board", identical for every reason, no board named); 4 (notification
-  list, SSE payload, push body, mail copy for a target-only and a source-only recipient, old
-  rows after a second move); 5 (summary and digest drop or neutralise a card the reader can no
-  longer read); 6 (link create against a card that moved meanwhile); 8 (duplicate names, case
-  collisions, two source labels to one target, overflow of the label budget); 9 (a move with
-  local-type links: converted, dropped and listed, the old board deletable); 10 (the trigger
-  cases); 11 (delete of a former board keeps the card's history); 7 (`RefRoutes` tests: destination-only
-  member on `/b/LT/149`, `/LT-149`, `/b/LT/c/149`, an editor of both, a source-only member
-  gets not-found, the address becomes `/b/SL/123`).
-- Round 2: finding 1 (the real SSE frame, push, digest and list for source-only and target-only
-  recipients); 2 (link delete race); 3 and 4 (no trigger; delete the former board, delete the
-  target, delete both in one statement via team and account deletion, a delete racing a return
-  move: the card's history is whole, no error, no deadlock); 5 (the conversion waits for
-  `lockCardLinks`: a flag change of a global type is held back by the lock or refused as in use);
-  6 and 9 (vitest on the routes: all four address forms for a destination-only member and for an
-  editor of both, a cold permalink); 7 (hook is per server, a reader of both boards gets `404` in
-  flight and the card on the next request); 8 (the shared fixture cases in Go and in TypeScript).
-- `pkg/mcp`: `move_card` with `board` by id, slug and title, an ambiguity error, a target the
-  caller cannot edit, the answer's new `ref`; `scope_test.go` lists the changed tool.
-- `openapi_internal_test.go`: the operation is registered and documented.
-- Frontend: `describeChange.test.ts` (the kinds, the three reader variants), the dialog's pure
-  parts (label matching preview), `CardModal` event handling (`moved` vs `deleted` text).
-- **e2e** (`web/e2e/steps/card-numbers.mjs` or a new `card-move-board.mjs`, registered in
-  `steps/index.mjs`, run by `make e2e`): two boards LT and SL; open LT-149, "Move to board...",
-  pick SL and a list; the dialog now shows SL-123 and the history entry "moved from LT-149 ... to
-  SL-123"; `/b/LT/149` and `/LT-149` open the card; a second user who is member of LT only gets
-  the not-found page for `/b/LT/149` and sees the card gone from the board without a reload; the
-  first user moves it back and sees LT-149 again.
-
-#### Docs to update (each with the commit that owns it, see the commits)
-
-The docs are not one last commit (AGENTS.md: update them in the same commit as the decision).
-The commit list says which text goes where. In all, `docs/design.md`: this section moves from
-"(planned)" to the built form with "Decisions taken while building"; "Card numbers and board
-slugs" (the sentence "cards do not move between boards, but out of a personal inbox", the
-aliases, the member rule, the resolver entries, the Tests list), "Personal inbox" ("The only way a
-card changes boards", "Moving into the inbox has no route"), the API list, the activity and
-notification sections (two kinds, redaction, the title rule), "Live updates", "List automation",
-"MCP", attachments, card links (the board-local type invariant), "Known limitations" (no undo,
-labels are not created, no bulk move); the OpenAPI operation; the MCP descriptions and server
-instructions. Nothing in `docs/configuration.md` or `docs/development.md`. `TASKS.md`,
-`docs/tasks-done.md`, `QUESTIONS.md` are the coordinator's.
-
-#### Commits (each passes `make check` alone and can be reverted alone; the hardening comes before
-the route that turns the feature on)
-
-1. **Migration 00075**: the alias table, the two alias triggers (`FOR SHARE` on the board row
-   is a backstop that waits for writers of the protocol, which all hold the board `FOR UPDATE`;
-   it does not serialise them by itself), the link-type invariant trigger; `pkg/db` tests for
-   every constraint and trigger. **No history trigger** (decision 11). Nothing writes the alias
-   table yet. Docs: the data model paragraph.
-2. **Concurrent-read hardening** (finding 2 of round 1): `loadCardDetail` and the card-scoped
-   reads take the board id; the nil `afterAccessCheck` field and its test setter; the reworded
-   `errObjectMoved`; link create (`requireRoleFor` on the other card) and **link delete** with the
-   plan and the binding (round-2 finding 2). Docs: "Permissions" `409` wording.
-3. **Link lifecycle**: the conversion helper under `lockCardLinks` (unit tested on its own,
-   called by commit 7), the invariant tests, board delete after moves. Docs: "Card links".
-4. **Read-side redaction**: `cardReadableSQL`, `loadNotifications` (list, SSE frame, push,
-   summary, digests), the title rule in the board feed, my activity, export, `redactMoveData` and
-   the two activity kinds with `notification_text.go`, `describeChange.ts`,
-   `notifications/describe.ts`; tests with rows inserted directly. Docs: activity and
-   notification sections.
-5. **Resolve aliases (server)**: `refs.go` and `search.go` learn the table (tests insert alias
-   rows directly). Docs: "Card numbers and board slugs" resolver entries.
-6. **Minimal web for moved cards**: `CardRefEntry`, `CardByNumber`, `CardModal` (board mismatch
-   and the `card.deleted` refetch), `RefTarget`; vitest for every address form. It works on alias
-   rows and on deleted cards alone, so it is shippable before any move exists. Docs: "Live
-   updates" and the card-numbers web paragraph.
-7. **The move route**: `card_move_board.go` (`moveCardToBoard`, the label mapping with the shared
-   fixture, people removal, link conversion, number, alias and history re-homing), the route,
-   OpenAPI, the Go tests of decisions 1 to 20 (each red first) and the deterministic races. Docs:
-   the API list, OpenAPI, "Personal inbox" sentences, "List automation", attachments.
-8. **MCP**: `move_card` with `board`, instructions, tests. Docs: "MCP".
-9. **Picker and menu** (web): the generalised dialog, "Move to board...", the preview function
-   with the shared fixture, the follow-up navigation.
-10. **e2e step**; the final read of `docs/design.md` (this section in the built form, "Known
-    limitations"), and the grep of `cardRefSQL`, `board_slugs`, `scanNotification` and `a.data`
-    readers for a path this plan missed, recorded in "Decisions taken while building".
-
-#### Open questions (default taken; the user may still change them)
-
-0. **Does a source-board member learn that a card moved away?** Default taken: yes, they see
-   "moved to another board" in their feed and get a `409` "no longer on this board" on a stale
-   change, and never learn the target. The strict alternative (suppress every trace for readers
-   without access to the card's new board, so the card just vanishes) is a smaller disclosure
-   and about the same code, but the board's record would then have a hole.
-
-1. A move between boards needs editor rights on both. A stricter reading (owner of the source,
-   because cards leave it) is not taken: any editor may archive or delete a card there already.
-2. Labels that have no match are dropped, not created.
-3. A card that returns to a board takes its old number back instead of a new one.
-4. Source-board members see "moved to another board" without the target; this is a redaction at
-   read time, so it changes when someone gains access to the target.
-5. The address after a move is the member form `/b/SL/123` (PR #162's `cardPath`); readers
-   without a role use the id form.
-6. Suppressing the "moved" entry entirely for readers without access to the new board (finding 1
-   of the review) instead of showing "moved to another board": not taken, see question 0.
+The source-board rule (members learn that a card left, never where) was confirmed by the user
+on 2026-12-31. **Defaults taken (user may change):** editor on both boards (not owner of the source); unmatched
+labels are dropped; a returning card takes its old number back; after a move, members get the
+address `/b/SL/123` and readers without a role get the id form.
 
 ## GitHub Projects sync (planned)
 
@@ -12285,8 +11629,7 @@ is false), `tx_plan.go` (locks any board row), `events.go:notifyTeamBoards` (tea
   the first characters of the description, paged) and, in the last commit and droppable,
   `move_from_inbox` (card, board and list by id or title through `resolveBoard`; write).
   `search_cards`, `list_due_cards`, `get_board` and `list_boards` never show the inbox (closed).
-  docs/mcp.md: the table gets the rows, and "Moving cards between boards is not offered, because
-  the API does not" says that only the inbox moves out. The server instructions name the inbox
+  docs/mcp.md: the table gets the rows (since LT-150, `move_card` moves between boards too). The server instructions name the inbox
   once. **Built** (`pkg/mcp/inbox.go`): `add_to_inbox` and `list_inbox`, whose paging is over the
   one answer of `GET /api/inbox` (limit 20, at most 100, and offset). The listing gained
   `description_excerpt` (the first 200 characters), because the card summary has only
