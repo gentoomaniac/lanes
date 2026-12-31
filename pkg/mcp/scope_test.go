@@ -34,6 +34,7 @@ func TestAReadTokenReadsWithEveryReadToolAndChangesNothing(t *testing.T) {
 	reads := map[string]obj{
 		"list_boards":          nil,
 		"get_board":            {"board": fixture.board},
+		"get_board_log":        {"board": fixture.board},
 		"search_cards":         {"query": "First"},
 		"list_due_cards":       {"from": "2026-12-01", "to": "2027-01-01"},
 		"get_card":             {"card_id": fixture.card},
