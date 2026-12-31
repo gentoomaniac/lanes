@@ -41,6 +41,8 @@ const (
 
 // boardSettings are the settings of a board that the audit log keeps track of.
 type boardSettings struct {
+	// Title is not audited (it is content); the board log needs it.
+	Title      string
 	Visibility string
 	Archived   bool
 	// LinkPreviews is whether the board's cards get link previews.
@@ -51,8 +53,8 @@ type boardSettings struct {
 
 func readBoardSettings(ctx context.Context, q querier, boardID string) (boardSettings, error) {
 	var settings boardSettings
-	err := q.QueryRow(ctx, `SELECT visibility, archived, link_previews_enabled, activity_editors, activity_viewers, activity_readers FROM boards WHERE id = $1`, boardID).
-		Scan(&settings.Visibility, &settings.Archived, &settings.LinkPreviews, &settings.Activity.Editors, &settings.Activity.Viewers, &settings.Activity.Readers)
+	err := q.QueryRow(ctx, `SELECT title, visibility, archived, link_previews_enabled, activity_editors, activity_viewers, activity_readers FROM boards WHERE id = $1`, boardID).
+		Scan(&settings.Title, &settings.Visibility, &settings.Archived, &settings.LinkPreviews, &settings.Activity.Editors, &settings.Activity.Viewers, &settings.Activity.Readers)
 	return settings, err
 }
 
@@ -88,6 +90,38 @@ func recordBoardSettingChanges(ctx context.Context, tx pgx.Tx, boardID string, b
 		return record(auditBoardArchived, map[string]any{})
 	case !after.Archived && before.Archived:
 		return record(auditBoardRestored, map[string]any{})
+	}
+	return nil
+}
+
+// recordBoardLogChanges writes a row of the board log for each of the title, the visibility, the
+// activity setting and the archived state that differs from what the board had before. The
+// changes an instance admin makes have their own rows (admin_visibility), so this is only for
+// the owner and the editors.
+func recordBoardLogChanges(ctx context.Context, tx pgx.Tx, boardID, actorID string, before boardSettings) error {
+	after, err := readBoardSettings(ctx, tx, boardID)
+	if err != nil {
+		return err
+	}
+	changes := []struct {
+		kind      activityKind
+		isChanged bool
+		data      map[string]any
+	}{
+		{activityBoardRenamed, after.Title != before.Title, map[string]any{"from": before.Title, "to": after.Title}},
+		{activityBoardVisibilityChanged, after.Visibility != before.Visibility, map[string]any{"from": before.Visibility, "to": after.Visibility}},
+		{activityBoardActivityVisibilityChanged, after.Activity != before.Activity, map[string]any{"from": before.Activity, "to": after.Activity}},
+		{activityBoardArchived, after.Archived && !before.Archived, map[string]any{}},
+		{activityBoardRestored, !after.Archived && before.Archived, map[string]any{}},
+	}
+	for _, change := range changes {
+		if !change.isChanged {
+			continue
+		}
+		err := recordActivity(ctx, tx, activityEntry{BoardID: &boardID, ActorID: actorID, Kind: change.kind, Data: change.data})
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

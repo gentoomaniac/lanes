@@ -5211,6 +5211,13 @@ changes nothing; "snapshot" is the title at the time):
 | `board_member_removed` | a member is removed or leaves (`left`); a retired bot leaves its boards with no actor and `reason: "bot_retired"`. A removal by account delete or by the end of a team membership is a cascade and writes nothing | `user_id`, `role` (the one it had) |
 | `board_member_role_changed` | the role of a member changes | `user_id`, `from`, `to` |
 | `board_team_added`, `board_team_role_changed`, `board_team_removed` | the same for a team | `team_id`, `role` or `from`/`to` |
+| `board_renamed` | the title of the board changes | `from`, `to` |
+| `board_visibility_changed` | the visibility changes (an admin's change is `admin_visibility`) | `from`, `to` |
+| `board_activity_visibility_changed` | the activity setting changes | `from`, `to` (`{editors, viewers, readers}`) |
+| `board_archived`, `board_restored` | the board is archived or restored | none |
+| `label_created` | a label is made | `label_id`, `name`, `color` |
+| `label_changed` | a label is renamed or recoloured | `label_id`, `from` and `to` with the fields that changed |
+| `label_deleted` | a label is deleted | `label_id`, `name`, `color`, `cards` (how many carried it) |
 
 A patch that changes several fields of a list writes one row each, in the order of the table.
 
