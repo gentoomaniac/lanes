@@ -75,7 +75,7 @@ over throughput beyond that size (see the [scale target](docs/design.md#scale-ta
 - Live updates: everybody on a board sees changes at once
 - A chat side panel with channels, threads, `#card` links, `@mentions`, files, pasted images and
   typing indicators
-- A board activity view, a notifications page for everything that concerns you, and desktop
+- A board activity view and a board log (lists, people, cards that come and go, settings), a notifications page for everything that concerns you, and desktop
   notifications for chat and card updates (HTTPS or localhost)
 
 **Getting data in and out**

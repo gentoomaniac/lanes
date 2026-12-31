@@ -5135,7 +5135,7 @@ Asked by the user on 2026-12-15.
     (list, unread count, the live `notification` frame) when the role or the setting changed since.
     Kept whatever the setting says, because they are comments or addressed to the person:
     `comment_added` (comments are not affected), mentions, `card_member_added`,
-    `board_member_added`, `team_member_added`, `card_due_soon`. The archive (`GET
+    `board_member_added`, `board_transferred` (to the new owner), `team_member_added`, `card_due_soon`. The archive (`GET
     /api/boards/{id}/archived`) keeps its cards for every reader but gives `archived_by` null
     to those the setting excludes, and `archived_at` then falls back to the card's last change
     instead of the archive activity (the paging cursor stays valid).ives `archived_by` null
@@ -5164,80 +5164,70 @@ Asked by the user on 2026-12-15.
 
 Asked by the user on 2026-12-31 (LT-151): the board settings get a "Log" page that shows when
 lists are created, changed or deleted, people are added or removed, and cards are created,
-deleted or moved in from or out to other boards. Built in steps; this section holds what exists.
+deleted or moved in from or out to other boards.
 
 - **A filtered view of `activity`, not a new table.** The log is the rows of a board whose kind
-  is in `boardLogKinds` (`board_log_kinds.go`), written by the same handlers in the same
-  transactions as the rest of the activity, so a failed change leaves no row and a board delete,
-  an account delete and the personal export already treat them right. The kinds are in groups
-  (`lists`, `people`, `cards`, `board`, `labels`, `automation`), the filters of the page. Every
-  declared kind is in a group or in `kindsOutOfTheLog` with the reason (comments, card details,
-  moves within the board, chat, reminders); a test makes a new kind choose. A partial index
-  (`activity_board_log_idx`, migration 00076) serves the log; a test keeps its list equal to
-  `boardLogKinds`.
-- **The endpoint** (API table) reads through `readBoardFeed`, the function of the activity feed: same
-  cursor and page size, `type` narrows it to groups. `GET /api/boards/{id}` carries `can_see_log`
-  (`can_see_activity` and a member), which the settings page needs. Answers are never cached.
-- **The page** is "Log" in the board settings, after "Activity", listed only when `can_see_log`
-  (a page the role does not have opens the first one, like the others). It uses `useActivityFeed` and
-  `ActivityRow`, the row of the activity panel, so it pages, refetches on the board's live events
-  and says "The log is not available offline." like the panel. Six toggle buttons filter by group;
-  the choice is in the address (`?type=lists,people`, none for all). `logEntries.ts` words the
-  people rows with the names the server sent ("a removed account", "a team") and leaves the rest
-  to `describeChange`; a test makes every log kind have a case there. A list or card of another
-  board is never named ("another list"), because only the lists of this board are known.
-- **Who sees the log.** The same switches as the activity, minus readers who are not members:
-  the owner always, editors and viewers when their switch is on. Readers of an instance or world
-  board never see the log, whatever `activity_readers` says.
-- **Member-only rows.** What the board no longer shows (the title of a deleted card, list or
-  label) and who lost a place or a role (`card_deleted`, `list_deleted`, `label_deleted`,
-  `board_member_removed`, `board_member_role_changed`, `board_team_added`,
-  `board_team_role_changed`, `board_team_removed`) are `boardMemberOnlyKinds`. One predicate,
-  `memberOnlyRowsSQL`, leaves them out for a reader who is not a member (a former member
-  included) on every read path: the board feed, the card feed, my activity and `canReadSQL`
-  (notifications, mail, push and the summary).
-- **The setting hides the log's kinds like the other changes.** `settingGatedKindsSQL` (the
-  change kinds and the log's kinds, but not `board_member_added`, which is addressed to the
-  person) is what `logRowShownSQL` checks in my activity and in `canReadSQL`. None of the new
-  kinds notifies anybody.
-- **The feed decides access in its own snapshot.** `readBoardFeed` asks again for the caller's
-  role and the setting inside the read-only transaction that loads the rows, so a member who is
-  removed or excluded after the handler checked gets `404` or `403`, not rows.
-- **Retention: none.** The log keeps what `activity` keeps (until the board goes). Nothing from
-  before the feature is back-filled.
-- **Names.** People and teams are ids only, named when the log is read, so a renamed or deleted
-  account does not stay in the log by its old name. Lists, labels and cards are a snapshot of
-  the title in the row where the thing can vanish or change (a title only, never text of a
-  description or comment).
-
-Kinds the log shows (a row is written in the transaction of the change, never for a change that
-changes nothing; "snapshot" is the title at the time):
+  is in `boardLogKinds` (`board_log_kinds.go`), written by the handlers of the change in its own
+  transaction (a failed change leaves no row, a change that changes nothing none), so board and
+  account deletes and the personal export already treat it right. Kinds are in groups (`lists`,
+  `people`, `cards`, `board`, `labels`, `automation`), the filters of the page. A declared kind
+  is in a group or in `kindsOutOfTheLog` with the reason (comments, card details, moves within
+  the board, chat, reminders); a test makes a new kind choose. The partial index
+  `activity_board_log_idx` (migration 00076) serves it; a test keeps it equal to `boardLogKinds`.
+- **Who sees it.** The activity switches, minus readers who are not members: the owner always,
+  editors and viewers when their switch is on; readers of an instance or world board never, whatever
+  `activity_readers` says (the log holds what the board no longer shows). `GET /api/boards/{id}`
+  carries `can_see_log` for the viewer.
+- **Member-only rows** (`boardMemberOnlyKinds`: `card_deleted`, `list_deleted`, `label_deleted`,
+  `board_member_removed`, `board_member_role_changed` and the three team kinds) are left out for a
+  reader who is not a member, a former member included, on every read path by one predicate,
+  `memberOnlyRowsSQL`: the board feed, the card feed, my activity and `canReadSQL`.
+- **The activity setting hides the log's kinds** like the other changes (`logRowShownSQL`, over
+  `settingGatedKindsSQL`) in my activity and `canReadSQL`; `board_member_added` and `board_transferred`
+  stay addressed to the person. No log kind notifies anybody.
+- **Access is decided in the snapshot that loads the rows.** The feed and the log read through
+  `readBoardFeed`, which asks again for the role and the setting inside its read-only
+  transaction: a member removed or excluded after the handler checked gets `404`/`403`, not rows.
+- **Names.** People and teams are ids; the name is read with the page (`subject_user_name`,
+  `subject_team_name`), so a renamed or deleted account is not in the log by an old name, and a
+  team is named only to someone in it. Lists, labels and cards are a snapshot of their title (never
+  of a description or comment) where they can vanish or change; refs are built when read.
+- **Retention: none**, and nothing from before the feature is back-filled; a board copy starts
+  without the log of its source. A future board export would carry the log under the same rule.
 
 | Kind | Written when | Data |
 |---|---|---|
-| `list_created` | a list is added | `list_id`, `title` |
-| `list_renamed` | the title of a list changes | `list_id`, `from`, `to` |
-| `list_archived`, `list_restored` | `archived` of a list changes | `list_id`, `title` |
-| `list_done_changed` | `is_done` of a list changes | `list_id`, `title`, `is_done` |
-| `list_moved` | a list changes its place | `list_id`, `title`, `to_index` (among the open lists) |
-| `list_deleted` | an archived list is deleted with its cards: one row, not one per card | `list_id`, `title`, `cards` |
-| `card_created` | a card is made (also by a person from a template or the inbox, `card_added_from_inbox`); a copy that the automation of a list makes is a new write, with `automation_list_id` and, for a team's rule, `set_up_by_id` and `changed_by_id` (ids, and no actor) | `list_id`, `title` and the above |
-| `card_archived`, `card_restored` | a card is archived or restored, also by the clean-up of a list | as before |
-| `card_deleted` | an archived card is deleted for good. It has no `card_id` (the delete would null it), and the older rows of the card lose theirs too | `card_id`, `number`, `title`, `list_id` |
-| `automation_changed` | a rule or clean-up of a list is saved or removed, on any board | `list_id`, `list_title`, `removed`, `rule_id` or `cleanup` |
-| `board_member_added` | a member is added (addressed to them, whatever the setting says) | `user_id`, `role` |
-| `board_member_removed` | a member is removed or leaves (`left`); a retired bot leaves its boards with no actor and `reason: "bot_retired"`. A removal by account delete or by the end of a team membership is a cascade and writes nothing | `user_id`, `role` (the one it had) |
-| `board_member_role_changed` | the role of a member changes | `user_id`, `from`, `to` |
-| `board_team_added`, `board_team_role_changed`, `board_team_removed` | the same for a team | `team_id`, `role` or `from`/`to` |
-| `board_renamed` | the title of the board changes | `from`, `to` |
-| `board_visibility_changed` | the visibility changes (an admin's change is `admin_visibility`) | `from`, `to` |
-| `board_activity_visibility_changed` | the activity setting changes | `from`, `to` (`{editors, viewers, readers}`) |
-| `board_archived`, `board_restored` | the board is archived or restored | none |
-| `label_created` | a label is made | `label_id`, `name`, `color` |
-| `label_changed` | a label is renamed or recoloured | `label_id`, `name` (the one it has now), `from` and `to` with the fields that changed |
-| `label_deleted` | a label is deleted | `label_id`, `name`, `color`, `cards` (how many carried it) |
+| `list_created`, `list_archived`, `list_restored` | a list is added, archived, restored | `list_id`, `title` |
+| `list_renamed` | the title changes | `list_id`, `from`, `to` |
+| `list_done_changed`, `list_moved` | `is_done` changes; the place changes | `list_id`, `title`, `is_done` or `to_index` (among open lists) |
+| `list_deleted` | an archived list goes with its cards: one row, not one per card | `list_id`, `title`, `cards` |
+| `board_member_added`, `board_member_role_changed` | a member is added; the role changes | `user_id`, `role` or `from`, `to` |
+| `board_member_removed` | removed, or left (`left`); a retired bot leaves with no actor (`reason`). Account delete and the end of a team membership are cascades: no row | `user_id`, `role` it had |
+| `board_team_added`, `board_team_role_changed`, `board_team_removed` | the same for a team | `team_id`, `role` or `from`, `to` |
+| `card_created`, `card_added_from_inbox` | a card is made, or comes from the inbox; a copy that a list's automation makes is written too, with `automation_list_id` and, for a team's rule, `set_up_by_id`, `changed_by_id` and no actor | `list_id`, `title` |
+| `card_archived`, `card_restored` | also by a list's clean-up | as before |
+| `card_deleted` | an archived card is deleted for good; no `card_id`, and its older rows lose theirs | `card_id`, `number`, `title`, `list_id` |
+| `card_moved_board`, `card_left_board` | a card moves to or from another board; each board's reader sees what they may read of the other ("Moving cards between boards") | as there |
+| `board_renamed`, `board_visibility_changed`, `board_activity_visibility_changed` | the owner changes them | `from`, `to` |
+| `board_archived`, `board_restored`, `board_slug_changed`, `board_theme_changed`, `board_transferred`, `board_created_from_template`, `board_imported`, `admin_*` | as before the log | as before |
+| `label_created`, `label_changed`, `label_deleted` | a label is made, renamed or recoloured, deleted | `label_id`, `name`, `color`; `from`, `to` for the fields changed; `cards` when deleted |
+| `automation_changed` | a rule or clean-up is saved or removed, on every board | `list_id`, `list_title`, `removed`, `rule_id` or `cleanup` |
 
-A patch that changes several fields of a list writes one row each, in the order of the table.
+- **API.** `GET /api/boards/{id}/log?type=&before=&before_at=&limit=` (API table): the feed's
+  items and cursor, `type` a comma list of groups (`400` for another), `403` for who may not read
+  it, never cached. The MCP tool `get_board_log` calls it with the person's token (one opaque
+  `cursor`, `<id>@<time>`, for the pair `before`, `before_at`); it is no resource, since a log is read
+  page by page.
+- **Page.** "Log" after "Activity" in the board settings, listed only when `can_see_log`. It reads
+  through `useActivityFeed` and shows `ActivityRow`, the row of the activity panel; group toggle
+  buttons keep their choice in the address (`?type=`); `logEntries.ts` words the people rows and
+  leaves the rest to `describeChange`, which has a case for every log kind (a test checks).
+  A list or card of another board is never named ("another list").
+- **Open questions, with the default taken.** Owner and editors only, with its own switch: no, the
+  activity switches. Retention or "clear the log": none. A reduced log for world-board visitors:
+  no, `403`. Moves within a board (`card_moved`) in the log: no. A row per card of a deleted list:
+  no, one row with a count. Automation changes of personal boards in the activity: yes, the editors
+  share the cards.
 
 ## Instance audit log
 

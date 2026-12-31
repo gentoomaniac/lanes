@@ -196,6 +196,20 @@ func compareText(a, b string) int {
 	return 0
 }
 
+// A copy of a board starts its own log: nothing of the source's changes is in it.
+func TestACopyOfABoardDoesNotCarryTheLog(t *testing.T) {
+	t.Parallel()
+	b := newLogBoard(t)
+	b.owner.expect(http.StatusOK, "PATCH", "/api/lists/"+b.todo, obj{"title": "Backlog"})
+	b.owner.expect(http.StatusOK, "PATCH", b.boardViewPath, obj{"is_template": true})
+	copied := id(b.owner.expect(http.StatusCreated, "POST", "/api/boards", obj{"template_id": b.boardID}))
+
+	kinds := kindsOfItems(t, b.owner.expect(http.StatusOK, "GET", "/api/boards/"+copied+"/log", nil))
+	if len(kinds) != 1 || kinds[0] != "board_created_from_template" {
+		t.Errorf("the log of the copy is %v, want only its own start", kinds)
+	}
+}
+
 // The history of a card that moved is shown as the board of each reader may know it.
 func TestTheLogKeepsTheOtherBoardOfAMoveFromThoseWhoCannotReadIt(t *testing.T) {
 	t.Parallel()
