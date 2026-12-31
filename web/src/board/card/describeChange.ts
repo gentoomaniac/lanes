@@ -126,6 +126,18 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
     }
     case "board_member_added":
       return `added ${memberName(data.user_id)} to the board`;
+    case "board_member_removed":
+      if (data.reason === "bot_retired") return `${memberName(data.user_id)} was removed from the board: the bot was deleted`;
+      return data.left ? "left the board" : `removed ${memberName(data.user_id)} from the board`;
+    case "board_member_role_changed":
+      return `changed the role of ${memberName(data.user_id)} from ${data.from} to ${data.to}`;
+    // A team is named by the log page, which asks for it; here it stays "a team".
+    case "board_team_added":
+      return `added a team to the board as ${data.role}`;
+    case "board_team_role_changed":
+      return `changed the role of a team on the board from ${data.from} to ${data.to}`;
+    case "board_team_removed":
+      return "removed a team from the board";
     case "board_theme_changed":
       return data.to ? "set the board's colour theme" : "removed the board's colour theme";
     case "board_slug_changed":

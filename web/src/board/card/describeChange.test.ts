@@ -145,3 +145,15 @@ test("a list change names the list as it was written, not as it is now", () => {
   assert.equal(describeChange(entry("list_deleted", { title: "Backlog", cards: 4 }), view, "a card"), 'deleted the list "Backlog" with 4 cards');
   assert.equal(describeChange(entry("list_deleted", { title: "Backlog", cards: 0 }), view, "a card"), 'deleted the empty list "Backlog"');
 });
+
+test("a change of the people of the board names whoever the board still knows and says 'someone' for the rest", () => {
+  const entry = (kind: string, data: Record<string, unknown>, user_id: string | null = "anna") => ({ kind, user_id, data });
+  assert.equal(describeChange(entry("board_member_removed", { user_id: "bob", role: "editor" }), view), "removed Bob from the board");
+  assert.equal(describeChange(entry("board_member_removed", { user_id: "gone", role: "editor" }), view), "removed someone from the board");
+  assert.equal(describeChange(entry("board_member_removed", { user_id: "anna", role: "viewer", left: true }), view), "left the board");
+  assert.equal(describeChange(entry("board_member_removed", { user_id: "bob", role: "editor", reason: "bot_retired" }, null), view), "Bob was removed from the board: the bot was deleted");
+  assert.equal(describeChange(entry("board_member_role_changed", { user_id: "bob", from: "editor", to: "viewer" }), view), "changed the role of Bob from editor to viewer");
+  assert.equal(describeChange(entry("board_team_added", { team_id: "t", role: "viewer" }), view), "added a team to the board as viewer");
+  assert.equal(describeChange(entry("board_team_role_changed", { team_id: "t", from: "viewer", to: "editor" }), view), "changed the role of a team on the board from viewer to editor");
+  assert.equal(describeChange(entry("board_team_removed", { team_id: "t", role: "editor" }), view), "removed a team from the board");
+});

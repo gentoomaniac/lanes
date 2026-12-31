@@ -183,12 +183,25 @@ func retireBots(ctx context.Context, tx pgx.Tx, condition string, arg any) (reti
 			return retired, err
 		}
 	}
-	rows, err = tx.Query(ctx, `DELETE FROM board_members WHERE user_id = ANY($1::uuid[]) RETURNING board_id`, botIDs)
+	rows, err = tx.Query(ctx, `DELETE FROM board_members WHERE user_id = ANY($1::uuid[]) RETURNING board_id, user_id, role`, botIDs)
 	if err != nil {
 		return retired, err
 	}
-	if retired.boardIDs, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+	type botSeat struct{ BoardID, BotID, Role string }
+	seats, err := pgx.CollectRows(rows, pgx.RowToStructByPos[botSeat])
+	if err != nil {
 		return retired, err
+	}
+	for _, seat := range seats {
+		retired.boardIDs = append(retired.boardIDs, seat.BoardID)
+		// Nobody removed the bot, so the row has no actor.
+		err = recordActivity(ctx, tx, activityEntry{
+			BoardID: &seat.BoardID, Kind: activityBoardMemberRemoved,
+			Data: map[string]any{"user_id": seat.BotID, "role": seat.Role, "reason": "bot_retired"},
+		})
+		if err != nil {
+			return retired, err
+		}
 	}
 	rows, err = tx.Query(ctx, `DELETE FROM team_members WHERE user_id = ANY($1::uuid[]) RETURNING team_id`, botIDs)
 	if err != nil {

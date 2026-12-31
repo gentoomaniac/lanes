@@ -5207,6 +5207,10 @@ changes nothing; "snapshot" is the title at the time):
 | `list_done_changed` | `is_done` of a list changes | `list_id`, `title`, `is_done` |
 | `list_moved` | a list changes its place | `list_id`, `title`, `to_index` (among the open lists) |
 | `list_deleted` | an archived list is deleted with its cards: one row, not one per card | `list_id`, `title`, `cards` |
+| `board_member_added` | a member is added (addressed to them, whatever the setting says) | `user_id`, `role` |
+| `board_member_removed` | a member is removed or leaves (`left`); a retired bot leaves its boards with no actor and `reason: "bot_retired"`. A removal by account delete or by the end of a team membership is a cascade and writes nothing | `user_id`, `role` (the one it had) |
+| `board_member_role_changed` | the role of a member changes | `user_id`, `from`, `to` |
+| `board_team_added`, `board_team_role_changed`, `board_team_removed` | the same for a team | `team_id`, `role` or `from`/`to` |
 
 A patch that changes several fields of a list writes one row each, in the order of the table.
 
