@@ -159,7 +159,8 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
       return data.name ? `created the label "${data.name}"` : `created a ${data.color} label without a name`;
     case "label_changed": {
       const [from, to] = [item.data?.from, item.data?.to] as { name?: string; color?: string }[];
-      const name = from.name ?? view?.labels.find((label) => label.id === data.label_id)?.name ?? "";
+      // The label may be deleted since: the entry kept the name it had then.
+      const name = from.name ?? data.name ?? "";
       const label = name ? `the label "${name}"` : "a label without a name";
       const renamed = to.name !== undefined ? `renamed ${label} to "${to.name}"` : "";
       if (to.color === undefined) return renamed;

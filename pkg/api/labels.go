@@ -142,8 +142,9 @@ func (s *Server) deleteLabel(w http.ResponseWriter, r *http.Request, me *user) e
 	return nil
 }
 
-// recordLabelChange writes a row with the name and the color that changed, as they were and are.
-// A patch that changes nothing writes none.
+// recordLabelChange writes a row with the name and the color that changed, as they were and are, and
+// the name the label has now, which is how the row names a label that is deleted later. A patch
+// that changes nothing writes none.
 func recordLabelChange(ctx context.Context, tx pgx.Tx, boardID, actorID string, before, after label) error {
 	from, to := map[string]any{}, map[string]any{}
 	if before.Name != after.Name {
@@ -157,6 +158,6 @@ func recordLabelChange(ctx context.Context, tx pgx.Tx, boardID, actorID string, 
 	}
 	return recordActivity(ctx, tx, activityEntry{
 		BoardID: &boardID, ActorID: actorID, Kind: activityLabelChanged,
-		Data: map[string]any{"label_id": after.ID, "from": from, "to": to},
+		Data: map[string]any{"label_id": after.ID, "name": after.Name, "from": from, "to": to},
 	})
 }

@@ -179,10 +179,10 @@ test("a change of the board's settings and labels says what it was and what it i
   assert.equal(describeChange(entry("board_restored", {}), view), "restored the board");
   assert.equal(describeChange(entry("label_created", { label_id: "urgent", name: "Urgent", color: "red" }), view), 'created the label "Urgent"');
   assert.equal(describeChange(entry("label_created", { label_id: "x", name: "", color: "red" }), view), "created a red label without a name");
-  assert.equal(describeChange(entry("label_changed", { label_id: "urgent", from: { name: "Urgent" }, to: { name: "Soon" } }), view), 'renamed the label "Urgent" to "Soon"');
-  assert.equal(describeChange(entry("label_changed", { label_id: "urgent", from: { color: "red" }, to: { color: "blue" } }), view), 'changed the color of the label "Urgent" from red to blue');
+  assert.equal(describeChange(entry("label_changed", { label_id: "urgent", name: "Soon", from: { name: "Urgent" }, to: { name: "Soon" } }), view), 'renamed the label "Urgent" to "Soon"');
+  assert.equal(describeChange(entry("label_changed", { label_id: "urgent", name: "Urgent", from: { color: "red" }, to: { color: "blue" } }), view), 'changed the color of the label "Urgent" from red to blue');
   assert.equal(
-    describeChange(entry("label_changed", { label_id: "urgent", from: { name: "Urgent", color: "red" }, to: { name: "Soon", color: "blue" } }), view),
+    describeChange(entry("label_changed", { label_id: "urgent", name: "Soon", from: { name: "Urgent", color: "red" }, to: { name: "Soon", color: "blue" } }), view),
     'renamed the label "Urgent" to "Soon" and changed its color from red to blue',
   );
   assert.equal(describeChange(entry("label_deleted", { name: "Urgent", color: "red", cards: 0 }), view), 'deleted the label "Urgent"');
