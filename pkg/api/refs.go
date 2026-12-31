@@ -124,7 +124,8 @@ func (s *Server) resolveRef(w http.ResponseWriter, r *http.Request, me *user) er
 	}
 	raw := r.PathValue("ref")
 	var number *int
-	var boardCondition string
+	var namedBoard string // the board the reference names, an SQL expression of $1
+	var namedRole boardRole
 	var boardArg any
 	if match := numberRefPattern.FindStringSubmatch(raw); match != nil {
 		boardID, err := parseID(r.URL.Query().Get("board_id"))
@@ -133,40 +134,56 @@ func (s *Server) resolveRef(w http.ResponseWriter, r *http.Request, me *user) er
 		}
 		n, _ := strconv.Atoi(match[1])
 		number, boardArg = &n, boardID
-		boardCondition = `b.id = $1::uuid AND ` + boardRoleAtLeastSQL("b.id", "$2::uuid", roleReader)
+		namedBoard, namedRole = `$1::uuid`, roleReader
 	} else if match := slugRefPattern.FindStringSubmatch(raw); match != nil {
 		if match[2] != "" {
 			n, _ := strconv.Atoi(match[2])
 			number = &n
 		}
 		boardArg = strings.ToUpper(match[1])
-		boardCondition = `b.id = (SELECT board_id FROM board_slugs WHERE slug = $1) AND ` + boardRoleAtLeastSQL("b.id", "$2::uuid", roleViewer)
+		namedBoard, namedRole = `(SELECT board_id FROM board_slugs WHERE slug = $1)`, roleViewer
 	} else {
 		return errNotFound
 	}
 
 	var target refTarget
+	if number == nil {
+		err := s.db.QueryRow(r.Context(),
+			`SELECT b.id, b.title, `+currentSlugSQL+` FROM boards b WHERE b.id = `+namedBoard+` AND `+boardRoleAtLeastSQL("b.id", "$2::uuid", namedRole), boardArg, me.ID).
+			Scan(&target.BoardID, &target.BoardTitle, &target.Slug)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, target)
+		return nil
+	}
+
+	// The number is a live one of the board or the old one of a card that moved away from it
+	// (card_number_aliases). The role is asked on the board the card is on now, the answer names
+	// that board, and the board the number was on needs no role: the old reference works for
+	// whoever may read the card where it is. An unknown number, a card the caller may not read
+	// and an alias of such a card all have no row.
 	var card refCard
-	var cardID, cardTitle, cardListID *string
-	var isArchived *bool
 	err := s.db.QueryRow(r.Context(),
-		`SELECT b.id, b.title, `+currentSlugSQL+`, c.id, c.title, c.list_id, c.archived
-		 FROM boards b LEFT JOIN cards c ON c.board_id = b.id AND c.number = $3
-		 WHERE `+boardCondition, boardArg, me.ID, number).
-		Scan(&target.BoardID, &target.BoardTitle, &target.Slug, &cardID, &cardTitle, &cardListID, &isArchived)
+		`WITH found AS (
+		   SELECT c.id FROM cards c WHERE c.board_id = `+namedBoard+` AND c.number = $3
+		   UNION ALL
+		   SELECT al.card_id FROM card_number_aliases al WHERE al.board_id = `+namedBoard+` AND al.number = $3)
+		 SELECT b.id, b.title, `+currentSlugSQL+`, c.id, c.number, c.title, c.list_id, c.archived
+		 FROM found JOIN cards c ON c.id = found.id JOIN boards b ON b.id = c.board_id
+		 WHERE `+boardRoleAtLeastSQL("b.id", "$2::uuid", namedRole), boardArg, me.ID, number).
+		Scan(&target.BoardID, &target.BoardTitle, &target.Slug, &card.ID, &card.Number, &card.Title, &card.ListID, &card.Archived)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if number != nil {
-		if cardID == nil {
-			return errNotFound
-		}
-		card = refCard{ID: *cardID, Number: *number, Ref: target.Slug + "-" + strconv.Itoa(*number), Title: *cardTitle, ListID: *cardListID, Archived: *isArchived}
-		target.Card = &card
-	}
+	card.Ref = target.Slug + "-" + strconv.Itoa(card.Number)
+	target.Card = &card
 	writeJSON(w, http.StatusOK, target)
 	return nil
 }
