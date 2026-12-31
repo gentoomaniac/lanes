@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -45,21 +44,23 @@ var watcherKinds = map[activityKind]bool{
 	activityCardMovedBoard: true,
 }
 
-// changeKindsSQL lists the kinds that are only a change someone made (a SQL list of literals):
-// what the board's activity setting hides from those it excludes. Comments are not among them,
-// and neither are the kinds addressed to a person (mentions, added to a card, board or team,
-// due reminders), which reach them whatever the setting says. A card that left the board is a
-// change that notifies nobody.
-var changeKindsSQL = func() string {
-	quoted := []string{activityCardLeftBoard.sql()}
+// changeKinds are the kinds that are only a change someone made: what the board's activity
+// setting hides from those it excludes (see also settingGatedKindsSQL). Comments are not among
+// them, and neither are the kinds addressed to a person (mentions, added to a card, board or
+// team, due reminders), which reach them whatever the setting says. A card that left the board
+// is a change that notifies nobody.
+var changeKinds = func() []activityKind {
+	kinds := []activityKind{activityCardLeftBoard}
 	for kind := range watcherKinds {
 		if kind != activityCommentAdded {
-			quoted = append(quoted, kind.sql())
+			kinds = append(kinds, kind)
 		}
 	}
-	slices.Sort(quoted)
-	return strings.Join(quoted, ", ")
+	return kinds
 }()
+
+// changeKindsSQL is changeKinds as a SQL list of literals.
+var changeKindsSQL = kindsSQL(changeKinds)
 
 // activityShownSQL is true when the board's activity setting lets the user see its recorded
 // changes; board and user are SQL expressions.
@@ -90,7 +91,8 @@ func canReadSQL(user string) string {
 	      EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = ` + user + ` AND tm.team_id = ch.team_id)
 	      OR (ch.board_id IS NOT NULL AND ` + boardRoleAtLeastSQL("ch.board_id", user, roleViewer) + `)))
 	  WHEN a.board_id IS NOT NULL THEN ` + boardRoleAtLeastSQL("a.board_id", user, roleReader) + `
-	    AND (a.kind NOT IN (` + changeKindsSQL + `) OR ` + activityShownSQL("a.board_id", user) + `)
+	    AND ` + logRowShownSQL(activityShownSQL("a.board_id", user)) + `
+	    AND ` + memberOnlyRowsSQL("board_access_level(a.board_id, "+user+")") + `
 	  ELSE EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = a.team_id AND tm.user_id = ` + user + `)
 	END)`
 }

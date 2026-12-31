@@ -44,9 +44,9 @@ func (v activityVisibility) shownTo(role boardRole) bool {
 
 // canSeeBoardActivity reads the board's setting and tells whether someone with the role may see
 // the recorded changes.
-func (s *Server) canSeeBoardActivity(ctx context.Context, boardID string, role boardRole) (bool, error) {
+func canSeeBoardActivity(ctx context.Context, db querier, boardID string, role boardRole) (bool, error) {
 	var v activityVisibility
-	err := s.db.QueryRow(ctx,
+	err := db.QueryRow(ctx,
 		`SELECT activity_editors, activity_viewers, activity_readers FROM boards WHERE id = $1`, boardID).
 		Scan(&v.Editors, &v.Viewers, &v.Readers)
 	return v.shownTo(role), err
@@ -111,7 +111,7 @@ func (s *Server) listBoardActivity(w http.ResponseWriter, r *http.Request, me *u
 	if err != nil {
 		return err
 	}
-	if ok, err := s.canSeeBoardActivity(r.Context(), boardID, role); err != nil {
+	if ok, err := canSeeBoardActivity(r.Context(), s.db, boardID, role); err != nil {
 		return err
 	} else if !ok {
 		return errForbidden
@@ -132,38 +132,92 @@ func (s *Server) listBoardActivity(w http.ResponseWriter, r *http.Request, me *u
 		}
 		cardID = &parsed
 	}
-	rows, err := s.db.Query(r.Context(), `
+	page, err := s.readBoardFeed(r.Context(), me, roleReader, boardFeedQuery{
+		boardID: boardID, cardID: cardID, beforeID: beforeID, beforeAt: beforeAt, limit: limit,
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+// boardFeedQuery says which page of a board's recorded changes to read.
+type boardFeedQuery struct {
+	boardID string
+	// cardID keeps the changes of one card; nil keeps all.
+	cardID *string
+	// kinds keeps the rows of these kinds; nil keeps every kind but chat.
+	kinds []activityKind
+	// beforeID and beforeAt are the cursor: the rows older than that one.
+	beforeID *int64
+	beforeAt *time.Time
+	limit    int
+}
+
+// readBoardFeed reads a page of the board's recorded changes for the caller. The caller's access
+// (at least minRole, and a board activity setting that shows them the changes) is asked again in
+// the snapshot the rows are read in: a member who was removed or excluded since the handler
+// checked gets nothing, the same answer a request a moment later would get. What a reader may see
+// of the rows is decided here too: the history of a card move is redacted for them, and the rows
+// that only members read are left out for the others.
+func (s *Server) readBoardFeed(ctx context.Context, me *user, minRole boardRole, q boardFeedQuery) (boardActivityPage, error) {
+	s.pause(ctx)
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return boardActivityPage{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // read only
+	viewerID := userIDOf(me)
+	role, err := boardRoleOf(ctx, tx, viewerID, q.boardID)
+	if err != nil {
+		return boardActivityPage{}, err
+	}
+	if err := accessError(me, role, minRole); err != nil {
+		return boardActivityPage{}, err
+	}
+	if ok, err := canSeeBoardActivity(ctx, tx, q.boardID, role); err != nil {
+		return boardActivityPage{}, err
+	} else if !ok {
+		return boardActivityPage{}, errForbidden
+	}
+
+	kindCondition := ""
+	if q.kinds != nil {
+		kindCondition = "AND a.kind IN (" + kindsSQL(q.kinds) + ")"
+	}
+	rows, err := tx.Query(ctx, `
 		SELECT a.id::text, a.kind, a.user_id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, a.created_at,
 		       a.card_id, `+feedCardTitleSQL+`, a.data
 		FROM activity a
 		LEFT JOIN users u ON u.id = a.user_id
 		LEFT JOIN cards c ON c.id = a.card_id
-		WHERE a.board_id = $1 AND a.chat_message_id IS NULL
+		WHERE a.board_id = $1 AND a.chat_message_id IS NULL `+kindCondition+`
 		  AND ($2::uuid IS NULL OR a.card_id = $2)
 		  AND ($3::timestamptz IS NULL OR (a.created_at, a.id) < ($3, $4::bigint))
-		ORDER BY a.created_at DESC, a.id DESC LIMIT $5`, boardID, cardID, beforeAt, beforeID, limit+1, viewerOrNil(userIDOf(me)))
+		  AND `+memberOnlyRowsSQL("$7::int")+`
+		ORDER BY a.created_at DESC, a.id DESC LIMIT $5`,
+		q.boardID, q.cardID, q.beforeAt, q.beforeID, q.limit+1, viewerOrNil(viewerID), int(role))
 	if err != nil {
-		return err
+		return boardActivityPage{}, err
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[boardActivityItem])
 	if err != nil {
-		return err
+		return boardActivityPage{}, err
 	}
-	err = attachBotBadges(r.Context(), s.db, viewerOf(r.Context()), items, func(item *boardActivityItem) (string, **botBadge) {
+	err = attachBotBadges(ctx, tx, viewerOrNil(viewerID), items, func(item *boardActivityItem) (string, **botBadge) {
 		return deref(item.UserID), &item.Bot
 	})
 	if err != nil {
-		return err
+		return boardActivityPage{}, err
 	}
-	items, hasMore := trimPage(items, limit)
+	items, hasMore := trimPage(items, q.limit)
 	moves := make([]moveEntry, len(items))
 	for i := range items {
-		moves[i] = moveEntry{kind: items[i].Kind, boardID: boardID, data: &items[i].Data}
+		moves[i] = moveEntry{kind: items[i].Kind, boardID: q.boardID, data: &items[i].Data}
 	}
-	if err := redactMoveData(r.Context(), s.db, userIDOf(me), moves); err != nil {
-		return err
+	if err := redactMoveData(ctx, tx, viewerID, moves); err != nil {
+		return boardActivityPage{}, err
 	}
-	page := boardActivityPage{Items: items, HasMore: hasMore}
-	writeJSON(w, http.StatusOK, page)
-	return nil
+	return boardActivityPage{Items: items, HasMore: hasMore}, nil
 }

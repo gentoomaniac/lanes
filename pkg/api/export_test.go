@@ -265,3 +265,12 @@ func SetAfterAccessCheck(t testing.TB, app *App, hook func(ctx context.Context))
 	}
 	t.Cleanup(func() { app.server.afterAccessCheck = nil })
 }
+
+// BoardLogKinds are the activity kinds the board log shows.
+func BoardLogKinds() []string {
+	kinds := make([]string, len(boardLogKinds))
+	for i, kind := range boardLogKinds {
+		kinds[i] = string(kind)
+	}
+	return kinds
+}

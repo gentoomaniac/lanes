@@ -74,7 +74,7 @@ func (s *Server) getArchived(w http.ResponseWriter, r *http.Request, me *user) e
 	if err != nil {
 		return err
 	}
-	showsArchiver, err := s.canSeeBoardActivity(r.Context(), boardID, role)
+	showsArchiver, err := canSeeBoardActivity(r.Context(), s.db, boardID, role)
 	if err != nil {
 		return err
 	}

@@ -335,18 +335,27 @@ func (s *Server) requireRole(ctx context.Context, me *user, boardID string, minR
 	if err != nil {
 		return roleNone, err
 	}
+	if err := accessError(me, role, minRole); err != nil {
+		return roleNone, err
+	}
+	recordAccess(ctx, accessCheck{userID: userID, boardID: boardID, minRole: minRole, atDoor: atDoor})
+	return role, nil
+}
+
+// accessError is nil when the role is enough, else the answer for the caller: logged-out visitors
+// are asked to log in, users without any access get a 404.
+func accessError(me *user, role, minRole boardRole) error {
 	switch {
 	case role >= minRole && role != roleNone:
-		recordAccess(ctx, accessCheck{userID: userID, boardID: boardID, minRole: minRole, atDoor: atDoor})
-		return role, nil
+		return nil
 	case me == nil:
-		return roleNone, errUnauthorized
+		return errUnauthorized
 	case role == roleNone:
-		return roleNone, errNotFound
+		return errNotFound
 	case minRole == roleOwner:
-		return roleNone, errOwnerOnly
+		return errOwnerOnly
 	default:
-		return roleNone, errForbidden
+		return errForbidden
 	}
 }
 

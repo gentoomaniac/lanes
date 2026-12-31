@@ -150,7 +150,8 @@ func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user
 		WHERE `+actorCondition+` AND ($5::uuid[] IS NULL OR a.user_id = ANY($5))
 		  AND a.chat_message_id IS NULL
 		  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid AND NOT u.deactivated)
-		  AND (a.kind NOT IN (`+changeKindsSQL+`) OR `+activityLevelShownSQL("readable.level", "b")+`)
+		  AND `+logRowShownSQL(activityLevelShownSQL("readable.level", "b"))+`
+		  AND `+memberOnlyRowsSQL("readable.level")+`
 		  AND ($2::timestamptz IS NULL OR (a.created_at, a.id) < ($2, $3::bigint))
 		ORDER BY a.created_at DESC, a.id DESC LIMIT $4`, me.ID, beforeAt, beforeID, limit+1, botIDs, me.ID)
 	if err != nil {
