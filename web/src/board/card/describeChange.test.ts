@@ -146,6 +146,33 @@ test("a list change names the list as it was written, not as it is now", () => {
   assert.equal(describeChange(entry("list_deleted", { title: "Backlog", cards: 0 }), view, "a card"), 'deleted the empty list "Backlog"');
 });
 
+test("a change of the board's settings and labels says what it was and what it is", () => {
+  const entry = (kind: string, data: Record<string, unknown>) => ({ kind, user_id: "anna", data });
+  assert.equal(describeChange(entry("board_renamed", { from: "Work", to: "Plan" }), view), 'renamed the board from "Work" to "Plan"');
+  assert.equal(describeChange(entry("board_visibility_changed", { from: "members", to: "world" }), view), "changed the board's visibility from members to world");
+  const switches = (editors: boolean, viewers: boolean, readers: boolean) => ({ editors, viewers, readers });
+  assert.equal(
+    describeChange(entry("board_activity_visibility_changed", { from: switches(true, false, false), to: switches(true, true, false) }), view),
+    "changed who sees the board's activity: viewers now see it",
+  );
+  assert.equal(
+    describeChange(entry("board_activity_visibility_changed", { from: switches(true, true, true), to: switches(false, true, false) }), view),
+    "changed who sees the board's activity: editors and readers no longer see it",
+  );
+  assert.equal(describeChange(entry("board_archived", {}), view), "archived the board");
+  assert.equal(describeChange(entry("board_restored", {}), view), "restored the board");
+  assert.equal(describeChange(entry("label_created", { label_id: "urgent", name: "Urgent", color: "red" }), view), 'created the label "Urgent"');
+  assert.equal(describeChange(entry("label_created", { label_id: "x", name: "", color: "red" }), view), "created a red label without a name");
+  assert.equal(describeChange(entry("label_changed", { label_id: "urgent", from: { name: "Urgent" }, to: { name: "Soon" } }), view), 'renamed the label "Urgent" to "Soon"');
+  assert.equal(describeChange(entry("label_changed", { label_id: "urgent", from: { color: "red" }, to: { color: "blue" } }), view), 'changed the color of the label "Urgent" from red to blue');
+  assert.equal(
+    describeChange(entry("label_changed", { label_id: "urgent", from: { name: "Urgent", color: "red" }, to: { name: "Soon", color: "blue" } }), view),
+    'renamed the label "Urgent" to "Soon" and changed its color from red to blue',
+  );
+  assert.equal(describeChange(entry("label_deleted", { name: "Urgent", color: "red", cards: 0 }), view), 'deleted the label "Urgent"');
+  assert.equal(describeChange(entry("label_deleted", { name: "Urgent", color: "red", cards: 2 }), view), 'deleted the label "Urgent", which was on 2 cards');
+});
+
 test("a change of the people of the board names whoever the board still knows and says 'someone' for the rest", () => {
   const entry = (kind: string, data: Record<string, unknown>, user_id: string | null = "anna") => ({ kind, user_id, data });
   assert.equal(describeChange(entry("board_member_removed", { user_id: "bob", role: "editor" }), view), "removed Bob from the board");

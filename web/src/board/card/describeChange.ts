@@ -126,6 +126,41 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
     }
     case "board_member_added":
       return `added ${memberName(data.user_id)} to the board`;
+    case "board_renamed":
+      return `renamed the board from "${data.from}" to "${data.to}"`;
+    case "board_visibility_changed":
+      return `changed the board's visibility from ${data.from} to ${data.to}`;
+    case "board_activity_visibility_changed": {
+      const switches = (key: string) => (item.data?.[key] ?? {}) as Record<string, boolean>;
+      const [from, to] = [switches("from"), switches("to")];
+      const roles = (isShownNow: boolean) => ["editors", "viewers", "readers"].filter((role) => from[role] !== to[role] && to[role] === isShownNow).join(" and ");
+      const parts = [
+        [roles(true), "now see it"],
+        [roles(false), "no longer see it"],
+      ]
+        .filter(([who]) => who)
+        .map(([who, what]) => `${who} ${what}`);
+      return `changed who sees the board's activity: ${parts.join("; ")}`;
+    }
+    case "board_archived":
+      return "archived the board";
+    case "board_restored":
+      return "restored the board";
+    case "label_created":
+      return data.name ? `created the label "${data.name}"` : `created a ${data.color} label without a name`;
+    case "label_changed": {
+      const [from, to] = [item.data?.from, item.data?.to] as { name?: string; color?: string }[];
+      const name = from.name ?? view?.labels.find((label) => label.id === data.label_id)?.name ?? "";
+      const label = name ? `the label "${name}"` : "a label without a name";
+      const renamed = to.name !== undefined ? `renamed ${label} to "${to.name}"` : "";
+      if (to.color === undefined) return renamed;
+      if (renamed) return `${renamed} and changed its color from ${from.color} to ${to.color}`;
+      return `changed the color of ${label} from ${from.color} to ${to.color}`;
+    }
+    case "label_deleted": {
+      const cards = Number(data.cards);
+      return cards > 0 ? `deleted the label "${data.name}", which was on ${cards} ${cards === 1 ? "card" : "cards"}` : `deleted the label "${data.name}"`;
+    }
     case "board_member_removed":
       if (data.reason === "bot_retired") return `${memberName(data.user_id)} was removed from the board: the bot was deleted`;
       return data.left ? "left the board" : `removed ${memberName(data.user_id)} from the board`;

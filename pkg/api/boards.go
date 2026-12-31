@@ -725,6 +725,9 @@ func (s *Server) patchBoard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := recordBoardSettingChanges(r.Context(), tx, boardID, before, false); err != nil {
 			return err
 		}
+		if err := recordBoardLogChanges(r.Context(), tx, boardID, me.ID, before); err != nil {
+			return err
+		}
 		if updated, err = s.loadBoard(r.Context(), tx, me.ID, boardID); err != nil {
 			return err
 		}

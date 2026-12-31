@@ -60,6 +60,13 @@ func (b logBoard) rowsOf(kind string) []logRow {
 // notification for anybody. It returns the row.
 func (b logBoard) expectLogRow(kind string, actor *client, want obj, change func()) logRow {
 	b.e.t.Helper()
+	return b.expectLogRowWith(kind, actor, func() obj { return want }, change)
+}
+
+// expectLogRowWith is expectLogRow for data that is only known after the change, such as the id
+// of what it created.
+func (b logBoard) expectLogRowWith(kind string, actor *client, wanted func() obj, change func()) logRow {
+	b.e.t.Helper()
 	before := len(b.rowsOf(kind))
 	change()
 	rows := b.rowsOf(kind)
@@ -71,7 +78,7 @@ func (b logBoard) expectLogRow(kind string, actor *client, want obj, change func
 		b.e.t.Errorf("%s: written for %v, want %s", kind, row.UserID, actor.id)
 	}
 	wantData := obj{}
-	encoded, err := json.Marshal(want)
+	encoded, err := json.Marshal(wanted())
 	if err != nil {
 		b.e.t.Fatal(err)
 	}
