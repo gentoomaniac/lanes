@@ -435,6 +435,7 @@ func (s *Server) registerRoutes() {
 	s.registerReactionRoutes()
 	s.registerCardActivityRoutes()
 	s.registerBoardActivityRoutes()
+	s.registerBoardLogRoutes()
 	s.registerMyFeedRoutes()
 	s.registerMyFileRoutes()
 	s.registerAttachmentRoutes()

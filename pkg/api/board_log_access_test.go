@@ -128,44 +128,62 @@ func TestATransferNoticeSurvivesAnOnwardTransferAndTheSetting(t *testing.T) {
 	}
 }
 
-// The feed decides who may read it in the snapshot that loads it: a member who is removed or
-// excluded by the setting between the access check of the handler and the load gets nothing.
-func TestTheBoardFeedAnswersAMemberWhoLostAccessWhileItLoaded(t *testing.T) {
+// The feed and the log decide who may read them in the snapshot that loads them: a member who is
+// removed or excluded by the setting between the access check of the handler and the load gets
+// nothing. A removed member of a world board is still a reader, which the feed shows when the
+// setting lets readers see the changes, and the log never does.
+func TestTheFeedAndTheLogAnswerAMemberWhoLostAccessWhileTheyLoaded(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name, role string
-		status     int
-		change     func(f boardFixture, member *client)
+		name, role            string
+		isWorld               bool
+		feedStatus, logStatus int
+		change                func(f boardFixture, member *client)
 	}{
-		{"removed", "viewer", http.StatusNotFound, func(f boardFixture, member *client) {
+		{"removed", "viewer", false, http.StatusNotFound, http.StatusNotFound, func(f boardFixture, member *client) {
 			f.owner.expectStatus(http.StatusNoContent, "DELETE", f.boardViewPath+"/members/"+member.id, nil)
 		}},
-		{"switched off", "viewer", http.StatusForbidden, func(f boardFixture, member *client) {
+		{"removed from a world board that shows readers the changes", "viewer", true, http.StatusOK, http.StatusForbidden, func(f boardFixture, member *client) {
+			f.owner.expectStatus(http.StatusNoContent, "DELETE", f.boardViewPath+"/members/"+member.id, nil)
+		}},
+		{"switched off", "viewer", false, http.StatusForbidden, http.StatusForbidden, func(f boardFixture, member *client) {
 			f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"activity_visibility": obj{"viewers": false}})
 		}},
-		{"demoted to a role the setting excludes", "editor", http.StatusForbidden, func(f boardFixture, member *client) {
+		{"demoted to a role the setting excludes", "editor", false, http.StatusForbidden, http.StatusForbidden, func(f boardFixture, member *client) {
 			f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath+"/members/"+member.id, obj{"role": "viewer"})
 		}},
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			e := newEnv(t)
-			f := newBoardFixture(e)
-			f.addCard(f.todo, "Busy")
-			member := e.register("member")
-			f.addBoardMember(member, c.role)
-			f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"activity_visibility": obj{"editors": true, "viewers": c.role == "viewer"}})
-			hookRan := false
-			api.SetAfterAccessCheck(t, e.app, func(context.Context) {
-				hookRan = true
-				c.change(f, member)
-			})
+		for _, endpoint := range []struct {
+			path   string
+			status func() int
+		}{
+			{"/activity", func() int { return c.feedStatus }},
+			{"/log", func() int { return c.logStatus }},
+		} {
+			t.Run(c.name+endpoint.path, func(t *testing.T) {
+				t.Parallel()
+				e := newEnv(t)
+				f := newBoardFixture(e)
+				f.addCard(f.todo, "Busy")
+				member := e.register("member")
+				f.addBoardMember(member, c.role)
+				switches := obj{"editors": true, "viewers": c.role == "viewer", "readers": c.isWorld}
+				f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, obj{"activity_visibility": switches})
+				if c.isWorld {
+					f.owner.expect(http.StatusOK, "PATCH", f.boardViewPath, f.owner.makeWorld())
+				}
+				hookRan := false
+				api.SetAfterAccessCheck(t, e.app, func(context.Context) {
+					hookRan = true
+					c.change(f, member)
+				})
 
-			member.expectStatus(c.status, "GET", f.boardViewPath+"/activity", nil)
-			if !hookRan {
-				t.Error("the hook did not run: the feed does not pause after its access check")
-			}
-		})
+				member.expectStatus(endpoint.status(), "GET", f.boardViewPath+endpoint.path, nil)
+				if !hookRan {
+					t.Error("the hook did not run: the handler does not pause after its access check")
+				}
+			})
+		}
 	}
 }

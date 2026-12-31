@@ -178,7 +178,8 @@ links, rename the board, change its background, close and restore it, and add an
 (not the owner). Only the owner deletes the board, changes its visibility and transfers it; an
 editor who tries gets `403 "Only the board owner can change this"`. Members are owner, editors
 and viewers; readers are not members: they cannot watch, chat or see e-mail addresses. Team owners
-and admins manage team members.
+and admins manage team members. The board log is for members only, those the board's activity
+setting shows the changes to: a reader of an instance or world board never gets it ("Board log").
 
 Instance admins have **no implicit access to board content**. They manage boards through the
 metadata-only admin panel (see "Admin boards panel") and read a board only after joining it as an
@@ -242,6 +243,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `PUT/DELETE /api/cards/{id}/reactions/{emoji}`, `/api/comments/{id}/reactions/{emoji}`, `/api/chat/messages/{id}/reactions/{emoji}` | react with / take back one emoji (percent-encoded in the path) → the item's `reactions` `[{emoji, count, mine, users: [{id, name}]}]`; see "Reactions" |
 | `GET /api/cards/{id}/comments?before=&before_at=&limit=` | older comments: `{comments, has_more}`, at most 50, oldest first, those before the comment `before`, whose `created_at` goes in `before_at` (both required together, like the activity feed's; the time keeps paging working when that comment was deleted meanwhile, and a missing or malformed pair is `400`) |
 | `GET /api/boards/{id}/activity?before=&before_at=&limit=&card=` | the board's recorded changes, newest first: `{items, has_more}`, at most 50, paged with the same `before`/`before_at` cursor as the card feed (the id is the activity row's number, a non-number is `400`); `card` keeps one card's changes. An item has `id`, `kind` (the activity kind, `data` its details), the actor (`user_id`, `user_name`, `avatar_color`, `avatar_url`, null once the account is gone) and `card_id`/`card_title` (null for board-level changes and once the card is deleted). Chat mentions are not board activity and are left out; `comment_added` rows are in (the board feed has no comments of its own). Readable by those the board's activity setting lets see it, see "Board activity view"; any other reader of the board gets `403`, and who may not read the board gets what `GET /api/boards/{id}` answers (`401` logged out on a private board, `404`) |
+| `GET /api/boards/{id}/log?type=&before=&before_at=&limit=` | the board log, newest first: `{items, has_more}` like the activity feed (same items, same cursor, at most 50), limited to the log's kinds; `type` is a comma-separated list of the groups `lists`, `people`, `cards`, `board`, `labels`, `automation` (`400` for another); the items of the people group also carry `subject_user_name` and `subject_team_name`, read now, the team's only for someone in it. Members only: `403` for a member the activity setting excludes and for readers who are not members, whatever `activity_readers` says; the usual board-read errors otherwise (`401` logged out); never cached. See "Board log" |
 | `GET /api/me/activity?of=&bot=&before=&before_at=&limit=` | the changes I made on boards (`of=me`, the default) or those of the bots I manage (`of=bots`), newest first: `{items, has_more}`, at most 50, paged like the board feed. An item has `id`, `kind`, `data`, `created_at`, `user_id`/`user_name` (the actor, a bot's name for a bot; null once the account is gone), `board_id`, `board_title` and `card_id`/`card_title` (null for board-level changes and once the card is deleted). `of=bots` lists all my managed bots (the rule of `manageBot`: my personal bots and the bots of teams I own or administer, `managedBotIDsSQL`), or only the `bot` ids given (repeatable, at most 100, else `400`; an id that is not a bot I manage is `404`, so it does not tell whether the bot exists); any other `of` or a `bot` with `of=me` is `400`. Access is checked for me, never for the bot: only boards I can still read count, and a board's recorded changes only while its activity setting lets my role see them (the rule of notifications, `canReadSQL`, asked from my side: the rows come in order from the index `activity (user_id, created_at DESC, id DESC)` and are joined with `accessible_boards`); chat activity is left out. For the "Activity" page of the settings, see "Settings pages" |
 | `GET /api/me/bots` | every bot I manage (the same rule), by lower-cased name: `[{id, name, avatar_color, avatar_url, team_id, team_name}]` (the team fields are null for a personal bot); the filter of the Activity page. Login session or token, like `/api/me/activity` |
 | `GET /api/me/labels` | the distinct label names (case-insensitive, one `{name, color}` each, named labels only, at most 500) of the open boards I am a member of: the choices of the cards page label filter. Same board rule as `/api/me/cards`, so no label of a board I am not a member of |
@@ -402,6 +404,7 @@ blue` labels with empty names.
 ```
 { board, my_role: "owner"|"editor"|"viewer"|"reader",
   can_see_activity: bool,                                  // may this viewer read the board's recorded changes (see "Board activity view")
+  can_see_log: bool,                                       // may this viewer read the board's log: can_see_activity and a member (see "Board log")
   members: [{user_id, name, email, avatar_color, avatar_url, role, source, explicit_role}], // everybody with a role: the owner, explicit members and
                                                            // the people of the owning and member teams; role is the
                                                            // effective one ("owner"|"editor"|"viewer"); source is "owner"
@@ -5172,6 +5175,9 @@ deleted or moved in from or out to other boards. Built in steps; this section ho
   moves within the board, chat, reminders); a test makes a new kind choose. A partial index
   (`activity_board_log_idx`, migration 00076) serves the log; a test keeps its list equal to
   `boardLogKinds`.
+- **The endpoint** (API table) reads through `readBoardFeed`, the function of the activity feed: same
+  cursor and page size, `type` narrows it to groups. `GET /api/boards/{id}` carries `can_see_log`
+  (`can_see_activity` and a member), which the settings page needs. Answers are never cached.
 - **Who sees the log.** The same switches as the activity, minus readers who are not members:
   the owner always, editors and viewers when their switch is on. Readers of an instance or world
   board never see the log, whatever `activity_readers` says.
