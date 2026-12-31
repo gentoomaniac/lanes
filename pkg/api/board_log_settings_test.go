@@ -39,10 +39,10 @@ func TestChangesOfTheBoardAndItsLabelsAreLogged(t *testing.T) {
 		"label_changed": func(t *testing.T, b logBoard) {
 			labelID := newLabel(b, "Bug", "red")
 			path := "/api/labels/" + labelID
-			b.expectLogRow("label_changed", b.owner, obj{"label_id": labelID, "from": obj{"name": "Bug"}, "to": obj{"name": "Defect"}}, func() {
+			b.expectLogRow("label_changed", b.owner, obj{"label_id": labelID, "name": "Defect", "from": obj{"name": "Bug"}, "to": obj{"name": "Defect"}}, func() {
 				b.owner.expect(http.StatusOK, "PATCH", path, obj{"name": "Defect", "color": "red"})
 			})
-			b.expectLogRow("label_changed", b.owner, obj{"label_id": labelID, "from": obj{"name": "Defect", "color": "red"}, "to": obj{"name": "Bug", "color": "blue"}}, func() {
+			b.expectLogRow("label_changed", b.owner, obj{"label_id": labelID, "name": "Bug", "from": obj{"name": "Defect", "color": "red"}, "to": obj{"name": "Bug", "color": "blue"}}, func() {
 				b.owner.expect(http.StatusOK, "PATCH", path, obj{"name": "Bug", "color": "blue"})
 			})
 		},

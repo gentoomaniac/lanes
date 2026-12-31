@@ -5234,7 +5234,7 @@ changes nothing; "snapshot" is the title at the time):
 | `board_activity_visibility_changed` | the activity setting changes | `from`, `to` (`{editors, viewers, readers}`) |
 | `board_archived`, `board_restored` | the board is archived or restored | none |
 | `label_created` | a label is made | `label_id`, `name`, `color` |
-| `label_changed` | a label is renamed or recoloured | `label_id`, `from` and `to` with the fields that changed |
+| `label_changed` | a label is renamed or recoloured | `label_id`, `name` (the one it has now), `from` and `to` with the fields that changed |
 | `label_deleted` | a label is deleted | `label_id`, `name`, `color`, `cards` (how many carried it) |
 
 A patch that changes several fields of a list writes one row each, in the order of the table.
