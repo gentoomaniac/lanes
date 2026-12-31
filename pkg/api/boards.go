@@ -104,9 +104,12 @@ type boardView struct {
 	Board  board  `json:"board"`
 	MyRole string `json:"my_role" enum:"owner,editor,viewer,reader" doc:"reader: reads an instance or world board without being a member."`
 	// CanSeeActivity says whether the viewer may read the board's recorded changes (the activity panel).
-	CanSeeActivity bool          `json:"can_see_activity"`
-	Members        []boardMember `json:"members"`
-	Teams          []boardTeam   `json:"teams"`
+	CanSeeActivity bool `json:"can_see_activity"`
+	// CanSeeLog says whether the viewer may read the board's log: the activity setting shows them
+	// the changes and they are a member (see "Board log").
+	CanSeeLog bool          `json:"can_see_log"`
+	Members   []boardMember `json:"members"`
+	Teams     []boardTeam   `json:"teams"`
 	// Watching tells whether the viewer watches the board.
 	Watching bool `json:"watching"`
 	// SlugAliases are the board's old slugs, which still lead to it; only its owner sees them.
@@ -500,6 +503,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request, me *user) erro
 		return err
 	}
 	view.CanSeeActivity = view.Board.ActivityVisibility.shownTo(role)
+	view.CanSeeLog = view.CanSeeActivity && role >= roleViewer
 	s.recordBoardVisit(r.Context(), me, boardID)
 	if view.Members, err = boardMembers(r.Context(), s.db, boardID, nil); err != nil {
 		return err
