@@ -256,6 +256,7 @@ export function InboxPage() {
       {cardToMove && (
         <MoveToBoardDialog
           card={cardToMove}
+          fromBoard={null}
           onClose={() => setCardToMove(null)}
           onMoved={(moved) => {
             // The page is left at once, so what it would show of the card and the badge is settled here.
