@@ -108,6 +108,22 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
       return `commented on ${card}`;
     case "list_created":
       return `added the list "${data.title}"`;
+    // The lists of the log are named as the entry wrote them: the list may be renamed or gone.
+    case "list_renamed":
+      return `renamed the list "${data.from}" to "${data.to}"`;
+    case "list_archived":
+      return `archived the list "${data.title}"`;
+    case "list_restored":
+      return `restored the list "${data.title}"`;
+    case "list_done_changed":
+      return `${data.is_done ? "marked" : "unmarked"} the list "${data.title}" as a done list`;
+    case "list_moved":
+      return Number(data.to_index) === 0 ? `moved the list "${data.title}" to the first place` : `moved the list "${data.title}" to place ${Number(data.to_index) + 1}`;
+    case "list_deleted": {
+      const cards = Number(data.cards);
+      if (cards === 0) return `deleted the empty list "${data.title}"`;
+      return `deleted the list "${data.title}" with ${cards} ${cards === 1 ? "card" : "cards"}`;
+    }
     case "board_member_added":
       return `added ${memberName(data.user_id)} to the board`;
     case "board_theme_changed":

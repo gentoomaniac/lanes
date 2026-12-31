@@ -141,7 +141,7 @@ export function ArchiveActions({ kind, item, onGone }: ArchiveActionsProps) {
       const isCard = kind === "cards";
       const confirmed = await confirm({
         title: isCard ? "Delete card?" : "Delete list?",
-        message: isCard ? `This deletes the card "${item.title}" for good.` : `This deletes the list "${item.title}" and all its cards for good.`,
+        message: isCard ? `This deletes the card "${item.title}" for good.` : `This deletes the list "${item.title}" and all its cards for good. The board log keeps the list's title and how many cards it had, not their titles.`,
         confirmLabel: isCard ? "Delete card" : "Delete list",
         danger: true,
       });
