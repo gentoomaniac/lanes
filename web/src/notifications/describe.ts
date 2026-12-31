@@ -32,6 +32,8 @@ export function describe(entry: NotificationEntry): Description {
       return say("added the list", quoted(entry.data.title) || "a list");
     case "card_moved":
       return say("moved", card, `to ${entry.to_list?.title ?? "another list"}`);
+    case "card_moved_board":
+      return say("moved", card, `from ${typeof entry.data.from_ref === "string" && entry.data.from_ref ? entry.data.from_ref : "another board"}`);
     case "card_due_changed":
       return say("changed the due date of", card);
     case "card_description_changed":

@@ -68,6 +68,14 @@ type boardActivityItem struct {
 	Data        json.RawMessage `json:"data"`
 }
 
+// feedCardTitleSQL is the title a feed row shows for its card, in a query that joins the card as c
+// to the activity row a and has the reader (null: logged out) in $6: the title the card had when it
+// left the board, for the row that says so, else its current title, and only to a reader of the
+// board it is on now (cardReadableSQL). A card that moved on does not show its new title to the
+// readers of a board it left.
+var feedCardTitleSQL = `CASE WHEN a.kind = ` + activityCardLeftBoard.sql() + ` THEN a.data->>'title'
+	       WHEN ` + cardReadableSQL("c", "$6::uuid") + ` THEN c.title END`
+
 // activityRowCursor reads the cursor of a list of recorded changes: the number of the oldest
 // activity row the client has and its time.
 func activityRowCursor(r *http.Request) (beforeID *int64, beforeAt *time.Time, err error) {
@@ -126,14 +134,14 @@ func (s *Server) listBoardActivity(w http.ResponseWriter, r *http.Request, me *u
 	}
 	rows, err := s.db.Query(r.Context(), `
 		SELECT a.id::text, a.kind, a.user_id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, a.created_at,
-		       a.card_id, c.title, a.data
+		       a.card_id, `+feedCardTitleSQL+`, a.data
 		FROM activity a
 		LEFT JOIN users u ON u.id = a.user_id
 		LEFT JOIN cards c ON c.id = a.card_id
 		WHERE a.board_id = $1 AND a.chat_message_id IS NULL
 		  AND ($2::uuid IS NULL OR a.card_id = $2)
 		  AND ($3::timestamptz IS NULL OR (a.created_at, a.id) < ($3, $4::bigint))
-		ORDER BY a.created_at DESC, a.id DESC LIMIT $5`, boardID, cardID, beforeAt, beforeID, limit+1)
+		ORDER BY a.created_at DESC, a.id DESC LIMIT $5`, boardID, cardID, beforeAt, beforeID, limit+1, viewerOrNil(userIDOf(me)))
 	if err != nil {
 		return err
 	}
@@ -148,6 +156,13 @@ func (s *Server) listBoardActivity(w http.ResponseWriter, r *http.Request, me *u
 		return err
 	}
 	items, hasMore := trimPage(items, limit)
+	moves := make([]moveEntry, len(items))
+	for i := range items {
+		moves[i] = moveEntry{kind: items[i].Kind, boardID: boardID, data: &items[i].Data}
+	}
+	if err := redactMoveData(r.Context(), s.db, userIDOf(me), moves); err != nil {
+		return err
+	}
 	page := boardActivityPage{Items: items, HasMore: hasMore}
 	writeJSON(w, http.StatusOK, page)
 	return nil

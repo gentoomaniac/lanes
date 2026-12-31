@@ -51,6 +51,8 @@ func (s *Server) registerCardActivityRoutes() {
 // (anyone who can read the card), except that the changes are for those the board's activity
 // setting lets see them. The comment_added
 // activity rows are left out: the comment itself is in the feed, and it follows edits and deletes.
+// So are the card_left_board rows, which are the entry of the board a card left: the feed of the
+// card has the card_moved_board row of the same move.
 func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *user) error {
 	cardID, err := pathID(r, "id")
 	if err != nil {
@@ -82,7 +84,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 			  FROM comments co WHERE co.card_id = $1
 			  UNION ALL
 			  SELECT a.id::text, a.kind, a.user_id, a.created_at, NULL, NULL, a.data
-			  FROM activity a WHERE a.card_id = $1 AND a.kind <> `+activityCommentAdded.sql()+` AND NOT $4
+			  FROM activity a WHERE a.card_id = $1 AND a.kind NOT IN (`+activityCommentAdded.sql()+`, `+activityCardLeftBoard.sql()+`) AND NOT $4
 			)
 			SELECT f.id, f.kind, f.user_id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, f.created_at, f.body, f.edited_at, f.data
 			FROM feed f LEFT JOIN users u ON u.id = f.user_id
@@ -118,6 +120,13 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 			}
 		}
 		items, hasMore := trimPage(items, limit)
+		moves := make([]moveEntry, len(items))
+		for i := range items {
+			moves[i] = moveEntry{kind: items[i].Kind, boardID: boardID, data: &items[i].Data}
+		}
+		if err := redactMoveData(r.Context(), db, userIDOf(me), moves); err != nil {
+			return err
+		}
 		if err := fillActivityRefs(r.Context(), db, userIDOf(me), items); err != nil {
 			return err
 		}

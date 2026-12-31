@@ -42,14 +42,16 @@ var watcherKinds = map[activityKind]bool{
 	activityCardCreated: true, activityListCreated: true, activityCommentAdded: true, activityCardMoved: true,
 	activityCardDueChanged: true, activityCardDescriptionChanged: true, activityChecklistItemDone: true,
 	activityAttachmentAdded: true, activityCardArchived: true, activityCardRestored: true, activityCardAddedFromInbox: true,
+	activityCardMovedBoard: true,
 }
 
 // changeKindsSQL lists the kinds that are only a change someone made (a SQL list of literals):
 // what the board's activity setting hides from those it excludes. Comments are not among them,
 // and neither are the kinds addressed to a person (mentions, added to a card, board or team,
-// due reminders), which reach them whatever the setting says.
+// due reminders), which reach them whatever the setting says. A card that left the board is a
+// change that notifies nobody.
 var changeKindsSQL = func() string {
-	var quoted []string
+	quoted := []string{activityCardLeftBoard.sql()}
 	for kind := range watcherKinds {
 		if kind != activityCommentAdded {
 			quoted = append(quoted, kind.sql())

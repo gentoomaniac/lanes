@@ -28,6 +28,19 @@ export function automationAuthorsMeta(item: Pick<RecordedChange, "user_id" | "da
   return setUpBy.name === changedBy.name ? `set up by ${setUpBy.name}` : `set up by ${setUpBy.name}, last changed by ${changedBy.name}`;
 }
 
+/** What a move between boards could not take along, as the end of its sentence; empty when it lost nothing. */
+function movedBoardLosses(data: RecordedChange["data"]): string {
+  const names = (key: string) => ((data?.[key] ?? []) as { name?: string }[]).map((entry) => entry.name).filter(Boolean);
+  const dropped = ((data?.links_dropped ?? []) as { name: string; ref?: string }[]).map((link) => (link.ref ? `${link.name} ${link.ref}` : link.name));
+  const losses = [
+    ["labels not carried over", names("labels_dropped")],
+    ["removed from the card", [...names("members_removed"), ...names("watchers_removed")]],
+    ["links not carried over", dropped],
+  ] as const;
+  const parts = losses.filter(([, list]) => list.length > 0).map(([what, list]) => `${what}: ${list.join(", ")}`);
+  return parts.length > 0 ? ` (${parts.join("; ")})` : "";
+}
+
 /**
  * What a recorded change says after the name of whoever made it. `card` is how the sentence
  * refers to the card: "this card" in the card's own feed, "a card" on the board, which names
@@ -53,6 +66,14 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
       return "created this board from a template";
     case "card_moved":
       return view ? `moved ${card} from ${listTitle(data.from_list_id)} to ${listTitle(data.to_list_id)}` : `moved ${card}`;
+    case "card_moved_board": {
+      const named = (side: string) => (data[`${side}_ref`] ? `${data[`${side}_ref`]} (${data[`${side}_board_title`]})` : data[`${side}_board_title`] || "another board");
+      return `moved ${card} from ${named("from")} to ${named("to")}${movedBoardLosses(item.data)}`;
+    }
+    case "card_left_board": {
+      const left = data.ref || card;
+      return `moved ${left} to ${data.to_board_title || "another board"}`;
+    }
     case "card_archived":
       return data.automation_list_id ? `archived ${card} (clean-up of "${listTitle(data.automation_list_id)}", after ${days(data.days)})` : `archived ${card}`;
     case "card_restored":

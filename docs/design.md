@@ -6796,6 +6796,15 @@ cards you create. Built as part of the activity log task. Defaults taken:
   settings are a section of the Settings page.
 - **Mentions** are the `@user:<id>` tokens of the chat (see Chat). Card comments accept the same
   tokens; the comment composer has no picker for them yet.
+- **One loader, redacted for the recipient** (`loadNotifications`, `notifications.go`). The list,
+  the live frame (and so Web Push), the daily summary and the mail digests all read
+  notifications through it, and a test fails when another file runs `notificationQuery` or
+  `scanNotification`. The card is the card as it is now: its id, title and reference are null
+  unless the recipient can read the board it is on now (`cardReadableSQL`), so a notification
+  written while the card was elsewhere does not name it (the text then reads as for a deleted
+  card). The data of the two move kinds goes through `redactMoveData` (see "Moving cards between
+  boards"). The summary drops such a notification instead (`unreadSummarySQL`), in the build, the
+  count and the check right before the mail leaves.
 
 ### Personal notifications
 
@@ -10653,7 +10662,28 @@ This replaces "cards do not move between boards, but out of a personal inbox" in
 board slugs": a card also moves between two boards, by the route below. Moving into the inbox still
 has no route, and moving out of it stays with `POST /api/inbox/cards/{id}/move`.
 
-**Status:** built so far: commit 1 (migration 00075), commit 3 (`convertBoardLocalLinks`, nothing calls it yet) and commit 2 (the reads and link writes check the card's board, see "Permissions").
+**Status:** built so far: commit 1 (migration 00075), 2 (the reads and link writes check the card's
+board, see "Permissions"), 3 (`convertBoardLocalLinks`, nothing calls it yet) and 4 (the read side:
+the two activity kinds, `redactMoveData`, the title rule of the feeds, `loadNotifications`; no row of
+the two kinds is written yet).
+
+**Decisions taken while building**
+- `redactMoveData` (`card_move_history.go`) keeps the stored key names and rewrites them per reader.
+  For each side of a `card_moved_board` entry (`from_*`, `to_*`) a readable board keeps its id,
+  number and list and gains `<side>_slug`, `<side>_board_title` and `<side>_ref` (current slug and
+  title); an unreadable one loses id, number and list. `links_dropped` gives the other card as
+  `ref` to readers of that card and nothing else, `other_card_id` never leaves. A `card_left_board`
+  entry gains `ref` (the card's number on the board it left, with that board's current slug) and
+  keeps `to_board_id` with `to_slug` and `to_board_title` only for a reader of that board.
+- The card's own feed leaves out `card_left_board` rows: the same move has its `card_moved_board`
+  row there, and a reader of the card is never a reader of the entry of the board that lost it.
+- `card_left_board` is a change kind (`changeKindsSQL`) without being a watcher kind, so a board
+  whose activity setting hides changes from a role hides it too.
+- The title of a feed row (`feedCardTitleSQL`, board feed and "my activity") is the snapshot of the
+  row for `card_left_board`, else the card's current title to a reader of the board the card is
+  on, else null.
+- The personal export lists notifications by kind, ids and times only, so there is no data or
+  title in it to redact.
 
 #### What exists today (read before building)
 
