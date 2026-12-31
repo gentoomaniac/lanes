@@ -10698,13 +10698,13 @@ concurrent renames (409); slugs of deleted boards stay reserved on every deletio
 display per reader, including the public view; stored excerpts never carry another card's ref;
 references round-trip through an edit, also hidden ones.
 
-### Moving cards between boards (LT-150, being built)
+### Moving cards between boards (LT-150, built)
 
 Asked for by the user on 2026-12-31 (LT-150): "moving cards to other boards. they should get the new
 id but we likely want the old id to still work (LT-149 for instance when the new one is SL-123). It
 should also add an entry in the card history." "Id" means the reference (LT-149); the card's UUID
-stays the same. Built in the commits listed under "Commits" below; **Status** names which. A claim about
-Lanes code names the file it was read in. Where the user has not decided, the default taken is marked **Decision** and
+stays the same. Built in the commits listed under "Commits" below. A claim about Lanes code names the file it
+was read in. Where the user has not decided, the default taken is marked **Decision** and
 can be changed; a change of a default is explained where it departs from the brief. Critical path
 (Sol review on top of the Sonnet one): the alias resolution, the access checks on both boards, and
 what the history, notifications and board activity show to readers of one board only.
@@ -10713,15 +10713,16 @@ This replaces "cards do not move between boards, but out of a personal inbox" in
 board slugs": a card also moves between two boards, by the route below. Moving into the inbox still
 has no route, and moving out of it stays with `POST /api/inbox/cards/{id}/move`.
 
-**Status:** built so far: commit 1 (migration 00075), 2 (the reads and link writes check the card's
-board, see "Permissions"), 3 (`convertBoardLocalLinks`), 4 (the read side: the two activity kinds,
-`redactMoveData`, the title rule of the feeds, `loadNotifications`), 5 (`refs.go` and `search.go`
-resolve the aliases; the MCP follows through `GET /api/refs`), 6 (the web follows a moved card, see
-"Card numbers and board slugs" and "Live updates"), 7 (the route `POST /api/cards/{id}/move-board`,
-`card_move_board.go`), 8 (the MCP `move_card` takes `board`: id, slug or title through
-`resolveBoard`; the list is looked up on that board; without `board`, or with the card's own, it is
-the ordinary move; `index` is refused for another board; the answer has `ref`, `board` and a note
-that the old reference works) and 9 (the picker and the "Move to board…" button, see "Card view").
+**Status:** built, in the ten commits below: 1 (migration 00075), 2 (the reads and link writes check the
+card's board, see "Permissions"), 3 (`convertBoardLocalLinks`), 4 (the read side: the two activity
+kinds, `redactMoveData`, the title rule of the feeds, `loadNotifications`), 5 (`refs.go` and
+`search.go` resolve the aliases; the MCP follows through `GET /api/refs`), 6 (the web follows a moved
+card, see "Card numbers and board slugs" and "Live updates"), 7 (the route
+`POST /api/cards/{id}/move-board`, `card_move_board.go`), 8 (the MCP `move_card` takes `board`: id,
+slug or title through `resolveBoard`; the list is looked up on that board; without `board`, or with
+the card's own, it is the ordinary move; `index` is refused for another board; the answer has `ref`,
+`board` and a note that the old reference works), 9 (the picker and the "Move to board…" button, see
+"Card view") and 10 (the e2e step `card-move-board.mjs` and this read of the document).
 
 **Decisions taken while building**
 - `redactMoveData` (`card_move_history.go`) keeps the stored key names and rewrites them per reader.
@@ -10748,6 +10749,33 @@ that the old reference works) and 9 (the picker and the "Move to board…" butto
 - A watcher whose card watch was removed because the card left their board is named in
   `watchers_removed` of the history entry; a person who is both a member and a watcher is named
   in both lists.
+- **Departures from the plan, all small.** The read handlers do not put the board id in
+  every query as planned: `readCardOnBoard` (a REPEATABLE READ read-only transaction) checks the
+  card is on the board and runs the whole load in that snapshot, which also covers the lists that
+  hang on the card (comments, links, activity). A label key is typed, so the name
+  "red" and the colour red of a label with no name never meet. The card's own feed leaves out
+  `card_left_board` (above). The text of a notification about a card the recipient may not read
+  says "a deleted card", since the card is null either way. The conversion of a link to a type
+  local to the target board is not made, as the plan says: its other end is not on the target.
+- **Where the tests are:** `pkg/db/card_move_aliases_test.go` (the table, both alias triggers, the
+  link-type invariant, the wait on the board row), `card_read_race_test.go` (the hook between check
+  and load, link create and delete, MCP `get_card`), `card_move_links_internal_test.go`,
+  `card_move_redaction_test.go` and `card_move_guards_internal_test.go` (rows written directly, every
+  reader class, the single loader and the readers of `a.data`), `card_move_aliases_test.go` (every
+  resolver, with an unknown number as the control), `card_move_board_test.go`,
+  `card_move_board_effects_test.go` and `card_move_board_race_test.go` (the route, labels, people,
+  history, events, automation, links, the races), `card_move_labels_internal_test.go` with
+  `testdata/label_matching.json`, `card_move_tables_internal_test.go` (every table with a
+  `board_id` is named), `pkg/mcp/move_board_test.go`, the vitest files `cardRef.test.ts`,
+  `labelMatching.test.ts` and `describeChange.test.ts`, and the e2e step `card-move-board.mjs`.
+- **The final grep** (`cardRefSQL`, `board_slugs`, `scanNotification`, readers of `a.data`) found
+  no path the plan missed: `cardRefSQL` is used by the board view, the search, `readableCardRefs`,
+  the card links (which name a card only to a reader of its board), the workspace table and the
+  summary's due lists (both filter by access to the card's current board) and the notification
+  query (null unless the recipient reads the board); the slug table is read by the resolvers and
+  the slug routes only; `scanNotification` by `loadNotifications` only (a test); the readers of
+  `a.data` are the board feed, the card feed, my activity and the notification query, which
+  redact, and the clean-up lookup of `archive.go`, which reads one list id (a test).
 - The personal export lists notifications by kind, ids and times only, so there is no data or
   title in it to redact.
 
@@ -11270,9 +11298,9 @@ is activated (commit 6); the picker comes later.** Design: **resolve first, cano
 - `RefTarget` in `RefRoutes.tsx` gains `slug`, `card.number`, `card.ref` (the server sends them).
 - **"Copy link"** already uses `cardPath(view.board, card, view.my_role)` (`CardModal.tsx`), so
   members get `/b/SL/123` and others the id form; unchanged. "Copy SL-123" copies the new ref.
-- **After a move** (picker, later commit): navigate to the id form of the target with the
+- **After a move** (picker): navigate to the id form of the target with the
   `{boardId}` state hint; `BoardPage` canonicalises it.
-- **Picker and menu** (`CardQuickActions.tsx`, later commit): "Move to board..." for editors and
+- **Picker and menu** (`CardModal.tsx`, `MoveToBoardDialog.tsx`): "Move to board..." for editors and
   owners, a dialog **generalised from `web/src/pages/MoveToBoardDialog.tsx`** (parameterised by
   route and text); boards not archived, not templates, not the current one; the role from loading
   the picked board. It says what changes: the new reference, that `LT-149` keeps working for
@@ -13124,6 +13152,14 @@ out until someone needs it. Plain HTTP and HTTPS on one port, or a redirect port
 offered.
 
 ## Known limitations
+
+Moving a card between boards (see "Moving cards between boards"):
+- There is no undo: moving the card back is the undo, and it takes its old number again. Labels
+  without a match, members and watchers without a role on the new board and links of a type local to
+  the old board are not restored by it.
+- Labels are never created on the target board, and one move takes one card: there is no bulk move.
+- A person who loses sight of a board loses the old references of cards that moved there as well:
+  an alias resolves for readers of the card on its current board only.
 
 The summary email (see "Daily summary mail"):
 - A crash between the claim and the mail server accepting the summary loses that summary and never
