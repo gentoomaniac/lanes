@@ -557,3 +557,5 @@
 147. **Trim the LT-150 plan out of the design** (LT-152): "Moving cards between boards" in docs/design.md keeps the decisions, data model and concurrency rules (about 90 lines instead of 750).
 
 148. **Board log** (LT-151): board settings get a "Log" page (`GET /api/boards/{id}/log`, MCP `get_board_log`) listing lists created, changed and deleted, people and teams added, removed or given another role, board settings and labels, cards created or deleted and cards moved in from or out to other boards. It follows the activity switches, member-only rows never reach non-members, and the new kinds notify nobody.
+
+149. **Sweep test flake** (LT-154): the list clean-up sweep tests give only the deliberately blocked board a short budget (2 s) and every other board 30 s, so a slow runner no longer fails them; the sweep itself is unchanged.
