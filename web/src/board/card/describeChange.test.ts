@@ -154,6 +154,14 @@ test("a deleted card is named by the title the entry kept, and an automation of 
   assert.equal(describeChange(entry("automation_changed", { list_id: "gone", removed: true }), view), 'removed the automation of "another list"');
 });
 
+test("what an instance admin did to the board and where it came from is worded", () => {
+  const entry = (kind: string, data: Record<string, unknown>) => ({ kind, user_id: "root", data });
+  assert.equal(describeChange(entry("admin_joined", {}), view), "joined the board as an instance admin");
+  assert.equal(describeChange(entry("admin_transferred", { from: "a", to: "b" }), view), "transferred the board as an instance admin");
+  assert.equal(describeChange(entry("admin_visibility", { from: "members", to: "world" }), view), "changed the board's visibility from members to world as an instance admin");
+  assert.equal(describeChange(entry("board_imported", {}), view), "imported this board from Trello");
+});
+
 test("a change of the board's settings and labels says what it was and what it is", () => {
   const entry = (kind: string, data: Record<string, unknown>) => ({ kind, user_id: "anna", data });
   assert.equal(describeChange(entry("board_renamed", { from: "Work", to: "Plan" }), view), 'renamed the board from "Work" to "Plan"');

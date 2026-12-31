@@ -110,6 +110,24 @@ func TestTheSettingHidesEveryLogKindButThoseAddressedToAPerson(t *testing.T) {
 	}
 }
 
+// The log must not show a row it cannot word: every kind has a case in the web's describers.
+func TestEveryLogKindIsWordedByTheWebPage(t *testing.T) {
+	t.Parallel()
+	var describers strings.Builder
+	for _, path := range []string{"../../web/src/board/card/describeChange.ts", "../../web/src/board/logEntries.ts"} {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		describers.Write(text)
+	}
+	for _, kind := range boardLogKinds {
+		if !strings.Contains(describers.String(), `case "`+string(kind)+`":`) {
+			t.Errorf("%s is in the log but web/src/board has no case for it: it would show as its raw name", kind)
+		}
+	}
+}
+
 var filesThatOnlyClassifyKinds = []string{"activity.go", "activity_kinds.go", "board_log_kinds.go", "notification_text.go"}
 
 // A kind in the log that nothing writes is a filter that never shows anything. The files that only

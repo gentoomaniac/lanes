@@ -11,6 +11,7 @@ import { ArchiveSection } from "./settings/ArchiveSection";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import { DangerSection } from "./settings/DangerSection";
 import { LinkPreviewsSection } from "./settings/LinkPreviewsSection";
+import { LogSection } from "./settings/LogSection";
 import { OwnerSection } from "./settings/OwnerSection";
 import { PeopleSection, TeamsSection } from "./settings/PeopleSection";
 import { SlugSection } from "./settings/SlugSection";
@@ -66,6 +67,7 @@ export function BoardSettingsPage() {
     ...(canEdit ? [{ slug: "link-previews", label: "Link previews", content: <LinkPreviewsSection /> }] : []),
     { slug: "archive", label: "Archive", content: <ArchiveSection /> },
     { slug: "activity", label: "Activity", content: <ActivitySection /> },
+    ...(view.can_see_log ? [{ slug: "log", label: "Log", content: <LogSection /> }] : []),
     { slug: "danger", label: "Danger zone", content: <DangerSection /> },
   ];
   const sections: SettingsSection[] = [

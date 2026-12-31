@@ -305,6 +305,8 @@ export interface BoardView {
   my_role: BoardRole;
   /** The viewer may read the board's recorded changes (the activity panel). */
   can_see_activity: boolean;
+  /** The viewer may read the board's log: members the activity setting shows the changes to. */
+  can_see_log: boolean;
   members: BoardMember[];
   teams: BoardTeam[];
   /** The user watches the board. */
@@ -406,6 +408,14 @@ export interface BoardActivityItem {
 export interface BoardActivityPage {
   items: BoardActivityItem[];
   has_more: boolean;
+}
+
+/** A row of the board log: an activity item and the names of the person and the team it is about, as they are now. */
+export interface BoardLogItem extends BoardActivityItem {
+  /** Null for an account that is gone, and for a row about no person. */
+  subject_user_name: string | null;
+  /** Null for a team the viewer is not in, a team that is gone, and a row about no team. */
+  subject_team_name: string | null;
 }
 
 /** A change the user or one of their bots made, on one of the boards they can read (GET /api/me/activity). */

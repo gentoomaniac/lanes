@@ -22,7 +22,7 @@ export function ActivitySection() {
 
   return (
     <>
-      <p className="hint">Who sees the changes made on this board (moves, new cards, members, due dates…), in the activity panel and on each card. The owner always does. Comments are not affected.</p>
+      <p className="hint">Who sees the changes made on this board (moves, new cards, members, due dates…), in the activity panel and on each card. The owner always does. Comments are not affected. The board log, on the next page, follows the same switches, except that readers who are not members never see it.</p>
       {ACTIVITY_VISIBILITY_SWITCHES.map(({ key, label }) => (
         <label key={key} className="switch-row">
           <input
