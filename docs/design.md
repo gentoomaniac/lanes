@@ -6469,7 +6469,17 @@ features, not the look one to one:
 
 - Compact header (built): cover, title (inline edit), then "board · **list**" with a Move button
   (editors; the same move-to-list popover and logic as before, the card goes to the end of the
-  list) and the archived banner.
+  list), "Move to board…" (editors; not for a template card) and the archived banner. The board
+  picker is the dialog of the inbox move (`MoveToBoardDialog`), parameterised by where the card
+  is: it hides the card's own board and the archived and template boards, takes the role from
+  loading the picked board, and says what changes: the new reference and that the old one keeps
+  working, the labels that will be dropped (`matchLabels` of `labelMatching.ts`, tested against
+  the server's cases in `pkg/api/testdata/label_matching.json`; no label limit is known to the
+  page, so a card over the limit is told only by the history), the members who are no members
+  of the target, and the links of a type of this board (`linkChangesOfMove`: converted or
+  removed). After the move the tab drops the card from its view (it gets no event of its own
+  move) and opens `/b/<target id>/c/<card id>` with the board id as the state hint, which
+  BoardPage turns into the slug form.
 - Quick actions row (built, `.card-quick-actions`): one grid of buttons under the header, two
   per row on phones. Editors get Members, Labels, Dates, Checklist (these four open the picker as
   a popover), Attachment (opens the file chooser; dropping files anywhere on the card works too),
@@ -10704,16 +10714,14 @@ board slugs": a card also moves between two boards, by the route below. Moving i
 has no route, and moving out of it stays with `POST /api/inbox/cards/{id}/move`.
 
 **Status:** built so far: commit 1 (migration 00075), 2 (the reads and link writes check the card's
-board, see "Permissions"), 3 (`convertBoardLocalLinks`, nothing calls it yet), 4 (the read side:
-the two activity kinds, `redactMoveData`, the title rule of the feeds, `loadNotifications`; no row of
-the two kinds is written yet), 5 (`refs.go` and `search.go` resolve the aliases; the MCP follows
-through `GET /api/refs`; nothing writes an alias yet) and 6 (the web follows a moved card, see
-"Card numbers and board slugs" and "Live updates"; it works on alias rows and deleted cards alone) and 7 (the route
-`POST /api/cards/{id}/move-board`, `card_move_board.go`: the moves are live from here, in the API;
-the web has no button yet) and 8 (the MCP `move_card` takes `board`: id, slug or title through
+board, see "Permissions"), 3 (`convertBoardLocalLinks`), 4 (the read side: the two activity kinds,
+`redactMoveData`, the title rule of the feeds, `loadNotifications`), 5 (`refs.go` and `search.go`
+resolve the aliases; the MCP follows through `GET /api/refs`), 6 (the web follows a moved card, see
+"Card numbers and board slugs" and "Live updates"), 7 (the route `POST /api/cards/{id}/move-board`,
+`card_move_board.go`), 8 (the MCP `move_card` takes `board`: id, slug or title through
 `resolveBoard`; the list is looked up on that board; without `board`, or with the card's own, it is
 the ordinary move; `index` is refused for another board; the answer has `ref`, `board` and a note
-that the old reference works).
+that the old reference works) and 9 (the picker and the "Move to board…" button, see "Card view").
 
 **Decisions taken while building**
 - `redactMoveData` (`card_move_history.go`) keeps the stored key names and rewrites them per reader.

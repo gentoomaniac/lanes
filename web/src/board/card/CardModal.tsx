@@ -7,6 +7,7 @@ import { CopyButton } from "../../components/CopyField";
 import { Dialog } from "../../components/Dialog";
 import { Icon, type IconName } from "../../components/Icon";
 import { InlineEdit } from "../../components/InlineEdit";
+import { MoveToBoardDialog } from "../../pages/MoveToBoardDialog";
 import { Popover } from "../../components/Popover";
 import { BoardContext, useAttempt, useBoard } from "../BoardContext";
 import { colorValue } from "../colors";
@@ -52,6 +53,7 @@ export function CardModal({ cardId }: { cardId: string }) {
   // The first load and every event refetch share one guard, like the board's in BoardPage.
   const beginCardRequest = useMemo(newestRequestGuard, []);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [isMovingToBoard, setIsMovingToBoard] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const showsLinkPreviews = useShowsLinkPreviews();
   const { uploads, uploadFiles, uploadFile } = useAttachmentUploads(card, (update) => setCard((current) => current && update(current)));
@@ -241,6 +243,11 @@ export function CardModal({ cardId }: { cardId: string }) {
                   <Icon name="move" size={14} /> Move to board…
                 </button>
               )}
+              {!isInbox && canEdit && !card.is_template && (
+                <button className="button" onClick={() => setIsMovingToBoard(true)}>
+                  <Icon name="move" size={14} /> Move to board…
+                </button>
+              )}
               {!isInbox && canEdit && (
                 <Popover button={<><Icon name="move" size={14} /> Move</>} buttonClassName="button" title="Move to list">
                   {(closePopover) => (
@@ -339,6 +346,19 @@ export function CardModal({ cardId }: { cardId: string }) {
           </div>
         </div>
       </Dialog>
+      {isMovingToBoard && (
+        <MoveToBoardDialog
+          card={card}
+          fromBoard={view.board}
+          onClose={() => setIsMovingToBoard(false)}
+          onMoved={(moved) => {
+            // This tab gets no event of its own move: the card is gone from this board's view now,
+            // and the page opens the card on its new board, by the address every reader of it may open.
+            setView((current) => ({ ...current, cards: current.cards.filter((existing) => existing.id !== moved.id) }));
+            navigate({ pathname: cardIdPath(moved.board_id, moved.id) }, { state: { boardId: moved.board_id } });
+          }}
+        />
+      )}
     </BoardContext.Provider>
   );
 }
