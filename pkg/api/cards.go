@@ -283,7 +283,7 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardCreated, CardID: cardID, ListID: listID}); err != nil {
 			return err
 		}
-		created, err = loadCardDetail(r.Context(), tx, me, cardID)
+		created, err = loadCardDetail(r.Context(), tx, me, boardID, cardID)
 		return err
 	})
 	if err != nil {
@@ -299,11 +299,19 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error
 	if err != nil {
 		return err
 	}
-	if _, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleReader)
+	if err != nil {
 		return err
 	}
+	s.pause(r.Context())
 	// A mutation answers with loadCardDetail in its own transaction instead.
-	card, err := loadCardDetail(r.Context(), s.db, me, cardID)
+	var card cardDetail
+	err = s.readCardOnBoard(r.Context(), cardID, boardID, func(db querier) error {
+		var err error
+		card, err = loadCardDetailPausing(r.Context(), db, me, boardID, cardID, func() { s.pause(r.Context()) })
+		s.pause(r.Context())
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -311,15 +319,24 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request, me *user) error
 	return nil
 }
 
-// loadCardDetail reads the card with its details. A mutation calls it in its transaction, which
-// checked that the user may still change the card, so that the answer is what was committed and
-// nothing is read after the access was lost. me is nil for logged-out visitors of world boards;
-// like everybody who only reads the board, they do not get to see email addresses.
-func loadCardDetail(ctx context.Context, db querier, me *user, cardID string) (cardDetail, error) {
-	summaries, err := queryCards(ctx, db, `c.id = $1`, cardID)
+// loadCardDetail reads the card with its details, on the board the caller's access was checked
+// for: a card that is on another board by now is not found. A mutation calls it in its
+// transaction, which checked that the user may still change the card, so that the answer is what
+// was committed and nothing is read after the access was lost. me is nil for logged-out visitors
+// of world boards; like everybody who only reads the board, they do not get to see email
+// addresses.
+func loadCardDetail(ctx context.Context, db querier, me *user, boardID, cardID string) (cardDetail, error) {
+	return loadCardDetailPausing(ctx, db, me, boardID, cardID, func() {})
+}
+
+// loadCardDetailPausing is loadCardDetail that calls afterSummary between its first statement and
+// the others, which is where a test moves the card (see Server.pause).
+func loadCardDetailPausing(ctx context.Context, db querier, me *user, boardID, cardID string, afterSummary func()) (cardDetail, error) {
+	summaries, err := queryCards(ctx, db, `c.id = $1 AND c.board_id = $2`, cardID, boardID)
 	if err != nil {
 		return cardDetail{}, err
 	}
+	afterSummary()
 	if len(summaries) == 0 {
 		return cardDetail{}, errNotFound
 	}
@@ -521,7 +538,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request, me *user) err
 		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardUpdated, CardID: cardID}); err != nil {
 			return err
 		}
-		saved, err = loadCardDetail(r.Context(), tx, me, cardID)
+		saved, err = loadCardDetail(r.Context(), tx, me, boardID, cardID)
 		return err
 	})
 	if err != nil {

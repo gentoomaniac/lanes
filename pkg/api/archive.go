@@ -182,7 +182,10 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 	for i, card := range cards {
 		ids[i] = card.ID
 	}
-	summaries, err := queryCards(r.Context(), s.db, `c.id::text = ANY($1)`, ids)
+	s.pause(r.Context())
+	// The ids were selected on the board: a card that moved to another board since (restored and
+	// moved) is not this board's to show, and the summary query leaves it out.
+	summaries, err := queryCards(r.Context(), s.db, `c.id::text = ANY($1) AND c.board_id = $2`, ids, boardID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -190,10 +193,14 @@ func (s *Server) archivedCards(r *http.Request, boardID, titlePattern, before st
 	for _, summary := range summaries {
 		summaryByID[summary.ID] = summary
 	}
-	for i := range cards {
-		cards[i].cardSummary = summaryByID[cards[i].ID]
+	onBoard := cards[:0]
+	for _, card := range cards {
+		if summary, isThere := summaryByID[card.ID]; isThere {
+			card.cardSummary = summary
+			onBoard = append(onBoard, card)
+		}
 	}
-	return cards, next, nil
+	return onBoard, next, nil
 }
 
 // archivedLists pages by (position, id); the cursor is "<position>,<id>".

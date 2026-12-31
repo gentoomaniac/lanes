@@ -98,10 +98,17 @@ func (s *Server) listCardLinks(w http.ResponseWriter, r *http.Request, me *user)
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader)
+	if err != nil {
 		return err
 	}
-	links, err := cardLinks(r.Context(), s.db, viewerIDOf(me), cardID, nil)
+	s.pause(r.Context())
+	var links []cardLink
+	err = s.readCardOnBoard(r.Context(), cardID, boardID, func(db querier) error {
+		var err error
+		links, err = cardLinks(r.Context(), db, viewerIDOf(me), cardID, nil)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -140,17 +147,16 @@ func (s *Server) createCardLink(w http.ResponseWriter, r *http.Request, me *user
 		return badRequest("link_type_id and other_card_id must be ids")
 	}
 
-	// The other card counts as unknown unless the user can read its board.
-	var otherBoardID string
-	if err := s.db.QueryRow(r.Context(), `SELECT id, board_id FROM cards WHERE id = $1`, otherID).Scan(&otherID, &otherBoardID); err != nil {
-		return err
-	}
-	if _, err := s.requireBoardRole(r.Context(), me, otherBoardID, roleReader); err != nil {
+	// The other card counts as unknown unless the user can read its board. Asking for it by id
+	// records which board it was read on, so the transaction notices that it moved meanwhile.
+	otherBoardID, err := s.requireRoleFor(r.Context(), me, kindCard, otherID, roleReader)
+	if err != nil {
 		return err
 	}
 	if otherID == cardID {
 		return badRequest("a card cannot be linked to itself")
 	}
+	s.pause(r.Context())
 	var created cardLink
 	// The INSERT takes FK locks on both cards, so the boards are locked first, in id order, like
 	// every other writer of cards: otherwise a list or board delete could hold one card and wait
@@ -264,7 +270,7 @@ func (s *Server) deleteCardLink(w http.ResponseWriter, r *http.Request, me *user
 		return err
 	}
 	var bestRole boardRole
-	var bestBoardID string
+	var bestCardID string
 	for _, cardID := range []string{from, to} {
 		var boardID string
 		if err := s.db.QueryRow(r.Context(), boardIDQueries[kindCard], cardID).Scan(&boardID); err != nil {
@@ -275,7 +281,7 @@ func (s *Server) deleteCardLink(w http.ResponseWriter, r *http.Request, me *user
 			return err
 		}
 		if role > bestRole {
-			bestRole, bestBoardID = role, boardID
+			bestRole, bestCardID = role, cardID
 		}
 	}
 	switch {
@@ -284,9 +290,27 @@ func (s *Server) deleteCardLink(w http.ResponseWriter, r *http.Request, me *user
 	case bestRole < roleEditor:
 		return errForbidden
 	}
-	// The transaction checks again, as for every write, that the role that allowed this still holds.
-	recordAccess(r.Context(), accessCheck{userID: me.ID, boardID: bestBoardID, minRole: roleEditor})
-	err = s.inTx(r.Context(), func(tx pgx.Tx) error {
+	// The grant and the board it was given on are recorded, so that the transaction checks again,
+	// as for every write, that the role still holds and the card has not moved to another board.
+	if _, err := s.requireRoleFor(r.Context(), me, kindCard, bestCardID, roleEditor); err != nil {
+		return err
+	}
+	s.pause(r.Context())
+
+	// Both boards are locked, so a card that moves cannot take its link with it while it is
+	// deleted. They are read without a lock: the plan is made again if they changed.
+	const endpointBoards = `SELECT DISTINCT board_id::text FROM cards WHERE id IN ($1, $2)`
+	var plannedBoards []string
+	plan := func() (txPlan, error) {
+		var err error
+		plannedBoards, err = queryIDs(r.Context(), s.db, endpointBoards, from, to)
+		s.pause(r.Context()) // between the plan and its locks, where an end can still move
+		return txPlan{}.readBoards(plannedBoards...), err
+	}
+	err = s.inTxReplanned(r.Context(), plan, func(tx pgx.Tx) error {
+		if err := requireSameIDs(r.Context(), tx, plannedBoards, endpointBoards, from, to); err != nil {
+			return err
+		}
 		_, err := tx.Exec(r.Context(), `DELETE FROM card_links WHERE id = $1`, linkID)
 		if err != nil {
 			return err

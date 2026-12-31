@@ -235,7 +235,7 @@ func (s *Server) createInboxCard(w http.ResponseWriter, r *http.Request, me *use
 		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardCreated, CardID: cardID, ListID: listID}); err != nil {
 			return err
 		}
-		created, err = loadCardDetail(r.Context(), tx, me, cardID)
+		created, err = loadCardDetail(r.Context(), tx, me, boardID, cardID)
 		return err
 	})
 	if err != nil {
