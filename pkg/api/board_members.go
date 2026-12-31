@@ -192,6 +192,15 @@ func (s *Server) patchBoardMember(w http.ResponseWriter, r *http.Request, me *us
 			boardID, targetID, body.Role); err != nil {
 			return err
 		}
+		if wasRole != body.Role {
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, ActorID: me.ID, Kind: activityBoardMemberRoleChanged,
+				Data: map[string]any{"user_id": targetID, "from": wasRole, "to": body.Role},
+			})
+			if err != nil {
+				return err
+			}
+		}
 		err = recordAudit(r.Context(), tx, auditEntry{
 			Kind: auditBoardMemberRole, TargetType: auditTargetBoard, TargetID: boardID,
 			Details: map[string]any{"user_id": targetID, "role": auditChange(wasRole, body.Role)},
@@ -237,6 +246,16 @@ func (s *Server) deleteBoardMember(w http.ResponseWriter, r *http.Request, me *u
 		err := tx.QueryRow(r.Context(), `DELETE FROM board_members WHERE board_id = $1 AND user_id = $2 RETURNING role`, boardID, targetID).Scan(&wasRole)
 		if err != nil {
 			return err // no row is a 404
+		}
+		removal := map[string]any{"user_id": targetID, "role": wasRole}
+		if targetID == me.ID {
+			removal["left"] = true
+		}
+		err = recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, ActorID: me.ID, Kind: activityBoardMemberRemoved, Data: removal,
+		})
+		if err != nil {
+			return err
 		}
 		err = recordAudit(r.Context(), tx, auditEntry{
 			Kind: auditBoardMemberRemoved, TargetType: auditTargetBoard, TargetID: boardID,
@@ -311,6 +330,13 @@ func (s *Server) addBoardTeam(w http.ResponseWriter, r *http.Request, me *user) 
 		if err != nil {
 			return err
 		}
+		err = recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, ActorID: me.ID, Kind: activityBoardTeamAdded,
+			Data: map[string]any{"team_id": teamID, "role": body.Role},
+		})
+		if err != nil {
+			return err
+		}
 		err = recordAudit(r.Context(), tx, auditEntry{
 			Kind: auditBoardTeamAdded, TargetType: auditTargetBoard, TargetID: boardID,
 			Details: map[string]any{"team_id": teamID, "role": body.Role},
@@ -363,6 +389,15 @@ func (s *Server) patchBoardTeam(w http.ResponseWriter, r *http.Request, me *user
 		if _, err := tx.Exec(r.Context(), `UPDATE board_member_teams SET role = $3 WHERE board_id = $1 AND team_id = $2`, boardID, teamID, body.Role); err != nil {
 			return err
 		}
+		if wasRole != body.Role {
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, ActorID: me.ID, Kind: activityBoardTeamRoleChanged,
+				Data: map[string]any{"team_id": teamID, "from": wasRole, "to": body.Role},
+			})
+			if err != nil {
+				return err
+			}
+		}
 		err = recordAudit(r.Context(), tx, auditEntry{
 			Kind: auditBoardTeamRole, TargetType: auditTargetBoard, TargetID: boardID,
 			Details: map[string]any{"team_id": teamID, "role": auditChange(wasRole, body.Role)},
@@ -402,6 +437,13 @@ func (s *Server) deleteBoardTeam(w http.ResponseWriter, r *http.Request, me *use
 		err := tx.QueryRow(r.Context(), `DELETE FROM board_member_teams WHERE board_id = $1 AND team_id = $2 RETURNING role`, boardID, teamID).Scan(&wasRole)
 		if err != nil {
 			return err // no row is a 404
+		}
+		err = recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, ActorID: me.ID, Kind: activityBoardTeamRemoved,
+			Data: map[string]any{"team_id": teamID, "role": wasRole},
+		})
+		if err != nil {
+			return err
 		}
 		err = recordAudit(r.Context(), tx, auditEntry{
 			Kind: auditBoardTeamRemoved, TargetType: auditTargetBoard, TargetID: boardID,
