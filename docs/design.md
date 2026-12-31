@@ -5918,6 +5918,21 @@ API (all need a login except the card's links, which follow the card's read acce
   instance admins), both with `components/LinkTypeEditor.tsx`. The own tab does not receive its
   own events, so it refetches the board after changes that move a link's done state (linked card
   moved, patched, list flag toggled).
+- **A board-local type never outlives its board's cards** (for the move of a card between boards,
+  see "Moving cards between boards"). Both cards of a link of a board-local type are on that
+  type's board: the create route enforces it, and migration 00075 holds it in the database
+  (a constraint trigger on `card_links` and a trigger on `cards` that fires when `board_id`
+  changes, both taking `FOR SHARE` on the board row). `convertBoardLocalLinks`
+  (`card_move_links.go`) is what a move calls before the card's board changes: under
+  `lockCardLinks`, taken before the types are looked at (the flags of an unused global type change
+  under that lock only), each link of the card whose type is local to the board it leaves gets the
+  global type with the same names, symmetry and blocking, and is deleted when there is none or
+  the card has that link already; it returns the deleted links (type name from the moved card's
+  end, direction, other card id) for the history. A local type of the target board is not
+  matched: its other end would have to be on the target already, which the invariant rules out.
+  Without this a link of a local type between two boards would make the old board undeletable
+  (`card_links.link_type_id` has no cascade) and let its editors retype links of cards that are no
+  longer theirs. A test deletes the old board after the conversion.
 
 ## Attachments
 
@@ -10638,7 +10653,7 @@ This replaces "cards do not move between boards, but out of a personal inbox" in
 board slugs": a card also moves between two boards, by the route below. Moving into the inbox still
 has no route, and moving out of it stays with `POST /api/inbox/cards/{id}/move`.
 
-**Status:** built so far: commit 1 (migration 00075) and commit 2 (the reads and link writes check the card's board, see "Permissions").
+**Status:** built so far: commit 1 (migration 00075), commit 3 (`convertBoardLocalLinks`, nothing calls it yet) and commit 2 (the reads and link writes check the card's board, see "Permissions").
 
 #### What exists today (read before building)
 
