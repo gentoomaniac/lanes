@@ -49,6 +49,8 @@ const instructions = `Lanes is a Trello-like board tool. Boards hold lists, list
 Start with list_boards, then get_board to see lists and cards. Boards and lists can be named by
 title instead of id, boards also by slug (like LT). Cards are addressed by id or by reference like LT-42 (from
 get_board or search_cards). Write #LT-42 in a description, comment or chat message to link a card.
+A card that move_card moves to another board gets that board's next reference (LT-42 becomes SL-7); the old one
+still opens it for people who can read it there.
 Descriptions and comments are Markdown. Dates are RFC 3339 (2026-12-31T17:00:00Z) or YYYY-MM-DD.
 Your personal inbox (add_to_inbox, list_inbox, move_from_inbox) is a private list of cards that is no board: its cards
 are not in get_board or search_cards, and have no labels, members or links.

@@ -88,7 +88,7 @@ next to names, emails or user ids.
 | `get_card` | One card in full: description, checklists, latest comments (up to 50; `comments_total` is the card's `comment_count`; a comment lists the `attachments` added through its box), reactions, links, attachment metadata of the card |
 | `create_card` | Card at the bottom of a list, with description, labels, due date, members; or a copy of a template card (`template_card`); `list` in the answer is where the card is, which may differ when the list has an automation |
 | `update_card` | Title, description, due date, labels and members (add/remove), archive, mark as a template, set or clear the card's emoji `marker` (an empty string clears it) |
-| `move_card` | To another list of the same board, at the top, bottom or an index; the answer names the list the card is in now and says `automation_ran` when an automation of the list ran and may have changed the card |
+| `move_card` | To another list of the same board, at the top, bottom or an index, or with `board` (id, slug or title) to a list of another board where you are an editor too, at the top or bottom: the card gets that board's next number (LT-149 becomes SL-123) and the old reference keeps working for people who can read it there; labels are matched by name and members who cannot read the new board leave the card; the answer names the new `ref` and `board`. The list is named by id or title on the board it goes to. The answer names the list the card is in now and says `automation_ran` when an automation of the list ran and may have changed the card |
 | `add_comment` | Comment on a card |
 | `add_to_inbox`, `list_inbox` | Your personal inbox, a private list of cards that only you see: add a card (the title is stored as it is, a pasted address too) and list the cards, newest first (id, title, due date, the first 200 characters of the description; paged with `limit` and `offset`). The card is read and changed with `get_card` (`board` is "Inbox", no list or links), `update_card` (not labels or members), `add_comment` and the checklist tools; `move_card`, `link_cards` and `react` do not apply. The inbox is no board: `list_boards`, `get_board`, `search_cards` and `list_due_cards` never show it. A bot has no inbox, and a read-only token only lists |
 | `move_from_inbox` | Move a card out of your inbox into a list of a board where you are an editor (board by id, slug or title, list by id or title; at the bottom unless `position` is `top`). The card keeps its description, checklists, comments, files and history, which everybody who can read the board then sees, and gets the board's next number; `list` in the answer is where it is, which may differ when the list has an automation |
@@ -106,8 +106,8 @@ next to names, emails or user ids.
 | `post_chat_message` | Message in a board's chat channel |
 | `list_notifications` | Your unread notifications: mentions, being added, due dates, changes to what you watch and, if you turned them on, chat messages (with `excerpt`) |
 
-Labels are chosen by name (unnamed labels by colour). Moving cards between boards is not
-offered, because the API does not, except out of your inbox (`move_from_inbox`). Boards have no description field, so a project's purpose
+Labels are chosen by name (unnamed labels by colour). A card moves to another board with `move_card` and
+`board`, and out of your inbox with `move_from_inbox`; there is no move into an inbox. Boards have no description field, so a project's purpose
 belongs on a card (for example the first one in the first list) until they get one.
 
 ## Resources

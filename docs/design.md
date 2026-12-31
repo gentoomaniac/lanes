@@ -1512,6 +1512,12 @@ contract. Plan, in three steps:
      maintained with the protocol authors, typed tool handlers with JSON schemas inferred from
      the Go structs, stdio and streamable HTTP transports built in) instead of
      `mark3labs/mcp-go`.
+   - **`move_card` between boards** (LT-150): `board` (id, slug or title, by `resolveBoard`, so
+     an ambiguous word is an error that lists the ids) makes the tool call
+     `POST /api/cards/{id}/move-board` with the list looked up on that board; the answer has the
+     card's new `ref`, the board's slug and a note that the old reference still works. A `board` that is the
+     card's own is the ordinary move; `index` is refused for another board. The tool's
+     description no longer says that the API moves cards within one board only.
    - **One tool layer over the REST API.** The tools use a small `Client` (bearer token, JSON,
      API errors as `APIError`). `lanes mcp` gives it an HTTP transport; `/mcp` gives it a
      round tripper that calls the API mux directly, with the caller's own `Authorization`
@@ -10704,7 +10710,10 @@ the two kinds is written yet), 5 (`refs.go` and `search.go` resolve the aliases;
 through `GET /api/refs`; nothing writes an alias yet) and 6 (the web follows a moved card, see
 "Card numbers and board slugs" and "Live updates"; it works on alias rows and deleted cards alone) and 7 (the route
 `POST /api/cards/{id}/move-board`, `card_move_board.go`: the moves are live from here, in the API;
-the web has no button yet).
+the web has no button yet) and 8 (the MCP `move_card` takes `board`: id, slug or title through
+`resolveBoard`; the list is looked up on that board; without `board`, or with the card's own, it is
+the ordinary move; `index` is refused for another board; the answer has `ref`, `board` and a note
+that the old reference works).
 
 **Decisions taken while building**
 - `redactMoveData` (`card_move_history.go`) keeps the stored key names and rewrites them per reader.

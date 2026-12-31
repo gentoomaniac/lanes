@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -42,7 +43,10 @@ func registerCardTools(server *mcp.Server, clients ClientSource) {
 		false, updateCard)
 	addTool(server, clients, "move_card",
 		"Move a card to another list of its board (list by id or title), to the bottom unless you say otherwise. "+
-			"The API moves cards within one board only. A list with has_automation (get_board) may move or change the card "+
+			"With `board` (id, slug or title) it moves to a list of that board, where you must be an editor too: the card gets "+
+			"that board's next number (LT-149 becomes SL-123), the old reference keeps working for people who can read the card, "+
+			"labels are matched by name and members who cannot read the new board leave the card; the answer names the new `ref` and `board`. "+
+			"A list with has_automation (get_board) may move or change the card "+
 			"on arrival: the answer names the list the card is in now, and automation_ran says that a rule ran.",
 		false, moveCard)
 	addTool(server, clients, "add_comment",
@@ -560,8 +564,9 @@ func updateCard(ctx context.Context, c *Client, in updateCardIn) (updateCardOut,
 type moveCardIn struct {
 	CardID   string `json:"card_id"`
 	List     string `json:"list" jsonschema:"target list, id or title"`
+	Board    string `json:"board,omitempty" jsonschema:"move to a list of this board (id, slug or title) instead of one of the card's own; the card gets that board's next number"`
 	Position string `json:"position,omitempty" jsonschema:"top or bottom (default bottom)"`
-	Index    *int   `json:"index,omitempty" jsonschema:"0-based place in the list; wins over position"`
+	Index    *int   `json:"index,omitempty" jsonschema:"0-based place in the list, within the card's own board only; wins over position"`
 }
 
 type moveCardOut struct {
@@ -569,6 +574,10 @@ type moveCardOut struct {
 	List string `json:"list" jsonschema:"the list the card is in now, which is not the one asked for when an automation of that list moved it on"`
 	// AutomationRan is set when the list has an automation that ran: it may have changed the card, so read it again.
 	AutomationRan bool `json:"automation_ran,omitempty"`
+	// Ref and Board are set by a move to another board: the card's new reference and its board.
+	Ref   string `json:"ref,omitempty" jsonschema:"the card's reference on its new board"`
+	Board string `json:"board,omitempty" jsonschema:"the slug of the board the card is on now"`
+	Note  string `json:"note,omitempty"`
 }
 
 func moveCard(ctx context.Context, c *Client, in moveCardIn) (moveCardOut, error) {
@@ -578,6 +587,15 @@ func moveCard(ctx context.Context, c *Client, in moveCardIn) (moveCardOut, error
 	}
 	if card.BoardKind == boardKindInbox {
 		return moveCardOut{}, errInboxCard
+	}
+	if in.Board != "" {
+		targetBoardID, err := c.resolveBoard(ctx, in.Board)
+		if err != nil {
+			return moveCardOut{}, err
+		}
+		if targetBoardID != card.BoardID {
+			return moveCardToBoard(ctx, c, card, targetBoardID, in)
+		}
 	}
 	view, err := c.board(ctx, card.BoardID)
 	if err != nil {
@@ -605,6 +623,37 @@ func moveCard(ctx context.Context, c *Client, in moveCardIn) (moveCardOut, error
 		return moveCardOut{}, err
 	}
 	return moveCardOut{ID: card.ID, List: view.listTitle(moved.ListID), AutomationRan: moved.AutomationRan}, nil
+}
+
+// moveCardToBoard is move_card for a list of another board: no index, since the card goes to an end
+// of the list, and the answer names the card's new reference.
+func moveCardToBoard(ctx context.Context, c *Client, card *apiCardDetail, targetBoardID string, in moveCardIn) (moveCardOut, error) {
+	if in.Index != nil {
+		return moveCardOut{}, errors.New("index only places a card within its own board; use position top or bottom for another board")
+	}
+	if in.Position != "" && in.Position != "top" && in.Position != "bottom" {
+		return moveCardOut{}, fmt.Errorf(`position must be "top" or "bottom", got %q`, in.Position)
+	}
+	view, err := c.board(ctx, targetBoardID)
+	if err != nil {
+		return moveCardOut{}, err
+	}
+	list, err := view.findList(in.List)
+	if err != nil {
+		return moveCardOut{}, err
+	}
+	body := map[string]any{"list_id": list.ID}
+	if in.Position != "" {
+		body["placement"] = in.Position
+	}
+	var moved apiCardDetail
+	if err := c.post(ctx, "/api/cards/"+card.ID+"/move-board", body, &moved); err != nil {
+		return moveCardOut{}, err
+	}
+	return moveCardOut{
+		ID: card.ID, List: view.listTitle(moved.ListID), Ref: moved.Ref, Board: view.Board.Slug,
+		Note: fmt.Sprintf("%s is now %s; the old reference still opens the card for people who can read it on %s.", card.Ref, moved.Ref, view.Board.Title),
+	}, nil
 }
 
 type addCommentIn struct {
