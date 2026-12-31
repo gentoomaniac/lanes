@@ -27,11 +27,11 @@ test:
 		go test ./...
 
 # Runs the tests against the Postgres that TEST_DATABASE_URL names (the CI service container).
-# The suite takes well under 5 minutes with the race detector on a 4-core CI machine; the timeout
-# catches a hung test long before the job limit.
+# With the race detector pkg/api alone takes 9-10 minutes on a CI machine (2026-12-31, LT-155 is
+# to bring it down); the timeout catches a hung test long before the job limit (6 hours).
 test-ci:
 	@[ -n "$${TEST_DATABASE_URL:-}" ] || { echo "TEST_DATABASE_URL is not set" >&2; exit 1; }
-	go test -race -timeout 10m ./...
+	go test -race -timeout 20m ./...
 
 web/node_modules: web/package-lock.json
 	cd web && npm ci --no-audit --no-fund --silent
