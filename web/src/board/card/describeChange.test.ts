@@ -131,3 +131,17 @@ test("the board a card left learns that it left, and where only when it may read
   assert.equal(describeChange(left({ ref: "LT-149", to_board_title: "Side" }), view, "a card"), "moved LT-149 to Side");
   assert.equal(describeChange(left({}), view, "a card"), "moved a card to another board");
 });
+
+test("a list change names the list as it was written, not as it is now", () => {
+  const entry = (kind: string, data: Record<string, unknown>) => ({ kind, user_id: "anna", data });
+  assert.equal(describeChange(entry("list_renamed", { from: "Doing", to: "In progress" }), view, "a card"), 'renamed the list "Doing" to "In progress"');
+  assert.equal(describeChange(entry("list_archived", { title: "Old" }), view, "a card"), 'archived the list "Old"');
+  assert.equal(describeChange(entry("list_restored", { title: "Old" }), view, "a card"), 'restored the list "Old"');
+  assert.equal(describeChange(entry("list_done_changed", { title: "Shipped", is_done: true }), view, "a card"), 'marked the list "Shipped" as a done list');
+  assert.equal(describeChange(entry("list_done_changed", { title: "Shipped", is_done: false }), view, "a card"), 'unmarked the list "Shipped" as a done list');
+  assert.equal(describeChange(entry("list_moved", { title: "Doing", to_index: 0 }), view, "a card"), 'moved the list "Doing" to the first place');
+  assert.equal(describeChange(entry("list_moved", { title: "Doing", to_index: 2 }), view, "a card"), 'moved the list "Doing" to place 3');
+  assert.equal(describeChange(entry("list_deleted", { title: "Backlog", cards: 1 }), view, "a card"), 'deleted the list "Backlog" with 1 card');
+  assert.equal(describeChange(entry("list_deleted", { title: "Backlog", cards: 4 }), view, "a card"), 'deleted the list "Backlog" with 4 cards');
+  assert.equal(describeChange(entry("list_deleted", { title: "Backlog", cards: 0 }), view, "a card"), 'deleted the empty list "Backlog"');
+});

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -123,11 +125,20 @@ func (s *Server) patchList(w http.ResponseWriter, r *http.Request, me *user) err
 				return badRequest(fmt.Sprintf("the board would show more than %d open cards", s.budgets.OpenCardsPerBoard))
 			}
 		}
-		err := tx.QueryRow(r.Context(),
+		var before list
+		err := tx.QueryRow(r.Context(), `SELECT title, archived, is_done FROM lists WHERE id = $1`, listID).
+			Scan(&before.Title, &before.Archived, &before.IsDone)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(r.Context(),
 			`UPDATE lists SET title = coalesce($2, title), archived = coalesce($3, archived), is_done = coalesce($4, is_done) WHERE id = $1
 			 RETURNING id, title, position, archived, is_done`, listID, body.Title, body.Archived, body.IsDone).
 			Scan(&updated.ID, &updated.Title, &updated.Position, &updated.Archived, &updated.IsDone)
 		if err != nil {
+			return err
+		}
+		if err := recordListChanges(r.Context(), tx, boardID, me.ID, before, updated); err != nil {
 			return err
 		}
 		withAutomation := []list{updated}
@@ -164,12 +175,26 @@ func (s *Server) deleteList(w http.ResponseWriter, r *http.Request, me *user) er
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r.Context(), `DELETE FROM lists WHERE id = $1 AND archived`, listID)
+		// The cards go with the list; the log keeps their number, not a row each.
+		var cards int
+		err = tx.QueryRow(r.Context(), `SELECT count(*) FROM cards WHERE list_id = $1`, listID).Scan(&cards)
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
+		var title string
+		err = tx.QueryRow(r.Context(), `DELETE FROM lists WHERE id = $1 AND archived RETURNING title`, listID).Scan(&title)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return newError(http.StatusConflict, "only archived lists can be deleted")
+		}
+		if err != nil {
+			return err
+		}
+		err = recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, ActorID: me.ID, Kind: activityListDeleted,
+			Data: map[string]any{"list_id": listID, "title": title, "cards": cards},
+		})
+		if err != nil {
+			return err
 		}
 		return notify(r, tx, event{BoardID: boardID, Type: eventListDeleted, ListID: listID})
 	})
@@ -201,10 +226,30 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 
 	result := moveResult{ID: listID}
 	err = s.inBoardTx(r.Context(), boardID, func(tx pgx.Tx) error {
-		var err error
+		indexBefore, err := listIndex(r.Context(), tx, boardID, listID)
+		if err != nil {
+			return err
+		}
 		result.Position, result.Renumbered, err = moveTo(r.Context(), tx, "lists", "board_id", boardID, listID, body.Index)
 		if err != nil {
 			return err
+		}
+		indexAfter, err := listIndex(r.Context(), tx, boardID, listID)
+		if err != nil {
+			return err
+		}
+		if indexAfter != indexBefore {
+			var title string
+			if err := tx.QueryRow(r.Context(), `SELECT title FROM lists WHERE id = $1`, listID).Scan(&title); err != nil {
+				return err
+			}
+			err = recordActivity(r.Context(), tx, activityEntry{
+				BoardID: &boardID, ActorID: me.ID, Kind: activityListMoved,
+				Data: map[string]any{"list_id": listID, "title": title, "to_index": indexAfter},
+			})
+			if err != nil {
+				return err
+			}
 		}
 		return notify(r, tx, event{BoardID: boardID, Type: eventListMoved, ListID: listID})
 	})
@@ -213,4 +258,39 @@ func (s *Server) moveList(w http.ResponseWriter, r *http.Request, me *user) erro
 	}
 	writeJSON(w, http.StatusOK, result)
 	return nil
+}
+
+// recordListChanges writes a row for each field of the list that the patch changed, in a fixed
+// order: the title, archived or restored, the done flag.
+func recordListChanges(ctx context.Context, tx pgx.Tx, boardID, actorID string, before, after list) error {
+	changes := []struct {
+		kind      activityKind
+		isChanged bool
+		data      map[string]any
+	}{
+		{activityListRenamed, before.Title != after.Title, map[string]any{"from": before.Title, "to": after.Title}},
+		{activityListArchived, !before.Archived && after.Archived, map[string]any{"title": after.Title}},
+		{activityListRestored, before.Archived && !after.Archived, map[string]any{"title": after.Title}},
+		{activityListDoneChanged, before.IsDone != after.IsDone, map[string]any{"title": after.Title, "is_done": after.IsDone}},
+	}
+	for _, change := range changes {
+		if !change.isChanged {
+			continue
+		}
+		change.data["list_id"] = after.ID
+		err := recordActivity(ctx, tx, activityEntry{BoardID: &boardID, ActorID: actorID, Kind: change.kind, Data: change.data})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// listIndex is where the list stands among the board's open lists, counted from 0.
+func listIndex(ctx context.Context, tx pgx.Tx, boardID, listID string) (index int, err error) {
+	err = tx.QueryRow(ctx,
+		`SELECT count(*) FROM lists o, lists l
+		 WHERE l.id = $2 AND o.board_id = $1 AND NOT o.archived AND o.id <> l.id AND (o.position, o.id) < (l.position, l.id)`,
+		boardID, listID).Scan(&index)
+	return index, err
 }

@@ -5191,6 +5191,24 @@ deleted or moved in from or out to other boards. Built in steps; this section ho
   removed or excluded after the handler checked gets `404` or `403`, not rows.
 - **Retention: none.** The log keeps what `activity` keeps (until the board goes). Nothing from
   before the feature is back-filled.
+- **Names.** People and teams are ids only, named when the log is read, so a renamed or deleted
+  account does not stay in the log by its old name. Lists, labels and cards are a snapshot of
+  the title in the row where the thing can vanish or change (a title only, never text of a
+  description or comment).
+
+Kinds the log shows (a row is written in the transaction of the change, never for a change that
+changes nothing; "snapshot" is the title at the time):
+
+| Kind | Written when | Data |
+|---|---|---|
+| `list_created` | a list is added | `list_id`, `title` |
+| `list_renamed` | the title of a list changes | `list_id`, `from`, `to` |
+| `list_archived`, `list_restored` | `archived` of a list changes | `list_id`, `title` |
+| `list_done_changed` | `is_done` of a list changes | `list_id`, `title`, `is_done` |
+| `list_moved` | a list changes its place | `list_id`, `title`, `to_index` (among the open lists) |
+| `list_deleted` | an archived list is deleted with its cards: one row, not one per card | `list_id`, `title`, `cards` |
+
+A patch that changes several fields of a list writes one row each, in the order of the table.
 
 ## Instance audit log
 
