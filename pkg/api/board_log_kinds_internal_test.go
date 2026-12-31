@@ -1,10 +1,14 @@
 package api
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -102,6 +106,49 @@ func TestTheSettingHidesEveryLogKindButThoseAddressedToAPerson(t *testing.T) {
 	for _, kind := range []activityKind{activityCardMovedBoard, activityCardLeftBoard, activityCardCreated} {
 		if !strings.Contains(settingGatedKindsSQL, kind.sql()) {
 			t.Errorf("%s dropped out of the kinds the setting hides", kind)
+		}
+	}
+}
+
+var filesThatOnlyClassifyKinds = []string{"activity.go", "activity_kinds.go", "board_log_kinds.go", "notification_text.go"}
+
+// A kind in the log that nothing writes is a filter that never shows anything. The files that only
+// classify or word kinds (watcherKinds, the registry, the text of a notification) do not count as
+// a writer.
+func TestEveryLogKindHasAWriter(t *testing.T) {
+	t.Parallel()
+	constants, err := parser.ParseFile(token.NewFileSet(), "activity_kinds.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	constantOf := map[activityKind]string{}
+	ast.Inspect(constants, func(n ast.Node) bool {
+		if spec, ok := n.(*ast.ValueSpec); ok && len(spec.Values) == 1 {
+			if value, err := strconv.Unquote(spec.Values[0].(*ast.BasicLit).Value); err == nil {
+				constantOf[activityKind(value)] = spec.Names[0].Name
+			}
+		}
+		return true
+	})
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var code strings.Builder
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") || slices.Contains(filesThatOnlyClassifyKinds, file) {
+			continue
+		}
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code.Write(text)
+	}
+	spelledOutByTheImport := map[activityKind]bool{activityBoardImported: true} // pkg/trelloimport writes it
+	for _, kind := range boardLogKinds {
+		if !spelledOutByTheImport[kind] && !strings.Contains(code.String(), constantOf[kind]) {
+			t.Errorf("%s is in the log but no code outside the files that only classify kinds mentions %s", kind, constantOf[kind])
 		}
 	}
 }

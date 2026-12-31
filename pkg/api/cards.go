@@ -650,12 +650,24 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request, me *user) er
 		if keys, err = deleteAttachmentRows(r.Context(), tx, `card_id = $1`, cardID); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r.Context(), `DELETE FROM cards WHERE id = $1 AND archived`, cardID)
+		var number int
+		var title, listID string
+		err = tx.QueryRow(r.Context(), `DELETE FROM cards WHERE id = $1 AND archived RETURNING number, title, list_id`, cardID).
+			Scan(&number, &title, &listID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return newError(http.StatusConflict, "only archived cards can be deleted")
+		}
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return newError(http.StatusConflict, "only archived cards can be deleted")
+		// The row has no card (the delete would null it): the number and the title are what the log
+		// has left of it, and the card's earlier rows lose their card_id the same way.
+		err = recordActivity(r.Context(), tx, activityEntry{
+			BoardID: &boardID, ActorID: me.ID, Kind: activityCardDeleted,
+			Data: map[string]any{"card_id": cardID, "number": number, "title": title, "list_id": listID},
+		})
+		if err != nil {
+			return err
 		}
 		return notify(r, tx, event{BoardID: boardID, Type: eventCardDeleted, CardID: cardID})
 	})

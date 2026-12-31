@@ -90,17 +90,22 @@ type automationChange struct {
 	isRemoved bool
 }
 
-// recordAutomationChange records the change of a rule or clean-up of a team board, in the
-// transaction of the change and by the person who made it: in the audit log, which only admins
-// read, and as an entry of the board's activity, which the team reads and which notifies nobody.
-// Nothing is recorded for a personal board, whose automation is its owner's affair.
+// recordAutomationChange records the change of a rule or clean-up, in the transaction of the
+// change and by the person who made it: as an entry of the board's activity, which the people of
+// the board read and which notifies nobody, and, for a team board, in the audit log, which only
+// admins read. The rules of a personal board run as its owner on cards that editors share, so
+// the editors see that one was saved or removed, but it is no matter for the instance's audit.
 func recordAutomationChange(ctx context.Context, tx pgx.Tx, actorID string, change automationChange) error {
 	var isTeamBoard bool
-	if err := tx.QueryRow(ctx, `SELECT owner_team_id IS NOT NULL FROM boards WHERE id = $1`, change.boardID).Scan(&isTeamBoard); err != nil || !isTeamBoard {
+	var listTitle string
+	err := tx.QueryRow(ctx,
+		`SELECT b.owner_team_id IS NOT NULL, l.title FROM boards b JOIN lists l ON l.board_id = b.id WHERE b.id = $1 AND l.id = $2`,
+		change.boardID, change.listID).Scan(&isTeamBoard, &listTitle)
+	if err != nil {
 		return err
 	}
 	details := map[string]any{"list_id": change.listID}
-	data := map[string]any{"list_id": change.listID, "removed": change.isRemoved}
+	data := map[string]any{"list_id": change.listID, "list_title": listTitle, "removed": change.isRemoved}
 	if change.ruleID != "" {
 		details["rule_id"], data["rule_id"] = change.ruleID, change.ruleID
 		if change.kinds != nil {
@@ -119,9 +124,11 @@ func recordAutomationChange(ctx context.Context, tx pgx.Tx, actorID string, chan
 	if change.isRemoved {
 		kind = auditAutomationRemoved
 	}
-	err := recordAudit(ctx, tx, auditEntry{Kind: kind, TargetType: auditTargetBoard, TargetID: change.boardID, Details: details})
-	if err != nil {
-		return err
+	if isTeamBoard {
+		err := recordAudit(ctx, tx, auditEntry{Kind: kind, TargetType: auditTargetBoard, TargetID: change.boardID, Details: details})
+		if err != nil {
+			return err
+		}
 	}
 	return recordActivity(ctx, tx, activityEntry{BoardID: &change.boardID, ActorID: actorID, Kind: activityAutomationChanged, Data: data})
 }

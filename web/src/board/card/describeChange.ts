@@ -49,7 +49,8 @@ function movedBoardLosses(data: RecordedChange["data"]): string {
  */
 export function describeChange(item: RecordedChange, view: Pick<BoardView, "lists" | "members" | "labels"> | null, card = "this card"): string {
   const data = (item.data ?? {}) as Record<string, string | null>;
-  const listTitle = (listId: string | null) => view?.lists.find((list) => list.id === listId)?.title ?? "another list";
+  // `fallback` is the title an entry kept for a list that may be gone.
+  const listTitle = (listId: string | null, fallback?: string | null) => view?.lists.find((list) => list.id === listId)?.title ?? fallback ?? "another list";
   const memberName = (userId: string | null) => view?.members.find((member) => member.user_id === userId)?.name ?? "someone";
   const days = (count: unknown) => `${count} ${Number(count) === 1 ? "day" : "days"}`;
   // An entry of a team's automation has no user: its actor already says which list's automation it is.
@@ -178,7 +179,9 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
     case "board_slug_changed":
       return `renamed the board's slug to ${data.to}`;
     case "automation_changed":
-      return `${data.removed ? "removed" : "changed"} the ${data.cleanup ? "clean-up" : "automation"} of "${listTitle(data.list_id)}"`;
+      return `${data.removed ? "removed" : "changed"} the ${data.cleanup ? "clean-up" : "automation"} of "${listTitle(data.list_id, data.list_title)}"`;
+    case "card_deleted":
+      return `deleted the card "${data.title}"`;
     case "board_transferred":
       return "transferred the board";
     default:

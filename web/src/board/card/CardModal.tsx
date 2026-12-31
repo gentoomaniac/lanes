@@ -171,7 +171,7 @@ export function CardModal({ cardId }: { cardId: string }) {
     attempt(async () => {
       const confirmed = await confirm({
         title: "Delete card?",
-        message: "This deletes the card for good. This cannot be undone.",
+        message: "This deletes the card for good. This cannot be undone. The board log keeps its title and number.",
         confirmLabel: "Delete card",
         danger: true,
       });

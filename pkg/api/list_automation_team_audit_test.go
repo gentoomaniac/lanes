@@ -63,7 +63,9 @@ func TestChangesToATeamBoardsAutomationAreAuditedAndShownToTheTeam(t *testing.T)
 	}
 }
 
-func TestChangesToAPersonalBoardsAutomationLeaveNoAuditOrActivityEntry(t *testing.T) {
+// The editors of a personal board see that its rules changed, because the rules run on cards they
+// share; the instance's audit log is for the teams' automation.
+func TestChangesToAPersonalBoardsAutomationAreInTheBoardLogButNotInTheAudit(t *testing.T) {
 	t.Parallel()
 	f := newAutomationFixture(t)
 	rule := f.putRule(f.editor, http.StatusOK, f.todo, f.markerAction("✅"))
@@ -74,7 +76,10 @@ func TestChangesToAPersonalBoardsAutomationLeaveNoAuditOrActivityEntry(t *testin
 	if rows := append(f.e.auditRows("board.automation_saved"), f.e.auditRows("board.automation_removed")...); len(rows) != 0 {
 		t.Fatalf("audit rows: %+v", rows)
 	}
-	if n := f.e.activityCount(f.boardID, "automation_changed"); n != 0 {
-		t.Fatalf("%d board entries", n)
+	if n := f.e.activityCount(f.boardID, "automation_changed"); n != 4 {
+		t.Fatalf("%d board entries, want 4", n)
+	}
+	if n := f.e.count(`SELECT count(*) FROM activity WHERE board_id = $1 AND kind = 'automation_changed' AND data->>'list_title' = 'To do'`, f.boardID); n != 4 {
+		t.Errorf("%d entries name the list as it was titled, want 4", n)
 	}
 }

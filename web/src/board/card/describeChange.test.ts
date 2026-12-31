@@ -146,6 +146,14 @@ test("a list change names the list as it was written, not as it is now", () => {
   assert.equal(describeChange(entry("list_deleted", { title: "Backlog", cards: 0 }), view, "a card"), 'deleted the empty list "Backlog"');
 });
 
+test("a deleted card is named by the title the entry kept, and an automation of a list that is gone by the title it had", () => {
+  const entry = (kind: string, data: Record<string, unknown>) => ({ kind, user_id: "anna", data });
+  assert.equal(describeChange(entry("card_deleted", { number: 149, title: "Fix login", list_id: "todo" }), view, "a card"), 'deleted the card "Fix login"');
+  assert.equal(describeChange(entry("automation_changed", { list_id: "gone", list_title: "Old list", removed: true }), view), 'removed the automation of "Old list"');
+  assert.equal(describeChange(entry("automation_changed", { list_id: "todo", list_title: "Old name", cleanup: true }), view), 'changed the clean-up of "To do"');
+  assert.equal(describeChange(entry("automation_changed", { list_id: "gone", removed: true }), view), 'removed the automation of "another list"');
+});
+
 test("a change of the board's settings and labels says what it was and what it is", () => {
   const entry = (kind: string, data: Record<string, unknown>) => ({ kind, user_id: "anna", data });
   assert.equal(describeChange(entry("board_renamed", { from: "Work", to: "Plan" }), view), 'renamed the board from "Work" to "Plan"');
