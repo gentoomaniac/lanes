@@ -5207,6 +5207,10 @@ changes nothing; "snapshot" is the title at the time):
 | `list_done_changed` | `is_done` of a list changes | `list_id`, `title`, `is_done` |
 | `list_moved` | a list changes its place | `list_id`, `title`, `to_index` (among the open lists) |
 | `list_deleted` | an archived list is deleted with its cards: one row, not one per card | `list_id`, `title`, `cards` |
+| `card_created` | a card is made (also by a person from a template or the inbox, `card_added_from_inbox`); a copy that the automation of a list makes is a new write, with `automation_list_id` and, for a team's rule, `set_up_by_id` and `changed_by_id` (ids, and no actor) | `list_id`, `title` and the above |
+| `card_archived`, `card_restored` | a card is archived or restored, also by the clean-up of a list | as before |
+| `card_deleted` | an archived card is deleted for good. It has no `card_id` (the delete would null it), and the older rows of the card lose theirs too | `card_id`, `number`, `title`, `list_id` |
+| `automation_changed` | a rule or clean-up of a list is saved or removed, on any board | `list_id`, `list_title`, `removed`, `rule_id` or `cleanup` |
 | `board_member_added` | a member is added (addressed to them, whatever the setting says) | `user_id`, `role` |
 | `board_member_removed` | a member is removed or leaves (`left`); a retired bot leaves its boards with no actor and `reason: "bot_retired"`. A removal by account delete or by the end of a team membership is a cascade and writes nothing | `user_id`, `role` (the one it had) |
 | `board_member_role_changed` | the role of a member changes | `user_id`, `from`, `to` |
@@ -10065,9 +10069,11 @@ removing them is recorded (`recordAudit` in the saving transaction, the actor of
 `board.automation_saved` and `board.automation_removed` (target the board; details `list_id`, `rule_id` or
 `cleanup`, `created_by`, `updated_by`, the kinds of the actions or the clean-up's days, no card data), **for
 team boards only** (a personal board's rules are the owner's affair, like its title). Only instance admins
-see the audit log, so the team itself needs more: **each save and removal on a team board also records a
+see the audit log, so the team itself needs more: **each save and removal also records a
 board activity entry** (`automation_changed`, a new kind in `activity_kinds.go`, `BoardID` only, actor the saver,
-data `{list_id, rule_id or cleanup, removed}`, not a `watcherKind`, so it notifies nobody), shown in the board's
+data `{list_id, list_title, rule_id or cleanup, removed}`, written for **every** board since the board log
+(the rules of a personal board run as its owner on cards the editors share, so the editors see that one was
+saved; the audit row stays team-only), not a `watcherKind`, so it notifies nobody), shown in the board's
 activity panel as "changed the automation of «list»" (`describeChange.ts`). It is one `recordActivity` call
 beside the `recordAudit` one, so it is cheap (open question 7). The admin tab filters by
 the prefix `board.` and needs no change; "Instance audit log" lists the two kinds. "The audit log still shows

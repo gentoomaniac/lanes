@@ -320,11 +320,23 @@ func (s *Server) copyCardInAutomation(ctx context.Context, tx pgx.Tx, card *auto
 	if err := s.requireRoomForOpenCard(ctx, tx, card.boardID); err != nil {
 		return skipOnRefusal(step, err)
 	}
-	copyID, _, err := copyCardTo(ctx, tx, card.boardID, *step.ListID, *step.Placement, card.cardID, "", card.actor.id)
+	copyID, copyTitle, err := copyCardTo(ctx, tx, card.boardID, *step.ListID, *step.Placement, card.cardID, "", card.actor.id)
 	if err != nil {
 		return err
 	}
 	if err := refreshCardLinks(ctx, tx, copyID); err != nil {
+		return err
+	}
+	// The run itself is not in the board log, so the copy has to be: a card that was created.
+	// Whoever set the rule up is an id here, named when the log is read.
+	data := map[string]any{"list_id": *step.ListID, "title": copyTitle, "automation_list_id": card.listID}
+	if card.actor.isTeam {
+		data["set_up_by_id"], data["changed_by_id"] = card.actor.setUpBy.ID, card.actor.changedBy.ID
+	}
+	err = recordActivity(ctx, tx, activityEntry{
+		BoardID: &card.boardID, CardID: &copyID, ActorID: card.actor.id, Kind: activityCardCreated, Data: data, NoWatchers: true,
+	})
+	if err != nil {
 		return err
 	}
 	step.CardID = copyID
