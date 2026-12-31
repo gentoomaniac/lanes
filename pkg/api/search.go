@@ -71,7 +71,15 @@ func (s *Server) searchCards(w http.ResponseWriter, r *http.Request, me *user) e
 			   WHERE $7::int IS NOT NULL AND c.number = $7 AND ($4::uuid IS NULL OR b.id = $4::uuid) AND CASE WHEN $6::text IS NULL
 			         THEN $4::uuid IS NOT NULL AND `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleReader)+`
 			         ELSE `+boardRoleAtLeastSQL("b.id", "$1::uuid", roleViewer)+`
-			              AND EXISTS (SELECT 1 FROM board_slugs s WHERE s.board_id = b.id AND s.slug = $6) END)
+			              AND EXISTS (SELECT 1 FROM board_slugs s WHERE s.board_id = b.id AND s.slug = $6) END
+			   UNION
+			   SELECT c.id
+			   FROM card_number_aliases al
+			   JOIN cards c ON c.id = al.card_id
+			   WHERE $7::int IS NOT NULL AND al.number = $7 AND ($4::uuid IS NULL OR al.board_id = $4::uuid) AND CASE WHEN $6::text IS NULL
+			         THEN $4::uuid IS NOT NULL AND `+boardRoleAtLeastSQL("c.board_id", "$1::uuid", roleReader)+`
+			         ELSE `+boardRoleAtLeastSQL("c.board_id", "$1::uuid", roleViewer)+`
+			              AND EXISTS (SELECT 1 FROM board_slugs s WHERE s.board_id = al.board_id AND s.slug = $6) END)
 			 SELECT c.id, c.number, `+cardRefSQL("c")+`, c.title, b.id, b.title, l.id, l.title,
 			        coalesce((SELECT json_agg(json_build_object('id', lb.id, 'name', lb.name, 'color', lb.color)
 			                                  ORDER BY lb.color, lb.id)

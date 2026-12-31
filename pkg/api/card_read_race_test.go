@@ -251,18 +251,7 @@ func newLinkTypes(c *client) map[string]string {
 func TestMCPGetCardDoesNotFollowACardThatMovedBetweenCheckAndLoad(t *testing.T) {
 	t.Parallel()
 	f := newMovedCardFixture(t)
-	token := strOf(t, f.viewer.expect(http.StatusCreated, "POST", "/api/me/tokens", obj{"name": "mcp", "expires_in_days": nil}), "token")
-
-	serverSide, clientSide := mcp.NewInMemoryTransports()
-	server := lanesmcp.NewServer(lanesmcp.FixedClient(lanesmcp.NewClient(f.e.url, token)))
-	if _, err := server.Connect(t.Context(), serverSide, nil); err != nil {
-		t.Fatal(err)
-	}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), clientSide, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { session.Close() })
+	session := mcpSessionOf(t, f.viewer)
 
 	f.pauseOnce()
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_card", Arguments: obj{"card_id": f.card}})
@@ -277,4 +266,21 @@ func TestMCPGetCardDoesNotFollowACardThatMovedBetweenCheckAndLoad(t *testing.T) 
 			t.Errorf("the tool error names the board the card moved to: %s", text.Text)
 		}
 	}
+}
+
+// connectMCP is an MCP client on an in-memory connection to a server that calls the API at
+// baseURL with the token.
+func connectMCP(t *testing.T, baseURL, token string) *mcp.ClientSession {
+	t.Helper()
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+	server := lanesmcp.NewServer(lanesmcp.FixedClient(lanesmcp.NewClient(baseURL, token)))
+	if _, err := server.Connect(t.Context(), serverSide, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), clientSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
 }

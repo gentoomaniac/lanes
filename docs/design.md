@@ -10593,6 +10593,12 @@ to a text field there.
   card of it with its number, so the number tells nothing new, and `/b/<id>/c/42` and the search
   of the board that is open work for readers. Slugs, which are short and guessable, keep the role
   rule. The answer carries the board's current slug, also for an alias.
+- **Old references of a moved card** (see "Moving cards between boards"): `GET /api/refs/LT-149`
+  and the bare number with `board_id` also look in `card_number_aliases`. The card is found first
+  (live number of the board, else alias), then the role is asked on the board the card is on
+  now (viewer for the slug forms, reader for the bare number), so the old board needs no role and
+  everybody who may not read the card gets the one query's empty result, the 404 of an unknown
+  number. The answer names the card's current board and reference (`SL-123`).
 - Search treats `LT-42` and `#LT-42` as an extra match (members only) next to the usual title and
   description match, and such a reference-shaped query is limited to boards with a role as a
   whole, also its text match under `include_public`; `42` does the same on `board_id`.
@@ -10665,7 +10671,8 @@ has no route, and moving out of it stays with `POST /api/inbox/cards/{id}/move`.
 **Status:** built so far: commit 1 (migration 00075), 2 (the reads and link writes check the card's
 board, see "Permissions"), 3 (`convertBoardLocalLinks`, nothing calls it yet) and 4 (the read side:
 the two activity kinds, `redactMoveData`, the title rule of the feeds, `loadNotifications`; no row of
-the two kinds is written yet).
+the two kinds is written yet) and 5 (`refs.go` and `search.go` resolve the aliases; the MCP follows
+through `GET /api/refs`; nothing writes an alias yet).
 
 **Decisions taken while building**
 - `redactMoveData` (`card_move_history.go`) keeps the stored key names and rewrites them per reader.
