@@ -1,15 +1,12 @@
 import { useMemo, useState } from "react";
-import { Avatar, botLabel } from "../components/Avatar";
-import { AutomationAvatar } from "../components/AutomationAvatar";
 import { SidePanel } from "../components/SidePanel";
 import { useOnline } from "../online";
 import type { BoardActivityItem } from "../types";
-import { useOpenCard } from "./archive";
+import { ActivityRow } from "./ActivityRow";
 import { useBoard } from "./BoardContext";
 import { useBoardPanels } from "./BoardPanels";
 import { useActivityFeed } from "./card/useActivityFeed";
-import { automationActorLabel, automationAuthorsMeta, describeChange } from "./card/describeChange";
-import { formatDateTime } from "./dates";
+import { describeChange } from "./card/describeChange";
 import { useRefreshOnEvent } from "./useRefreshOnEvent";
 import "./archive.css";
 
@@ -18,7 +15,6 @@ export function ActivityPanel() {
   const { view } = useBoard();
   const { setActivityOpen } = useBoardPanels();
   const { isOffline } = useOnline();
-  const openCard = useOpenCard();
   const [cardId, setCardId] = useState("");
   const feedPath = `/boards/${view.board.id}/activity${cardId ? `?card=${cardId}` : ""}`;
   const { items, hasOlder, isLoading, isLoadingOlder, error, refresh, loadOlder } = useActivityFeed<BoardActivityItem>(feedPath, isOffline);
@@ -45,24 +41,9 @@ export function ActivityPanel() {
       {isLoading && !isOffline && <p className="hint">Loading…</p>}
       {!isLoading && !error && !isOffline && items.length === 0 && <p className="hint">No activity yet.</p>}
       <ul className="archive-items">
-        {items.map((item) => {
-          const automation = automationActorLabel(item, view);
-          const author = automation ?? item.user_name ?? "Someone";
-          return (
-            <li key={item.id} className="archive-item">
-              {automation ? <AutomationAvatar size="sm" title={automation} /> : <Avatar name={author} color={item.avatar_color ?? ""} url={item.avatar_url} size="sm" bot={item.bot} />}
-              <div className="archive-item-main">
-                <strong>{botLabel(author, item.bot)}</strong> {describeChange(item, view, "a card")}
-                {item.card_id && item.card_title && (
-                  <button className="archive-item-title" onClick={() => openCard(item.card_id!)}>
-                    {item.card_title}
-                  </button>
-                )}
-                <p className="archive-item-meta">{[formatDateTime(item.created_at), automationAuthorsMeta(item)].filter(Boolean).join(" · ")}</p>
-              </div>
-            </li>
-          );
-        })}
+        {items.map((item) => (
+          <ActivityRow key={item.id} item={item} text={describeChange(item, view, "a card")} />
+        ))}
       </ul>
       {hasOlder && (
         <button className="button wide" disabled={isLoadingOlder} onClick={() => void loadOlder()}>

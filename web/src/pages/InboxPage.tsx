@@ -50,7 +50,7 @@ function inboxAsBoardView(inbox: InboxView): BoardView {
     starred: false,
   };
   const lists = inbox.list_id ? [{ id: inbox.list_id, title: "Inbox", position: 1, archived: false, is_done: false, watching: false }] : [];
-  return { board, my_role: "editor", can_see_activity: true, members: [], teams: [], watching: false, slug_aliases: [], labels: [], lists, cards: inbox.cards };
+  return { board, my_role: "editor", can_see_activity: true, can_see_log: false, members: [], teams: [], watching: false, slug_aliases: [], labels: [], lists, cards: inbox.cards };
 }
 
 function toInboxCard(card: CardDetail): InboxCard {

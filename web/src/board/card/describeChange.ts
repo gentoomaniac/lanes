@@ -127,6 +127,14 @@ export function describeChange(item: RecordedChange, view: Pick<BoardView, "list
     }
     case "board_member_added":
       return `added ${memberName(data.user_id)} to the board`;
+    case "admin_joined":
+      return "joined the board as an instance admin";
+    case "admin_transferred":
+      return "transferred the board as an instance admin";
+    case "admin_visibility":
+      return `changed the board's visibility from ${data.from} to ${data.to} as an instance admin`;
+    case "board_imported":
+      return "imported this board from Trello";
     case "board_renamed":
       return `renamed the board from "${data.from}" to "${data.to}"`;
     case "board_visibility_changed":

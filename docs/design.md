@@ -5178,6 +5178,14 @@ deleted or moved in from or out to other boards. Built in steps; this section ho
 - **The endpoint** (API table) reads through `readBoardFeed`, the function of the activity feed: same
   cursor and page size, `type` narrows it to groups. `GET /api/boards/{id}` carries `can_see_log`
   (`can_see_activity` and a member), which the settings page needs. Answers are never cached.
+- **The page** is "Log" in the board settings, after "Activity", listed only when `can_see_log`
+  (a page the role does not have opens the first one, like the others). It uses `useActivityFeed` and
+  `ActivityRow`, the row of the activity panel, so it pages, refetches on the board's live events
+  and says "The log is not available offline." like the panel. Six toggle buttons filter by group;
+  the choice is in the address (`?type=lists,people`, none for all). `logEntries.ts` words the
+  people rows with the names the server sent ("a removed account", "a team") and leaves the rest
+  to `describeChange`; a test makes every log kind have a case there. A list or card of another
+  board is never named ("another list"), because only the lists of this board are known.
 - **Who sees the log.** The same switches as the activity, minus readers who are not members:
   the owner always, editors and viewers when their switch is on. Readers of an instance or world
   board never see the log, whatever `activity_readers` says.
