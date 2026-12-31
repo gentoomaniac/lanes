@@ -151,6 +151,9 @@ func describeNotification(n notification) (action, subject, suffix string) {
 			toList = n.ToList.Title
 		}
 		return "moved", card, "to " + toList
+	case activityCardMovedBoard:
+		from, _ := data["from_ref"].(string)
+		return "moved", card, "from " + orDefault(from, "another board")
 	case activityCardDueChanged:
 		return "changed the due date of", card, ""
 	case activityCardDescriptionChanged:
@@ -246,6 +249,8 @@ func summaryLineOfNotification(n notification) string {
 			toList = n.ToList.Title
 		}
 		line = "moved " + card + " to " + toList
+	case activityCardMovedBoard:
+		line = "moved " + card + " from another board"
 	case activityCardDueChanged:
 		line = "changed the due date of " + card
 	case activityCardDescriptionChanged:

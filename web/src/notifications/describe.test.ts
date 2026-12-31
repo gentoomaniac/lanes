@@ -31,3 +31,8 @@ test("an entry with an actor or no list is not the automation's", () => {
   assert.equal(isAutomationEntry(entry({ actor, data: { automation_list_id: "l0" } })), false);
   assert.equal(isAutomationEntry(entry({ kind: "card_due_soon" })), false);
 });
+
+test("a card that moved here names the board it came from only when the server did", () => {
+  assert.deepEqual(describe(entry({ kind: "card_moved_board", data: { from_ref: "LT-149" } })), { action: "moved", subject: "LT-1 Fix it", suffix: "from LT-149" });
+  assert.deepEqual(describe(entry({ kind: "card_moved_board", data: {} })), { action: "moved", subject: "LT-1 Fix it", suffix: "from another board" });
+});

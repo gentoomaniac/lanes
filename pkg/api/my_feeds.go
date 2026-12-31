@@ -141,7 +141,7 @@ func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user
 	rows, err := s.db.Query(r.Context(), `
 		WITH readable AS MATERIALIZED (
 		  SELECT board_id, level FROM accessible_boards($1::uuid, `+strconv.Itoa(int(roleReader))+`))
-		SELECT a.id::text, a.kind, a.user_id::text, actor.name, a.created_at, a.board_id, b.title, a.card_id, c.title, a.data
+		SELECT a.id::text, a.kind, a.user_id::text, actor.name, a.created_at, a.board_id, b.title, a.card_id, `+feedCardTitleSQL+`, a.data
 		FROM activity a
 		JOIN readable ON readable.board_id = a.board_id
 		JOIN boards b ON b.id = a.board_id
@@ -152,7 +152,7 @@ func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user
 		  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid AND NOT u.deactivated)
 		  AND (a.kind NOT IN (`+changeKindsSQL+`) OR `+activityLevelShownSQL("readable.level", "b")+`)
 		  AND ($2::timestamptz IS NULL OR (a.created_at, a.id) < ($2, $3::bigint))
-		ORDER BY a.created_at DESC, a.id DESC LIMIT $4`, me.ID, beforeAt, beforeID, limit+1, botIDs)
+		ORDER BY a.created_at DESC, a.id DESC LIMIT $4`, me.ID, beforeAt, beforeID, limit+1, botIDs, me.ID)
 	if err != nil {
 		return err
 	}
@@ -161,6 +161,13 @@ func (s *Server) listMyActivity(w http.ResponseWriter, r *http.Request, me *user
 		return err
 	}
 	items, hasMore := trimPage(items, limit)
+	moves := make([]moveEntry, len(items))
+	for i := range items {
+		moves[i] = moveEntry{kind: items[i].Kind, boardID: items[i].BoardID, data: &items[i].Data}
+	}
+	if err := redactMoveData(r.Context(), s.db, me.ID, moves); err != nil {
+		return err
+	}
 	page := myActivityPage{Items: items, HasMore: hasMore}
 	writeJSON(w, http.StatusOK, page)
 	return nil

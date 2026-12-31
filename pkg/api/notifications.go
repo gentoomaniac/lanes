@@ -87,12 +87,22 @@ var notificationReasonSQL = `CASE WHEN a.kind IN (` + activityCardMemberAdded.sq
 	       WHEN a.kind = ` + activityChatMessage.sql() + ` THEN ` + reasonChat.sql() + `
 	       ELSE ` + reasonWatching.sql() + ` END`
 
-// notificationQuery selects the notifications of the user in $1. It ends in "AND " for the
-// caller to append canReadSQL("n.user_id"), further conditions on n and a, and an ORDER BY.
+// A row that names something of another board is joined only when the recipient can read that
+// board: the activity of a card moves with it, so a list of the board it left (tl) may be one the
+// recipient can no longer see.
+//
+// notificationQuery selects the notifications of the user in $1. It ends in "AND " for
+// loadNotifications to append canReadSQL("n.user_id"), the caller's conditions and an ORDER BY.
+// The card is the card as it is now, so it is named only to a recipient who can read the board
+// it is on now: the notification outlives the card's stay on the board it was written for.
 var notificationQuery = `SELECT n.id, a.kind,
 	  ` + notificationReasonSQL + `,
 	  n.read_at IS NOT NULL, n.created_at,
-	  u.id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `, c.id, c.title, ` + cardRefSQL("c") + `, b.id, b.title, t.id, t.name, tl.id, tl.title,
+	  u.id, u.name, u.avatar_color, ` + avatarURLColumn("u.") + `,
+	  CASE WHEN ` + cardReadableSQL("c", "n.user_id") + ` THEN c.id END,
+	  CASE WHEN ` + cardReadableSQL("c", "n.user_id") + ` THEN c.title END,
+	  CASE WHEN ` + cardReadableSQL("c", "n.user_id") + ` THEN ` + cardRefSQL("c") + ` END,
+	  b.id, b.title, t.id, t.name, tl.id, tl.title,
 	  m.channel_id, a.data
 	FROM notifications n
 	JOIN activity a ON a.id = n.activity_id
@@ -101,17 +111,43 @@ var notificationQuery = `SELECT n.id, a.kind,
 	LEFT JOIN boards b ON b.id = a.board_id
 	LEFT JOIN teams t ON t.id = a.team_id
 	LEFT JOIN lists tl ON a.kind = ` + activityCardMoved.sql() + ` AND tl.id = (a.data->>'to_list_id')::uuid
+	  AND ` + boardRoleAtLeastSQL("tl.board_id", "n.user_id", roleReader) + `
 	LEFT JOIN chat_messages m ON m.id = a.chat_message_id
 	WHERE n.user_id = $1 AND `
 
-// attachNotificationBots adds the badges of the actors that are bots, as the recipient may know them.
-func (s *Server) attachNotificationBots(ctx context.Context, recipientID string, notifications []notification) error {
-	return attachBotBadges(ctx, s.db, &recipientID, notifications, func(n *notification) (string, **botBadge) {
+// loadNotifications is the one way to read notifications: those of the recipient that they can
+// read and that meet the condition, which may use $2 and up for args and ends the statement
+// (ORDER BY, LIMIT). The list, the live frame, the push, the summary and the mail digests all
+// come through it, so that what is redacted for the recipient is decided in one place: the
+// card's title and reference (cardReadableSQL, in the query), the bots as the recipient may know
+// them, and the boards a card move names (redactMoveData).
+func loadNotifications(ctx context.Context, db querier, recipientID, condition string, args ...any) ([]notification, error) {
+	rows, err := db.Query(ctx, notificationQuery+canReadSQL("n.user_id")+` AND `+condition, append([]any{recipientID}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	notifications, err := pgx.CollectRows(rows, scanNotification)
+	if err != nil {
+		return nil, err
+	}
+	err = attachBotBadges(ctx, db, &recipientID, notifications, func(n *notification) (string, **botBadge) {
 		if n.Actor == nil {
 			return "", nil
 		}
 		return n.Actor.ID, &n.Actor.Bot
 	})
+	if err != nil {
+		return nil, err
+	}
+	moves := make([]moveEntry, len(notifications))
+	for i := range notifications {
+		n := &notifications[i]
+		moves[i] = moveEntry{kind: string(n.Kind), data: &n.Data}
+		if n.Board != nil {
+			moves[i].boardID = n.Board.ID
+		}
+	}
+	return notifications, redactMoveData(ctx, db, recipientID, moves)
 }
 
 func scanNotification(row pgx.CollectableRow) (notification, error) {
@@ -164,16 +200,8 @@ type notificationFrame struct {
 // newNotificationFrame loads the notification for its recipient, or returns nil if they cannot
 // read it (any more).
 func (s *Server) newNotificationFrame(ctx context.Context, userID string, notificationID int64) (*notificationFrame, error) {
-	rows, err := s.db.Query(ctx,
-		notificationQuery+canReadSQL("n.user_id")+` AND n.id = $2`, userID, notificationID)
-	if err != nil {
-		return nil, err
-	}
-	found, err := pgx.CollectRows(rows, scanNotification)
+	found, err := loadNotifications(ctx, s.db, userID, `n.id = $2`, notificationID)
 	if err != nil || len(found) == 0 {
-		return nil, err
-	}
-	if err := s.attachNotificationBots(ctx, userID, found); err != nil {
 		return nil, err
 	}
 	frame := notificationFrame{Notification: found[0]}
@@ -210,19 +238,11 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request, me *u
 	if reason != "" && !slices.Contains(notificationReasons, reason) {
 		return badRequest("reason must be mention, added, due, chat or watching")
 	}
-	rows, err := s.db.Query(r.Context(),
-		notificationQuery+canReadSQL("n.user_id")+`
-		   AND ($2::bigint = 0 OR n.id < $2) AND (NOT $3 OR n.read_at IS NULL)
+	notifications, err := loadNotifications(r.Context(), s.db, me.ID,
+		`($2::bigint = 0 OR n.id < $2) AND (NOT $3 OR n.read_at IS NULL)
 		   AND ($4 = '' OR `+notificationReasonSQL+` = $4)
-		 ORDER BY n.id DESC LIMIT $5`, me.ID, before, query.Get("unread") == "1", string(reason), limit+1)
+		 ORDER BY n.id DESC LIMIT $5`, before, query.Get("unread") == "1", string(reason), limit+1)
 	if err != nil {
-		return err
-	}
-	notifications, err := pgx.CollectRows(rows, scanNotification)
-	if err != nil {
-		return err
-	}
-	if err := s.attachNotificationBots(r.Context(), me.ID, notifications); err != nil {
 		return err
 	}
 	notifications, hasMore := trimPage(notifications, limit)

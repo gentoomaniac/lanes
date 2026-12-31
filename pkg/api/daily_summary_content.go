@@ -412,11 +412,10 @@ func summaryNotifications(ctx context.Context, tx pgx.Tx, userID string, isNarro
 	if err != nil || result.Count == 0 {
 		return result, nil, err
 	}
-	rows, err := tx.Query(ctx, notificationQuery+unreadReadableSQL(isNarrowed)+` ORDER BY n.id DESC LIMIT `+strconv.Itoa(dailySummaryNotifications), userID)
+	found, err := loadNotifications(ctx, tx, userID, unreadSummarySQL(isNarrowed)+` ORDER BY n.id DESC LIMIT `+strconv.Itoa(dailySummaryNotifications))
 	if err != nil {
 		return result, nil, err
 	}
-	found, err := pgx.CollectRows(rows, scanNotification)
 	ids := make([]int64, len(found))
 	for i, n := range found {
 		ids[i] = n.ID
@@ -433,7 +432,15 @@ func summaryNotifications(ctx context.Context, tx pgx.Tx, userID string, isNarro
 // and one the user can read. n and a are joined, and $1 is the user. With isNarrowed only those of
 // the picked boards count, and rows without a board (a team's) are left out.
 func unreadReadableSQL(isNarrowed bool) string {
-	sql := `n.read_at IS NULL AND (` + notificationReasonSQL + `) <> ` + reasonChat.sql() + ` AND ` + canReadSQL("n.user_id")
+	return unreadSummarySQL(isNarrowed) + ` AND ` + canReadSQL("n.user_id")
+}
+
+// unreadSummarySQL is unreadReadableSQL without canReadSQL, which loadNotifications adds. A
+// notification about a card that is on a board the user cannot read now is left out, not blanked:
+// a standing mail has no use for a line that says nothing.
+func unreadSummarySQL(isNarrowed bool) string {
+	sql := `n.read_at IS NULL AND (` + notificationReasonSQL + `) <> ` + reasonChat.sql() + `
+	  AND (a.card_id IS NULL OR NOT EXISTS (SELECT 1 FROM cards c WHERE c.id = a.card_id AND NOT ` + cardReadableSQL("c", "n.user_id") + `))`
 	if isNarrowed {
 		sql += ` AND a.board_id IN (SELECT board_id FROM daily_summary_boards WHERE user_id = $1)`
 	}

@@ -23,9 +23,11 @@ const (
 	activityCardCreated              activityKind = "card_created"
 	activityCardDescriptionChanged   activityKind = "card_description_changed"
 	activityCardDueChanged           activityKind = "card_due_changed"
-	activityCardDueSoon              activityKind = "card_due_soon" // written by the due reminder job, in SQL
+	activityCardDueSoon              activityKind = "card_due_soon"   // written by the due reminder job, in SQL
+	activityCardLeftBoard            activityKind = "card_left_board" // a card moved to another board: the entry of the board it left, see card_move_history.go
 	activityCardMemberAdded          activityKind = "card_member_added"
 	activityCardMoved                activityKind = "card_moved"
+	activityCardMovedBoard           activityKind = "card_moved_board" // a card moved here from another board
 	activityCardRestored             activityKind = "card_restored"
 	activityChatMentioned            activityKind = "chat_mentioned"
 	activityChatMessage              activityKind = "chat_message"

@@ -87,3 +87,47 @@ test("a change with no user that names a list is the automation of that list", (
   assert.equal(automationActorLabel({ user_id: "anna", data: { automation_list_id: "todo" } }, view), null);
   assert.equal(automationActorLabel({ user_id: null, data: { list_id: "todo" } }, view), null);
 });
+
+test("a move between boards names the boards a reader can read and says 'another board' for the others", () => {
+  const both = {
+    from_board_id: "b1",
+    from_slug: "LT",
+    from_board_title: "Lanes",
+    from_ref: "LT-149",
+    to_board_id: "b2",
+    to_slug: "SL",
+    to_board_title: "Side",
+    to_ref: "SL-123",
+  };
+  const moved = (data: Record<string, unknown>) => ({ kind: "card_moved_board", user_id: "anna", data });
+  assert.equal(describeChange(moved(both), view), "moved this card from LT-149 (Lanes) to SL-123 (Side)");
+  assert.equal(
+    describeChange(moved({ to_board_id: "b2", to_slug: "SL", to_board_title: "Side", to_ref: "SL-123" }), view, "a card"),
+    "moved a card from another board to SL-123 (Side)",
+  );
+  assert.equal(describeChange(moved({}), view), "moved this card from another board to another board");
+});
+
+test("a move says what it could not take along", () => {
+  const data = {
+    to_board_title: "Side",
+    to_ref: "SL-123",
+    from_board_title: "Lanes",
+    from_ref: "LT-149",
+    labels_dropped: [{ name: "Bug", color: "red" }],
+    members_removed: [{ id: "u1", name: "Bob" }],
+    watchers_removed: [{ id: "u2", name: "Cy" }],
+    links_dropped: [{ name: "blocks", direction: "outward", ref: "LT-7" }, { name: "relates to", direction: "inward" }],
+  };
+  assert.equal(
+    describeChange({ kind: "card_moved_board", user_id: "anna", data }, view),
+    "moved this card from LT-149 (Lanes) to SL-123 (Side) (labels not carried over: Bug; removed from the card: Bob, Cy; links not carried over: blocks LT-7, relates to)",
+  );
+});
+
+test("the board a card left learns that it left, and where only when it may read that board", () => {
+  const left = (data: Record<string, unknown>) => ({ kind: "card_left_board", user_id: "anna", data });
+  assert.equal(describeChange(left({ number: 149, ref: "LT-149", title: "Fix it" }), view, "a card"), "moved LT-149 to another board");
+  assert.equal(describeChange(left({ ref: "LT-149", to_board_title: "Side" }), view, "a card"), "moved LT-149 to Side");
+  assert.equal(describeChange(left({}), view, "a card"), "moved a card to another board");
+});

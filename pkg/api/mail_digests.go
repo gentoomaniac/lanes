@@ -268,12 +268,7 @@ func (d *mailDigester) readableIDs(ctx context.Context, userID string, ids []int
 
 // entries loads the notifications the mail lists, with what the bell shows of them.
 func (d *mailDigester) entries(ctx context.Context, m *mailer, userID string, ids []int64) ([]templates.DigestEntry, error) {
-	rows, err := d.s.db.Query(ctx,
-		notificationQuery+canReadSQL("n.user_id")+` AND n.id = ANY($2) ORDER BY n.id`, userID, ids)
-	if err != nil {
-		return nil, err
-	}
-	found, err := pgx.CollectRows(rows, scanNotification)
+	found, err := loadNotifications(ctx, d.s.db, userID, `n.id = ANY($2) ORDER BY n.id`, ids)
 	if err != nil {
 		return nil, err
 	}
