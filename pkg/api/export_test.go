@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -248,4 +250,18 @@ func (c *SummaryClaimer) Claim(ctx context.Context, now time.Time) (*SummaryClai
 // Release gives the claim back, as a failed mail does.
 func (c *SummaryClaimer) Release(ctx context.Context, claim *SummaryClaim, retryAt time.Time) error {
 	return c.s.releaseDailySummary(ctx, claim.claim, retryAt)
+}
+
+// SetAfterAccessCheck makes the server of the app run hook between the access check of a handler
+// and what follows (see Server.pause). The hook does not run inside itself: the request it sends
+// passes the same points. It is removed when the test ends.
+func SetAfterAccessCheck(t testing.TB, app *App, hook func(ctx context.Context)) {
+	var isRunning atomic.Bool
+	app.server.afterAccessCheck = func(ctx context.Context) {
+		if isRunning.CompareAndSwap(false, true) {
+			defer isRunning.Store(false)
+			hook(ctx)
+		}
+	}
+	t.Cleanup(func() { app.server.afterAccessCheck = nil })
 }

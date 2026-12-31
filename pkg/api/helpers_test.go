@@ -28,6 +28,8 @@ type env struct {
 	t    *testing.T
 	url  string
 	pool *pgxpool.Pool
+	// app is the server under test, for the hooks of export_test.go.
+	app *api.App
 	// filesDir is where the server stores attachments.
 	filesDir string
 	accounts int
@@ -65,9 +67,10 @@ func newEnv(t *testing.T, options ...envOption) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(api.NewWithOptions(t.Context(), pool, setup.cfg, store, setup.opts))
+	app := api.NewWithOptions(t.Context(), pool, setup.cfg, store, setup.opts)
+	server := httptest.NewServer(app)
 	t.Cleanup(server.Close)
-	return &env{t: t, url: server.URL, pool: pool, filesDir: filesDir}
+	return &env{t: t, url: server.URL, pool: pool, app: app, filesDir: filesDir}
 }
 
 // withConfig replaces the whole server configuration, the default included.

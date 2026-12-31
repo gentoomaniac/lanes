@@ -64,6 +64,9 @@ type Server struct {
 	// testOverviewHintTicks and testOverviewResolved are hooks of tests for the resolving of hints.
 	testOverviewHintTicks func() <-chan time.Time
 	testOverviewResolved  func()
+	// afterAccessCheck is nil in production. A test sets it (export_test.go) to act between the
+	// access check of a handler and what follows it, see pause.
+	afterAccessCheck func(ctx context.Context)
 	// metrics are the Prometheus series served at /metrics, see metrics.go.
 	metrics    *metrics
 	statsCache statsCache
@@ -188,6 +191,7 @@ type Server struct {
 type App struct {
 	http.Handler
 	workers *workers
+	server  *Server
 }
 
 // Wait returns when the background workers have ended, with nil, or when ctx ends, with the
@@ -391,7 +395,7 @@ func newHandler(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, stor
 	s.mux.Handle("/mcp", mcp.NewHTTPHandler(s.mux, mcp.RequestTimeout, s.clientIP))
 	// The opt-in /mcp/live adds live updates for clients of MCP 2026-07-28 and later; /mcp stays as it is.
 	s.mux.Handle("/mcp/live", mcp.NewLiveHTTPHandler(s.mux, mcp.RequestTimeout, s.clientIP))
-	return &App{Handler: s.mux, workers: s.workers}
+	return &App{Handler: s.mux, workers: s.workers, server: s}
 }
 
 // registerRoutes puts every endpoint on the mux and generates the OpenAPI description of them;

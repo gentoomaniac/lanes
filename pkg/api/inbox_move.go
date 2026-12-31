@@ -144,7 +144,7 @@ func (s *Server) moveInboxCard(w http.ResponseWriter, r *http.Request, me *user)
 		if err := notify(r, tx, event{BoardID: targetBoardID, Type: eventCardCreated, CardID: cardID, ListID: listID}); err != nil {
 			return err
 		}
-		moved, err = loadCardDetail(r.Context(), tx, me, cardID)
+		moved, err = loadCardDetail(r.Context(), tx, me, targetBoardID, cardID)
 		return err
 	})
 	if err != nil {

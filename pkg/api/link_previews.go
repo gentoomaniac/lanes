@@ -411,9 +411,11 @@ func (s *Server) linkPreviewImage(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
-	if _, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
+	boardID, err := s.requireRoleFor(r.Context(), me, kindCard, cardID, roleReader)
+	if err != nil {
 		return err
 	}
+	s.pause(r.Context())
 	kind, ok := previewImageTypes[r.URL.Query().Get("kind")]
 	if !ok {
 		return badRequest("kind must be image or favicon")
@@ -428,9 +430,9 @@ func (s *Server) linkPreviewImage(w http.ResponseWriter, r *http.Request, me *us
 	var key *string
 	err = s.db.QueryRow(r.Context(),
 		`UPDATE link_previews p SET last_used_at = CASE WHEN p.last_used_at < $3 THEN now() ELSE p.last_used_at END
-		 FROM cards c WHERE c.id = $1 AND c.board_id = p.board_id AND c.link_urls @> ARRAY[p.url]
+		 FROM cards c WHERE c.id = $1 AND c.board_id = p.board_id AND c.board_id = $4 AND c.link_urls @> ARRAY[p.url]
 		   AND `+boardShowsPreviewsSQL+` AND p.url = $2 AND p.expires_at > now()
-		 RETURNING p.`+kind.column, cardID, r.URL.Query().Get("url"), time.Now().Add(-previewUseGrace)).Scan(&key)
+		 RETURNING p.`+kind.column, cardID, r.URL.Query().Get("url"), time.Now().Add(-previewUseGrace), boardID).Scan(&key)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && key == nil) {
 		return errNotFound
 	}

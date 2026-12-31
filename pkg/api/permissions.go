@@ -160,8 +160,42 @@ func recordObjectBoard(ctx context.Context, object objectBoard) {
 }
 
 // errObjectMoved is what a request gets whose object changed boards between the access check
-// and the locks of its transaction: the check was made for the other board.
-var errObjectMoved = newError(http.StatusConflict, "this object moved to another board while the request waited, try again")
+// and the locks of its transaction: the check was made for the other board. The words are the
+// same for every caller and name no board: whoever lost the card may not learn where it went.
+var errObjectMoved = newError(http.StatusConflict, "this card is no longer on this board")
+
+// pause runs the hook of a test (nil in production) at the point a handler passed its access
+// check and has not yet read or locked anything, which is where a card can move under it. It runs
+// before the handler takes any board lock, so what it does cannot deadlock with the request.
+func (s *Server) pause(ctx context.Context) {
+	if s.afterAccessCheck != nil {
+		s.afterAccessCheck(ctx)
+	}
+}
+
+// readCardOnBoard runs a card read for a caller whose access was checked for the board: it is
+// one snapshot (a read-only REPEATABLE READ transaction), and a card that is not on the board in
+// it is a 404, the answer for a card the reader may not read, also for a reader of both boards,
+// whose next request finds it at its new address. The check and the load are separate statements,
+// and a card that moves to a board the reader cannot read, even one that moves there and back
+// while the load runs, must not show that board's title, reference or id to a reader of the old
+// one: in a snapshot the whole read is of the card as it was on the board.
+func (s *Server) readCardOnBoard(ctx context.Context, cardID, boardID string, read func(db querier) error) error {
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // read only
+	var isOnBoard bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cards WHERE id = $1 AND board_id = $2)`, cardID, boardID).Scan(&isOnBoard)
+	if err != nil {
+		return err
+	}
+	if !isOnBoard {
+		return errNotFound
+	}
+	return read(tx)
+}
 
 // withoutAuthentication runs a transaction of a route that establishes who someone is (login, a
 // password reset, the provider callback) with no actor, whatever cookie the browser carries: the

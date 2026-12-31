@@ -55,7 +55,7 @@ func (s *Server) dismissLinkPreview(w http.ResponseWriter, r *http.Request, me *
 		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardUpdated, CardID: cardID}); err != nil {
 			return err
 		}
-		saved, err = loadCardDetail(r.Context(), tx, me, cardID)
+		saved, err = loadCardDetail(r.Context(), tx, me, boardID, cardID)
 		return err
 	})
 	if err != nil {
@@ -87,7 +87,7 @@ func (s *Server) restoreLinkPreviews(w http.ResponseWriter, r *http.Request, me 
 		if err := notify(r, tx, event{BoardID: boardID, Type: eventCardUpdated, CardID: cardID}); err != nil {
 			return err
 		}
-		saved, err = loadCardDetail(r.Context(), tx, me, cardID)
+		saved, err = loadCardDetail(r.Context(), tx, me, boardID, cardID)
 		return err
 	})
 	if err != nil {

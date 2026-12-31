@@ -1157,9 +1157,24 @@ stay as the user gave them; "How it is built" lists the choices where they left 
 - **The object stays on the board it was checked for.** `requireRoleFor` also records which board
   the card, comment, checklist, item, attachment, list, label or rule was on, and `recheckAccess`
   reads that board again in the transaction, after the board lock. An object that is on another
-  board by then (a card can leave its board once, see "Personal inbox") gets `409`, so the access
-  granted for the first board is never used for a write on the second. The mover holds both
-  boards, so after our lock the object is either still on the board or already gone from it.
+  board by then (a card can leave its board, see "Personal inbox" and "Moving cards between
+  boards") gets `409` "this card is no longer on this board", so the access granted for the first
+  board is never used for a write on the second. The words are the same for every caller and name
+  no board: someone who lost the card may not learn where it went. The mover holds both boards, so
+  after our lock the object is either still on the board or already gone from it. **Reads check
+  the board too:** a card read handler (`getCard`, the card's activity, comments and links, the
+  link preview image) takes the board id its access check returned and answers `404` if the card
+  is not on that board when the data is loaded. The whole read is one snapshot
+  (`readCardOnBoard`, a read-only REPEATABLE READ transaction that first asks whether the card is
+  on the board), so a card that leaves and comes back while it loads cannot mix the two boards;
+  the archive of a board (`archivedCards`) selects ids first and loads their summaries bound to
+  the board, leaving out a card that moved meanwhile;
+  the in-flight read of someone who reads both
+  boards gets the `404` too, and their next request finds the card. Creating a link records the
+  other card's board like the first one (`requireRoleFor`), and deleting a link plans and locks
+  both endpoint boards and records the board the authorizing endpoint was on. Tests move the card
+  at the point between the check and the load through a hook of the server (`afterAccessCheck`,
+  nil in production, set by `export_test.go` per server).
 - **Tables.** `boards.owner_user_id` xor `boards.owner_team_id` (a check constraint), `created_by`,
   `visibility`. The owner has no `board_members` row (a transfer deletes the new owner's row and
   adds the previous owner as an editor). Team owners get no row either: they are on the board
@@ -10623,7 +10638,7 @@ This replaces "cards do not move between boards, but out of a personal inbox" in
 board slugs": a card also moves between two boards, by the route below. Moving into the inbox still
 has no route, and moving out of it stays with `POST /api/inbox/cards/{id}/move`.
 
-**Status:** built so far: commit 1 (migration 00075).
+**Status:** built so far: commit 1 (migration 00075) and commit 2 (the reads and link writes check the card's board, see "Permissions").
 
 #### What exists today (read before building)
 

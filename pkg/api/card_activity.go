@@ -60,6 +60,7 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 	if err != nil {
 		return err
 	}
+	s.pause(r.Context())
 	limit, err := pageLimit(r, activityPageSize, activityPageSize)
 	if err != nil {
 		return err
@@ -73,53 +74,60 @@ func (s *Server) listCardActivity(w http.ResponseWriter, r *http.Request, me *us
 		return err
 	}
 	onlyComments := r.URL.Query().Get("only") == "comments" || !maySeeChanges
-	rows, err := s.db.Query(r.Context(), `
-		WITH feed AS (
-		  SELECT co.id::text, 'comment' AS kind, co.user_id, co.created_at, co.body, co.edited_at, NULL::jsonb AS data
-		  FROM comments co WHERE co.card_id = $1
-		  UNION ALL
-		  SELECT a.id::text, a.kind, a.user_id, a.created_at, NULL, NULL, a.data
-		  FROM activity a WHERE a.card_id = $1 AND a.kind <> `+activityCommentAdded.sql()+` AND NOT $4
-		)
-		SELECT f.id, f.kind, f.user_id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, f.created_at, f.body, f.edited_at, f.data
-		FROM feed f LEFT JOIN users u ON u.id = f.user_id
-		WHERE $2::timestamptz IS NULL OR (f.created_at, f.id) < ($2, $5)
-		ORDER BY f.created_at DESC, f.id DESC LIMIT $3`, cardID, beforeAt, limit+1, onlyComments, before)
-	if err != nil {
-		return err
-	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[activityItem])
-	if err != nil {
-		return err
-	}
-	err = attachBotBadges(r.Context(), s.db, viewerOf(r.Context()), items, func(item *activityItem) (string, **botBadge) {
-		return deref(item.UserID), &item.Bot
+	var page activityPage
+	err = s.readCardOnBoard(r.Context(), cardID, boardID, func(db querier) error {
+		rows, err := db.Query(r.Context(), `
+			WITH feed AS (
+			  SELECT co.id::text, 'comment' AS kind, co.user_id, co.created_at, co.body, co.edited_at, NULL::jsonb AS data
+			  FROM comments co WHERE co.card_id = $1
+			  UNION ALL
+			  SELECT a.id::text, a.kind, a.user_id, a.created_at, NULL, NULL, a.data
+			  FROM activity a WHERE a.card_id = $1 AND a.kind <> `+activityCommentAdded.sql()+` AND NOT $4
+			)
+			SELECT f.id, f.kind, f.user_id, u.name, u.avatar_color, `+avatarURLColumn("u.")+`, f.created_at, f.body, f.edited_at, f.data
+			FROM feed f LEFT JOIN users u ON u.id = f.user_id
+			WHERE $2::timestamptz IS NULL OR (f.created_at, f.id) < ($2, $5)
+			ORDER BY f.created_at DESC, f.id DESC LIMIT $3`, cardID, beforeAt, limit+1, onlyComments, before)
+		if err != nil {
+			return err
+		}
+		items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[activityItem])
+		if err != nil {
+			return err
+		}
+		err = attachBotBadges(r.Context(), db, viewerOf(r.Context()), items, func(item *activityItem) (string, **botBadge) {
+			return deref(item.UserID), &item.Bot
+		})
+		if err != nil {
+			return err
+		}
+		commentIDs := []string{}
+		for _, item := range items {
+			if item.Kind == "comment" {
+				commentIDs = append(commentIDs, item.ID)
+			}
+		}
+		byComment, err := attachmentsOfComments(r.Context(), db, commentIDs)
+		if err != nil {
+			return err
+		}
+		for i := range items {
+			items[i].Attachments = byComment[items[i].ID]
+			if items[i].Attachments == nil {
+				items[i].Attachments = []attachment{}
+			}
+		}
+		items, hasMore := trimPage(items, limit)
+		if err := fillActivityRefs(r.Context(), db, userIDOf(me), items); err != nil {
+			return err
+		}
+		page = activityPage{Items: items, HasMore: hasMore, ChangesIncluded: !onlyComments}
+		if err := fillActivityReactions(r.Context(), db, userIDOf(me), page.Items); err != nil {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
-		return err
-	}
-	commentIDs := []string{}
-	for _, item := range items {
-		if item.Kind == "comment" {
-			commentIDs = append(commentIDs, item.ID)
-		}
-	}
-	byComment, err := attachmentsOfComments(r.Context(), s.db, commentIDs)
-	if err != nil {
-		return err
-	}
-	for i := range items {
-		items[i].Attachments = byComment[items[i].ID]
-		if items[i].Attachments == nil {
-			items[i].Attachments = []attachment{}
-		}
-	}
-	items, hasMore := trimPage(items, limit)
-	if err := fillActivityRefs(r.Context(), s.db, userIDOf(me), items); err != nil {
-		return err
-	}
-	page := activityPage{Items: items, HasMore: hasMore, ChangesIncluded: !onlyComments}
-	if err := s.fillActivityReactions(r.Context(), userIDOf(me), page.Items); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -147,14 +155,14 @@ func fillActivityRefs(ctx context.Context, db querier, readerID string, items []
 }
 
 // fillActivityReactions gives the comments of the page their reactions; the other items get none.
-func (s *Server) fillActivityReactions(ctx context.Context, readerID string, items []activityItem) error {
+func fillActivityReactions(ctx context.Context, db querier, readerID string, items []activityItem) error {
 	var commentIDs []string
 	for _, item := range items {
 		if item.Kind == "comment" {
 			commentIDs = append(commentIDs, item.ID)
 		}
 	}
-	byComment, err := reactionsOf(ctx, s.db, onComment, commentIDs, readerID)
+	byComment, err := reactionsOf(ctx, db, onComment, commentIDs, readerID)
 	if err != nil {
 		return err
 	}

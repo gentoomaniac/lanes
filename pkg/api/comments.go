@@ -156,9 +156,11 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	if _, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleReader); err != nil {
+	boardID, _, err := s.requireCardRoleFor(r.Context(), me, kindCard, cardID, roleReader)
+	if err != nil {
 		return err
 	}
+	s.pause(r.Context())
 	limit, err := pageLimit(r, commentPageSize, commentPageSize)
 	if err != nil {
 		return err
@@ -167,7 +169,12 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, me *user) 
 	if err != nil {
 		return err
 	}
-	page, err := cardComments(r.Context(), s.db, cardID, userIDOf(me), before, beforeAt, limit)
+	var page commentPage
+	err = s.readCardOnBoard(r.Context(), cardID, boardID, func(db querier) error {
+		var err error
+		page, err = cardComments(r.Context(), db, cardID, userIDOf(me), before, beforeAt, limit)
+		return err
+	})
 	if err != nil {
 		return err
 	}
