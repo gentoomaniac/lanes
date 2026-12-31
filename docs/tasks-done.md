@@ -553,3 +553,5 @@
 145. **Board slugs and card numbers in the address** (LT-149): members see `/b/LT` and `/b/LT/42`, UUID links switch to that form, `/LT-42` opens a card; readers and logged-out visitors keep the UUID routes, and Copy link on world and instance boards stays on the id.
 
 146. **Move cards between boards** (LT-150): a card moves to another board and takes its next number (LT-149 becomes SL-123); the old reference keeps resolving through `card_number_aliases` for readers of the card's new board only; labels are mapped by name, members, watchers and board-local links without a place on the target are dropped and listed in the history; the source board's log shows only that the card left. Card reads run in one snapshot, and notifications are redacted per recipient. Web "Move to board", `POST /api/cards/{id}/move-board`, MCP `move_card` with `board`.
+
+147. **Trim the LT-150 plan out of the design** (LT-152): "Moving cards between boards" in docs/design.md keeps the decisions, data model and concurrency rules (about 90 lines instead of 750).
