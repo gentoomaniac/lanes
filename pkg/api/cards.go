@@ -181,6 +181,7 @@ func (s *Server) registerCardRoutes() {
 	s.routeAuthed("PATCH /api/cards/{id}", s.patchCard)
 	s.routeAuthed("DELETE /api/cards/{id}", s.deleteCard)
 	s.routeAuthed("POST /api/cards/{id}/move", s.moveCard)
+	s.routeAuthed("POST /api/cards/{id}/move-board", s.moveCardToBoard)
 }
 
 type createCardRequest struct {

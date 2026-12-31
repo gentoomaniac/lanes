@@ -232,7 +232,8 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET /api/cards/{id}` | card with checklists, comments, labels, members |
 | `PATCH /api/cards/{id}` | `{title, description, due_at, due_complete, start_at, cover_color, cover_attachment_id, marker, archived, is_template, dismiss_link_previews}` (`marker`: one emoji or `null`, see "List automation"; `dismiss_link_previews`: at most three addresses the card gets no preview for, stored with the same save; see "Link previews") |
 | `DELETE /api/cards/{id}` | delete for good (only archived cards) |
-| `POST /api/cards/{id}/move` | `{list_id, index}` |
+| `POST /api/cards/{id}/move` | `{list_id, index}`; a list of the card's own board |
+| `POST /api/cards/{id}/move-board` | `{list_id, placement?: top\|bottom}` moves a card to an open list of another board where the caller is an editor or owner on both (people and bots); `200` with the card, which has the target's next number (or the one it had there before); `409` for an archived or template card or board, `400` for a list of the same board or a full target, `404` for a list the caller may not edit and for an inbox; the old reference keeps working for readers of the card on its new board; see "Moving cards between boards" |
 | `PUT/DELETE /api/cards/{id}/labels/{labelId}` | add/remove label |
 | `PUT/DELETE /api/cards/{id}/members/{userId}` | add/remove member |
 | `POST /api/cards/{id}/checklists`, `PATCH/DELETE /api/checklists/{id}` | checklists |
@@ -256,7 +257,7 @@ JSON over `/api`. Errors: `{"error": "message", "code"?: "password_required"}` w
 | `GET/DELETE /api/background-photos/{id}` | download / delete (library managers; 409 while a board uses it) |
 | `GET /api/search?q=&board_id=` | card search over my boards, see "Search" below |
 | `GET /api/inbox?archived=` | my personal inbox, see "Personal inbox": `{board_id, list_id, cards, archived_count}`, the open cards newest first, each with a `description_excerpt` of 200 characters (the archived ones with `archived=true`); a card's detail has `board_kind` (`board` or `inbox`); `board_id` and `list_id` are null until the first add, and a read makes nothing. People only (`403` for a bot) |
-| `POST /api/inbox/cards/{id}/move` | `{list_id, placement?: top\|bottom}` moves a card out of my inbox into a list of a board where I am an editor or owner: the only way a card changes boards; it keeps its text, checklists, comments, files and history and takes the board's next number; `200` with the card; `409` for an archived card; see "Moving a card out of the inbox" |
+| `POST /api/inbox/cards/{id}/move` | `{list_id, placement?: top\|bottom}` moves a card out of my inbox into a list of a board where I am an editor or owner (a card between two boards moves with `POST /api/cards/{id}/move-board`); it keeps its text, checklists, comments, files and history and takes the board's next number; `200` with the card; `409` for an archived card; see "Moving a card out of the inbox" |
 | `POST /api/inbox/cards` | `{title, description?, placement?: top\|bottom}` adds a card to my inbox, which it makes on first use; `201` with the card as `POST /api/lists/{id}/cards`; people only, write scope |
 | `GET /api/refs/{ref}?board_id=` | resolves `LT` or `LT-42` (or a bare `42` with `board_id`) to board and card, members only; see "Card numbers and board slugs" |
 | `GET /api/boards/{id}/archived?kind=&q=&limit=&before=` | archived lists and cards, or one page of a kind, see below |
@@ -6118,6 +6119,11 @@ Built. Files of cards and photos for board backgrounds.
   React value, so a pasted or finished upload resets the field's native undo history (a Ctrl+Z
   does not go back across it). A placeholder the user deleted is not replaced; a failed upload
   removes its placeholder line (`useFileUploads`, shared with the comment boxes).
+- **A card that moves to another board** keeps its files (the rows are the same, keys come from
+  the content and hold no board); `attachments.board_id` of the card's files, comment files
+  included, becomes the target board, as for a card moved out of an inbox. Nobody's storage
+  changes (it is the sum of `uploaded_by`), and the editors of the target may delete a file an
+  editor of the old board uploaded, as on any shared card. "My files" shows the new board.
 
 ### Storage page and my files
 
@@ -8906,6 +8912,13 @@ has none). The import runs no trigger (decision 1).
 
 Commits 1 and 2 are useful alone (the marker works without automation), so they can land first.
 
+**A card that arrives from another board** (`POST /api/cards/{id}/move-board`, see "Moving cards
+between boards") runs the rules of the list it arrives in, as any arrival does, with
+`takeCopyAllowance` charged before the transaction and the move's person as the one who
+triggered it (the actor of a team board's run is the team). The rules of the list it left do not
+run, since a rule fires on arrival only. No chain starts: the actions of a rule never call the
+handlers of an arrival, and a rule moves cards only within its board.
+
 ### Follow-ups (built)
 
 Decided by the user on 2026-12-17 (on the board), after 0.7.0 shipped, and built in five commits (see E).
@@ -10499,8 +10512,10 @@ room. Critical path (Sol review): slug lookups, reference resolution and the acc
 - `cards.number NOT NULL` (no default, so a new insert path that forgets it fails in tests) with
   `UNIQUE (board_id, number)`, and `boards.next_card_number`. Numbers come from the counter, never
   `max(number) + 1` on an existing board, so a hard-deleted card's number is never reused.
-  Archiving and moving between lists keep the number; cards do not move between boards, but out of
-  a personal inbox (see "Personal inbox"), which takes the next number of the board.
+  Archiving and moving between lists keep the number; a card that moves to another board, or out
+  of a personal inbox (see "Personal inbox"), takes the next number of the board it goes to, and
+  the number it had stays as an alias (see "Moving cards between boards"). Moving into an inbox
+  has no route.
 - Insert paths: card create (`cards.go`, inside the board transaction, so under the board lock)
   and a card from a template card (`templates.go`, same transaction) take the next number, and
   so do a card added to an inbox and a card moved out of it (`inbox.go`, `inbox_move.go`). Bulk
@@ -10687,7 +10702,9 @@ board, see "Permissions"), 3 (`convertBoardLocalLinks`, nothing calls it yet), 4
 the two activity kinds, `redactMoveData`, the title rule of the feeds, `loadNotifications`; no row of
 the two kinds is written yet), 5 (`refs.go` and `search.go` resolve the aliases; the MCP follows
 through `GET /api/refs`; nothing writes an alias yet) and 6 (the web follows a moved card, see
-"Card numbers and board slugs" and "Live updates"; it works on alias rows and deleted cards alone).
+"Card numbers and board slugs" and "Live updates"; it works on alias rows and deleted cards alone) and 7 (the route
+`POST /api/cards/{id}/move-board`, `card_move_board.go`: the moves are live from here, in the API;
+the web has no button yet).
 
 **Decisions taken while building**
 - `redactMoveData` (`card_move_history.go`) keeps the stored key names and rewrites them per reader.
@@ -10704,13 +10721,23 @@ through `GET /api/refs`; nothing writes an alias yet) and 6 (the web follows a m
 - The title of a feed row (`feedCardTitleSQL`, board feed and "my activity") is the snapshot of the
   row for `card_left_board`, else the card's current title to a reader of the board the card is
   on, else null.
+- **The route's steps** (`moveCardToBoard`, `writeCardMove`) follow the plan. `requireMovable` is the
+  one function for the refusals before and under the locks (card archived or template, board
+  archived or template on either side, list archived). The label match is `matchLabels`
+  (`card_move_labels.go`), tested against `testdata/label_matching.json`; its key is the trimmed
+  lower-case name, or for a label with no name its colour, and the two kinds never match each
+  other (a label named "red" is not the red label with no name). `lockCardLinks` sets a 5 second
+  statement timeout for the rest of the transaction, as it does for a link change.
+- A watcher whose card watch was removed because the card left their board is named in
+  `watchers_removed` of the history entry; a person who is both a member and a watcher is named
+  in both lists.
 - The personal export lists notifications by kind, ids and times only, so there is no data or
   title in it to redact.
 
 #### What exists today (read before building)
 
 - `moveCard` (`cards.go`) answers `400` for a list of another board; `moveInboxCard`
-  (`inbox_move.go`) is the one cross-board move and the model: it plans the two boards with
+  (`inbox_move.go`) was the one cross-board move and is the model: it plans the two boards with
   `plan.readBoards(source, target)`, checks under the locks with `requireSameIDs`, takes
   `takeCardNumber(target)`, updates `cards` and `attachments.board_id`, moves the `activity` rows to
   the target board and runs the list's automation.
@@ -12232,9 +12259,9 @@ is false), `tx_plan.go` (locks any board row), `events.go:notifyTeamBoards` (tea
 ### Moving a card out of the inbox
 
 `POST /api/inbox/cards/{id}/move` `{list_id, placement?: top|bottom}` (write scope, people only).
-The only way a card changes boards: `POST /api/cards/{id}/move` still demands a list of the same
-board. "Cards do not move between boards" in "Card numbers and board slugs" gains the inbox as
-its one exception.
+A card also changes boards between two boards, by `POST /api/cards/{id}/move-board` (see "Moving
+cards between boards"); `POST /api/cards/{id}/move` still demands a list of the same board. The
+inbox is closed for that route, in both directions: this one is the way out of it.
 
 - **Rights.** The caller passes the door for the card (inbox owner) and
   `requireRoleFor(kindList, list_id, roleEditor)` for the target list, which fails for the list
@@ -12296,7 +12323,8 @@ its one exception.
   `requireSameIDs` on the list; a card that is no longer in the inbox is `404` in the locked
   transaction (not a stale plan), which is what a second move of one card gets. The
   automation's events (`card.updated`) may reach the board's stream before `card.created`.
-- **Moving into the inbox** has no route.
+- **Moving into the inbox** has no route; `move-board` answers `404` for an inbox card and for a
+  list of an inbox.
 
 ### Account lifecycle
 

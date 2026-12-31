@@ -499,12 +499,12 @@ func applyAdminSync(ctx context.Context, tx pgx.Tx, userID string, diff groupSyn
 	return nil
 }
 
-// nonNil gives pgx an empty array for a nil slice.
-func nonNil(ids []string) []string {
-	if ids == nil {
-		return []string{}
+// nonNil gives pgx an empty array, and JSON an empty list, for a nil slice.
+func nonNil[T any](list []T) []T {
+	if list == nil {
+		return []T{}
 	}
-	return ids
+	return list
 }
 
 // endGroupGrants runs when the claim is emptied: the memberships the groups gave become ordinary
