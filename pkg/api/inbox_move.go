@@ -19,10 +19,10 @@ func (s *Server) requireTargetList(ctx context.Context, me *user, listID string)
 	return s.requireRoleFor(ctx, me, kindList, listID, roleEditor)
 }
 
-// moveInboxCard moves a card out of the caller's inbox into a list of a board, the only way a
-// card changes boards. The card keeps its description, checklists, comments and files (they
-// hang on its id; the files' rows only learn the new board) and its history, takes the next
-// number of the board and leaves labels and members behind: it had none.
+// moveInboxCard moves a card out of the caller's inbox into a list of a board (a card between
+// two boards moves with moveCardToBoard). The card keeps its description, checklists, comments
+// and files (they hang on its id; the files' rows only learn the new board) and its history,
+// takes the next number of the board and leaves labels and members behind: it had none.
 func (s *Server) moveInboxCard(w http.ResponseWriter, r *http.Request, me *user) error {
 	cardID, err := pathID(r, "id")
 	if err != nil {
