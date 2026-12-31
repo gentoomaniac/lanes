@@ -521,6 +521,11 @@ Changes reach everybody who has the board open through Server-Sent Events, witho
   without a request use too (the link preview worker stores or clears a preview and sends
   `board.updated` in one transaction, and removes files after the commit).
   `TestPgNotifyOnlyInTheEmittersAndInTransactions` fails on a `pg_notify` outside the listed emitters or not on a `tx`.
+- **A card that left the board** sends `card.deleted` on the board it left, as a delete does. The
+  open card dialog refetches the card: a `200` with another board id means it moved, and the
+  dialog follows it to the id address of that board; a `404` closes it with "This card is no
+  longer on this board.", the same words for a delete and for a move to a board the person may not
+  read, naming no board.
 - **Payload** (JSON, ids only): `{board_id, type, card_id?, list_id?, client_id?}`. Types:
   `board.updated` (board settings, labels), `board.deleted` (also sent for each board of a deleted
   team), `members.changed` (board members, and the members of the team for every board of that
@@ -10620,7 +10625,16 @@ to a text field there.
   was opened by its slug is also remembered per user in localStorage (`rememberedSlugs.ts`), and
   that id is used when the server cannot be reached (not when it says 404), which keeps a saved
   board readable offline at its slug address. A card by number is found in the board view, else
-  through `GET /api/refs?board_id=`. The parts around the page that need the id (chat, top bar
+  through `GET /api/refs?board_id=`. **A card address is looked up before its board opens**
+  (`CardRefEntry`, `cardRef.ts`): the card may have moved, and the old address works for whoever
+  may read the card on its new board. `/b/LT/149`, `/b/<id>/149` and `/b/<id>/c/149` ask
+  `GET /api/refs` and a permalink `/b/<id>/c/<card id>` asks `GET /api/cards/{id}`; an answer
+  for another board replaces the address with `/b/<new board id>/c/<card id>` (BoardPage turns it
+  into the slug form for members), and `CardByNumber` and `CardModal` do the same for a number or
+  a card that turns out to be on another board. No lookup is made for an address without a card,
+  for another card of the board that is on show, or for one the app made itself (the
+  state hint of BoardPage). A `404` or `401` and an unreachable server leave it to the existing
+  flow, which shows the not-found page or opens the saved board. The parts around the page that need the id (chat, top bar
   search) read it from `openBoard.tsx`, not from the address. "Copy link" of the card dialog
   copies the slug form for members and the UUID form for readers of a world or instance board, who
   could not open a slug; "Copy LT-42" copies the reference. A page that cannot resolve says so and,
@@ -10669,10 +10683,11 @@ board slugs": a card also moves between two boards, by the route below. Moving i
 has no route, and moving out of it stays with `POST /api/inbox/cards/{id}/move`.
 
 **Status:** built so far: commit 1 (migration 00075), 2 (the reads and link writes check the card's
-board, see "Permissions"), 3 (`convertBoardLocalLinks`, nothing calls it yet) and 4 (the read side:
+board, see "Permissions"), 3 (`convertBoardLocalLinks`, nothing calls it yet), 4 (the read side:
 the two activity kinds, `redactMoveData`, the title rule of the feeds, `loadNotifications`; no row of
-the two kinds is written yet) and 5 (`refs.go` and `search.go` resolve the aliases; the MCP follows
-through `GET /api/refs`; nothing writes an alias yet).
+the two kinds is written yet), 5 (`refs.go` and `search.go` resolve the aliases; the MCP follows
+through `GET /api/refs`; nothing writes an alias yet) and 6 (the web follows a moved card, see
+"Card numbers and board slugs" and "Live updates"; it works on alias rows and deleted cards alone).
 
 **Decisions taken while building**
 - `redactMoveData` (`card_move_history.go`) keeps the stored key names and rewrites them per reader.

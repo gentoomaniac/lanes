@@ -40,7 +40,10 @@ try {
   logStep("open the card");
   await page.click(".card-front");
   await page.waitForSelector(".card-dialog");
-  if (!page.url().includes("/c/")) problems.push("the card dialog did not change the URL");
+  // A member's card address is /b/<slug>/<number>; BoardPage replaces the id form with it once the board is loaded.
+  await page
+    .waitForFunction(() => /^\/b\/[^/]+\/(\d+|c\/[^/]+)$/.test(location.pathname), { timeout: 5000 })
+    .catch(() => problems.push(`the card dialog did not change the URL (${page.url()})`));
 } catch (error) {
   problems.push(`script: ${error.stack}`);
 }

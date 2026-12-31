@@ -6,7 +6,7 @@ import { OidcNotice } from "./components/OidcNotice";
 import { RecoveryCodesNotice } from "./components/RecoveryCodesNotice";
 import { loginReturnPath } from "./loginReturn";
 import { TopBar } from "./components/TopBar";
-import { BoardEntry, CardEntry, CardNumberEntry, ShortRefEntry } from "./board/RefRoutes";
+import { BoardEntry, CardEntry, CardNumberEntry, CardRefEntry, ShortRefEntry } from "./board/RefRoutes";
 import { OpenBoardProvider } from "./board/openBoard";
 import { InboxCardModal } from "./board/card/CardModal";
 import { BoardSettingsPage } from "./board/BoardSettingsPage";
@@ -96,7 +96,14 @@ export function App() {
         <Route path="/unsubscribe" element={<UnsubscribePage />} />
         <Route element={<AppShell />}>
           <Route path="/:shortRef" element={<ShortRefEntry />} />
-          <Route path="/b/:boardId" element={<BoardEntry />}>
+          <Route
+            path="/b/:boardId"
+            element={
+              <CardRefEntry>
+                <BoardEntry />
+              </CardRefEntry>
+            }
+          >
             <Route path="c/:cardId" element={<CardEntry />} />
             <Route path=":number" element={<CardNumberEntry />} />
             <Route path="settings/:page?" element={<BoardSettingsPage />} />
